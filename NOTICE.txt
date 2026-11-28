@@ -27,7 +27,7 @@ goemon0000/parts-life and the owner's pl-sensors helper
   (MIT License, same owner as PC Mieru: Copyright (c) 2026 web-autoai.com)
   https://github.com/goemon0000/parts-life
 
-  src/PcMieru.SensorHost/Nvml.cs
+  src/PcMieru.Core/Hardware/Sensors/Nvml.cs
       from src/PartsLife.Checks/Gpu/Nvml.cs
   src/PcMieru.SensorHost/Adlx.cs
       from src/PartsLife.Checks/Recording/Sources.Adlx.cs

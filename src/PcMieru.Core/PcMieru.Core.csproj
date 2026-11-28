@@ -17,6 +17,8 @@
     <InternalsVisibleTo Include="PcMieru.Checks.Tests" />
     <!-- The CPU check (Checks/Load) reads the logical-processor map and opens its own PDH session, both internal read-only pieces here. -->
     <InternalsVisibleTo Include="PcMieru.Checks" />
+    <!-- The sensor host reads NVML and ADLX through the one binding and the one trusted library search kept in Hardware/Sensors (Nvml.cs, VendorLibraries.cs). -->
+    <InternalsVisibleTo Include="PcMieru.SensorHost" />
   </ItemGroup>
 
 </Project>
