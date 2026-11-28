@@ -46,6 +46,12 @@ internal enum GpuRunEnd
 
     /// <summary>A value the GPU computed was not the value the CPU computed.</summary>
     ComputeMismatch,
+
+    /// <summary>
+    /// The start was refused. It freezes the end like any other, so a stop that comes later (while the device is being given back) cannot turn the
+    /// refusal into "stopped by the user". It is never shown in a result: the refusal is.
+    /// </summary>
+    Refused,
 }
 
 /// <summary>The reading that stopped the run, kept even if another end was decided first or after it.</summary>
@@ -220,7 +226,7 @@ internal sealed class GpuTemperatureWatch
         _state = state;
     }
 
-    /// <summary>The first valid reading of the run (the start check's). Null if there was none.</summary>
+    /// <summary>The valid reading that decided the start: the last one a start check took (the one right before the first dispatch, or the one that refused). Null if there was none.</summary>
     public double? StartCelsius
     {
         get
@@ -264,7 +270,7 @@ internal sealed class GpuTemperatureWatch
         }
 
         var celsius = read.Sample.Celsius;
-        Note(celsius);
+        Note(celsius, startCheck: true);
         if (celsius >= GpuTemperaturePolicy.StartRefusedAtC)
         {
             _state.SetHold(true);
@@ -356,13 +362,17 @@ internal sealed class GpuTemperatureWatch
 
     private void Stale() => _state.TryFinish(GpuRunEnd.TemperatureUnavailable, "the last valid reading is too old");
 
-    private void Note(double celsius)
+    private void Note(double celsius, bool startCheck = false)
     {
         lock (_lock)
         {
             _lastValidAt = _clock.Timestamp;
             _haveValid = true;
-            _start ??= celsius;
+            if (startCheck)
+            {
+                _start = celsius; // only a start check sets it: a reading of the stop rule is never "the start"
+            }
+
             _max = _max is { } m && m >= celsius ? m : celsius;
         }
     }

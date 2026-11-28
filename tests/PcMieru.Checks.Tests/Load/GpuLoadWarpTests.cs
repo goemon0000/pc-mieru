@@ -24,6 +24,9 @@ internal sealed class WarpSession(Func<int, GpuTemperatureSample> temperatures, 
 
     public int Creates { get; private set; }
 
+    /// <summary>Runs on the owner thread just before the device is made: a test makes the creation fail here (a ledger checkpoint, an exception).</summary>
+    public Action<ComLedger>? BeforeCreate { get; init; }
+
     public IGpuTemperatureSource? OpenTemperature(GpuLoadTarget target) => new FuncTemperatureSource(temperatures);
 
     public GpuTargetResult Verify(GpuLoadTarget target) => GpuTargetResult.Of(target);
@@ -32,6 +35,7 @@ internal sealed class WarpSession(Func<int, GpuTemperatureSample> temperatures, 
     {
         Ledger = ledger;
         Creates++;
+        BeforeCreate?.Invoke(ledger);
         IGpuCompute compute = D3D11Compute.Create(new WarpDeviceSource(), groups, ledger);
         return new GpuComputeCreation(wrap is null ? compute : wrap(compute), null, string.Empty);
     }
@@ -47,12 +51,21 @@ internal sealed class DecoratedCompute(IGpuCompute inner) : IGpuCompute
     /// <summary>Called with the number of the read-back (1, 2, ...) once a read-back came back whole: the run has then checked values against the CPU's.</summary>
     public Action<int>? OnReadBack { get; init; }
 
+    /// <summary>Called when the owner thread gives the device back, before it is released.</summary>
+    public Action? OnDispose { get; init; }
+
+    /// <summary>Reading the identity throws: a failure after the device exists and before the first dispatch.</summary>
+    public bool ThrowOnIdentity { get; init; }
+
     private int _dispatches;
     private int _readBacks;
+    private int _disposed;
+
+    public int Disposed => Volatile.Read(ref _disposed);
 
     public int Elements => inner.Elements;
 
-    public GpuDeviceIdentity Identity => inner.Identity;
+    public GpuDeviceIdentity Identity => ThrowOnIdentity ? throw new InvalidOperationException("identity") : inner.Identity;
 
     public GpuCallResult Dispatch(uint seed, uint iters, TimeSpan deadline)
     {
@@ -76,7 +89,12 @@ internal sealed class DecoratedCompute(IGpuCompute inner) : IGpuCompute
         return call;
     }
 
-    public void Dispose() => inner.Dispose();
+    public void Dispose()
+    {
+        Interlocked.Increment(ref _disposed);
+        OnDispose?.Invoke();
+        inner.Dispose();
+    }
 }
 
 [Trait("Category", "Warp")]
@@ -271,5 +289,134 @@ public sealed class GpuLoadWarpTests
         }
 
         Assert.True(sawFailure);
+    }
+
+    // ---- group A of the review: what a run that did not end well says ----
+
+    private static GpuLimits TightLimits() => new(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50));
+
+    private static CheckItem SafetyRow(GpuJudgement judged) => judged.Items.Single(static i => i.Id == "gpu.safety");
+
+    [Fact]
+    public void A_stop_whose_clean_up_does_not_return_is_sealed_failed_and_a_timeout_not_a_plain_stop()
+    {
+        using var hang = new ManualResetEventSlim(false);
+        using var cts = new CancellationTokenSource();
+        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnDispatch = n => { if (n == 3) { cts.Cancel(); hang.Wait(); } } });
+        var latch = new GpuRetryLatch();
+        try
+        {
+            var result = Run(session, Options(30) with { Limits = TightLimits() }, latch, cts.Token);
+            Assert.Equal(GpuRunEnd.UserStopped, result.End);
+            Assert.True(result.Sealed);
+            Assert.True(latch.Retired);
+            var judged = GpuJudge.Judge(result, "WARP");
+            Assert.Equal(CheckOutcome.Failed, judged.Outcome);
+            Assert.Equal(CheckRunFailureCodes.GpuComputeFailed, judged.FailureCode);
+            Assert.Contains(CheckNotes.GpuShutdownUnconfirmed, judged.Notes);
+            var safety = SafetyRow(judged);
+            Assert.Equal(ItemVerdict.Caution, safety.Verdict);
+            Assert.Equal(CheckReason.Partial, safety.Reason);
+            Assert.Equal(CheckEvidenceCode.GpuDeviceTimeout, safety.Evidence?.Code);
+        }
+        finally
+        {
+            hang.Set();
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void A_refusal_freezes_the_end_so_a_stop_that_comes_while_the_device_is_given_back_does_not_replace_it()
+    {
+        using var cts = new CancellationTokenSource();
+        var session = new WarpSession(call => GpuTemperatureSample.Of(call == 1 ? 50 : 80), c => new DecoratedCompute(c) { OnDispose = cts.Cancel });
+        var result = Run(session, Options(), stop: cts.Token);
+        Assert.Equal(GpuStartRefusal.TooHotBeforeFirstDispatch, result.Refusal);
+        Assert.Null(result.End);
+        Assert.True(result.EndConfirmed);
+        Assert.Equal(CheckEvidenceCode.GpuStartHot, result.Evidence);
+        var judged = GpuJudge.Judge(result, "WARP");
+        Assert.Equal(CheckOutcome.Completed, judged.Outcome);
+        Assert.Equal(CheckEvidenceCode.GpuStartHot, SafetyRow(judged).Evidence?.Code);
+    }
+
+    [Fact]
+    public void A_device_that_is_not_given_back_after_a_refusal_is_sealed_too()
+    {
+        using var hang = new ManualResetEventSlim(false);
+        var session = new WarpSession(call => GpuTemperatureSample.Of(call == 1 ? 50 : 80), c => new DecoratedCompute(c) { OnDispose = () => hang.Wait() });
+        var latch = new GpuRetryLatch();
+        try
+        {
+            var result = Run(session, Options() with { Limits = TightLimits() }, latch);
+            Assert.Equal(GpuStartRefusal.TooHotBeforeFirstDispatch, result.Refusal);
+            Assert.True(result.Sealed);
+            Assert.False(result.EndConfirmed);
+            Assert.True(latch.Retired);
+            var judged = GpuJudge.Judge(result, "WARP");
+            Assert.Equal(CheckOutcome.Failed, judged.Outcome);
+            Assert.Equal(CheckEvidenceCode.GpuDeviceTimeout, SafetyRow(judged).Evidence?.Code);
+            Assert.Equal(ItemVerdict.Caution, SafetyRow(judged).Verdict);
+        }
+        finally
+        {
+            hang.Set();
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void A_device_that_could_not_be_made_has_no_code_when_the_error_is_not_a_lost_device_and_gives_everything_back()
+    {
+        var session = new WarpSession(Cool) { BeforeCreate = ledger => ledger.FailAtCheckpoint = 3 };
+        var result = Run(session, Options());
+        Assert.Equal(GpuStartRefusal.DeviceCreateFailed, result.Refusal);
+        Assert.Null(result.End);
+        Assert.Null(result.Evidence);
+        Assert.Equal(session.Ledger!.Acquired, session.Ledger.Released);
+        Assert.Equal(0, result.PermittedDispatches);
+        var judged = GpuJudge.Judge(result, "WARP");
+        Assert.Equal(CheckOutcome.Failed, judged.Outcome);
+        Assert.Equal(CheckRunFailureCodes.GpuComputeFailed, judged.FailureCode);
+        var safety = SafetyRow(judged);
+        Assert.Equal(ItemVerdict.Unavailable, safety.Verdict);
+        Assert.Equal(CheckReason.Error, safety.Reason);
+        Assert.Null(safety.Evidence);
+    }
+
+    [Fact]
+    public void A_failure_that_is_not_Direct3Ds_before_the_device_exists_is_a_card_that_could_not_be_matched()
+    {
+        var session = new WarpSession(Cool) { BeforeCreate = _ => throw new InvalidOperationException("dxgi") };
+        var result = Run(session, Options());
+        Assert.Equal(GpuStartRefusal.TargetRefused, result.Refusal);
+        Assert.Equal(GpuTargetRefusal.EnumerationIncomplete, result.TargetRefusal);
+        Assert.Equal(GpuTargetRefusals.Evidence(GpuTargetRefusal.EnumerationIncomplete), result.Evidence);
+        Assert.True(result.EndConfirmed);
+        Assert.Equal(0, result.PermittedDispatches);
+    }
+
+    [Fact]
+    public void A_device_that_exists_is_given_back_when_the_start_fails_after_it()
+    {
+        DecoratedCompute? made = null;
+        var session = new WarpSession(Cool, c => made = new DecoratedCompute(c) { ThrowOnIdentity = true });
+        var result = Run(session, Options());
+        Assert.Equal(GpuStartRefusal.DeviceCreateFailed, result.Refusal);
+        Assert.Equal(1, made!.Disposed);
+        Assert.Equal(session.Ledger!.Acquired, session.Ledger.Released);
+        Assert.Equal(0, result.PermittedDispatches);
+    }
+
+    [Fact]
+    public void The_start_temperature_is_the_reading_that_decided_the_start()
+    {
+        var session = new WarpSession(call => GpuTemperatureSample.Of(call == 1 ? 50 : 60));
+        var result = Run(session, Options());
+        Assert.Equal(GpuRunEnd.Completed, result.End);
+        Assert.Equal(60, result.StartCelsius);
     }
 }

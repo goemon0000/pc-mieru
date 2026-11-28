@@ -28,7 +28,7 @@ internal static class GpuJudge
 
         // A stop that came before the first dispatch beats whatever the start was doing at that moment (a read that was cut by the stop is no "missing reading").
         var stoppedBeforeStart = r.End == GpuRunEnd.UserStopped && !r.Started;
-        var failed = !stoppedBeforeStart && (r.End == GpuRunEnd.DeviceFault || r.Refusal == GpuStartRefusal.DeviceCreateFailed || r.Sealed);
+        var failed = r.Sealed || (!stoppedBeforeStart && (r.End == GpuRunEnd.DeviceFault || r.Refusal == GpuStartRefusal.DeviceCreateFailed));
         var stopped = !failed && (stoppedBeforeStart || (r.Refusal == GpuStartRefusal.None && (r.End != GpuRunEnd.Completed || r.Heat is not null)));
 
         // Values that rest on the whole run are partial when the run did not get to its end by its own time.
@@ -61,6 +61,13 @@ internal static class GpuJudge
     private static CheckItem Safety(GpuLoadResult r, bool stoppedBeforeStart)
     {
         const string id = "gpu.safety";
+
+        // Not confirmed to have ended: the answer is the timeout, whatever stopped the run. Only a reading at or above the stop temperature outranks it.
+        if (r.Sealed && r.Heat is null && r.End != GpuRunEnd.ThermalStop)
+        {
+            return Stopped(id, false, ItemVerdict.Caution, CheckEvidenceCode.GpuDeviceTimeout);
+        }
+
         if (stoppedBeforeStart)
         {
             return Unknown(id, CheckReason.Partial, null);
@@ -81,8 +88,10 @@ internal static class GpuJudge
                 return CheckItem.Create(id, CheckValue.Bool(false), ItemVerdict.Caution, CheckSource.Load, evidence: CheckEvidence.OfCode(CheckEvidenceCode.GpuStartHot));
             case GpuStartRefusal.DeviceMismatch:
                 return Unknown(id, CheckReason.Error, CheckEvidenceCode.GpuTargetMismatch);
-            default: // DeviceCreateFailed: no dispatch was made, so nothing about the card's safety was learned
-                return Unknown(id, CheckReason.Error, CheckEvidenceCode.GpuDeviceLost);
+            default: // DeviceCreateFailed: no dispatch was made. Only a device that was lost has a code; any other error says nothing about the card.
+                return r.Evidence == CheckEvidenceCode.GpuDeviceLost
+                    ? Stopped(id, false, ItemVerdict.Check, CheckEvidenceCode.GpuDeviceLost)
+                    : Unknown(id, CheckReason.Error, null);
         }
 
         // The reading that was at or above the stop temperature is kept whichever end was decided first.
@@ -93,10 +102,11 @@ internal static class GpuJudge
 
         return r.End switch
         {
-            GpuRunEnd.Completed when !r.Sealed => CheckItem.Create(id, CheckValue.Bool(true), ItemVerdict.Ok, CheckSource.Load),
+            GpuRunEnd.Completed => CheckItem.Create(id, CheckValue.Bool(true), ItemVerdict.Ok, CheckSource.Load),
             GpuRunEnd.TemperatureUnavailable => Stopped(id, false, ItemVerdict.Caution, CheckEvidenceCode.GpuTemperatureUnavailable),
             GpuRunEnd.DeviceFault when r.Evidence == CheckEvidenceCode.GpuDeviceTimeout => Stopped(id, false, ItemVerdict.Caution, CheckEvidenceCode.GpuDeviceTimeout),
-            GpuRunEnd.DeviceFault => Stopped(id, false, ItemVerdict.Check, CheckEvidenceCode.GpuDeviceLost),
+            GpuRunEnd.DeviceFault when r.Evidence == CheckEvidenceCode.GpuDeviceLost => Stopped(id, false, ItemVerdict.Check, CheckEvidenceCode.GpuDeviceLost),
+            GpuRunEnd.DeviceFault => Unknown(id, CheckReason.Error, null), // a call failed with an error that is not a lost device: the run failed, no statement about the card
             _ => Unknown(id, CheckReason.Partial, null), // the user's stop or a wrong value with no anomaly of the card found, or a run whose end was not confirmed
         };
     }

@@ -140,7 +140,7 @@ public sealed class GpuTemperatureTests
         Assert.Equal(GpuStartCheckResult.TooHot, second.Result);
         Assert.False(state.TryPermitDispatch());
         Assert.Equal(0, state.PermittedDispatches);
-        Assert.Equal(70, watch.StartCelsius);
+        Assert.Equal(78, watch.StartCelsius); // the reading that decided the start (here: refused it), not the first one
         Assert.Equal(78, watch.MaxCelsius); // the refusing reading counts for the maximum too
     }
 
@@ -154,8 +154,19 @@ public sealed class GpuTemperatureTests
 
         Assert.True(state.TryPermitDispatch());
         Assert.Equal(1, state.PermittedDispatches);
-        Assert.Equal(60, watch.StartCelsius);
+        Assert.Equal(61, watch.StartCelsius); // the fresh reading right before the first dispatch decided the start
         Assert.Equal(61, watch.MaxCelsius);
+    }
+
+    [Fact]
+    public void A_reading_of_the_stop_rule_is_never_the_start_temperature()
+    {
+        var (watch, _, _, _) = Watch(ScriptedTemperatureReads.V(60));
+
+        watch.Poll();
+
+        Assert.Null(watch.StartCelsius);
+        Assert.Equal(60, watch.MaxCelsius);
     }
 
     // ---- the stop rule ----

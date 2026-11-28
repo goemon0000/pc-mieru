@@ -179,7 +179,11 @@ internal sealed record GpuLoadResult
     /// <summary>The owner thread came back and cleaned up inside the stop limit. False when the run was sealed (a native call that did not return).</summary>
     public bool EndConfirmed { get; init; }
 
-    public bool Sealed => !EndConfirmed && Refusal == GpuStartRefusal.None && End is not null;
+    /// <summary>
+    /// The end was not confirmed: the stop limit passed with the owner thread still inside a native call, whatever ended the run (a stop, a fault, a
+    /// refusal, the time up), the clean-up included. A run that was never tried again (<see cref="GpuStartRefusal.Retired"/>) ran nothing and is not sealed.
+    /// </summary>
+    public bool Sealed => !EndConfirmed && Refusal != GpuStartRefusal.Retired && (End is not null || Refusal != GpuStartRefusal.None);
 
     /// <summary>From the end being decided to the procedure returning.</summary>
     public TimeSpan StopTook { get; init; }
@@ -193,19 +197,24 @@ internal sealed record GpuLoadResult
     /// stopped by the user, and also for a wrong computed value, which has no code of its own: a wrong value is reported by gpu.compute_errors with
     /// the evidence code compute_mismatch (DESIGN-D 4.2), not by gpu.safety.
     /// </summary>
-    public CheckEvidenceCode? Evidence => Refusal switch
+    public CheckEvidenceCode? Evidence => Sealed && Heat is null && End != GpuRunEnd.ThermalStop ? CheckEvidenceCode.GpuDeviceTimeout : Refusal switch
     {
         GpuStartRefusal.Retired => CheckEvidenceCode.GpuDeviceTimeout,
         GpuStartRefusal.TargetRefused => TargetRefusal is { } refusal ? GpuTargetRefusals.Evidence(refusal) : CheckEvidenceCode.GpuTargetUnavailable,
         GpuStartRefusal.NoStartReading => CheckEvidenceCode.GpuTemperatureUnavailable,
         GpuStartRefusal.TooHotBeforeDevice or GpuStartRefusal.TooHotBeforeFirstDispatch => CheckEvidenceCode.GpuStartHot,
         GpuStartRefusal.DeviceMismatch => CheckEvidenceCode.GpuTargetMismatch,
-        GpuStartRefusal.DeviceCreateFailed => CheckEvidenceCode.GpuDeviceLost,
+        GpuStartRefusal.DeviceCreateFailed => Fault is { Status: GpuCallStatus.DeviceLost } ? CheckEvidenceCode.GpuDeviceLost : null, // an error that is not a lost device has no code
         _ => End switch
         {
             GpuRunEnd.ThermalStop => CheckEvidenceCode.GpuThermalStop,
             GpuRunEnd.TemperatureUnavailable => CheckEvidenceCode.GpuTemperatureUnavailable,
-            GpuRunEnd.DeviceFault => Fault is null || Fault.Value.Status == GpuCallStatus.TimedOut ? CheckEvidenceCode.GpuDeviceTimeout : CheckEvidenceCode.GpuDeviceLost,
+            GpuRunEnd.DeviceFault => Fault switch
+            {
+                null or { Status: GpuCallStatus.TimedOut } => CheckEvidenceCode.GpuDeviceTimeout,
+                { Status: GpuCallStatus.DeviceLost } => CheckEvidenceCode.GpuDeviceLost,
+                _ => null, // the call returned an error that is not a lost device: no code
+            },
             _ => null,
         },
     };
@@ -257,6 +266,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         private GpuTemperatureReader? _reader;
         private GpuTemperatureWatch? _watch;
         private Thread? _monitor;
+        private IGpuCompute? _compute; // the device, from the moment it exists: only the owner thread touches it, and it gives it back whatever happens
         private GpuStartRefusal _refusal;
         private GpuTargetRefusal? _targetRefusal;
         private string _detail = string.Empty;
@@ -314,8 +324,8 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 {
                     Refusal = _refusal,
                     TargetRefusal = _targetRefusal,
-                    Detail = _state.End is null ? _detail : _state.EndDetail,
-                    End = _state.End,
+                    Detail = _state.End is null or GpuRunEnd.Refused ? _detail : _state.EndDetail,
+                    End = _state.End is GpuRunEnd.Refused ? null : _state.End,
                     Fault = _fault,
                     Batches = _batches,
                     CheckedValues = _checked,
@@ -458,6 +468,9 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 _detail = detail;
                 _targetRefusal = target;
             }
+
+            // The refusal is the end: a stop that comes later (the device is still being given back) cannot replace it. A stop that came first stands.
+            _state.TryFinish(GpuRunEnd.Refused, detail);
         }
 
         private void Fault(GpuCallResult call)
@@ -475,10 +488,9 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
         private void Own()
         {
-            IGpuCompute? compute = null;
             try
             {
-                compute = Start();
+                var compute = Start();
                 if (compute is not null)
                 {
                     Work(compute);
@@ -486,18 +498,26 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             }
             catch (GpuDeviceException ex)
             {
-                Failed(ex.What, $"{ex.What} 0x{ex.HResult:X8}");
+                Failed(ex.What, $"{ex.What} 0x{ex.HResult:X8}", ex.HResult);
             }
             catch (Exception ex)
             {
-                Failed("owner", ex.GetType().Name);
+                if (_compute is null)
+                {
+                    // No device yet and not Direct3D's own failure (NVML, the match, DXGI): the card could not be matched (DESIGN-D 4.2), not a lost device.
+                    Refuse(GpuStartRefusal.TargetRefused, ex.GetType().Name, GpuTargetRefusal.EnumerationIncomplete);
+                }
+                else
+                {
+                    Failed("owner", ex.GetType().Name, 0);
+                }
             }
             finally
             {
                 try
                 {
-                    // Only this thread releases the device, and only now: also after a stop, a fault, or a seal that was made while it was away.
-                    compute?.Dispose();
+                    // Only this thread releases the device, and only now: also after a stop, a fault, a failure half way through the start, or a seal made while it was away.
+                    _compute?.Dispose();
                 }
                 catch (Exception)
                 {
@@ -509,17 +529,23 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         }
 
         // A failure on the owner thread: before the watch started it is a refusal to start; after, the end of the run.
-        private void Failed(string what, string detail)
+        // Only an HRESULT that says the card was lost is "lost": any other error is a failure with no code of its own.
+        private void Failed(string what, string detail, int hresult)
         {
             bool started;
+            var call = new GpuCallResult(D3D11Compute.IsDeviceLost(hresult) ? GpuCallStatus.DeviceLost : GpuCallStatus.Failed, hresult, 0, what);
             lock (_gate)
             {
                 started = _runStarted;
+                if (!started && !_released && call.Status == GpuCallStatus.DeviceLost)
+                {
+                    _fault ??= call;
+                }
             }
 
             if (started)
             {
-                Fault(new GpuCallResult(GpuCallStatus.Failed, 0, 0, what));
+                Fault(call);
             }
             else
             {
@@ -568,6 +594,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             }
 
             var compute = created.Compute;
+            _compute = compute;
             var identity = compute.Identity;
             lock (_gate)
             {

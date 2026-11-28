@@ -415,9 +415,13 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    /// <summary>DEVICE_REMOVED, DEVICE_HUNG, DEVICE_RESET or a driver internal error: the only HRESULTs that say the card was lost (DESIGN-D 4.2). Any other error is not a lost device.</summary>
+    internal static bool IsDeviceLost(int hr) =>
+        hr is unchecked((int)0x887A0005) or unchecked((int)0x887A0006) or unchecked((int)0x887A0007) or unchecked((int)0x887A0020);
+
     private GpuCallResult Fail(string op, int hr)
     {
-        var lost = hr is unchecked((int)0x887A0005) or unchecked((int)0x887A0006) or unchecked((int)0x887A0007) or unchecked((int)0x887A0020);
+        var lost = IsDeviceLost(hr);
         var removed = 0;
         if (lost)
         {
