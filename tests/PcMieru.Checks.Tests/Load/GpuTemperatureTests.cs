@@ -464,4 +464,25 @@ public sealed class GpuTemperatureTests
     {
         public GpuTemperatureSample Read() => read();
     }
+
+    [Fact]
+    public void The_end_is_stamped_by_the_clock_of_the_run_not_by_the_system_one()
+    {
+        var clock = new ManualGpuClock();
+        clock.Advance(TimeSpan.FromSeconds(7));
+        using var state = new GpuRunState(clock);
+        Assert.Equal(0, state.EndedAt);
+
+        Assert.True(state.TryFinish(GpuRunEnd.UserStopped, "stopped"));
+        Assert.Equal(TimeSpan.FromSeconds(7).Ticks, state.EndedAt);
+
+        // The stop limit is measured against it: a clock that moves 2 s after the end says 2 s, whatever the system clock did meanwhile.
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(TimeSpan.FromSeconds(2), clock.Elapsed(state.EndedAt));
+
+        // The first end stands: a second one does not move the stamp.
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(state.TryFinish(GpuRunEnd.ThermalStop, "later"));
+        Assert.Equal(TimeSpan.FromSeconds(7).Ticks, state.EndedAt);
+    }
 }

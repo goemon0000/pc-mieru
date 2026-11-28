@@ -566,4 +566,30 @@ public sealed class GpuTabTests
             }
         });
     }
+
+    [Fact]
+    public void An_answer_with_no_synchronization_context_is_applied_through_the_control_on_the_window_thread()
+    {
+        Ui.Run(ui =>
+        {
+            var runner = new ScriptedRunner { Hold = false };
+            using var rig = new Rig(Open(() => runner, new InMemoryCheckHistory([]), new FakeGpuDeviceSource(1)));
+            PickGpu(ui, rig);
+            var part = rig.Load.GpuPart!;
+            _ = part.Panel.Handle; // the control has its handle (creating one installs a context, so it is done before the context is taken away)
+            var before = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(null);
+            try
+            {
+                part.Ask();
+                Assert.True(part.Asking);
+                Assert.True(Ui.PumpUntil(() => part.Listed), "the answer is applied through the control: the window's messages are what delivers it");
+                Assert.Equal(FakeGpuDevices.NameA, part.SingleText);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(before);
+            }
+        });
+    }
 }

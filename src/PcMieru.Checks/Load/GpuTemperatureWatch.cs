@@ -62,8 +62,10 @@ internal sealed record GpuHeatFinding(double Celsius, long Timestamp);
 /// The permission and the end are one state under one lock, so after the end is decided no new dispatch is ever permitted; the lock is never held
 /// across a native call. A dispatch permitted before the end counts as already sent and is measured to its end.
 /// </summary>
-internal sealed class GpuRunState : IDisposable
+internal sealed class GpuRunState(ILoadClock? clock = null) : IDisposable
 {
+    // The clock of the run: the phase deadlines, the end and the stop limit are all measured on it, so a clock a test moves moves them together.
+    private readonly ILoadClock _clock = clock ?? new RealLoadClock();
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private GpuRunEnd? _end;
@@ -74,7 +76,7 @@ internal sealed class GpuRunState : IDisposable
 
     public CancellationToken StopToken => _stop.Token;
 
-    /// <summary><see cref="System.Diagnostics.Stopwatch.GetTimestamp"/> of the moment the end was decided (0 before). For the stop-limit measure.</summary>
+    /// <summary>The run clock's timestamp of the moment the end was decided (0 before). For the stop-limit measure.</summary>
     public long EndedAt { get; private set; }
 
     public GpuRunEnd? End
@@ -135,7 +137,7 @@ internal sealed class GpuRunState : IDisposable
 
             _end = reason;
             _endDetail = detail;
-            EndedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            EndedAt = _clock.Timestamp;
         }
 
         try

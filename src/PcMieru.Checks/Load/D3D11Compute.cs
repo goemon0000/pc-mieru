@@ -162,6 +162,7 @@ internal sealed unsafe class D3D11Compute : IGpuCompute
 
     private readonly ComLedger _ledger;
     private IntPtr _device, _context, _shader, _buffer, _uav, _staging, _cbuffer, _query;
+    private readonly PreciseWait _wait = new(); // made and closed with the device, used only by its owner thread
 
     private D3D11Compute(ComLedger ledger, int groups)
     {
@@ -305,6 +306,7 @@ void main(uint3 id : SV_DispatchThreadID)
         _ledger.Release(ref _shader);
         _ledger.Release(ref _context);
         _ledger.Release(ref _device);
+        _wait.Dispose();
     }
 
     /// <summary>Compiles the shader for cs_5_0. Needs no device; the tests use it to see that the HLSL builds.</summary>
@@ -402,8 +404,9 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    // The first 2 ms spin politely; after that sleep a tick so a long batch does not burn a core.
-    private static void Pause(Stopwatch sw)
+    // The first 2 ms spin politely; after that wait half a millisecond on a high-resolution timer (not Thread.Sleep(1): that is a whole tick, and the
+    // poll's lag would be idle time in every batch) so a long batch does not burn a core.
+    private void Pause(Stopwatch sw)
     {
         if (sw.ElapsedMilliseconds < 2)
         {
@@ -411,7 +414,7 @@ void main(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            Thread.Sleep(1);
+            _wait.Wait(TimeSpan.FromMicroseconds(500));
         }
     }
 

@@ -212,17 +212,20 @@ internal sealed class LoadGpuPart
         });
     }
 
-    private static void Post(SynchronizationContext? context, Action apply)
+    // The answer is applied on the window's thread, always: through the context that asked, or, when there was none, through the control. With neither
+    // (no handle yet, or the window is gone) it is dropped, never applied on the worker thread that happens to hold it.
+    private void Post(SynchronizationContext? context, Action apply)
     {
-        if (context is null)
-        {
-            apply();
-            return;
-        }
-
         try
         {
-            context.Post(static state => ((Action)state!)(), apply);
+            if (context is not null)
+            {
+                context.Post(static state => ((Action)state!)(), apply);
+            }
+            else if (_panel.IsHandleCreated && !_panel.IsDisposed)
+            {
+                _panel.BeginInvoke(apply);
+            }
         }
         catch (Exception)
         {

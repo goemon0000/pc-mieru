@@ -179,6 +179,15 @@ internal sealed record GpuLoadResult
 
     public double MeasuredWork { get; init; }
 
+    /// <summary>Seconds the measured dispatch calls took, from the call to the end of the poll. For the trial's internal evidence: not a row, not in the result file.</summary>
+    public double BusySeconds { get; init; }
+
+    /// <summary>
+    /// The share of the measured time that was spent inside a dispatch call (0 when nothing was measured). The poll's lag is inside the call, so this is
+    /// an upper bound of the share the card was busy, never a lower one. Internal evidence for the trial, never a row.
+    /// </summary>
+    public double Duty => MeasuredSeconds > 0 ? Math.Min(1.0, BusySeconds / MeasuredSeconds) : 0;
+
     /// <summary>Giter/s of each whole second since the first dispatch (the first one holds the calibration). The second that was cut by the end is not in it.</summary>
     public IReadOnlyList<double> Samples { get; init; } = [];
 
@@ -260,7 +269,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
     private sealed class Execution(IGpuSession session, ILoadClock clock, GpuLoadTarget target, GpuLoadOptions options, GpuLoadObserver? observer)
     {
         private readonly object _gate = new();
-        private readonly GpuRunState _state = new();
+        private readonly GpuRunState _state = new(clock);
         private readonly ComLedger _ledger = new();
         private readonly ManualResetEventSlim _ownerDone = new(false);
         private readonly GpuLimits _limits = options.Limits;
@@ -289,6 +298,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         private double _measureFrom; // seconds since the first dispatch at which the measuring began
         private double _lastAt; // seconds since the first dispatch of the last measured batch's end
         private double _work; // billions of element-iterations of the measured batches
+        private double _busy; // seconds the measured dispatch calls took (their wall time, the poll's lag included)
         private readonly List<double> _bins = [];
         private bool _announced;
         private double _lastTickSeconds;
@@ -304,7 +314,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             {
                 Supervise();
                 Observe();
-                if (_state.End is not null && Stopwatch.GetElapsedTime(_state.EndedAt) >= _limits.Stop)
+                if (_state.End is not null && clock.Elapsed(_state.EndedAt) >= _limits.Stop)
                 {
                     break;
                 }
@@ -312,8 +322,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
             // Confirmed when the owner thread is done, and it was done inside the limit by its own time: a supervisor that looked late (a handler of the
             // caller, a pause) does not turn a clean end into a seal, and an owner that is still away is not confirmed.
-            var confirmed = _ownerDone.IsSet
-                && (_state.End is null || Stopwatch.GetElapsedTime(_state.EndedAt, Volatile.Read(ref _ownerDoneAt)) <= _limits.Stop + TimeSpan.FromMilliseconds(50));
+            var confirmed = _ownerDone.IsSet && (_state.End is null || OwnerEndedInside());
             if (!confirmed)
             {
                 latch.Retire();
@@ -330,7 +339,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 latch.Retire();
             }
 
-            var stopTook = _state.End is null ? TimeSpan.Zero : Stopwatch.GetElapsedTime(_state.EndedAt);
+            var stopTook = _state.End is null ? TimeSpan.Zero : clock.Elapsed(_state.EndedAt);
             GpuLoadResult result;
             lock (_gate)
             {
@@ -357,6 +366,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                     RunSeconds = _runStarted ? clock.Elapsed(_runStart).TotalSeconds : 0,
                     MeasuredSeconds = Math.Max(0, _lastAt - _measureFrom),
                     MeasuredWork = _work,
+                    BusySeconds = _busy,
                     Samples = CompleteSeconds(),
                     EndConfirmed = confirmed,
                     StopTook = stopTook,
@@ -423,6 +433,14 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             {
                 // A handler of the caller must not be able to stop the supervisor: the run goes on and ends by its own rules.
             }
+        }
+
+        // From the end being decided to the owner thread being done, on the run's clock (the later reading is taken last, so the difference is never short).
+        private bool OwnerEndedInside()
+        {
+            var sinceOwner = clock.Elapsed(Volatile.Read(ref _ownerDoneAt));
+            var sinceEnd = clock.Elapsed(_state.EndedAt);
+            return sinceEnd - sinceOwner <= _limits.Stop + TimeSpan.FromMilliseconds(50);
         }
 
         // The supervisor's rules: the time is up, or a native call has been inside longer than its deadline.
@@ -555,7 +573,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                     // Nothing is left to report to: the run was decided before this.
                 }
 
-                Volatile.Write(ref _ownerDoneAt, Stopwatch.GetTimestamp());
+                Volatile.Write(ref _ownerDoneAt, clock.Timestamp);
                 _ownerDone.Set();
             }
         }
@@ -823,6 +841,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
                         _bins[bin] += billions;
                         _work += billions;
+                        _busy += took.TotalSeconds;
                         _lastAt = at;
                     }
                 }
