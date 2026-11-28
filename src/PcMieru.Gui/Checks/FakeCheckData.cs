@@ -30,20 +30,22 @@ internal static class FakeCheckData
     ];
 
     /// <summary>The result a completed run of this request gives. <paramref name="seconds"/> is the load's length (ignored by the others).</summary>
-    public static CheckResult For(CheckRequest request, Guid runId, DateTimeOffset start, double seconds) => request.Kind switch
+    public static CheckResult For(CheckRequest request, Guid runId, DateTimeOffset start, double seconds, FakeGpuScenario gpu = FakeGpuScenario.Completed) => request.Kind switch
     {
         CheckKind.System => SystemCheck(runId, start),
         CheckKind.Cpu => Cpu(runId, start, seconds),
         CheckKind.Memory => Memory(runId, start, seconds),
         CheckKind.Storage => Storage(runId, start, request.AllowElevation),
+        CheckKind.Gpu => GpuResult(runId, start, seconds, request.GpuAdapter, gpu),
         _ => throw new NotSupportedException(request.Kind.ToString()),
     };
 
     /// <summary>What a run that was stopped leaves: a load keeps the little it had counted, the others have nothing yet.</summary>
-    public static CheckResult Stopped(CheckKind kind, Guid runId, DateTimeOffset start, double elapsedSeconds) => kind switch
+    public static CheckResult Stopped(CheckKind kind, Guid runId, DateTimeOffset start, double elapsedSeconds, string? adapter = null) => kind switch
     {
         CheckKind.Cpu => StoppedCpu(runId, start, elapsedSeconds),
         CheckKind.Memory => StoppedMemory(runId, start, elapsedSeconds),
+        CheckKind.Gpu => GpuResult(runId, start, elapsedSeconds, adapter, null),
         _ => CheckResult.Create(App, runId, kind, start, start.AddMilliseconds(Millis(elapsedSeconds)), CheckOutcome.Stopped, []),
     };
 
@@ -167,6 +169,64 @@ internal static class FakeCheckData
         ];
 
         return CheckResult.Create(App, runId, CheckKind.Memory, start, start.AddMilliseconds(Millis(seconds)), CheckOutcome.Completed, items, [CheckNotes.MemoryBorrowedRegionOnly]);
+    }
+
+    // The made-up GPU results (DESIGN-D 4.1): a run that completed, one the temperature limit stopped at 83 C, one refused for a hot start, and (scenario
+    // null) one the user stopped. They are what the real judge writes for those ends, in the same rows.
+    private static CheckResult GpuResult(Guid runId, DateTimeOffset start, double seconds, string? adapter, FakeGpuScenario? scenario)
+    {
+        var name = CheckValue.Text(FakeGpuDevices.NameOf(adapter));
+        var adapterItem = I("gpu.adapter", name, ItemVerdict.Info, CheckSource.Dxgi);
+        switch (scenario)
+        {
+            case FakeGpuScenario.StartHot:
+                return CheckResult.Create(App, runId, CheckKind.Gpu, start, start.AddMilliseconds(900), CheckOutcome.Completed,
+                [
+                    I("gpu.safety", CheckValue.Bool(false), ItemVerdict.Caution, CheckSource.Load, evidence: CheckEvidence.OfCode(CheckEvidenceCode.GpuStartHot)),
+                    adapterItem,
+                    I("gpu.start_temperature", CheckValue.Int(81), ItemVerdict.Info, CheckSource.Nvml),
+                ]);
+            case FakeGpuScenario.ThermalStop:
+                return CheckResult.Create(App, runId, CheckKind.Gpu, start, start.AddMilliseconds(Millis(seconds)), CheckOutcome.Stopped,
+                [
+                    I("gpu.safety", CheckValue.Bool(false), ItemVerdict.Check, CheckSource.Load, evidence: CheckEvidence.OfCode(CheckEvidenceCode.GpuThermalStop)),
+                    adapterItem,
+                    I("gpu.duration", N(seconds), ItemVerdict.Info, CheckSource.Load),
+                    I("gpu.batches", Int((long)(seconds * 120)), ItemVerdict.Info, CheckSource.Load),
+                    I("gpu.checked_values", Int((long)(seconds * 4_000_000)), ItemVerdict.Info, CheckSource.Load),
+                    I("gpu.compute_errors", Int(0), ItemVerdict.Unavailable, CheckSource.Load, CheckReason.Partial),
+                    I("gpu.start_temperature", CheckValue.Int(44), ItemVerdict.Info, CheckSource.Nvml),
+                    I("gpu.peak_temperature", CheckValue.Int(83), ItemVerdict.Check, CheckSource.Nvml),
+                    I("gpu.throughput", N(1.81), ItemVerdict.Info, CheckSource.Load, CheckReason.Partial),
+                    I("gpu.steadiness", N(94), ItemVerdict.Unavailable, CheckSource.Load, CheckReason.Partial, evidence: new CheckEvidence { Cv = 3.1 }),
+                    I("gpu.variation", N(3.1), ItemVerdict.Info, CheckSource.Load, CheckReason.Partial),
+                ]);
+            case null:
+                return CheckResult.Create(App, runId, CheckKind.Gpu, start, start.AddMilliseconds(Millis(seconds)), CheckOutcome.Stopped,
+                [
+                    I("gpu.safety", null, ItemVerdict.Unavailable, CheckSource.Load, CheckReason.Partial),
+                    adapterItem,
+                    I("gpu.duration", N(seconds), ItemVerdict.Info, CheckSource.Load, CheckReason.Partial),
+                    I("gpu.batches", Int((long)(seconds * 120)), ItemVerdict.Info, CheckSource.Load, CheckReason.Partial),
+                    I("gpu.checked_values", Int((long)(seconds * 4_000_000)), ItemVerdict.Info, CheckSource.Load, CheckReason.Partial),
+                    I("gpu.compute_errors", Int(0), ItemVerdict.Unavailable, CheckSource.Load, CheckReason.Partial),
+                ]);
+            default:
+                return CheckResult.Create(App, runId, CheckKind.Gpu, start, start.AddMilliseconds(Millis(seconds)), CheckOutcome.Completed,
+                [
+                    I("gpu.safety", CheckValue.Bool(true), ItemVerdict.Ok, CheckSource.Load),
+                    adapterItem,
+                    I("gpu.duration", N(seconds), ItemVerdict.Info, CheckSource.Load),
+                    I("gpu.batches", Int((long)(seconds * 120)), ItemVerdict.Info, CheckSource.Load),
+                    I("gpu.checked_values", Int((long)(seconds * 4_000_000)), ItemVerdict.Info, CheckSource.Load),
+                    I("gpu.compute_errors", Int(0), ItemVerdict.Ok, CheckSource.Load),
+                    I("gpu.start_temperature", CheckValue.Int(41), ItemVerdict.Info, CheckSource.Nvml),
+                    I("gpu.peak_temperature", CheckValue.Int(68), ItemVerdict.Ok, CheckSource.Nvml),
+                    I("gpu.throughput", N(1.84), ItemVerdict.Info, CheckSource.Load),
+                    I("gpu.steadiness", N(97.5), ItemVerdict.Ok, CheckSource.Load, evidence: new CheckEvidence { Cv = 1.8 }),
+                    I("gpu.variation", N(1.8), ItemVerdict.Info, CheckSource.Load),
+                ]);
+        }
     }
 
     private static CheckResult StoppedCpu(Guid runId, DateTimeOffset start, double seconds)

@@ -16,13 +16,20 @@ internal static class CheckComposition
     /// <param name="fake">True: the fake runner and the in-memory history, touching nothing. Null: follows <c>--fakes</c>.</param>
     /// <param name="legacyDirectory">The checks folder of v0.7.4, only read, once, by the baseline. With the default data folder it is <see cref="CheckHistoryStore.DefaultLegacyDirectory"/>; with a given one, null unless given.</param>
     /// <param name="hold">With the fake runner only: the smoke run's way to hold one load run still. Null: none.</param>
-    public static CheckController Create(PcMieruServices services, string? dataRoot = null, bool? fake = null, string? legacyDirectory = null, FakeCheckHold? hold = null)
+    /// <param name="gpuOffered">Whether the GPU check is offered. Null: <see cref="CheckFeatures.GpuLoadOpen"/>, which the product leaves false (DESIGN-D 9: nothing in the environment, the registry or the command line sets it). Only a test assembly gives another value.</param>
+    /// <param name="realDevices">The cards of the machine, for the real runner only. Null: <see cref="GpuPickerSources.Live"/>. It is called when the GPU kind is picked, never while the window is built, and never with <c>--fakes</c>.</param>
+    /// <param name="gpuScenario">With the fake runner only: how its GPU run ends.</param>
+    public static CheckController Create(PcMieruServices services, string? dataRoot = null, bool? fake = null, string? legacyDirectory = null, FakeCheckHold? hold = null, bool? gpuOffered = null, Func<IGpuPickerSource>? realDevices = null, FakeGpuScenario gpuScenario = FakeGpuScenario.Completed)
     {
         ArgumentNullException.ThrowIfNull(services);
+        var offered = gpuOffered ?? CheckFeatures.GpuLoadOpen;
         if (fake ?? services.Options.ForceFakes)
         {
             var history = new InMemoryCheckHistory();
-            return new CheckController(() => new FakeCheckRunner(saved: history.Add, hold: hold), history);
+            return new CheckController(() => new FakeCheckRunner(saved: history.Add, hold: hold, gpu: gpuScenario), history)
+            {
+                Gpu = offered ? new GpuOffer(static () => new FakeGpuDeviceSource()) : null,
+            };
         }
 
         // The defaults are the Checks library's to name (its one place for the folder names); only a root a test gives is joined here.
@@ -30,7 +37,10 @@ internal static class CheckComposition
         var root = dataRoot ?? Path.GetDirectoryName(checksFolder)!;
         var legacy = dataRoot is null ? legacyDirectory ?? CheckHistoryStore.DefaultLegacyDirectory() : legacyDirectory;
         var live = new LiveRunner(services, root, legacy, checksFolder);
-        return new CheckController(live.Get, CheckHistory.OpenReadOnly(checksFolder));
+        return new CheckController(live.Get, CheckHistory.OpenReadOnly(checksFolder))
+        {
+            Gpu = offered ? new GpuOffer(realDevices ?? GpuPickerSources.Live) : null,
+        };
     }
 
     /// <summary>

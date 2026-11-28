@@ -62,6 +62,9 @@ internal sealed class CheckController : IDisposable
     /// <summary>What the history tab lists and opens.</summary>
     public IReadOnlyCheckHistory History { get; }
 
+    /// <summary>The way to the GPU check's cards. Null: the GPU check is not offered, and the load tab makes none of its controls.</summary>
+    internal GpuOffer? Gpu { get; init; }
+
     /// <summary>The state or the progress changed (posted to the UI).</summary>
     public event Action? Changed;
 

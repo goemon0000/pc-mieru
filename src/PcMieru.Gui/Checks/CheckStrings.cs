@@ -53,6 +53,12 @@ internal static class CheckStrings
         new("gui.chk.load.stage.saving", "結果を保存しています", "Saving the result"),
         new("gui.chk.load.stage.done", "終わりました", "Finished"),
         new("gui.chk.load.stage.unknown", "処理しています", "Working"),
+        new("gui.chk.load.intro.gpu", "CPU・メモリ・GPU のどれかに負荷をかけて、安定して動くかを調べます。動いている間、この PC は遅くなります。", "Puts a load on the CPU, the memory or the GPU to see whether it runs steadily. The PC is slower while it runs."),
+        new("gui.chk.load.stage.gpu_collecting", "取得中", "Reading"),
+        new("gui.chk.load.stage.stopping", "停止中", "Stopping"),
+        new("gui.chk.gpu.caption", "試験する GPU", "GPU to test"),
+        new("gui.chk.gpu.listing", "GPU を探しています", "Looking for GPUs"),
+        new("gui.chk.gpu.choose", "試験する GPU を選んでください", "Choose the GPU to test"),
 
         new("gui.chk.sto.intro", "ディスクの状態と、前回の点検からの増え方を調べます。増減は前回の記録との差です。", "Reads the state of each disk and how its counters changed since the last check. A change is the difference from the previous record."),
         new("gui.chk.sto.denied", "通常の権限では読めなかったディスクがあります", "Some disks could not be read with normal rights"),
