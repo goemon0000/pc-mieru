@@ -82,10 +82,9 @@ public interface IReadOnlyPartyView
 /// <summary>
 /// Reads the Parts Life save the way a person looking over the window's shoulder would see it, **without touching it**.
 /// <see cref="PartyState.Load(string, string?)"/> is not used on purpose: it can move a bad file aside, copy it, and migrate it for writing.
-/// This reads the bytes once and lets go at once (it asks for no exclusive share, so it never refuses another opener, and it holds no
-/// handle while it parses). Windows still refuses a replace of a file that is open anywhere, however it was shared (measured), so the
-/// window's replace-on-save can fail if it lands in that moment; the window's save then simply tries again at the next autosave.
-/// It parses the text in memory, and never writes, renames, deletes, creates a folder or takes a mutex.
+/// This reads the whole file into memory and lets go of the handle at once (it asks for no exclusive share and shares Delete, so it never refuses
+/// another opener and never blocks the window's replace-on-save, which renames with POSIX semantics: <see cref="PartyState.WriteAtomic"/>),
+/// then decodes and parses the bytes in memory. It never writes, renames, deletes, creates a folder or takes a mutex.
 /// The old app's save is only asked about (does the file exist), never opened.
 /// </summary>
 public sealed class PartyViewReader(ImportPaths paths) : IReadOnlyPartyView
@@ -100,7 +99,7 @@ public sealed class PartyViewReader(ImportPaths paths) : IReadOnlyPartyView
 
     public async Task<PartyViewResult> ReadAsync(CancellationToken ct)
     {
-        var (outcome, text) = await TryReadAsync(paths.Destination, ct).ConfigureAwait(false);
+        var (outcome, bytes) = await TryReadAsync(paths.Destination, ct).ConfigureAwait(false);
         if (outcome == Outcome.Missing)
         {
             // Only "the destination is not there" can mean the old save has not been carried over (the window's first start looks the same way).
@@ -125,7 +124,7 @@ public sealed class PartyViewReader(ImportPaths paths) : IReadOnlyPartyView
         bool repaired;
         try
         {
-            state = PartyState.FromJson(text, out repaired);
+            state = PartyState.FromJson(Decode(bytes), out repaired);
         }
         catch (Exception e) when (LenientJson.IsReadError(e))
         {
@@ -204,43 +203,64 @@ public sealed class PartyViewReader(ImportPaths paths) : IReadOnlyPartyView
 
     private enum Outcome { Read, Missing, Locked, AccessDenied, TooLarge, Failed }
 
+    /// <summary>UTF-8 (a byte order mark of another encoding is honoured), decoded after the handle is closed.</summary>
+    private static string Decode(byte[] bytes)
+    {
+        using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
     /// <summary>"Missing" is only a FileNotFound / DirectoryNotFound from the open itself (File.Exists is false for a place that is just not open now).</summary>
-    private static async Task<(Outcome, string)> TryReadAsync(string path, CancellationToken ct)
+    private static async Task<(Outcome, byte[])> TryReadAsync(string path, CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
-                if (stream.Length > MaxBytes)
+                // The handle lives only for the read of the bytes: it is closed before anything is decoded or parsed.
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
+                var length = stream.Length;
+                if (length > MaxBytes)
                 {
-                    return (Outcome.TooLarge, "");
+                    return (Outcome.TooLarge, []);
                 }
 
-                using var reader = new StreamReader(stream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
-                return (Outcome.Read, await reader.ReadToEndAsync(ct).ConfigureAwait(false));
+                var buffer = new byte[(int)length];
+                var got = 0;
+                while (got < buffer.Length)
+                {
+                    var n = await stream.ReadAsync(buffer.AsMemory(got), ct).ConfigureAwait(false);
+                    if (n == 0)
+                    {
+                        break;
+                    }
+
+                    got += n;
+                }
+
+                return (Outcome.Read, got == buffer.Length ? buffer : buffer[..got]);
             }
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
             {
-                return (Outcome.Missing, "");
+                return (Outcome.Missing, []);
             }
             catch (UnauthorizedAccessException)
             {
-                return (Outcome.AccessDenied, "");
+                return (Outcome.AccessDenied, []);
             }
             catch (IOException e) when ((e.HResult & 0xFFFF) is 32 or 33)
             {
                 // ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION: a virus scanner may hold a file for an instant, so look again a little later.
                 if (attempt >= Attempts)
                 {
-                    return (Outcome.Locked, "");
+                    return (Outcome.Locked, []);
                 }
 
                 await Task.Delay(Wait, ct).ConfigureAwait(false);
             }
             catch (IOException)
             {
-                return (Outcome.Failed, "");
+                return (Outcome.Failed, []);
             }
         }
     }
