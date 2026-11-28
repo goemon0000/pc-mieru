@@ -44,7 +44,11 @@ internal sealed class DecoratedCompute(IGpuCompute inner) : IGpuCompute
 
     public Action<int>? OnDispatch { get; init; }
 
+    /// <summary>Called with the number of the read-back (1, 2, ...) once a read-back came back whole: the run has then checked values against the CPU's.</summary>
+    public Action<int>? OnReadBack { get; init; }
+
     private int _dispatches;
+    private int _readBacks;
 
     public int Elements => inner.Elements;
 
@@ -62,6 +66,11 @@ internal sealed class DecoratedCompute(IGpuCompute inner) : IGpuCompute
         if (call.Ok && OnValues is not null)
         {
             values = OnValues(values);
+        }
+
+        if (call.Ok)
+        {
+            OnReadBack?.Invoke(Interlocked.Increment(ref _readBacks));
         }
 
         return call;

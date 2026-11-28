@@ -7,23 +7,50 @@ using Xunit;
 
 namespace PcMieru.Checks.Tests.Load;
 
-/// <summary>A device that is lost on the n-th dispatch (a failure of the compute itself, not of the clock or the card's temperature).</summary>
-internal sealed class FaultingCompute(IGpuCompute inner, int failFrom) : IGpuCompute
+/// <summary>
+/// A device that is lost on the first dispatch after the first read-back came back (a failure of the compute itself, not of the clock or the card's
+/// temperature). The point in the run is named by what the run has done, not by a count of dispatches: how many dispatches calibration takes depends
+/// on how fast the machine is, but the read-back always comes after the first measured batch.
+/// </summary>
+internal sealed class FaultingCompute(IGpuCompute inner) : IGpuCompute
 {
-    private int _calls;
+    private int _readBacks;
 
     public int Elements => inner.Elements;
 
     public GpuDeviceIdentity Identity => inner.Identity;
 
     public GpuCallResult Dispatch(uint seed, uint iters, TimeSpan deadline) =>
-        Interlocked.Increment(ref _calls) >= failFrom
+        Volatile.Read(ref _readBacks) >= 1
             ? new GpuCallResult(GpuCallStatus.DeviceLost, unchecked((int)0x887A0005), 6, "Dispatch")
             : inner.Dispatch(seed, iters, deadline);
 
-    public GpuCallResult ReadBack(int count, TimeSpan deadline, out uint[] values) => inner.ReadBack(count, deadline, out values);
+    public GpuCallResult ReadBack(int count, TimeSpan deadline, out uint[] values)
+    {
+        var call = inner.ReadBack(count, deadline, out values);
+        if (call.Ok)
+        {
+            Interlocked.Increment(ref _readBacks);
+        }
+
+        return call;
+    }
 
     public void Dispose() => inner.Dispose();
+}
+
+/// <summary>The real clock, except that a wait between two readings or two batches is cut to a few milliseconds: the order of the events is made by the fakes, so the pauses need not be real.</summary>
+internal sealed class QuickWaitClock : ILoadClock
+{
+    private readonly RealLoadClock _real = new();
+
+    public long Timestamp => _real.Timestamp;
+
+    public TimeSpan Elapsed(long since) => _real.Elapsed(since);
+
+    public bool WaitCancelled(TimeSpan wait, CancellationToken ct) => _real.WaitCancelled(wait < TimeSpan.FromMilliseconds(20) ? wait : TimeSpan.FromMilliseconds(20), ct);
+
+    public IDisposable CallAfter(TimeSpan delay, Action callback) => _real.CallAfter(delay, callback);
 }
 
 /// <summary>The cards of a pretend machine: the candidates a listing gives, and the one target a selection of the first of them gives.</summary>
@@ -77,8 +104,8 @@ public sealed class GpuCheckProcedureTests
 
     private static GpuTemperatureSample Cool(int call) => GpuTemperatureSample.Of(50);
 
-    private static GpuCheckSeams Seams(IGpuSession session, IGpuTargetSource targets, GpuLimits? limits = null) =>
-        new(session, new RealLoadClock(), targets, new GpuRetryLatch()) { Options = _ => Short(limits) };
+    private static GpuCheckSeams Seams(IGpuSession session, IGpuTargetSource targets, GpuLimits? limits = null, ILoadClock? clock = null) =>
+        new(session, clock ?? new RealLoadClock(), targets, new GpuRetryLatch()) { Options = _ => Short(limits) };
 
     private static Task<CheckRun> Go(RunRig rig, GpuCheckSeams seams, CancellationToken ct = default, string? adapter = null) =>
         new CheckRunner(rig.Services, [new GpuCheckProcedure(seams)]).RunAsync(new CheckRequest(CheckKind.Gpu, TimeSpan.FromSeconds(30), false, adapter), null, ct);
@@ -154,7 +181,9 @@ public sealed class GpuCheckProcedureTests
     {
         using var rig = new RunRig();
         using var cts = new CancellationTokenSource();
-        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnDispatch = n => { if (n == 3) { cts.Cancel(); } } });
+
+        // The stop comes with the first read-back: values were checked by then (compute_errors is 0, not "none"), however many dispatches calibration took.
+        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnReadBack = n => { if (n == 1) { cts.Cancel(); } } });
         var run = await Saved(rig, await Go(rig, Seams(session, OneCard()), cts.Token));
 
         Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
@@ -167,8 +196,33 @@ public sealed class GpuCheckProcedureTests
     public async Task Eighty_three_degrees_stops_the_run_and_the_peak_is_kept_as_a_check()
     {
         using var rig = new RunRig();
-        var session = new WarpSession(call => GpuTemperatureSample.Of(call <= 2 ? 50 : 84));
-        var run = await Saved(rig, await Go(rig, Seams(session, OneCard())));
+
+        // The order is made by the fakes, not by the clock. Readings 1 and 2 are the start checks (50). The watch's first reading (3) is held until the
+        // first dispatch has started, and is a missing one: that holds back every new dispatch, so no second batch and no answer check can begin. The
+        // watch then reads again (4); the owner thread, held inside the first dispatch until that read is asked for, is let go, and the answer is 84.
+        // So the stop always comes with exactly one dispatch made (the peak is kept) and no value checked (compute_errors is none).
+        using var firstDispatch = new ManualResetEventSlim(false);
+        using var secondReading = new ManualResetEventSlim(false);
+        var session = new WarpSession(
+            call =>
+            {
+                if (call <= 2)
+                {
+                    return GpuTemperatureSample.Of(50);
+                }
+
+                if (call == 3)
+                {
+                    firstDispatch.Wait(TimeSpan.FromSeconds(20));
+                    return GpuTemperatureSample.Failed(3);
+                }
+
+                secondReading.Set();
+                return GpuTemperatureSample.Of(84);
+            },
+            c => new DecoratedCompute(c) { OnDispatch = n => { if (n == 1) { firstDispatch.Set(); secondReading.Wait(TimeSpan.FromSeconds(20)); } } });
+        var generous = new GpuLimits(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1.5), TimeSpan.FromMilliseconds(250));
+        var run = await Saved(rig, await Go(rig, Seams(session, OneCard(), generous, new QuickWaitClock())));
 
         Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
         Assert.Null(run.FailureCode);
@@ -193,7 +247,7 @@ public sealed class GpuCheckProcedureTests
     public async Task A_device_that_is_lost_is_a_failed_run_with_the_code_and_the_rows_it_had()
     {
         using var rig = new RunRig();
-        var session = new WarpSession(Cool, c => new FaultingCompute(c, 3));
+        var session = new WarpSession(Cool, c => new FaultingCompute(c));
         var run = await Saved(rig, await Go(rig, Seams(session, OneCard())));
 
         Assert.Equal(CheckOutcome.Failed, run.Result.Outcome);
@@ -206,8 +260,11 @@ public sealed class GpuCheckProcedureTests
     {
         using var rig = new RunRig();
         using var hang = new ManualResetEventSlim(false);
-        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnDispatch = n => { if (n == 3) { hang.Wait(); } } });
-        var limits = new GpuLimits(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50));
+
+        // The call that never returns is the first dispatch after the first read-back, so values were checked before it (compute_errors is 0) on any machine.
+        using var verified = new ManualResetEventSlim(false);
+        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnReadBack = _ => verified.Set(), OnDispatch = _ => { if (verified.IsSet) { hang.Wait(); } } });
+        var limits = new GpuLimits(TimeSpan.FromMilliseconds(600), TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50));
         try
         {
             var run = await Saved(rig, await Go(rig, Seams(session, OneCard(), limits)));
