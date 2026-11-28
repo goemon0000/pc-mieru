@@ -1,7 +1,7 @@
 namespace PcMieru.Checks;
 
 /// <summary>
-/// What a caller asks for (DESIGN-A §2). <see cref="Duration"/> is the length of a load test (CPU and memory): 30, 120 or 300 seconds,
+/// What a caller asks for (DESIGN-A §2). <see cref="Duration"/> is the length of a load test (CPU, memory and GPU): 30, 120 or 300 seconds,
 /// or null for the check's own default; the other kinds take none. <see cref="AllowElevation"/> is for the storage check only: it lets the
 /// inspection hand the drives Windows denied to the elevated helper, and it is a separate, explicit user action (false is the default).
 /// A request that breaks these rules is a programming error and throws <see cref="ArgumentException"/> before anything starts: no run
@@ -24,9 +24,9 @@ public sealed record CheckRequest(CheckKind Kind, TimeSpan? Duration = null, boo
 
             if (Duration is { } duration)
             {
-                if (Kind is not (CheckKind.Cpu or CheckKind.Memory))
+                if (Kind is not (CheckKind.Cpu or CheckKind.Memory or CheckKind.Gpu))
                 {
-                    return "A duration belongs to a CPU or memory check only.";
+                    return "A duration belongs to a CPU, memory or GPU check only.";
                 }
 
                 if (!AllowedDurations.Contains(duration))

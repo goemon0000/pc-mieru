@@ -27,9 +27,13 @@ public sealed class CheckRunner : ICheckRunner
     private readonly CheckServices _services;
     private readonly Dictionary<CheckKind, ICheckProcedure> _procedures;
 
-    /// <summary>The runner of these services: the checks this build has (storage, system, CPU and memory).</summary>
+    /// <summary>
+    /// The runner of these services: the checks this build has (storage, system, CPU and memory). The GPU load check is registered only by a build
+    /// whose gate is open (<see cref="CheckFeatures.GpuLoadEnabled"/>, DESIGN-D §2); with the gate closed a request for it is refused before a
+    /// run exists, like any kind this runner does not have.
+    /// </summary>
     public CheckRunner(CheckServices services)
-        : this(services, [new StorageCheckProcedure(), new SystemCheckProcedure(), new CpuCheckProcedure(), new MemoryCheckProcedure()])
+        : this(services, DefaultProcedures())
     {
     }
 
@@ -40,6 +44,11 @@ public sealed class CheckRunner : ICheckRunner
         _services = services;
         _procedures = procedures.ToDictionary(static p => p.Kind);
     }
+
+    // The procedures of the public runner. The gpu procedure is added here, and only when CheckFeatures.GpuLoadEnabled: the later step that
+    // writes GpuCheckProcedure puts its one line under that gate. Until then, and whenever the gate is closed, there is none.
+    private static List<ICheckProcedure> DefaultProcedures() =>
+        [new StorageCheckProcedure(), new SystemCheckProcedure(), new CpuCheckProcedure(), new MemoryCheckProcedure()];
 
     /// <summary>The kinds this runner can run.</summary>
     public IReadOnlyCollection<CheckKind> SupportedKinds => _procedures.Keys;

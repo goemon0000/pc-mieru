@@ -130,16 +130,24 @@ internal sealed class McpTools
             new(
                 "get_check_history",
                 "Check history",
-                "Results of the PC checks (system, cpu, memory, storage) that were run and saved on this PC, newest first. With kind and limit (default 20, 1 to 200) it lists summaries; with runId it returns the saved result of that one run. Reads saved results only: it never starts a check and never shows an elevation prompt.",
+                "Results of the PC checks (" + OfferedKindList + ") that were run and saved on this PC, newest first. With kind and limit (default 20, 1 to 200) it lists summaries; with runId it returns the saved result of that one run. Reads saved results only: it never starts a check and never shows an elevation prompt.",
                 Schema("""
-                    {"kind":{"type":"string","enum":["system","cpu","memory","storage"],"description":"Only this kind of check"},
+                    {"kind":{"type":"string","enum":[KINDS],"description":"Only this kind of check"},
                      "limit":{"type":"integer","minimum":1,"maximum":200,"default":20},
                      "runId":{"type":"string","description":"The runId of one saved run (use it alone)"}}
-                    """),
+                    """.Replace("KINDS", OfferedKindEnum, StringComparison.Ordinal)),
                 false,
                 (args, ct) => CheckHistoryAsync(history, historyRedactor, args, ct)),
         ];
     }
+
+    // The kinds a caller may name in get_check_history (DESIGN-D §2): every kind, minus gpu while CheckFeatures.GpuLoadEnabled is false. A saved gpu
+    // result is still returned by runId and in the list without a kind; only the name is not offered or accepted as a filter.
+    private static readonly CheckKind[] OfferedKinds = [.. CheckFeatures.OfferedKinds];
+
+    private static string OfferedKindList { get; } = string.Join(", ", OfferedKinds.Select(static k => k.ToString().ToLowerInvariant()));
+
+    private static string OfferedKindEnum { get; } = string.Join(",", OfferedKinds.Select(static k => "\"" + k.ToString().ToLowerInvariant() + "\""));
 
     public IReadOnlyList<McpTool> All { get; }
 
@@ -155,6 +163,11 @@ internal sealed class McpTools
         var a = new ToolArgs(args, "kind", "limit", "runId");
         var runIdText = a.Text("runId", 64);
         var kind = a.Enum<CheckKind>("kind");
+        if (kind is { } named && !OfferedKinds.Contains(named))
+        {
+            throw new ToolException($"argument 'kind' must be one of {OfferedKindList}");
+        }
+
         var limit = a.Integer("limit", 1, CheckHistoryQuery.McpMaxLimit);
         try
         {

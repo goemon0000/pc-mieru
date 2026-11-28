@@ -310,6 +310,34 @@ public class McpCheckHistoryTests
         Assert.Empty(memory);
     }
 
+    [Fact]
+    public async Task The_gpu_kind_is_neither_offered_nor_accepted_while_the_gate_is_closed_and_a_saved_gpu_result_is_still_readable()
+    {
+        // DESIGN-D §2: the tool names the kinds a caller may ask for from CheckFeatures.OfferedKinds; saved results of any kind stay readable.
+        Assert.False(CheckFeatures.GpuLoadOpen);
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
+        var tool = McpRun.Reply(messages, "t")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == ToolName)!;
+        Assert.DoesNotContain("gpu", tool["inputSchema"]!["properties"]!["kind"]!["enum"]!.AsArray().Select(n => (string)n!), StringComparer.Ordinal);
+        Assert.DoesNotContain("gpu", (string?)tool["description"], StringComparison.OrdinalIgnoreCase);
+
+        using var data = new TempFolder();
+        var gpu = CheckSamples.Failed(CheckKind.Gpu, 6);
+        await CheckSamples.SeedAsync(data.Checks, CheckSamples.SystemOk(1), gpu);
+        var history = CheckHistory.OpenReadOnly(data.Checks);
+
+        var byKind = await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}");
+        Assert.True(IsError(byKind), byKind.ToJsonString());
+        Assert.Contains("kind", Text(byKind), StringComparison.Ordinal);
+
+        var byId = await McpRun.HistoryToolAsync(history, Args(gpu.RunId));
+        Assert.False(IsError(byId), byId.ToJsonString());
+        Assert.Equal("gpu", (string?)Data(byId)["result"]!["kind"]);
+
+        var all = Data(await McpRun.HistoryToolAsync(history, "{}"))["entries"]!.AsArray();
+        Assert.Equal([gpu.RunId.ToString("D"), CheckSamples.Id(1).ToString("D")], all.Select(e => (string)e!["runId"]!).ToArray());
+        Assert.Equal("gpu", (string?)all[0]!["kind"]);
+    }
+
     // ---- one run by runId -------------------------------------------------------------------------------------------------------------------
 
     [Fact]

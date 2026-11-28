@@ -176,6 +176,21 @@ public static class CheckItemRegistry
         Add(cpu, "cpu.utilization", CheckValueType.Number, "%", ItemClass.Info);
         Add(cpu, "cpu.package_power", CheckValueType.Number, "W", ItemClass.Info);
 
+        // GPU (DESIGN-D §4.2). One adapter per run, so no item is repeated: the adapter's name is a row of its own and no LUID, PCI address or
+        // NVML index is ever kept. The temperature rows come from NVML (CheckSource.Nvml), the load rows from the test itself.
+        const CheckKind gpu = CheckKind.Gpu;
+        Add(gpu, "gpu.safety", CheckValueType.Bool, null, ItemClass.Judged);
+        Add(gpu, "gpu.adapter", CheckValueType.Text, null, ItemClass.Info);
+        Add(gpu, "gpu.duration", CheckValueType.Number, "s", ItemClass.Info);
+        Add(gpu, "gpu.batches", CheckValueType.Int, "count", ItemClass.Info);
+        Add(gpu, "gpu.checked_values", CheckValueType.Int, "count", ItemClass.Info);
+        Add(gpu, "gpu.compute_errors", CheckValueType.Int, "count", ItemClass.Judged);
+        Add(gpu, "gpu.start_temperature", CheckValueType.Int, "°C", ItemClass.Info);
+        Add(gpu, "gpu.peak_temperature", CheckValueType.Int, "°C", ItemClass.Judged);
+        Add(gpu, "gpu.throughput", CheckValueType.Number, "Giter/s", ItemClass.Info);
+        Add(gpu, "gpu.steadiness", CheckValueType.Number, "%", ItemClass.Judged);
+        Add(gpu, "gpu.variation", CheckValueType.Number, "%", ItemClass.Info);
+
         // Memory (DESIGN-A §3.2 / §14.3)
         const CheckKind mem = CheckKind.Memory;
         Add(mem, "memory.duration", CheckValueType.Number, "s", ItemClass.Info);
@@ -319,14 +334,23 @@ public static class CheckItemRegistry
         Place(CheckEvidenceCode.AboveRated, "system.memory.configured_speed");
         Place(CheckEvidenceCode.DisabledCode22, GpuDeviceStatusId);
         Place(CheckEvidenceCode.DeviceError, GpuDeviceStatusId);
-        Place(CheckEvidenceCode.TooShort, "cpu.steadiness");
+        Place(CheckEvidenceCode.TooShort, "cpu.steadiness", "gpu.steadiness");
         Place(CheckEvidenceCode.PinUnknown, "cpu.peer_ratio");
         Place(CheckEvidenceCode.PatternMismatch, "memory.mismatches");
-        Place(CheckEvidenceCode.ComputeMismatch, "cpu.compute_errors");
+        Place(CheckEvidenceCode.ComputeMismatch, "cpu.compute_errors", "gpu.compute_errors");
         Place(CheckEvidenceCode.PastThresholdBreach, "storage.ata.threshold_status");
         Place(CheckEvidenceCode.CurrentThresholdBreach, "storage.ata.threshold_status");
         Place(CheckEvidenceCode.TempOverCriticalBefore, "storage.temperature");
         Place(CheckEvidenceCode.MediaErrorsInLog, "storage.nvme.error_log_entries");
+
+        // The seven reasons gpu.safety has the value it has (DESIGN-D §4.2). No other row carries them.
+        Place(CheckEvidenceCode.GpuTargetUnavailable, "gpu.safety");
+        Place(CheckEvidenceCode.GpuTargetMismatch, "gpu.safety");
+        Place(CheckEvidenceCode.GpuStartHot, "gpu.safety");
+        Place(CheckEvidenceCode.GpuThermalStop, "gpu.safety");
+        Place(CheckEvidenceCode.GpuTemperatureUnavailable, "gpu.safety");
+        Place(CheckEvidenceCode.GpuDeviceLost, "gpu.safety");
+        Place(CheckEvidenceCode.GpuDeviceTimeout, "gpu.safety");
     }
 
     private static void Place(CheckEvidenceCode code, params string[] ids)

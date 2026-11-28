@@ -92,6 +92,7 @@ internal static class CheckStrings
         new("gui.chk.kind.cpu", "CPU", "CPU"),
         new("gui.chk.kind.memory", "メモリ", "Memory"),
         new("gui.chk.kind.storage", "記憶媒体", "Storage"),
+        new("gui.chk.kind.gpu", "GPU", "GPU"),
 
         new("gui.chk.outcome.completed", "完了", "Completed"),
         new("gui.chk.outcome.stopped", "停止", "Stopped"),
@@ -116,6 +117,7 @@ internal static class CheckStrings
         new("gui.chk.fail.inspection_failed", "点検の材料を集められませんでした", "The inputs of the check could not be collected"),
         new("gui.chk.fail.result_invalid", "結果が決まりに合わず、空の結果にしました", "The result did not pass validation and was replaced by an empty one"),
         new("gui.chk.fail.internal_error", "内部でエラーが起きました", "An internal error occurred"),
+        new("gui.chk.fail.gpu_compute_failed", "GPU の計算を最後まで行えませんでした", "The GPU computation could not be carried through"),
         new("gui.chk.fail.unknown", "原因は分かりません", "The cause is not known"),
 
         new("gui.chk.savefail.invalid_result", "結果が検証を通らず、保存しませんでした", "The result did not pass validation and was not saved"),
@@ -168,6 +170,7 @@ internal static class CheckStrings
         new("gui.chk.unit.d", "{value} 日", "{value} d"),
         new("gui.chk.unit.code", "{value}", "{value}"),
         new("gui.chk.unit.chunks", "{value} チャンク/秒", "{value} chunks/s"),
+        new("gui.chk.unit.giters", "{value} Giter/秒", "{value} Giter/s"),
         new("gui.chk.unit.percent", "{value} %", "{value} %"),
         new("gui.chk.unit.w", "{value} W", "{value} W"),
         new("gui.chk.unit.mibs", "{value} MiB/s", "{value} MiB/s"),
@@ -184,6 +187,7 @@ internal static class CheckStrings
         new("gui.chk.note.memory.pressure", "空きメモリが減ったため、途中で止めました", "Stopped early because free memory fell"),
         new("gui.chk.note.storage.baseline_read_failed", "前回の記録を読めなかったため、前回からの増減は比べていません", "The previous record could not be read, so the change since the previous check was not compared"),
         new("gui.chk.note.storage.legacy_import_abandoned", "旧版（パーツぐらし）の記録は信頼できず、取り込みませんでした。この版の記録から比べます", "The records of the older version could not be trusted and were not imported. Changes are compared from this version's own records"),
+        new("gui.chk.note.gpu.shutdown_unconfirmed", "GPU の終了を確認できませんでした", "The GPU could not be confirmed to have stopped"),
         new("gui.chk.note.unknown", "この版が知らない注記です: {code}", "A note this version does not know: {code}"),
     ];
 
@@ -217,6 +221,13 @@ internal static class CheckStrings
         new("gui.chk.ev.current_threshold_breach", "いま、しきい値を超えています", "A threshold is breached now"),
         new("gui.chk.ev.temp_over_critical_before", "過去に危険な温度を超えたことがあります", "Went over the critical temperature before"),
         new("gui.chk.ev.media_errors_in_log", "エラーログにメディアエラーの記録があります", "The error log holds media errors"),
+        new("gui.chk.ev.gpu_target_unavailable", "対象の GPU が見つからず、負荷をかけていません", "No suitable GPU was found, so no load was applied"),
+        new("gui.chk.ev.gpu_target_mismatch", "対象の GPU を一つに特定できず、負荷をかけていません", "The GPU could not be identified with certainty, so no load was applied"),
+        new("gui.chk.ev.gpu_start_hot", "開始前の GPU 温度が高く、負荷をかけていません", "The GPU was too hot to start, so no load was applied"),
+        new("gui.chk.ev.gpu_thermal_stop", "GPU の温度が上限に達し、負荷を止めました", "The GPU reached the temperature limit and the load was stopped"),
+        new("gui.chk.ev.gpu_temperature_unavailable", "GPU の温度を読めず、安全のため負荷を止めました（または開始しませんでした）", "The GPU temperature could not be read, so the load was stopped (or not started) for safety"),
+        new("gui.chk.ev.gpu_device_lost", "GPU のデバイスが失われた、またはリセットされました", "The GPU device was lost or reset"),
+        new("gui.chk.ev.gpu_device_timeout", "GPU が期限内に応答しませんでした", "The GPU did not answer in time"),
 
         new("gui.chk.evf.change", "{before} → {after}（{delta}）", "{before} → {after} ({delta})"),
         new("gui.chk.evf.since", "{value} から", "since {value}"),
@@ -296,6 +307,18 @@ internal static class CheckStrings
         Item("memory.mismatches", "書き込みと読み戻しの不一致", "Write and read-back mismatches"),
         Item("memory.write_rate", "書き込みの速さ", "Write rate"),
         Item("memory.verify_rate", "読み戻しの速さ", "Read-back rate"),
+
+        Item("gpu.safety", "安全に最後まで動いたか", "Ran safely to the end"),
+        Item("gpu.adapter", "試験した GPU", "GPU tested"),
+        Item("gpu.duration", "実行した時間", "Time it ran"),
+        Item("gpu.batches", "こなした計算のまとまり", "Batches done"),
+        Item("gpu.checked_values", "答え合わせをした値の数", "Values checked"),
+        Item("gpu.compute_errors", "計算の誤り", "Calculation errors"),
+        Item("gpu.start_temperature", "開始時の GPU 温度", "GPU temperature at the start"),
+        Item("gpu.peak_temperature", "GPU 温度の最高値", "Peak GPU temperature"),
+        Item("gpu.throughput", "計算の速さ", "Calculation rate"),
+        Item("gpu.steadiness", "速さの安定度", "Steadiness of the rate"),
+        Item("gpu.variation", "速さのばらつき", "Variation of the rate"),
     ];
 
     private static readonly StringEntry[] StorageItems =

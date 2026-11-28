@@ -26,7 +26,7 @@ public sealed class CheckFormatException : Exception
     public string? UnknownFormat { get; init; }
 
     /// <summary>
-    /// Set when the format is known but the "kind" is a well-formed name this build does not know (for example "gpu", which
+    /// Set when the format is known but the "kind" is a well-formed name this build does not know (for example a kind
     /// a later version that opens the GPU gate writes). A future version wrote it: keep the file untouched like an unknown
     /// format. A "kind" that is not even a lowercase name is broken, not future, and leaves this null.
     /// </summary>
@@ -62,9 +62,15 @@ public static class CheckNotes
     /// </summary>
     public const string StorageLegacyImportAbandoned = "storage.legacy_import_abandoned";
 
+    /// <summary>
+    /// A gpu run whose GPU work could not be confirmed to have ended (DESIGN-D §3.3, §4.2): the supervisor sealed the result while a native call
+    /// had not returned. A fixed note: no driver text, HRESULT or path goes into the history.
+    /// </summary>
+    public const string GpuShutdownUnconfirmed = "gpu.shutdown_unconfirmed";
+
     /// <summary>Every note a writer may write.</summary>
     public static IReadOnlyList<string> Known { get; } =
-        [CpuTemperatureNotMeasured, MemoryBorrowedRegionOnly, MemoryPressure, StorageBaselineReadFailed, StorageLegacyImportAbandoned];
+        [CpuTemperatureNotMeasured, MemoryBorrowedRegionOnly, MemoryPressure, StorageBaselineReadFailed, StorageLegacyImportAbandoned, GpuShutdownUnconfirmed];
 
     public static bool IsKnown(string? note) => note is not null && Known.Contains(note);
 

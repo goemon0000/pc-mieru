@@ -52,6 +52,8 @@ public class CheckCommandTests
     [InlineData("SYSTEM")]
     [InlineData("Storage")]
     [InlineData("cpu")]
+    [InlineData("gpu")]
+    [InlineData("gpu 30")]
     [InlineData("memory")]
     [InlineData("system storage")]
     [InlineData("system extra")]

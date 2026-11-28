@@ -1153,7 +1153,8 @@ public class ChecksPageTests
     {
         var start = FakeCheckData.Start;
         var results = new List<CheckResult>(FakeCheckData.Seed) { FakeCheckData.Storage(Guid.NewGuid(), start, elevated: true) };
-        foreach (var kind in Enum.GetValues<CheckKind>())
+        // The kinds the app offers: the GPU load check has no sample data until its gate opens (CheckFeatures.GpuLoadEnabled, DESIGN-D §2).
+        foreach (var kind in CheckFeatures.OfferedKinds)
         {
             var load = kind is CheckKind.Cpu or CheckKind.Memory;
             results.Add(FakeCheckData.Stopped(kind, Guid.NewGuid(), start, 2));

@@ -270,6 +270,7 @@ internal static class CheckFormat
         "d" => "gui.chk.unit.d",
         "code" => "gui.chk.unit.code",
         "chunks/s" => "gui.chk.unit.chunks",
+        "Giter/s" => "gui.chk.unit.giters",
         "%" => "gui.chk.unit.percent",
         "W" => "gui.chk.unit.w",
         "MiB/s" => "gui.chk.unit.mibs",

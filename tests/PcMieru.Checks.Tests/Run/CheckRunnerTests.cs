@@ -345,9 +345,9 @@ public sealed class CheckRunnerTests
     }
 
     [Fact]
-    public void The_failure_codes_are_the_three_the_framework_uses()
+    public void The_failure_codes_are_the_three_the_framework_uses_and_the_one_the_gpu_check_adds()
     {
-        Assert.Equal(["inspection_failed", "result_invalid", "internal_error"], CheckRunFailureCodes.All);
+        Assert.Equal(["inspection_failed", "result_invalid", "internal_error", "gpu_compute_failed"], CheckRunFailureCodes.All);
     }
 
     // ---- a result that does not pass ----
