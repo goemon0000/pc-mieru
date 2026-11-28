@@ -527,6 +527,18 @@ public sealed class PartyState
             // state.json が中身の無いファイルになりうる（点検: 読めない物は退避されて最初からになる）
             fs.Flush(flushToDisk: true);
         }
-        File.Move(tmp, path, overwrite: true);
+        // 置き換えは、ほかで開かれている瞬間だと断られる（FileShare.Delete を付けて開かれていても。MCP の get_parts_life が読む約 1 ms）。
+        // 閉じるときの保存がそこに重なっても失わないよう、短く待って数回やり直す。それでも駄目なら例外のまま返す
+        for (int attempt = 1; ; attempt++)
+        {
+            try { File.Move(tmp, path, overwrite: true); return; }
+            catch (Exception e) when (attempt < MoveAttempts && e is IOException or UnauthorizedAccessException)
+            {
+                System.Threading.Thread.Sleep(MoveRetryDelayMs);
+            }
+        }
     }
+
+    internal const int MoveAttempts = 5;
+    internal const int MoveRetryDelayMs = 20;
 }
