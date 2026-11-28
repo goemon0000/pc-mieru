@@ -68,6 +68,9 @@ internal sealed class GpuRunState : IDisposable
 
     public CancellationToken StopToken => _stop.Token;
 
+    /// <summary><see cref="System.Diagnostics.Stopwatch.GetTimestamp"/> of the moment the end was decided (0 before). For the stop-limit measure.</summary>
+    public long EndedAt { get; private set; }
+
     public GpuRunEnd? End
     {
         get
@@ -126,6 +129,7 @@ internal sealed class GpuRunState : IDisposable
 
             _end = reason;
             _endDetail = detail;
+            EndedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         }
 
         try

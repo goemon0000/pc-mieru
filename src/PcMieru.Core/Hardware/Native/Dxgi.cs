@@ -245,7 +245,7 @@ internal static unsafe class Dxgi
         }
     }
 
-    private static DxgiAdapter? Describe(IntPtr adapter)
+    internal static DxgiAdapter? Describe(IntPtr adapter)
     {
         var getDesc = (delegate* unmanaged[Stdcall]<IntPtr, DxgiNative.Desc1*, int>)Vtbl(adapter)[GetDesc1Slot];
         DxgiNative.Desc1 d = default;

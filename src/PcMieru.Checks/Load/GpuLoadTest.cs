@@ -1,0 +1,658 @@
+using System.Diagnostics;
+using PcMieru.Core.Hardware.Sensors;
+
+namespace PcMieru.Checks.Load;
+
+/// <summary>The time limits of a GPU run (DESIGN-D 3.2, 3.3). The defaults are the design's numbers; a test passes small ones.</summary>
+internal sealed record GpuLimits(TimeSpan Dispatch, TimeSpan Readback, TimeSpan Stop, TimeSpan Startup, TimeSpan StartRead, TimeSpan WatchdogGrace)
+{
+    /// <summary>1.5 s per dispatch and per readback, 2 s from the stop to the end of the procedure, 5 s for start-up (NVML, matching, the device), 1.5 s for a start reading.</summary>
+    public static GpuLimits Default { get; } = new(
+        Dispatch: TimeSpan.FromMilliseconds(1500),
+        Readback: TimeSpan.FromMilliseconds(1500),
+        Stop: TimeSpan.FromSeconds(2),
+        Startup: TimeSpan.FromSeconds(5),
+        StartRead: TimeSpan.FromMilliseconds(1500),
+        WatchdogGrace: TimeSpan.FromMilliseconds(250));
+}
+
+/// <summary>The shape of a run. The defaults are DESIGN-D 3.3's: 4096 groups of 256, 30 ms batches, 75 % duty, 64 iterations to start, 256 values every ~2 s.</summary>
+internal sealed record GpuLoadOptions(TimeSpan Duration)
+{
+    public int Groups { get; init; } = 4096;
+
+    public TimeSpan TargetBatch { get; init; } = TimeSpan.FromMilliseconds(30);
+
+    public double Duty { get; init; } = 0.75;
+
+    public TimeSpan VerifyEvery { get; init; } = TimeSpan.FromSeconds(2);
+
+    public int VerifyCount { get; init; } = 256;
+
+    public GpuLimits Limits { get; init; } = GpuLimits.Default;
+
+    /// <summary>Tests on WARP only: the device must then be the software adapter. The product leaves it false, which makes a software device a mismatch.</summary>
+    public bool ExpectSoftware { get; init; }
+}
+
+/// <summary>
+/// "In this process the GPU load is not tried again" (DESIGN-D 3.3): set when a native call did not return and the run was sealed without
+/// the owner thread's confirmation. The product uses <see cref="Process"/>; a test makes its own so that it does not retire the others.
+/// </summary>
+internal sealed class GpuRetryLatch
+{
+    private int _retired;
+
+    public static GpuRetryLatch Process { get; } = new();
+
+    public bool Retired => Volatile.Read(ref _retired) != 0;
+
+    public void Retire() => Volatile.Write(ref _retired, 1);
+}
+
+/// <summary>A device made for the target, or the reason it could not be (the adapter was no longer the selected one).</summary>
+internal sealed record GpuComputeCreation(IGpuCompute? Compute, GpuTargetRefusal? Refusal, string Detail);
+
+/// <summary>The pieces of a run that touch the machine: NVML, the target match, the adapter lease and the device. All called on the owner thread.</summary>
+internal interface IGpuSession
+{
+    /// <summary>The source of the target's temperature, or null when NVML is not there.</summary>
+    IGpuTemperatureSource? OpenTemperature(GpuLoadTarget target);
+
+    /// <summary>Looks at the machine again and says whether it is still the one that was selected. Called once before the device exists.</summary>
+    GpuTargetResult Verify(GpuLoadTarget target);
+
+    /// <summary>Opens the adapter of the target, makes the device on it, gives the adapter lease back, and returns the device (the caller owns it).</summary>
+    GpuComputeCreation CreateCompute(GpuLoadTarget target, int groups, ComLedger ledger);
+}
+
+/// <summary>The real session: shared NVML, the resolver over DXGI and NVML, the target's adapter lease and a device on exactly that adapter.</summary>
+internal sealed class RealGpuSession : IGpuSession
+{
+    private readonly GpuTargetResolver _resolver = GpuTargetResolver.CreateDefault();
+
+    public IGpuTemperatureSource? OpenTemperature(GpuLoadTarget target)
+    {
+        var reader = NvmlReader.OpenShared(out _);
+        return reader is null ? null : new NvmlGpuTemperatureSource(reader, target.NvmlHandle);
+    }
+
+    public GpuTargetResult Verify(GpuLoadTarget target) => _resolver.Verify(target);
+
+    public GpuComputeCreation CreateCompute(GpuLoadTarget target, int groups, ComLedger ledger)
+    {
+        // The lease is disposed at the end of this method on every path: the device holds its own references once it exists.
+        using var lease = GpuTargetAdapter.Open(target, out var refusal);
+        if (lease is null)
+        {
+            return new GpuComputeCreation(null, refusal ?? GpuTargetRefusal.ConfigurationChanged, "the adapter is not the selected one");
+        }
+
+        return new GpuComputeCreation(D3D11Compute.Create(new AdapterDeviceSource(lease.Adapter), groups, ledger), null, string.Empty);
+    }
+}
+
+internal enum GpuStartRefusal
+{
+    /// <summary>The run started.</summary>
+    None,
+
+    /// <summary>An earlier run in this process was sealed because a native call never returned.</summary>
+    Retired,
+
+    TargetRefused,
+
+    NoStartReading,
+
+    /// <summary>The temperature was 78 C or more before the device was made.</summary>
+    TooHotBeforeDevice,
+
+    /// <summary>The device was made, and the fresh reading right before the first dispatch was 78 C or more. No dispatch was made.</summary>
+    TooHotBeforeFirstDispatch,
+
+    /// <summary>The created device is not the adapter of the target (LUID) or not hardware.</summary>
+    DeviceMismatch,
+
+    DeviceCreateFailed,
+}
+
+/// <summary>What one run is known to have done. A snapshot: the owner thread cannot change it after the run has returned.</summary>
+internal sealed record GpuLoadResult
+{
+    public GpuStartRefusal Refusal { get; init; }
+
+    public GpuTargetRefusal? TargetRefusal { get; init; }
+
+    public string Detail { get; init; } = string.Empty;
+
+    public GpuRunEnd? End { get; init; }
+
+    public GpuCallResult? Fault { get; init; }
+
+    public int Batches { get; init; }
+
+    public long CheckedValues { get; init; }
+
+    public int Mismatches { get; init; }
+
+    public uint Iterations { get; init; }
+
+    public double? StartCelsius { get; init; }
+
+    public double? MaxCelsius { get; init; }
+
+    public GpuHeatFinding? Heat { get; init; }
+
+    public int PermittedDispatches { get; init; }
+
+    public int AbandonedTemperatureReads { get; init; }
+
+    public bool RanOnSoftware { get; init; }
+
+    /// <summary>The owner thread came back and cleaned up inside the stop limit. False when the run was sealed (a native call that did not return).</summary>
+    public bool EndConfirmed { get; init; }
+
+    public bool Sealed => !EndConfirmed && Refusal == GpuStartRefusal.None && End is not null;
+
+    /// <summary>From the end being decided to the procedure returning.</summary>
+    public TimeSpan StopTook { get; init; }
+
+    public int ComAcquired { get; init; }
+
+    public int ComReleased { get; init; }
+}
+
+/// <summary>
+/// One GPU load run (DESIGN-D 3.2, 3.3). The D3D device is made, used and released on one owner thread; the thread that calls <see cref="Run"/>
+/// only supervises. The temperature is watched on a thread of its own through a reader with a deadline per read. The end is decided once
+/// (<see cref="GpuRunState"/>), and a dispatch is permitted only while no end is decided and no reading is missing, so after the end no
+/// new dispatch starts, the first calibration dispatch included.
+/// <para>
+/// Order on the owner thread: NVML, a fresh temperature (&lt; 78 C or no start), the target is looked at again (<c>Verify</c>), the adapter is
+/// opened and the device made on it (the lease is given back), the device's own LUID and software flag are read and compared with the target
+/// (a different adapter or a software device is a refusal), the temperature is read again (&lt; 78 C), the watch starts, then calibration,
+/// batches and the answer check. Nothing is dispatched before all of that.
+/// </para>
+/// <para>
+/// A call that does not return: the owner thread publishes what it is inside and since when. The supervisor ends the run when that is older
+/// than the call's deadline (+ grace), and when the stop has been decided for longer than <see cref="GpuLimits.Stop"/> the result is sealed: the
+/// supervisor returns with <see cref="GpuLoadResult.EndConfirmed"/> false and the process is barred from another GPU run. Nothing outside the
+/// owner thread releases a COM pointer; when the stuck call returns, the owner thread finishes its clean-up and everything it has to say is dropped.
+/// </para>
+/// </summary>
+internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetryLatch latch)
+{
+    public GpuLoadResult Run(GpuLoadTarget target, GpuLoadOptions options, CancellationToken userStop)
+    {
+        if (latch.Retired)
+        {
+            return new GpuLoadResult { Refusal = GpuStartRefusal.Retired, Detail = "an earlier GPU run did not end; no retry in this process" };
+        }
+
+        var run = new Execution(session, clock, target, options);
+        return run.Go(userStop, latch);
+    }
+
+    private sealed class Execution(IGpuSession session, ILoadClock clock, GpuLoadTarget target, GpuLoadOptions options)
+    {
+        private readonly object _gate = new();
+        private readonly GpuRunState _state = new();
+        private readonly ComLedger _ledger = new();
+        private readonly ManualResetEventSlim _ownerDone = new(false);
+        private readonly GpuLimits _limits = options.Limits;
+        private string? _phaseOp;
+        private long _phaseSince;
+        private TimeSpan _phaseDeadline;
+        private bool _runStarted;
+        private long _runStart;
+        private GpuTemperatureReader? _reader;
+        private GpuTemperatureWatch? _watch;
+        private Thread? _monitor;
+        private GpuStartRefusal _refusal;
+        private GpuTargetRefusal? _targetRefusal;
+        private string _detail = string.Empty;
+        private GpuCallResult? _fault;
+        private int _batches;
+        private long _checked;
+        private int _mismatches;
+        private uint _iterations;
+        private bool _software;
+        private bool _released; // the run has returned: whatever the owner thread says from here on is dropped
+
+        public GpuLoadResult Go(CancellationToken userStop, GpuRetryLatch latch)
+        {
+            using var registration = userStop.Register(() => _state.TryFinish(GpuRunEnd.UserStopped, "stopped by the user"));
+            var owner = new Thread(Own) { IsBackground = true, Name = "PCMieru.GpuOwner" };
+            owner.Start();
+
+            var confirmed = true;
+            while (!_ownerDone.Wait(TimeSpan.FromMilliseconds(10)))
+            {
+                Supervise();
+                if (_state.End is not null && Stopwatch.GetElapsedTime(_state.EndedAt) >= _limits.Stop)
+                {
+                    confirmed = false;
+                    break;
+                }
+            }
+
+            // A stop that was decided as the owner finished still has to be confirmed inside the limit.
+            confirmed &= _state.End is null || Stopwatch.GetElapsedTime(_state.EndedAt) <= _limits.Stop + TimeSpan.FromMilliseconds(50);
+            if (!confirmed)
+            {
+                latch.Retire();
+            }
+            else
+            {
+                _monitor?.Join(_limits.Stop);
+            }
+
+            var stopTook = _state.End is null ? TimeSpan.Zero : Stopwatch.GetElapsedTime(_state.EndedAt);
+            GpuLoadResult result;
+            lock (_gate)
+            {
+                _released = true;
+                result = new GpuLoadResult
+                {
+                    Refusal = _refusal,
+                    TargetRefusal = _targetRefusal,
+                    Detail = _state.End is null ? _detail : _state.EndDetail,
+                    End = _state.End,
+                    Fault = _fault,
+                    Batches = _batches,
+                    CheckedValues = _checked,
+                    Mismatches = _mismatches,
+                    Iterations = _iterations,
+                    StartCelsius = _watch?.StartCelsius,
+                    MaxCelsius = _watch?.MaxCelsius,
+                    Heat = _state.Heat,
+                    PermittedDispatches = _state.PermittedDispatches,
+                    AbandonedTemperatureReads = _reader?.AbandonedReads ?? 0,
+                    RanOnSoftware = _software,
+                    EndConfirmed = confirmed,
+                    StopTook = stopTook,
+                    ComAcquired = _ledger.Acquired,
+                    ComReleased = _ledger.Released,
+                };
+            }
+
+            _reader?.Dispose();
+            return result;
+        }
+
+        // The supervisor's rules: the time is up, or a native call has been inside longer than its deadline.
+        private void Supervise()
+        {
+            string? op;
+            long since;
+            TimeSpan deadline;
+            bool started;
+            long runStart;
+            lock (_gate)
+            {
+                op = _phaseOp;
+                since = _phaseSince;
+                deadline = _phaseDeadline;
+                started = _runStarted;
+                runStart = _runStart;
+            }
+
+            if (started && clock.Elapsed(runStart) >= options.Duration)
+            {
+                _state.TryFinish(GpuRunEnd.Completed, "the time was up");
+            }
+
+            if (op is not null && clock.Elapsed(since) > deadline + _limits.WatchdogGrace)
+            {
+                _state.TryFinish(GpuRunEnd.DeviceFault, $"{op} did not return");
+            }
+        }
+
+        private void Enter(string op, TimeSpan deadline)
+        {
+            lock (_gate)
+            {
+                _phaseOp = op;
+                _phaseSince = clock.Timestamp;
+                _phaseDeadline = deadline;
+            }
+        }
+
+        private void Leave()
+        {
+            lock (_gate)
+            {
+                _phaseOp = null;
+            }
+        }
+
+        private void Refuse(GpuStartRefusal refusal, string detail, GpuTargetRefusal? target = null)
+        {
+            lock (_gate)
+            {
+                if (_released)
+                {
+                    return;
+                }
+
+                _refusal = refusal;
+                _detail = detail;
+                _targetRefusal = target;
+            }
+        }
+
+        private void Fault(GpuCallResult call)
+        {
+            lock (_gate)
+            {
+                if (!_released)
+                {
+                    _fault ??= call;
+                }
+            }
+
+            _state.TryFinish(GpuRunEnd.DeviceFault, call.ToString());
+        }
+
+        private void Own()
+        {
+            IGpuCompute? compute = null;
+            try
+            {
+                compute = Start();
+                if (compute is not null)
+                {
+                    Work(compute);
+                }
+            }
+            catch (GpuDeviceException ex)
+            {
+                Failed(ex.What, $"{ex.What} 0x{ex.HResult:X8}");
+            }
+            catch (Exception ex)
+            {
+                Failed("owner", ex.GetType().Name);
+            }
+            finally
+            {
+                try
+                {
+                    // Only this thread releases the device, and only now: also after a stop, a fault, or a seal that was made while it was away.
+                    compute?.Dispose();
+                }
+                catch (Exception)
+                {
+                    // Nothing is left to report to: the run was decided before this.
+                }
+
+                _ownerDone.Set();
+            }
+        }
+
+        // A failure on the owner thread: before the watch started it is a refusal to start; after, the end of the run.
+        private void Failed(string what, string detail)
+        {
+            bool started;
+            lock (_gate)
+            {
+                started = _runStarted;
+            }
+
+            if (started)
+            {
+                Fault(new GpuCallResult(GpuCallStatus.Failed, 0, 0, what));
+            }
+            else
+            {
+                Refuse(GpuStartRefusal.DeviceCreateFailed, detail);
+            }
+        }
+
+        // Everything before the first dispatch. Returns the device when the run may start, null (with the refusal set) when it may not.
+        private IGpuCompute? Start()
+        {
+            Enter("start", _limits.Startup);
+            var source = session.OpenTemperature(target);
+            if (source is null)
+            {
+                Refuse(GpuStartRefusal.TargetRefused, "NVML is not available", GpuTargetRefusal.NvmlUnavailable);
+                return null;
+            }
+
+            var reader = new GpuTemperatureReader(source);
+            var watch = new GpuTemperatureWatch(reader, clock, _state);
+            lock (_gate)
+            {
+                _reader = reader;
+                _watch = watch;
+            }
+
+            var first = watch.CheckStart(_limits.StartRead, _state.StopToken);
+            if (first.Result != GpuStartCheckResult.Ok)
+            {
+                RefuseTemperature(first, GpuStartRefusal.TooHotBeforeDevice);
+                return null;
+            }
+
+            var verified = session.Verify(target);
+            if (!verified.Ok)
+            {
+                Refuse(GpuStartRefusal.TargetRefused, verified.Detail, verified.Refusal);
+                return null;
+            }
+
+            var created = session.CreateCompute(target, options.Groups, _ledger);
+            if (created.Compute is null)
+            {
+                Refuse(GpuStartRefusal.TargetRefused, created.Detail, created.Refusal);
+                return null;
+            }
+
+            var compute = created.Compute;
+            var identity = compute.Identity;
+            lock (_gate)
+            {
+                _software = identity.IsSoftware;
+            }
+
+            if (identity.Luid != target.Luid || identity.IsSoftware != options.ExpectSoftware)
+            {
+                Refuse(GpuStartRefusal.DeviceMismatch, $"the device is {identity.Luid.Text} (software {identity.IsSoftware}), the target is {target.Luid.Text}");
+                return compute;
+            }
+
+            var second = watch.CheckStart(_limits.StartRead, _state.StopToken);
+            if (second.Result != GpuStartCheckResult.Ok)
+            {
+                RefuseTemperature(second, GpuStartRefusal.TooHotBeforeFirstDispatch);
+                return compute;
+            }
+
+            Leave();
+            lock (_gate)
+            {
+                _runStart = clock.Timestamp;
+                _runStarted = true;
+            }
+
+            _monitor = new Thread(watch.Run) { IsBackground = true, Name = "PCMieru.GpuWatch" };
+            _monitor.Start();
+            return compute;
+        }
+
+        private void RefuseTemperature(GpuStartCheck check, GpuStartRefusal tooHot)
+        {
+            if (check.Result == GpuStartCheckResult.TooHot)
+            {
+                Refuse(tooHot, $"{check.Celsius:0} C at the start");
+            }
+            else
+            {
+                Refuse(GpuStartRefusal.NoStartReading, $"no valid temperature reading ({check.Status})");
+            }
+        }
+
+        private void Work(IGpuCompute compute)
+        {
+            bool ok;
+            lock (_gate)
+            {
+                ok = _refusal == GpuStartRefusal.None;
+            }
+
+            if (!ok)
+            {
+                return;
+            }
+
+            var iterations = Calibrate(compute);
+            if (iterations == 0)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                _iterations = iterations;
+            }
+
+            var seed = 1u;
+            var lastCheck = 0L;
+            var checkedOnce = false;
+            while (!_state.StopToken.IsCancellationRequested)
+            {
+                if (clock.Elapsed(_runStart) >= options.Duration)
+                {
+                    _state.TryFinish(GpuRunEnd.Completed, "the time was up");
+                    return;
+                }
+
+                if (!Batch(compute, seed, iterations, out var took))
+                {
+                    return;
+                }
+
+                if (!checkedOnce || clock.Elapsed(lastCheck) >= options.VerifyEvery)
+                {
+                    if (!Verify(compute, seed, iterations))
+                    {
+                        return;
+                    }
+
+                    checkedOnce = true;
+                    lastCheck = clock.Timestamp;
+                }
+
+                seed++;
+                var rest = TimeSpan.FromMilliseconds(took.TotalMilliseconds * (1 - options.Duty) / Math.Max(0.05, options.Duty));
+                if (rest > TimeSpan.Zero && clock.WaitCancelled(rest, _state.StopToken))
+                {
+                    return;
+                }
+            }
+        }
+
+        // 64 iterations to start (the old port's), doubling to 5 ms, then scaled to the target batch. Every dispatch here asks permission first.
+        private uint Calibrate(IGpuCompute compute)
+        {
+            uint iterations = 64;
+            if (!Batch(compute, 1, iterations, out var took))
+            {
+                return 0;
+            }
+
+            while (took.TotalMilliseconds < 5 && iterations < (1u << 20))
+            {
+                iterations *= 2;
+                if (!Batch(compute, 1, iterations, out took))
+                {
+                    return 0;
+                }
+            }
+
+            if (took.TotalMilliseconds <= 0)
+            {
+                return iterations;
+            }
+
+            var scaled = iterations * options.TargetBatch.TotalMilliseconds / took.TotalMilliseconds;
+            return (uint)Math.Clamp(scaled, 16, 1 << 22);
+        }
+
+        // One dispatch, with permission first. False when the run is over (stopped, a fault, or the end was decided while it waited for a reading).
+        private bool Batch(IGpuCompute compute, uint seed, uint iterations, out TimeSpan took)
+        {
+            took = TimeSpan.Zero;
+            while (!_state.TryPermitDispatch())
+            {
+                if (_state.End is not null || _state.StopToken.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                // A reading is missing: new work waits for a fresh safe value (or for the end).
+                clock.WaitCancelled(TimeSpan.FromMilliseconds(25), _state.StopToken);
+            }
+
+            var started = clock.Timestamp;
+            Enter("dispatch", _limits.Dispatch);
+            var call = compute.Dispatch(seed, iterations, _limits.Dispatch);
+            Leave();
+            took = clock.Elapsed(started);
+            if (!call.Ok)
+            {
+                Fault(call);
+                return false;
+            }
+
+            lock (_gate)
+            {
+                if (!_released)
+                {
+                    _batches++;
+                }
+            }
+
+            return true;
+        }
+
+        // Up to 256 values of the batch just made against the CPU's. A wrong value is recorded and ends the run.
+        private bool Verify(IGpuCompute compute, uint seed, uint iterations)
+        {
+            Enter("readback", _limits.Readback);
+            var call = compute.ReadBack(options.VerifyCount, _limits.Readback, out var values);
+            Leave();
+            if (!call.Ok)
+            {
+                Fault(call);
+                return false;
+            }
+
+            var wrong = 0;
+            for (uint i = 0; i < values.Length; i++)
+            {
+                if (values[i] != D3D11Compute.Reference(i, seed, iterations))
+                {
+                    wrong++;
+                }
+            }
+
+            lock (_gate)
+            {
+                if (!_released)
+                {
+                    _checked += values.Length;
+                    _mismatches += wrong;
+                }
+            }
+
+            if (wrong > 0)
+            {
+                _state.TryFinish(GpuRunEnd.ComputeMismatch, $"{wrong} of {values.Length} values differ from the CPU's");
+                return false;
+            }
+
+            return true;
+        }
+    }
+}
