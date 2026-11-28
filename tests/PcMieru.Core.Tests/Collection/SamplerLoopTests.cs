@@ -301,6 +301,11 @@ public sealed class HistoryRingTests
     }
 }
 
+// Wall-clock asserts; nothing runs beside them.
+[CollectionDefinition("Timing", DisableParallelization = true)]
+public sealed class TimingCollection;
+
+[Collection("Timing")]
 public sealed class SamplerLoopTests
 {
     private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 10_000)
@@ -319,6 +324,7 @@ public sealed class SamplerLoopTests
         return condition();
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task It_resets_the_baseline_before_the_first_sample_and_then_samples_on_a_beat_never_faster_than_the_interval()
     {
@@ -339,6 +345,7 @@ public sealed class SamplerLoopTests
         Assert.False(loop.Running);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task The_next_sample_is_one_interval_after_the_start_of_the_last_not_after_its_end()
     {
@@ -357,6 +364,7 @@ public sealed class SamplerLoopTests
         Assert.Contains(gaps, gap => gap < 260);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_sample_that_overruns_the_beat_is_not_followed_by_another_at_once_and_never_overlaps()
     {
@@ -373,6 +381,7 @@ public sealed class SamplerLoopTests
         Assert.All(source.StartGapsMs, gap => Assert.True(gap >= 125, $"gap {gap:F1} ms: the loop did not rest after an overrun"));
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task Pausing_stops_sampling_and_resuming_drops_the_baseline_first()
     {
@@ -400,6 +409,7 @@ public sealed class SamplerLoopTests
         Assert.Equal(atPause, log[..resume].Count(l => l == "sample"));
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_refresh_request_is_ignored_while_paused()
     {
@@ -417,6 +427,7 @@ public sealed class SamplerLoopTests
         Assert.Equal(1, source.Calls);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_refresh_request_samples_now_instead_of_waiting_for_the_beat()
     {
@@ -433,6 +444,7 @@ public sealed class SamplerLoopTests
         Assert.Equal(2, source.Calls);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_burst_of_refresh_requests_during_a_sample_costs_one_more_sample_not_one_each()
     {
@@ -452,6 +464,7 @@ public sealed class SamplerLoopTests
         Assert.Equal(2, source.Calls);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task Minimizing_slows_the_beat_within_a_slice_and_restoring_speeds_it_up()
     {
@@ -545,6 +558,7 @@ public sealed class SamplerLoopTests
         Assert.Equal(Volatile.Read(ref good), loop.History.Count);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task Stopping_cancels_a_sample_that_is_in_flight_and_ends_the_loop()
     {
@@ -563,6 +577,7 @@ public sealed class SamplerLoopTests
         Assert.Empty(loop.History);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task Dispose_returns_promptly_is_repeatable_and_a_disposed_loop_refuses_to_start()
     {

@@ -4,6 +4,7 @@ using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Core.Tests.Collection;
 
+[Collection("Timing")]
 public sealed class GuardedStageTests
 {
     private static async Task<bool> WaitUntil(Func<bool> condition, int milliseconds = 5000)
@@ -59,6 +60,7 @@ public sealed class GuardedStageTests
         Assert.Equal(ValueStatus.Error, status);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_stuck_call_times_out_and_blocks_a_second_call_until_it_finishes()
     {
@@ -138,6 +140,7 @@ public sealed class GuardedStageTests
     }
 }
 
+[Collection("Timing")]
 public sealed class GpuSensorCacheTests
 {
     private sealed class FakeSensors(Func<CancellationToken, Task<Value<IReadOnlyList<GpuSensorReading>>>> read) : ISensorClient
@@ -182,6 +185,7 @@ public sealed class GpuSensorCacheTests
         }
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public void The_first_call_never_waits_and_says_nothing_was_read_yet()
     {

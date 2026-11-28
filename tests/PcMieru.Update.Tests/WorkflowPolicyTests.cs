@@ -94,7 +94,7 @@ public partial class WorkflowPolicyTests
         // 2026-11-22: the Update tests used the whole 20 minutes of the job and the log said nothing about where. A hung test is now stopped after the blame time and named.
         var yaml = Read(".github", "workflows", "ci.yml");
         var tests = Steps(yaml).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
-        Assert.Equal(2, tests.Length); // the rest, then the WARP tests alone (Ci_and_release_run_the_warp_tests_after_the_rest_in_a_step_of_their_own)
+        Assert.Equal(3, tests.Length); // the rest, then the WARP tests alone, then the timing tests alone (Ci_and_release_run_the_warp_and_timing_tests_after_the_rest_each_in_a_step_of_their_own)
 
         // The hang timeout of every step must come before the job's own limit, or it can never be the one that speaks.
         var limit = int.Parse(Regex.Match(yaml, @"^  test:\s*\r?\n(?:    .*\r?\n)*?    timeout-minutes:\s*(?<n>\d+)", RegexOptions.Multiline).Groups["n"].Value);
@@ -112,19 +112,44 @@ public partial class WorkflowPolicyTests
     }
 
     [Fact]
-    public void Ci_and_release_run_the_warp_tests_after_the_rest_in_a_step_of_their_own()
+    public void Ci_and_release_run_the_warp_and_timing_tests_after_the_rest_each_in_a_step_of_their_own()
     {
-        // 2026-11-29: the v0.7.0 Release failed three times, each on a different timing assert. The tests that create a WARP (software D3D11) device use every CPU
-        // of a small runner while the other test projects run beside them. So the rest runs without them, and they run after it, in one step, alone.
+        // 2026-11-29: the v0.7.0 Release failed again and again, each time on a timing assert. The tests that create a WARP (software D3D11) device use every CPU
+        // of a small runner, and the tests that assert on the wall clock (samples in a window, elapsed time) starve beside any other test project. So the rest runs
+        // without both, then the WARP tests run in one step, alone, then the timing tests in one step, alone.
         foreach (var name in new[] { "ci.yml", "release.yml" })
         {
             var tests = Steps(Read(".github", "workflows", name)).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
-            Assert.True(tests.Length == 2, $"{name}: expected the test step and the WARP step, found {tests.Length} dotnet test steps");
+            Assert.True(tests.Length == 3, $"{name}: expected the test step, the WARP step and the timing step, found {tests.Length} dotnet test steps");
 
-            // RealMachine stays out of the first (nothing of the rest is taken away), and the second runs only the WARP tests, on the same solution.
-            Assert.Contains("--filter \"Category!=RealMachine&Category!=Warp\"", CodeOf(tests[0]), StringComparison.Ordinal);
+            // RealMachine stays out of the first (nothing of the rest is taken away), the others run only their own category, on the same solution, in this order.
+            Assert.Contains("--filter \"Category!=RealMachine&Category!=Warp&Category!=Timing\"", CodeOf(tests[0]), StringComparison.Ordinal);
             Assert.Contains("--filter \"Category=Warp\"", CodeOf(tests[1]), StringComparison.Ordinal);
-            Assert.Contains("PcMieru.slnx", CodeOf(tests[1]), StringComparison.Ordinal);
+            Assert.Contains("--filter \"Category=Timing\"", CodeOf(tests[2]), StringComparison.Ordinal);
+            foreach (var test in tests)
+            {
+                Assert.Contains("PcMieru.slnx", CodeOf(test), StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public void Ci_and_release_build_once_before_the_tests_and_no_test_step_builds()
+    {
+        // A test step that builds compiles beside the tests of the other projects and starves the wall-clock asserts (release.yml's test step used to build).
+        foreach (var name in new[] { "ci.yml", "release.yml" })
+        {
+            var steps = Steps(Read(".github", "workflows", name));
+            var builds = steps.Where(s => CodeOf(s).Contains("dotnet build PcMieru.slnx -c Release", StringComparison.Ordinal)).ToArray();
+            var tests = steps.Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
+            Assert.True(builds.Length == 1, $"{name}: expected one solution build step, found {builds.Length}");
+            Assert.True(tests.Length > 0, $"{name}: no test step");
+
+            Assert.All(tests, test =>
+            {
+                Assert.Matches(@"\s--no-build\s", CodeOf(test));
+                Assert.True(steps.IndexOf(builds[0]) < steps.IndexOf(test), $"{name}: a test step comes before the build step");
+            });
         }
     }
 
