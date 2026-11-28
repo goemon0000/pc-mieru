@@ -284,7 +284,9 @@ internal static class TrialRig
     public static async Task<TrialResult> RunAsync(string testName, Injection injection, TimeSpan duration, Func<RunHandle, Task>? during = null)
     {
         var target = TrialTarget.Require();
-        Assert.False(CheckFeatures.GpuLoadOpen, "the GPU gate must be closed in the build under trial");
+        // The trial of 2026-11-29 ran on a build whose gate was closed; the gate was opened afterwards (v0.7.0). The runner below is built from an explicit
+        // procedure list, so what it runs does not depend on the gate: this only says that a re-run is of the build as released.
+        Assert.True(CheckFeatures.GpuLoadOpen, "the build under trial is the released one: the GPU gate is open");
 
         var folder = TrialOutput.ForTest(testName);
         var log = new EventLog(Path.Combine(folder, "events.jsonl"));

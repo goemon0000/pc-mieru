@@ -86,7 +86,7 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 | `get_storage_health` | なし | ドライブごとの健康（温度・使用率・予備領域・書き込み量など）。読めないものは `denied` / `unsupported` のまま |
 | `diagnose` | `duration`（1〜30 秒・既定 5） | その時間だけ観測し、観察（根拠つき）と上位プロセスを返す |
 | `get_report` | `duration`（0〜30 秒・既定 5） | GUI・CLI の `pcmi report` と同じ診断レポート（伏せ字つき） |
-| `get_check_history` | `kind`（system / cpu / memory / storage）と `limit`（1〜200・既定 20）、または `runId`（単独） | 保存済みの確認結果。一覧は `{ "entries": [...], "warnings": [...] }`、`runId` は当時の `pcm-check/1` を `{ "result": {...} }` で返す。確認は始めない |
+| `get_check_history` | `kind`（system / cpu / memory / storage / gpu）と `limit`（1〜200・既定 20）、または `runId`（単独） | 保存済みの確認結果。一覧は `{ "entries": [...], "warnings": [...] }`、`runId` は当時の `pcm-check/1` を `{ "result": {...} }` で返す。確認は始めない |
 | `get_parts_life` | なし | パーツぐらし（PC ミエルの中のゲーム）の今の様子。保存があるか、保存に経験値があるパーツごとのレベル（いま盤に並んでいる顔ぶれではなく、保存された経験値の一覧）、物語の進み、冒険の状態（所持金・今の旅）、最後に保存した時刻、旧アプリの保存が残っているか。窓は開かず、保存も変えない |
 
 ### `get_parts_life`（パーツぐらしの保存を読む）
@@ -110,9 +110,9 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 
 ### `get_check_history`（保存済みの確認結果を読む）
 
-PC の確認（システム・CPU・メモリ・ストレージ）が保存した結果を、新しい順に返します。**確認を始めることも、UAC を出すこともありません**。保存されたファイルを読むだけです。
+PC の確認（システム・CPU・メモリ・ストレージ・GPU）が保存した結果を、新しい順に返します。**確認を始めることも、UAC を出すこともありません**。保存されたファイルを読むだけです。GPU の負荷点検は、PC ミエルの窓から始めるものです。MCP から始めることはできません。
 
-- **一覧**: `kind`（省略すると全種類）と `limit`（既定 20、1〜200）。`pcmi check history` と同じ要約 `{ "entries": [...], "warnings": [...] }` を返します。読めないファイルがあっても一覧は成功し、数は `warnings` に出ます。
+- **一覧**: `kind`（`system`・`cpu`・`memory`・`storage`・`gpu`。省略すると全種類。GPU の負荷点検の結果だけが欲しいときは `{"kind":"gpu"}`）と `limit`（既定 20、1〜200）。`pcmi check history` と同じ要約 `{ "entries": [...], "warnings": [...] }` を返します。読めないファイルがあっても一覧は成功し、数は `warnings` に出ます。
 - **1 回分**: `runId`（UUID。ダッシュの有無と大文字小文字は問いません。波括弧・丸括弧つきは受け付けません）。`kind`・`limit` と一緒には渡せません。当時保存された `pcm-check/1` の結果を `{ "result": {...} }` で返します。
 - **エラー**（`isError: true`）は 3 つを区別します。
   - `not found`: その `runId` のファイルが無い。

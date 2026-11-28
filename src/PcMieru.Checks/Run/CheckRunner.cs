@@ -28,14 +28,20 @@ public sealed class CheckRunner : ICheckRunner
     private readonly Dictionary<CheckKind, ICheckProcedure> _procedures;
 
     /// <summary>
-    /// The runner of these services: the checks this build has (storage, system, CPU and memory). The GPU load check is registered only by a build
-    /// whose gate is open (<see cref="CheckFeatures.GpuLoadEnabled"/>, DESIGN-D §2); with the gate closed a request for it is refused before a
-    /// run exists, like any kind this runner does not have.
+    /// The runner of these services: the checks this build has (storage, system, CPU and memory, and the GPU load check while its gate is open:
+    /// <see cref="CheckFeatures.GpuLoadEnabled"/>, DESIGN-D §2). With the gate closed a request for the GPU check is refused before a run exists,
+    /// like any kind this runner does not have.
     /// </summary>
     public CheckRunner(CheckServices services)
-        : this(services, DefaultProcedures())
+        : this(services, DefaultProcedures(CheckFeatures.GpuLoadOpen))
     {
     }
+
+    /// <summary>
+    /// The runner a build whose gate is <paramref name="gpuOpen"/> has. The product never calls it (its gate is the constant); a test uses it
+    /// to keep the closed path covered once the constant is open.
+    /// </summary>
+    internal static CheckRunner ForGate(CheckServices services, bool gpuOpen) => new(services, DefaultProcedures(gpuOpen));
 
     internal CheckRunner(CheckServices services, IEnumerable<ICheckProcedure> procedures)
     {
@@ -46,11 +52,11 @@ public sealed class CheckRunner : ICheckRunner
     }
 
     // The procedures of the public runner. The gpu procedure is added here, and only when the gate is open (CheckFeatures.GpuLoadOpen, a
-    // compile-time constant that is false): a build with the gate closed registers none, and nothing else can add it (DESIGN-D 2, 9).
-    private static List<ICheckProcedure> DefaultProcedures()
+    // compile-time constant): a build with the gate closed registers none, and nothing else can add it (DESIGN-D 2, 9).
+    private static List<ICheckProcedure> DefaultProcedures(bool gpuOpen)
     {
         List<ICheckProcedure> procedures = [new StorageCheckProcedure(), new SystemCheckProcedure(), new CpuCheckProcedure(), new MemoryCheckProcedure()];
-        if (CheckFeatures.GpuLoadOpen)
+        if (gpuOpen)
         {
             procedures.Add(GpuCheckProcedure.Live());
         }

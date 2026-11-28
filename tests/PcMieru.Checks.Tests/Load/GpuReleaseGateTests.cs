@@ -3,9 +3,10 @@ using PcMieru.Checks.Tests.Run;
 namespace PcMieru.Checks.Tests.Load;
 
 /// <summary>
-/// The release gate of the GPU load check (DESIGN-D §2) and the contract that is there before the check itself is. The gate is a compile-time
-/// constant: this file is the one place that pins its value, so opening it is a visible change of two lines (the constant and the
-/// assertion), never a side effect of something else. None of these tests creates a D3D device or opens NVML.
+/// The release gate of the GPU load check (DESIGN-D §2) and the contract that was there before the check itself was. The gate is a compile-time
+/// constant: this file is the one place that pins its value, so changing it is a visible change of two lines (the constant and the
+/// assertion), never a side effect of something else. The closed path stays covered through <see cref="CheckRunner.ForGate"/>. None of these
+/// tests creates a D3D device or opens NVML.
 /// </summary>
 public sealed class GpuReleaseGateTests
 {
@@ -24,34 +25,51 @@ public sealed class GpuReleaseGateTests
     // ---- the gate ----
 
     [Fact]
-    public void The_gpu_load_gate_is_closed_in_this_build()
+    public void The_gpu_load_gate_is_open_in_this_build()
     {
-        // The pin. A step that opens the gate changes this line and CheckFeatures.GpuLoadEnabled together, after the real-machine check of §6.
-        Assert.False(CheckFeatures.GpuLoadEnabled);
-        Assert.False(CheckFeatures.GpuLoadOpen);
-        Assert.DoesNotContain(CheckKind.Gpu, CheckFeatures.OfferedKinds);
-        Assert.Equal([CheckKind.System, CheckKind.Cpu, CheckKind.Memory, CheckKind.Storage], CheckFeatures.OfferedKinds);
+        // The pin. It was closed until the real-machine trial of DESIGN-D §6; it was opened, with v0.7.0, after that trial of 2026-11-29.
+        // Changing the gate again changes this line and CheckFeatures.GpuLoadEnabled together.
+        Assert.True(CheckFeatures.GpuLoadEnabled);
+        Assert.True(CheckFeatures.GpuLoadOpen);
+        Assert.Contains(CheckKind.Gpu, CheckFeatures.OfferedKinds);
+        Assert.Equal([CheckKind.System, CheckKind.Cpu, CheckKind.Memory, CheckKind.Storage, CheckKind.Gpu], CheckFeatures.OfferedKinds);
     }
 
     [Fact]
-    public void The_public_runner_has_no_gpu_procedure_while_the_gate_is_closed()
+    public void The_public_runner_has_the_gpu_procedure_while_the_gate_is_open_and_building_it_touches_no_device()
+    {
+        // Only the registration is looked at. Nothing is run, so nothing here reaches NVML or a D3D device (the rig's factories throw when asked).
+        using var rig = new RunRig();
+
+        Assert.Contains(CheckKind.Gpu, new CheckRunner(rig.Services).SupportedKinds);
+        Assert.Contains(CheckKind.Gpu, rig.Runner.SupportedKinds);
+        Assert.Contains(CheckKind.Gpu, CheckRunner.ForGate(rig.Services, gpuOpen: true).SupportedKinds);
+    }
+
+    [Fact]
+    public void A_runner_built_with_the_gate_closed_has_no_gpu_procedure_and_every_other_kind()
     {
         using var rig = new RunRig();
 
-        Assert.DoesNotContain(CheckKind.Gpu, new CheckRunner(rig.Services).SupportedKinds);
-        Assert.DoesNotContain(CheckKind.Gpu, rig.Runner.SupportedKinds);
+        var closed = CheckRunner.ForGate(rig.Services, gpuOpen: false);
+
+        Assert.DoesNotContain(CheckKind.Gpu, closed.SupportedKinds);
+        Assert.Equal(new[] { CheckKind.System, CheckKind.Cpu, CheckKind.Memory, CheckKind.Storage }.Order(), closed.SupportedKinds.Order());
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_direct_gpu_request_is_refused_before_a_run_id_the_history_or_a_device(bool withDuration)
+    public async Task With_the_gate_closed_a_direct_gpu_request_is_refused_before_a_run_id_the_history_or_a_device(bool withDuration)
     {
-        // The rig's session and hardware factories throw when asked, so any attempt to reach a device would show up as another exception.
+        // The closed path, kept through the runner built for a closed gate (the public runner has the procedure now, and a request to it would be
+        // a real GPU run: this test must never send it one). The rig's session and hardware factories throw when asked, so any attempt to reach
+        // a device would show up as another exception.
         using var rig = new RunRig();
+        var closed = CheckRunner.ForGate(rig.Services, gpuOpen: false);
         var request = withDuration ? new CheckRequest(CheckKind.Gpu, TimeSpan.FromSeconds(30)) : new CheckRequest(CheckKind.Gpu);
 
-        await Assert.ThrowsAsync<NotSupportedException>(() => rig.Runner.RunAsync(request, null, CancellationToken.None));
+        await Assert.ThrowsAsync<NotSupportedException>(() => closed.RunAsync(request, null, CancellationToken.None));
 
         Assert.Empty(rig.History.Saved);
         Assert.Equal(Kit.Id(1), rig.NextRunId()); // no run id was taken by the refused request
@@ -136,7 +154,7 @@ public sealed class GpuReleaseGateTests
     // ---- saved gpu results are readable whatever the gate says ----
 
     [Fact]
-    public async Task A_saved_gpu_result_is_read_by_run_id_and_in_the_generic_list_with_the_gate_closed()
+    public async Task A_saved_gpu_result_is_read_by_run_id_and_in_the_generic_list_whatever_the_gate_says()
     {
         using var rig = new RunRig();
         var result = Samples.EveryId(CheckKind.Gpu);

@@ -43,7 +43,7 @@ internal sealed class McpTools
 
     /// <param name="gpuOffered">
     /// Whether <c>get_check_history</c> names gpu among the kinds it takes (DESIGN-D §2). The product passes the gate (<see cref="CheckFeatures.GpuLoadOpen"/>,
-    /// false); only a test assembly can pass anything else. There is no switch for it in the environment, the registry or an argument.
+    /// true since 0.7.0); only a test assembly can pass anything else. There is no switch for it in the environment, the registry or an argument.
     /// </param>
     internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView, bool gpuOffered)
     {
@@ -166,12 +166,14 @@ internal sealed class McpTools
         ];
     }
 
-    // The kinds a caller may name in get_check_history (DESIGN-D §2): every kind, minus gpu while the gate is closed. A saved gpu result is still
+    // The kinds a caller may name in get_check_history (DESIGN-D §2): every kind, minus gpu if the gate were closed. A saved gpu result is still
     // returned by runId and in the list without a kind; only the name is not offered or accepted as a filter.
     private static CheckKind[] OfferedKindsFor(bool gpuOffered)
     {
-        List<CheckKind> kinds = [.. CheckFeatures.OfferedKinds];
-        if (gpuOffered && !kinds.Contains(CheckKind.Gpu))
+        // Built from the kinds the checks know, in the order of CheckFeatures.OfferedKinds, so that a test can reach the closed surface (gpuOffered
+        // false) as well as the open one while the product's own gate is open.
+        List<CheckKind> kinds = [.. CheckFeatures.OfferedKinds.Where(static k => k != CheckKind.Gpu)];
+        if (gpuOffered)
         {
             kinds.Add(CheckKind.Gpu);
         }

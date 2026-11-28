@@ -317,12 +317,13 @@ public sealed class GpuCheckProcedureTests
     // ---- the gate ----
 
     [Fact]
-    public void The_public_runner_does_not_have_the_check_while_the_gate_is_closed_and_a_runner_given_the_procedure_does()
+    public void The_public_runner_has_the_check_while_the_gate_is_open_a_closed_one_does_not_and_a_runner_given_the_procedure_does()
     {
         using var rig = new RunRig();
 
-        Assert.False(CheckFeatures.GpuLoadOpen);
-        Assert.DoesNotContain(CheckKind.Gpu, new CheckRunner(rig.Services).SupportedKinds);
+        Assert.True(CheckFeatures.GpuLoadOpen);
+        Assert.Contains(CheckKind.Gpu, new CheckRunner(rig.Services).SupportedKinds);
+        Assert.DoesNotContain(CheckKind.Gpu, CheckRunner.ForGate(rig.Services, gpuOpen: false).SupportedKinds);
         Assert.Contains(CheckKind.Gpu, new CheckRunner(rig.Services, [new GpuCheckProcedure(Seams(new WarpSession(Cool), OneCard()))]).SupportedKinds);
     }
 

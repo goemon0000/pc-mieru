@@ -7,18 +7,18 @@ namespace PcMieru.Checks;
 public static class CheckFeatures
 {
     /// <summary>
-    /// Whether the GPU load check may be started and found. False until the real-machine check of DESIGN-D §6 is done. While it is false the
-    /// default <see cref="CheckRunner"/> has no GPU procedure, the GUI makes no GPU control, <c>check gpu</c> is an unknown verb of the CLI and
-    /// the MCP <c>get_check_history</c> neither lists nor accepts <c>gpu</c> as a kind. A saved gpu result is still read, by runId and in the
-    /// generic list, whatever this is.
+    /// Whether the GPU load check may be started and found. Opened with v0.7.0, after the real-machine trial of DESIGN-D §6 (2026-11-29). While
+    /// it is true the default <see cref="CheckRunner"/> has the GPU procedure, the GUI makes the GPU control and the MCP <c>get_check_history</c>
+    /// lists and accepts <c>gpu</c> as a kind. <c>check gpu</c> stays an unknown verb of the CLI: a load is started from the window only. A build
+    /// with this false has none of that. A saved gpu result is read, by runId and in the generic list, whatever this is.
     /// </summary>
-    internal const bool GpuLoadEnabled = false;
+    internal const bool GpuLoadEnabled = true;
 
     /// <summary>The gate as a read-only value for the other assemblies (the CLI, the MCP server and the GUI). Not a switch.</summary>
     public static bool GpuLoadOpen => GpuLoadEnabled;
 
     /// <summary>
-    /// The kinds a caller may start or ask for by name: every kind, minus gpu while its gate is closed. Saved results of any kind are readable
+    /// The kinds a caller may start or ask for by name: every kind, minus gpu if its gate were closed. Saved results of any kind are readable
     /// regardless (DESIGN-D §2).
     /// </summary>
     public static IReadOnlyList<CheckKind> OfferedKinds { get; } = BuildOfferedKinds();

@@ -4,9 +4,10 @@ using PcMieru.Core;
 namespace PcMieru.Gui.Tests;
 
 /// <summary>
-/// The GPU part of the load tab (DESIGN-D 4.1, 5a). The product's gate is closed: <see cref="CheckController.Gpu"/> is null there and the tab makes no GPU
-/// control. A test reaches the open tab only by giving the controller a <see cref="GpuOffer"/> over fakes (or <c>gpuOffered: true</c> to
-/// <see cref="CheckComposition.Create"/>, an internal parameter of this assembly's reach); there is no switch in the product. Nothing here opens a device.
+/// The GPU part of the load tab (DESIGN-D 4.1, 5a). The product's gate is open (0.7.0): <see cref="CheckController.Gpu"/> is a <see cref="GpuOffer"/>
+/// there. The closed tab, which has no GPU control, is reached only through <c>gpuOffered: false</c> of <see cref="CheckComposition.Create"/> (an internal
+/// parameter of this assembly's reach); there is no switch in the product. The runs here are the fake runner's: nothing here opens a device or starts a
+/// real GPU load.
 /// </summary>
 public sealed class GpuTabTests
 {
@@ -106,16 +107,15 @@ public sealed class GpuTabTests
     }
 
     [Fact]
-    public void The_closed_product_tab_has_no_gpu_control_and_never_asks_for_a_device()
+    public void The_closed_tab_has_no_gpu_control_and_never_asks_for_a_device()
     {
-        Assert.False(CheckFeatures.GpuLoadOpen);
         var asked = 0;
         var root = Path.Combine(Path.GetTempPath(), "pcmi-gpu-closed-" + Guid.NewGuid().ToString("N"));
         Ui.Run(ui =>
         {
             using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
-            // The normal path: no gate argument, the real runner (fake: false) and a counting factory for the machine's cards.
-            using var controller = CheckComposition.Create(services, dataRoot: root, fake: false, realDevices: () =>
+            // The closed gate (the product's is open since 0.7.0, so it is given), the real runner (fake: false) and a counting factory for the machine's cards.
+            using var controller = CheckComposition.Create(services, dataRoot: root, fake: false, gpuOffered: false, realDevices: () =>
             {
                 asked++;
                 return new FakeGpuDeviceSource();
@@ -352,6 +352,34 @@ public sealed class GpuTabTests
             ui.Pump();
             Assert.Contains(CheckFormat.KindName(CheckKind.Gpu), Enumerable.Range(0, 4).Select(c => rig.History.ListText(0, c)));
         });
+    }
+
+    [Fact]
+    public void The_open_product_tab_has_the_gpu_control_and_asks_for_the_cards_only_when_gpu_is_picked()
+    {
+        // The normal path: no gate argument, the real runner (fake: false) and a counting factory for the machine's cards. Nothing is started: a start
+        // here would be a real GPU load, so this test only looks, picks the kind and reads the list of cards its factory gave.
+        var asked = 0;
+        var root = Path.Combine(Path.GetTempPath(), "pcmi-gpu-open-" + Guid.NewGuid().ToString("N"));
+        Ui.Run(ui =>
+        {
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var controller = CheckComposition.Create(services, dataRoot: root, fake: false, realDevices: () =>
+            {
+                asked++;
+                return new FakeGpuDeviceSource();
+            });
+            Assert.NotNull(controller.Gpu);
+            using var rig = new Rig(controller);
+            ui.Pump();
+            Assert.Equal(0, asked);
+            PickGpu(ui, rig);
+            Assert.Equal(CheckKind.Gpu, rig.Load.SelectedKind);
+            Assert.Equal(2, rig.Load.GpuPart!.Cards.Count);
+            Assert.True(asked > 0);
+            Assert.False(rig.Checks.IsBusy);
+        });
+        Assert.False(Directory.Exists(root));
     }
 
     [Fact]

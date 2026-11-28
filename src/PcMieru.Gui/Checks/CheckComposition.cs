@@ -16,7 +16,7 @@ internal static class CheckComposition
     /// <param name="fake">True: the fake runner and the in-memory history, touching nothing. Null: follows <c>--fakes</c>.</param>
     /// <param name="legacyDirectory">The checks folder of v0.7.4, only read, once, by the baseline. With the default data folder it is <see cref="CheckHistoryStore.DefaultLegacyDirectory"/>; with a given one, null unless given.</param>
     /// <param name="hold">With the fake runner only: the smoke run's way to hold one load run still. Null: none.</param>
-    /// <param name="gpuOffered">Whether the GPU check is offered. Null: <see cref="CheckFeatures.GpuLoadOpen"/>, which the product leaves false (DESIGN-D 9: nothing in the environment, the registry or the command line sets it). Only a test assembly gives another value.</param>
+    /// <param name="gpuOffered">Whether the GPU check is offered. Null: <see cref="CheckFeatures.GpuLoadOpen"/>, which is true in the product since 0.7.0 (DESIGN-D 9: nothing in the environment, the registry or the command line sets it). Only a test assembly gives another value.</param>
     /// <param name="realDevices">The cards of the machine, for the real runner only. Null: <see cref="GpuPickerSources.Live"/>. It is called when the GPU kind is picked, never while the window is built, and never with <c>--fakes</c>.</param>
     /// <param name="gpuScenario">With the fake runner only: how its GPU run ends.</param>
     public static CheckController Create(PcMieruServices services, string? dataRoot = null, bool? fake = null, string? legacyDirectory = null, FakeCheckHold? hold = null, bool? gpuOffered = null, Func<IGpuPickerSource>? realDevices = null, FakeGpuScenario gpuScenario = FakeGpuScenario.Completed)

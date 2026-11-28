@@ -92,13 +92,14 @@ public class McpCheckHistoryTests
         Assert.Equal("object", (string?)schema["type"]);
         Assert.False((bool)schema["additionalProperties"]!);
         Assert.Equal(["kind", "limit", "runId"], schema["properties"]!.AsObject().Select(p => p.Key).Order().ToArray());
-        Assert.Equal(["system", "cpu", "memory", "storage"], schema["properties"]!["kind"]!["enum"]!.AsArray().Select(n => (string)n!).ToArray());
+        Assert.Equal(["system", "cpu", "memory", "storage", "gpu"], schema["properties"]!["kind"]!["enum"]!.AsArray().Select(n => (string)n!).ToArray());
         Assert.Equal(1, (int)schema["properties"]!["limit"]!["minimum"]!);
         Assert.Equal(200, (int)schema["properties"]!["limit"]!["maximum"]!);
         Assert.Equal(20, (int)schema["properties"]!["limit"]!["default"]!);
         Assert.Equal("string", (string?)schema["properties"]!["runId"]!["type"]);
         Assert.Null(schema["required"]);
         Assert.Contains("never starts a check", (string)tool["description"]!, StringComparison.Ordinal);
+        Assert.Contains("gpu", (string)tool["description"]!, StringComparison.Ordinal);
     }
 
     // ---- a list ----------------------------------------------------------------------------------------------------------------------------
@@ -254,7 +255,7 @@ public class McpCheckHistoryTests
     [InlineData("{\"limit\":1.5}", "'limit'")]
     [InlineData("{\"limit\":\"5\"}", "'limit'")]
     [InlineData("{\"limit\":true}", "'limit'")]
-    [InlineData("{\"kind\":\"gpu\"}", "kind")]
+    [InlineData("{\"kind\":\"nope\"}", "kind")]
     [InlineData("{\"kind\":5}", "kind")]
     [InlineData("{\"foo\":1}", "unknown argument 'foo'")]
     [InlineData("{\"runId\":5}", "runId")]
@@ -311,11 +312,12 @@ public class McpCheckHistoryTests
     }
 
     [Fact]
-    public async Task The_gpu_kind_is_neither_offered_nor_accepted_while_the_gate_is_closed_and_a_saved_gpu_result_is_still_readable()
+    public async Task The_gpu_kind_is_neither_offered_nor_accepted_by_a_server_whose_gate_is_closed_and_a_saved_gpu_result_is_still_readable()
     {
         // DESIGN-D §2: the tool names the kinds a caller may ask for from CheckFeatures.OfferedKinds; saved results of any kind stay readable.
-        Assert.False(CheckFeatures.GpuLoadOpen);
-        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
+        // The product's gate is open now, so the closed surface is reached through the gate parameter of the server (a test-only constructor).
+        using var services = McpRun.Services();
+        var messages = await McpRun.RunWithHistoryAsync(McpRun.EmptyHistory(), null, false, services.Insights, services.Redactor, McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
         var tool = McpRun.Reply(messages, "t")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == ToolName)!;
         Assert.DoesNotContain("gpu", tool["inputSchema"]!["properties"]!["kind"]!["enum"]!.AsArray().Select(n => (string)n!), StringComparer.Ordinal);
         Assert.DoesNotContain("gpu", (string?)tool["description"], StringComparison.OrdinalIgnoreCase);
@@ -325,15 +327,15 @@ public class McpCheckHistoryTests
         await CheckSamples.SeedAsync(data.Checks, CheckSamples.SystemOk(1), gpu);
         var history = CheckHistory.OpenReadOnly(data.Checks);
 
-        var byKind = await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}");
+        var byKind = await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}", gpuOffered: false);
         Assert.True(IsError(byKind), byKind.ToJsonString());
         Assert.Contains("kind", Text(byKind), StringComparison.Ordinal);
 
-        var byId = await McpRun.HistoryToolAsync(history, Args(gpu.RunId));
+        var byId = await McpRun.HistoryToolAsync(history, Args(gpu.RunId), gpuOffered: false);
         Assert.False(IsError(byId), byId.ToJsonString());
         Assert.Equal("gpu", (string?)Data(byId)["result"]!["kind"]);
 
-        var all = Data(await McpRun.HistoryToolAsync(history, "{}"))["entries"]!.AsArray();
+        var all = Data(await McpRun.HistoryToolAsync(history, "{}", gpuOffered: false))["entries"]!.AsArray();
         Assert.Equal([gpu.RunId.ToString("D"), CheckSamples.Id(1).ToString("D")], all.Select(e => (string)e!["runId"]!).ToArray());
         Assert.Equal("gpu", (string?)all[0]!["kind"]);
     }
@@ -748,10 +750,11 @@ public class McpCheckHistoryTests
     [Fact]
     public async Task When_the_gate_is_open_the_kind_enum_and_parser_accept_gpu_and_saved_gpu_runs_are_returned_read_only()
     {
-        // The open surface is reached only from here: an internal constructor parameter, never an environment variable, a registry value or an argument.
-        Assert.False(CheckFeatures.GpuLoadOpen);
+        // The product's gate is open (0.7.0), so a server with no gate argument has this surface; the argument (a test-only constructor parameter,
+        // never an environment variable, a registry value or a command-line argument) can only give the same or the closed one.
+        Assert.True(CheckFeatures.GpuLoadOpen);
         using var services = McpRun.Services();
-        var messages = await McpRun.RunWithHistoryAsync(McpRun.EmptyHistory(), null, true, services.Insights, services.Redactor, McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
+        var messages = await McpRun.RunWithHistoryAsync(McpRun.EmptyHistory(), null, null, services.Insights, services.Redactor, McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
         var tool = McpRun.Reply(messages, "t")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == ToolName)!;
         Assert.Contains("gpu", tool["inputSchema"]!["properties"]!["kind"]!["enum"]!.AsArray().Select(n => (string)n!), StringComparer.Ordinal);
         Assert.Contains("gpu", (string?)tool["description"], StringComparison.OrdinalIgnoreCase);
@@ -761,20 +764,22 @@ public class McpCheckHistoryTests
         await CheckSamples.SeedAsync(data.Checks, CheckSamples.SystemOk(1), gpu);
         var history = CheckHistory.OpenReadOnly(data.Checks);
 
-        var byKind = await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}", gpuOffered: true);
+        var byKind = await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}");
         Assert.False(IsError(byKind), byKind.ToJsonString());
         var entries = Data(byKind)["entries"]!.AsArray();
         Assert.Equal([gpu.RunId.ToString("D")], entries.Select(e => (string)e!["runId"]!).ToArray());
         Assert.Equal("gpu", (string?)entries[0]!["kind"]);
 
-        var byId = await McpRun.HistoryToolAsync(history, Args(gpu.RunId), gpuOffered: true);
+        var byId = await McpRun.HistoryToolAsync(history, Args(gpu.RunId));
         Assert.False(IsError(byId), byId.ToJsonString());
         Assert.Equal("gpu", (string?)Data(byId)["result"]!["kind"]);
 
-        // A kind that does not exist is still an argument error, and the closed (product) server still refuses gpu on the very same history.
+        // The explicit open gate is the same as the product's. A kind that does not exist is still an argument error, and a server whose gate is
+        // closed still refuses gpu on the very same history (and still reads the saved run by its id).
+        Assert.False(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}", gpuOffered: true)));
+        Assert.True(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"nope\"}")));
         Assert.True(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"nope\"}", gpuOffered: true)));
-        Assert.True(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}")));
         Assert.True(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}", gpuOffered: false)));
-        Assert.False(IsError(await McpRun.HistoryToolAsync(history, Args(gpu.RunId))));
+        Assert.False(IsError(await McpRun.HistoryToolAsync(history, Args(gpu.RunId), gpuOffered: false)));
     }
 }
