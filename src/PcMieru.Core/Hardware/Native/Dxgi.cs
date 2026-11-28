@@ -30,6 +30,34 @@ internal sealed record KmtAdapterInfo(uint Bus, uint Device, uint Function, bool
     public bool HasPciAddress => Bus != uint.MaxValue && Device != ushort.MaxValue && Function != ushort.MaxValue;
 }
 
+/// <summary>The adapter list and whether it is the whole list (see <see cref="Dxgi.EnumerateChecked"/>).</summary>
+internal sealed record DxgiScan(IReadOnlyList<DxgiAdapter> Adapters, bool Complete);
+
+/// <summary>
+/// One <c>IDXGIAdapter1</c> reference (<see cref="Adapter"/>) with what DXGI and the display kernel driver say about it: the description with the
+/// LUID, and the PCI location (null when the kernel gives none). Dispose releases the COM reference once; the pointer is zero afterwards.
+/// </summary>
+internal sealed class DxgiAdapterLease : IDisposable
+{
+    private IntPtr _adapter;
+
+    public DxgiAdapterLease(IntPtr adapter, DxgiAdapter description, KmtAdapterInfo? pci)
+    {
+        _adapter = adapter;
+        Description = description;
+        Pci = pci;
+    }
+
+    /// <summary>The <c>IDXGIAdapter1*</c>, or zero after Dispose.</summary>
+    public IntPtr Adapter => _adapter;
+
+    public DxgiAdapter Description { get; }
+
+    public KmtAdapterInfo? Pci { get; }
+
+    public void Dispose() => Dxgi.ReleaseCom(Interlocked.Exchange(ref _adapter, IntPtr.Zero));
+}
+
 internal static partial class DxgiNative
 {
     [DllImport("dxgi.dll", ExactSpelling = true)]
@@ -103,7 +131,19 @@ internal static unsafe class Dxgi
     private const uint KmtAdapterAddress = 6;
     private const uint KmtAdapterType = 15;
 
-    public static IReadOnlyList<DxgiAdapter>? Enumerate(out int hresult)
+    private static readonly Guid IidFactory4 = new("1bc6ea02-ef36-464f-bf0c-21ca39e5168a");
+    private static readonly Guid IidAdapter1 = new("29038f61-3839-4626-91fd-086879011a05");
+    private const int EnumAdapterByLuidSlot = 26; // IUnknown 0-2, IDXGIObject 3-6, Factory 7-11, Factory1 12-13, Factory2 14-24, Factory3 25, Factory4 26
+    private const int MaxAdapters = 32;
+    private const int ErrorNotFound = unchecked((int)0x887A0002); // DXGI_ERROR_NOT_FOUND: the normal end of the list
+
+    public static IReadOnlyList<DxgiAdapter>? Enumerate(out int hresult) => EnumerateChecked(out hresult)?.Adapters;
+
+    /// <summary>
+    /// The same list, with a statement whether it is the whole list: false when DXGI ended it with an error other than "no more adapters",
+    /// an adapter's description could not be read, or the cap was reached. The GPU check refuses to pick a target from a list it cannot trust.
+    /// </summary>
+    public static DxgiScan? EnumerateChecked(out int hresult)
     {
         var iid = IidFactory1;
         hresult = DxgiNative.CreateDXGIFactory1(ref iid, out var factory);
@@ -113,38 +153,32 @@ internal static unsafe class Dxgi
         }
 
         var list = new List<DxgiAdapter>();
+        var ended = false; // DXGI said "no more adapters"
+        var clean = true; // every adapter listed could be described
         try
         {
             var vtbl = *(IntPtr**)factory;
             var enumAdapters = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)vtbl[EnumAdapters1Slot];
-            for (uint i = 0; i < 32; i++)
+            for (uint i = 0; i < MaxAdapters; i++)
             {
                 IntPtr adapter;
                 var hr = enumAdapters(factory, i, &adapter);
                 if (hr < 0)
                 {
+                    ended = hr == ErrorNotFound;
                     break;
                 }
 
                 try
                 {
-                    var avtbl = *(IntPtr**)adapter;
-                    var getDesc = (delegate* unmanaged[Stdcall]<IntPtr, DxgiNative.Desc1*, int>)avtbl[GetDesc1Slot];
-                    DxgiNative.Desc1 d = default;
-                    if (getDesc(adapter, &d) >= 0)
+                    var described = Describe(adapter);
+                    if (described is null)
                     {
-                        list.Add(new DxgiAdapter(
-                            new string(d.Description).TrimEnd('\0').Trim(),
-                            d.VendorId,
-                            d.DeviceId,
-                            d.SubSysId,
-                            d.Revision,
-                            d.DedicatedVideoMemory,
-                            d.DedicatedSystemMemory,
-                            d.SharedSystemMemory,
-                            d.LuidLow,
-                            d.LuidHigh,
-                            d.Flags));
+                        clean = false;
+                    }
+                    else
+                    {
+                        list.Add(described);
                     }
                 }
                 finally
@@ -158,7 +192,80 @@ internal static unsafe class Dxgi
             ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Vtbl(factory)[ReleaseSlot])(factory);
         }
 
-        return list;
+        return new DxgiScan(list, ended && clean);
+    }
+
+    /// <summary>
+    /// The <c>IDXGIAdapter1</c> whose LUID is the one asked for, or null when there is none (or DXGI fails; see <paramref name="hresult"/>). The
+    /// caller owns the returned lease and must dispose it. The LUID and the PCI location in it are what DXGI and the display kernel driver report
+    /// for the adapter that came back, so the caller can check that it is the one it meant. No D3D device is created here.
+    /// </summary>
+    public static DxgiAdapterLease? TryOpenAdapter(uint luidLow, int luidHigh, out int hresult)
+    {
+        var iid = IidFactory4;
+        hresult = DxgiNative.CreateDXGIFactory1(ref iid, out var factory);
+        if (hresult < 0 || factory == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            var enumByLuid = (delegate* unmanaged[Stdcall]<IntPtr, long, Guid*, IntPtr*, int>)Vtbl(factory)[EnumAdapterByLuidSlot];
+            var adapterIid = IidAdapter1;
+            IntPtr adapter = IntPtr.Zero;
+            hresult = enumByLuid(factory, ((long)luidHigh << 32) | luidLow, &adapterIid, &adapter);
+            if (hresult < 0 || adapter == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var described = Describe(adapter);
+            if (described is null || described.LuidLow != luidLow || described.LuidHigh != luidHigh)
+            {
+                // Not the adapter that was asked for (or not readable): hand nothing back rather than something that might be another card.
+                ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Vtbl(adapter)[ReleaseSlot])(adapter);
+                return null;
+            }
+
+            return new DxgiAdapterLease(adapter, described, QueryKmt(described.LuidLow, described.LuidHigh));
+        }
+        finally
+        {
+            ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Vtbl(factory)[ReleaseSlot])(factory);
+        }
+    }
+
+    /// <summary>Releases one COM reference. Used by <see cref="DxgiAdapterLease"/>.</summary>
+    internal static void ReleaseCom(IntPtr obj)
+    {
+        if (obj != IntPtr.Zero)
+        {
+            ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Vtbl(obj)[ReleaseSlot])(obj);
+        }
+    }
+
+    private static DxgiAdapter? Describe(IntPtr adapter)
+    {
+        var getDesc = (delegate* unmanaged[Stdcall]<IntPtr, DxgiNative.Desc1*, int>)Vtbl(adapter)[GetDesc1Slot];
+        DxgiNative.Desc1 d = default;
+        if (getDesc(adapter, &d) < 0)
+        {
+            return null;
+        }
+
+        return new DxgiAdapter(
+            new string(d.Description).TrimEnd('\0').Trim(),
+            d.VendorId,
+            d.DeviceId,
+            d.SubSysId,
+            d.Revision,
+            d.DedicatedVideoMemory,
+            d.DedicatedSystemMemory,
+            d.SharedSystemMemory,
+            d.LuidLow,
+            d.LuidHigh,
+            d.Flags);
     }
 
     private static IntPtr* Vtbl(IntPtr obj) => *(IntPtr**)obj;
