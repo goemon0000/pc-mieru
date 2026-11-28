@@ -1,0 +1,405 @@
+using PcMieru.Checks;
+using PcMieru.Core;
+
+namespace PcMieru.Gui.Tests;
+
+/// <summary>
+/// The GPU part of the load tab (DESIGN-D 4.1, 5a). The product's gate is closed: <see cref="CheckController.Gpu"/> is null there and the tab makes no GPU
+/// control. A test reaches the open tab only by giving the controller a <see cref="GpuOffer"/> over fakes (or <c>gpuOffered: true</c> to
+/// <see cref="CheckComposition.Create"/>, an internal parameter of this assembly's reach); there is no switch in the product. Nothing here opens a device.
+/// </summary>
+public sealed class GpuTabTests
+{
+    private const string ShotsFolderVariable = "PCMIERU_C48_SHOTS";
+
+    private sealed class Rig : IDisposable
+    {
+        private readonly IDisposable _locale;
+        private readonly ThemeService _theme = new(ThemeMode.Light);
+
+        public Rig(CheckController checks, Language language = Language.En)
+        {
+            _locale = Harness.Locale(language);
+            Services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            Pump = new SnapshotPump(Services);
+            Checks = checks.Watched();
+            Context = new GuiContext(Services, Pump, _theme, new GuiSettings(), checks: Checks);
+            Page = new ChecksPage(Context);
+            Host = new Form { ShowInTaskbar = false, ClientSize = new Size(1000, 700) };
+            Host.Controls.Add(Page);
+            Page.OnActivated();
+            Page.SelectTab("load");
+        }
+
+        public PcMieruServices Services { get; }
+
+        public SnapshotPump Pump { get; }
+
+        public CheckController Checks { get; }
+
+        public GuiContext Context { get; }
+
+        public ChecksPage Page { get; }
+
+        public Form Host { get; }
+
+        public LoadCheckTab Load => (LoadCheckTab)Page.TabOf("load");
+
+        public CheckHistoryTab History => (CheckHistoryTab)Page.TabOf("history");
+
+        public void Dispose()
+        {
+            Host.Dispose();
+            Checks.Dispose();
+            Pump.Dispose();
+            Services.Dispose();
+            _locale.Dispose();
+        }
+    }
+
+    private static CheckController Open(Func<ICheckRunner> runner, IReadOnlyCheckHistory history, IGpuPickerSource devices) =>
+        new(runner, history) { Gpu = new GpuOffer(() => devices) };
+
+    private static IEnumerable<Control> All(Control root)
+    {
+        foreach (Control child in root.Controls)
+        {
+            yield return child;
+            foreach (var inner in All(child))
+            {
+                yield return inner;
+            }
+        }
+    }
+
+    private static void PickGpu(QueueContext ui, Rig rig)
+    {
+        rig.Load.PressKind(CheckKind.Gpu);
+        Assert.True(ui.Until(() => rig.Load.GpuPart!.Listed));
+        ui.Pump();
+    }
+
+    [Fact]
+    public void The_closed_product_tab_has_no_gpu_control_and_never_asks_for_a_device()
+    {
+        Assert.False(CheckFeatures.GpuLoadOpen);
+        var asked = 0;
+        var root = Path.Combine(Path.GetTempPath(), "pcmi-gpu-closed-" + Guid.NewGuid().ToString("N"));
+        Ui.Run(ui =>
+        {
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            // The normal path: no gate argument, the real runner (fake: false) and a counting factory for the machine's cards.
+            using var controller = CheckComposition.Create(services, dataRoot: root, fake: false, realDevices: () =>
+            {
+                asked++;
+                return new FakeGpuDeviceSource();
+            });
+            Assert.Null(controller.Gpu);
+            using var rig = new Rig(controller);
+            ui.Pump();
+            Assert.Null(rig.Load.GpuPart);
+            Assert.DoesNotContain(All(rig.Load), static c => c.Name.StartsWith("checksLoadGpu", StringComparison.Ordinal));
+            Assert.DoesNotContain(All(rig.Load), static c => c is ButtonBase or Label && c.Text.Contains("GPU", StringComparison.Ordinal));
+            rig.Load.PressKind(CheckKind.Gpu);
+            Assert.Equal(CheckKind.Cpu, rig.Load.SelectedKind);
+            Assert.Equal(0, asked);
+        });
+        Assert.False(Directory.Exists(root));
+    }
+
+    [Fact]
+    public void Two_cards_show_a_picker_and_the_start_waits_for_a_choice_then_names_the_card()
+    {
+        Ui.Run(ui =>
+        {
+            var runner = new ScriptedRunner { Hold = false };
+            using var rig = new Rig(Open(() => runner, new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)));
+            var part = rig.Load.GpuPart!;
+            Assert.True(part.Button.Enabled);
+            PickGpu(ui, rig);
+
+            Assert.Equal(2, part.Cards.Count);
+            Assert.Contains(FakeGpuDevices.NameA, part.Cards[0].Text, StringComparison.Ordinal);
+            Assert.Contains("PCI", part.Cards[1].Text, StringComparison.Ordinal);
+            Assert.Null(part.Chosen);
+            Assert.False(rig.Load.StartButton.Enabled);
+            Assert.Equal("Choose the GPU to test", part.NoteText);
+
+            part.Choose(FakeGpuDevices.CardB);
+            ui.Pump();
+            Assert.True(part.Cards[1].Checked);
+            Assert.True(rig.Load.StartButton.Enabled);
+
+            rig.Load.PressStart();
+            Assert.True(ui.Until(() => runner.Started.IsCompleted && rig.Checks.RunEnded()));
+            var request = Assert.Single(runner.Requests);
+            Assert.Equal(CheckKind.Gpu, request.Kind);
+            Assert.Equal(FakeGpuDevices.CardB, request.GpuAdapter);
+            Assert.Equal(TimeSpan.FromSeconds(30), request.Duration);
+            Assert.Equal(new[] { 30, 120, 300 }, LoadCheckTab.DurationSeconds);
+        });
+    }
+
+    [Fact]
+    public void One_card_is_chosen_and_shown_as_a_label()
+    {
+        Ui.Run(ui =>
+        {
+            var runner = new ScriptedRunner { Hold = false };
+            using var rig = new Rig(Open(() => runner, new InMemoryCheckHistory([]), new FakeGpuDeviceSource(1)));
+            PickGpu(ui, rig);
+            var part = rig.Load.GpuPart!;
+            Assert.Empty(part.Cards);
+            Assert.Equal(FakeGpuDevices.NameA, part.SingleText);
+            Assert.Equal(FakeGpuDevices.CardA, part.Chosen);
+            Assert.True(rig.Load.StartButton.Enabled);
+            rig.Load.PressStart();
+            Assert.True(ui.Until(() => rig.Checks.RunEnded()));
+            Assert.Equal(FakeGpuDevices.CardA, Assert.Single(runner.Requests).GpuAdapter);
+        });
+    }
+
+    [Theory]
+    [InlineData(0, null, "No suitable GPU was found, so no load was applied")]
+    [InlineData(2, CheckEvidenceCode.GpuTargetMismatch, "The GPU could not be identified with certainty, so no load was applied")]
+    public void No_card_or_a_refusal_leaves_the_button_and_refuses_the_start_with_the_reason(int cards, CheckEvidenceCode? refusal, string reason)
+    {
+        Ui.Run(ui =>
+        {
+            var queue = new RunnerQueue();
+            using var rig = new Rig(Open(queue.Make, new InMemoryCheckHistory([]), new FakeGpuDeviceSource(cards, refusal)));
+            PickGpu(ui, rig);
+            var part = rig.Load.GpuPart!;
+            Assert.True(part.Button.Enabled);
+            Assert.True(rig.Load.StartButton.Enabled);
+            Assert.Equal(reason, part.NoteText);
+            Assert.Equal(CellTone.Dim, part.NoteTone);
+
+            rig.Load.PressStart();
+            ui.Pump();
+            Assert.Equal(reason, part.NoteText);
+            Assert.Equal(CellTone.Accent, part.NoteTone);
+            Assert.False(rig.Checks.IsBusy);
+            Assert.Equal(0, queue.Made);
+        });
+    }
+
+    [Fact]
+    public void Progress_reads_then_shows_the_rate_and_a_stop_says_stopping_while_everything_is_locked()
+    {
+        Ui.Run(ui =>
+        {
+            var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runner = new ScriptedRunner { SaveGate = saving };
+            using var rig = new Rig(Open(() => runner, new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)));
+            var part = rig.Load.GpuPart!;
+            PickGpu(ui, rig);
+            part.Choose(FakeGpuDevices.CardA);
+            rig.Load.Duration.SelectedIndex = 1;
+            rig.Load.PressStart();
+            Assert.True(ui.Until(() => runner.Started.IsCompleted));
+            ui.Pump();
+            Assert.True(rig.Load.ProgressShown);
+            Assert.Equal("Reading", rig.Load.ElapsedLabel.Text);
+            Assert.Equal(string.Empty, rig.Load.RateLabel.Text);
+
+            runner.Reporter!.Report(new CheckProgress(runner.RunId, CheckStage.Collecting, 0, 120));
+            ui.Pump();
+            Assert.Equal("Reading", rig.Load.ElapsedLabel.Text);
+
+            // The calibration: loading, but no rate yet. The rate is left blank, not zero.
+            runner.Reporter!.Report(new CheckProgress(runner.RunId, CheckStage.Loading, 3, 120));
+            ui.Pump();
+            Assert.Equal("0:03 / 2:00", rig.Load.ElapsedLabel.Text);
+            Assert.Equal(string.Empty, rig.Load.RateLabel.Text);
+
+            runner.Reporter!.Report(new CheckProgress(runner.RunId, CheckStage.Loading, 12, 120, 1.84, "Giter/s"));
+            ui.Pump();
+            Assert.Equal("Current rate: 1.8 Giter/s", rig.Load.RateLabel.Text);
+
+            // Kind, card and length are locked while it runs.
+            Assert.False(rig.Load.CpuButton.Enabled);
+            Assert.False(rig.Load.MemoryButton.Enabled);
+            Assert.False(part.Button.Enabled);
+            Assert.All(part.Cards, static c => Assert.False(c.Enabled));
+            Assert.False(rig.Load.Duration.Enabled);
+            rig.Load.PressKind(CheckKind.Cpu);
+            Assert.Equal(CheckKind.Gpu, rig.Load.SelectedKind);
+
+            rig.Load.PressStop();
+            ui.Pump();
+            Assert.Equal("Stopping", rig.Load.ElapsedLabel.Text);
+            Assert.Equal(string.Empty, rig.Load.RateLabel.Text);
+            saving.SetResult();
+            Assert.True(ui.UntilRunEnded(rig.Checks));
+            ui.Pump();
+            Assert.Equal("Stopped", rig.Load.StateLabel.Text);
+            Assert.True(runner.WasStopped);
+            Assert.True(part.Button.Enabled);
+            Assert.True(rig.Load.Duration.Enabled);
+            Assert.Equal(CheckOutcome.Stopped, rig.Checks.StateOf(CheckKind.Gpu).Run!.Result.Outcome);
+        });
+    }
+
+    [Fact]
+    public void Closing_the_window_during_a_gpu_run_stops_it_and_the_stopped_result_is_kept()
+    {
+        Ui.Run(ui =>
+        {
+            var history = new InMemoryCheckHistory([]);
+            var kept = new List<CheckResult>();
+            using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.FromMilliseconds(40), r =>
+            {
+                history.Add(r);
+                lock (kept)
+                {
+                    kept.Add(r);
+                }
+            }), history, new FakeGpuDeviceSource(1)));
+            PickGpu(ui, rig);
+            rig.Load.PressStart();
+            Assert.True(ui.Until(() => rig.Checks.Active == CheckKind.Gpu));
+
+            // What the window's close does: stop, and wait for the stop and the save (the close itself waits for at most CheckCloseGuard.StopWait).
+            var closing = rig.Checks.StopAndWaitAsync();
+            Assert.True(ui.Until(() => closing.IsCompleted));
+            Assert.True(ui.UntilRunEnded(rig.Checks));
+            Assert.Equal(TimeSpan.FromSeconds(15), CheckCloseGuard.StopWait);
+            var run = rig.Checks.StateOf(CheckKind.Gpu).Run;
+            Assert.NotNull(run);
+            Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+            Assert.Equal(CheckSaveStatus.Saved, run.Save.Status);
+            lock (kept)
+            {
+                Assert.Contains(kept, static e => e.Kind == CheckKind.Gpu && e.Outcome == CheckOutcome.Stopped);
+            }
+        });
+    }
+
+    [Fact]
+    public void A_gpu_result_that_could_not_be_saved_is_shown_like_the_cpu_one_and_a_saved_run_makes_a_history_row()
+    {
+        Ui.Run(ui =>
+        {
+            var cpu = new ScriptedRunner { Hold = false, Save = CheckSaveState.Failed(CheckSaveFailureCodes.DiskFull) };
+            var gpu = new ScriptedRunner { Hold = false, Save = CheckSaveState.Failed(CheckSaveFailureCodes.DiskFull) };
+            using var rig = new Rig(Open(new RunnerQueue(cpu, gpu).Make, new InMemoryCheckHistory([]), new FakeGpuDeviceSource(1)));
+            rig.Load.PressStart();
+            Assert.True(ui.Until(() => rig.Checks.RunEnded()));
+            ui.Pump();
+            var cpuText = rig.Load.StateLabel.Text;
+            Assert.NotEqual("Completed", cpuText);
+
+            PickGpu(ui, rig);
+            rig.Load.PressStart();
+            Assert.True(ui.Until(() => rig.Checks.RunEnded(2)));
+            ui.Pump();
+            Assert.True(rig.Checks.StateOf(CheckKind.Gpu).SaveFailed);
+            Assert.Equal(cpuText, rig.Load.StateLabel.Text);
+        });
+
+        Ui.Run(ui =>
+        {
+            var history = new InMemoryCheckHistory([]);
+            using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.Zero, history.Add, gpu: FakeGpuScenario.ThermalStop), history, new FakeGpuDeviceSource(1)));
+            PickGpu(ui, rig);
+            rig.Load.PressStart();
+            Assert.True(ui.UntilRunEnded(rig.Checks));
+            ui.Pump();
+            rig.Page.SelectTab("history");
+            Assert.True(ui.Until(() => rig.History.Entries.Any(static e => e.Kind == CheckKind.Gpu)));
+            ui.Pump();
+            Assert.Contains(CheckFormat.KindName(CheckKind.Gpu), Enumerable.Range(0, 4).Select(c => rig.History.ListText(0, c)));
+        });
+    }
+
+    [Fact]
+    public void The_fake_smoke_composition_offers_fake_cards_and_never_calls_the_real_device_factory()
+    {
+        var real = 0;
+        Ui.Run(ui =>
+        {
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            var controller = CheckComposition.Create(services, fake: true, gpuOffered: true, realDevices: () =>
+            {
+                real++;
+                throw new InvalidOperationException("the real GPU must not be asked");
+            });
+            using var rig = new Rig(controller);
+            PickGpu(ui, rig);
+            Assert.Equal(2, rig.Load.GpuPart!.Cards.Count);
+            rig.Load.GpuPart.Choose(FakeGpuDevices.CardA);
+            rig.Load.PressStart();
+            Assert.True(ui.UntilRunEnded(rig.Checks));
+            Assert.Equal(CheckOutcome.Completed, rig.Checks.StateOf(CheckKind.Gpu).Run!.Result.Outcome);
+        });
+        Assert.Equal(0, real);
+    }
+
+    [Fact]
+    public void Writes_the_off_screen_pictures_only_when_the_test_switch_is_set()
+    {
+        var folder = Environment.GetEnvironmentVariable(ShotsFolderVariable);
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return; // A test switch, named in this project only. The product has none.
+        }
+
+        Directory.CreateDirectory(folder);
+        foreach (var language in new[] { Language.Ja, Language.En })
+        {
+            var tag = language == Language.Ja ? "ja" : "en";
+            Ui.Run(ui =>
+            {
+                using var rig = new Rig(Open(() => new ScriptedRunner(), new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)), language);
+                PickGpu(ui, rig);
+                rig.Load.GpuPart!.Choose(FakeGpuDevices.CardA);
+                Shoot(ui, rig, Path.Combine(folder, $"gpu-{tag}-idle.png"));
+            });
+            Ui.Run(ui =>
+            {
+                var runner = new ScriptedRunner();
+                using var rig = new Rig(Open(() => runner, new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)), language);
+                PickGpu(ui, rig);
+                rig.Load.GpuPart!.Choose(FakeGpuDevices.CardA);
+                rig.Load.PressStart();
+                Assert.True(ui.Until(() => runner.Started.IsCompleted));
+                runner.Reporter!.Report(new CheckProgress(runner.RunId, CheckStage.Loading, 12, 30, 1.84, "Giter/s"));
+                Shoot(ui, rig, Path.Combine(folder, $"gpu-{tag}-running.png"));
+            });
+            foreach (var (scenario, name) in new[] { (FakeGpuScenario.ThermalStop, "stopped-83c"), (FakeGpuScenario.StartHot, "refused-hot") })
+            {
+                Ui.Run(ui =>
+                {
+                    var history = new InMemoryCheckHistory([]);
+                    using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.Zero, history.Add, gpu: scenario), history, new FakeGpuDeviceSource(2)), language);
+                    PickGpu(ui, rig);
+                    rig.Load.GpuPart!.Choose(FakeGpuDevices.CardA);
+                    rig.Load.PressStart();
+                    Assert.True(ui.UntilRunEnded(rig.Checks));
+                    Shoot(ui, rig, Path.Combine(folder, $"gpu-{tag}-{name}.png"));
+                });
+            }
+        }
+    }
+
+    private static void Shoot(QueueContext ui, Rig rig, string path)
+    {
+        ui.Pump();
+        if (!rig.Host.Visible)
+        {
+            // Shown far outside every screen and fully transparent: the controls are laid out and painted for the picture, and nothing appears on the desktop.
+            rig.Host.StartPosition = FormStartPosition.Manual;
+            rig.Host.Location = new Point(-20000, -20000);
+            rig.Host.Opacity = 0;
+            rig.Host.Show();
+        }
+
+        rig.Host.PerformLayout();
+        rig.Page.PerformLayout();
+        ui.Pump();
+        using var bitmap = new Bitmap(rig.Host.ClientSize.Width, rig.Host.ClientSize.Height);
+        rig.Host.DrawToBitmap(bitmap, new Rectangle(Point.Empty, rig.Host.Size));
+        bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    }
+}
