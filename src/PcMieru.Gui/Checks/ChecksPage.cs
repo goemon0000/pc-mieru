@@ -21,7 +21,7 @@ internal sealed class ChecksPage : PageBase
 
         // One line per tab, in the order of the strip: the record of tests (DESIGN-B §6) sits between Storage and History.
         _tabs.Add(new TabEntry("system", "gui.chk.tab.system", new SystemCheckTab(checks, Px)));
-        _tabs.Add(new TabEntry("load", "gui.chk.tab.load", new LoadCheckTab(checks, Px)));
+        _tabs.Add(new TabEntry("load", "gui.chk.tab.load", new LoadCheckTab(checks, Px, context.Theme.Apply)));
         _tabs.Add(new TabEntry("storage", "gui.chk.tab.storage", new StorageCheckTab(checks, Px)));
         _tabs.Add(new TabEntry("record", "gui.chk.tab.record", new RecordTab(context, Px)));
         _tabs.Add(new TabEntry("history", "gui.chk.tab.history", new CheckHistoryTab(checks, Px)));

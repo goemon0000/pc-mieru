@@ -27,6 +27,7 @@ public sealed class GpuTabTests
             Page = new ChecksPage(Context);
             Host = new Form { ShowInTaskbar = false, ClientSize = new Size(1000, 700) };
             Host.Controls.Add(Page);
+            _theme.Apply(Host); // what the real window does: without it the list has no palette and draws no cell but the first.
             Page.OnActivated();
             Page.SelectTab("load");
         }
@@ -124,11 +125,26 @@ public sealed class GpuTabTests
             Assert.Null(part.Chosen);
             Assert.False(rig.Load.StartButton.Enabled);
             Assert.Equal("Choose the GPU to test", part.NoteText);
+            Assert.Equal(CellTone.Accent, part.NoteTone);
+            Assert.All(part.Cards, static card => Assert.False(card.Checked));
+            rig.Load.PressStart(); // Nothing is chosen: no card is picked for the person, so nothing starts.
+            Assert.Empty(runner.Requests);
 
             part.Choose(FakeGpuDevices.CardB);
             ui.Pump();
             Assert.True(part.Cards[1].Checked);
+            Assert.False(part.Cards[0].Checked);
+            Assert.Equal(string.Empty, part.NoteText);
             Assert.True(rig.Load.StartButton.Enabled);
+
+            // The cards are made after the window took its theme, so they take it themselves: the chosen card looks like the chosen kind (selection colours),
+            // the other like an unchosen one.
+            var palette = rig.Context.Theme.Palette;
+            Assert.NotEqual(palette.Selection, palette.Surface);
+            Assert.Equal(palette.Selection, part.Cards[1].BackColor);
+            Assert.Equal(palette.Surface, part.Cards[0].BackColor);
+            Assert.Equal(palette.Selection, part.Button.BackColor);
+            Assert.Equal(palette.Surface, rig.Load.CpuButton.BackColor);
 
             rig.Load.PressStart();
             Assert.True(ui.Until(() => runner.Started.IsCompleted && rig.Checks.RunEnded()));
@@ -337,6 +353,43 @@ public sealed class GpuTabTests
     }
 
     [Fact]
+    public void The_gpu_result_rows_show_verdict_value_and_evidence_in_the_table()
+    {
+        Ui.Run(ui =>
+        {
+            var history = new InMemoryCheckHistory([]);
+            using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.Zero, history.Add, gpu: FakeGpuScenario.ThermalStop), history, new FakeGpuDeviceSource(1)));
+            PickGpu(ui, rig);
+            rig.Load.PressStart();
+            Assert.True(ui.UntilRunEnded(rig.Checks));
+            var grid = rig.Load.Grid;
+            Assert.NotNull(grid.Result);
+            var seen = 0;
+            for (var row = 0; row < grid.RowCount; row++)
+            {
+                if (grid.ItemAt(row) is not { } item)
+                {
+                    continue;
+                }
+
+                seen++;
+                Assert.False(string.IsNullOrEmpty(grid.TextAt(row, 0)), item.Id);
+                Assert.False(string.IsNullOrEmpty(grid.TextAt(row, 1)), item.Id + " verdict");
+                if (item.Id != "gpu.safety")
+                {
+                    Assert.False(string.IsNullOrEmpty(grid.TextAt(row, 2)), item.Id + " value");
+                }
+            }
+
+            Assert.Equal(grid.Result!.Items.Count, seen);
+            var peak = Enumerable.Range(0, grid.RowCount).Single(r => grid.ItemAt(r)?.Id == "gpu.peak_temperature");
+            Assert.Contains("83", grid.TextAt(peak, 2), StringComparison.Ordinal);
+            var safety = Enumerable.Range(0, grid.RowCount).Single(r => grid.ItemAt(r)?.Id == "gpu.safety");
+            Assert.Contains(CheckFormat.EvidenceCodeText(CheckEvidenceCode.GpuThermalStop), grid.TextAt(safety, 3), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void Writes_the_off_screen_pictures_only_when_the_test_switch_is_set()
     {
         var folder = Environment.GetEnvironmentVariable(ShotsFolderVariable);
@@ -351,8 +404,20 @@ public sealed class GpuTabTests
             var tag = language == Language.Ja ? "ja" : "en";
             Ui.Run(ui =>
             {
+                // The CPU check for comparison: a finished (stopped) result of the existing fake, pictured the same way.
+                var history = new InMemoryCheckHistory([]);
+                using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.FromMilliseconds(30), history.Add), history, new FakeGpuDeviceSource(2)), language);
+                rig.Load.PressStart();
+                Assert.True(ui.Until(() => rig.Checks.Progress?.Stage == CheckStage.Loading));
+                rig.Load.PressStop();
+                Assert.True(ui.UntilRunEnded(rig.Checks));
+                Shoot(ui, rig, Path.Combine(folder, $"cpu-{tag}-stopped.png"));
+            });
+            Ui.Run(ui =>
+            {
                 using var rig = new Rig(Open(() => new ScriptedRunner(), new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)), language);
                 PickGpu(ui, rig);
+                Shoot(ui, rig, Path.Combine(folder, $"gpu-{tag}-idle-nothing-chosen.png"));
                 rig.Load.GpuPart!.Choose(FakeGpuDevices.CardA);
                 Shoot(ui, rig, Path.Combine(folder, $"gpu-{tag}-idle.png"));
             });
@@ -398,8 +463,49 @@ public sealed class GpuTabTests
         rig.Host.PerformLayout();
         rig.Page.PerformLayout();
         ui.Pump();
-        using var bitmap = new Bitmap(rig.Host.ClientSize.Width, rig.Host.ClientSize.Height);
-        rig.Host.DrawToBitmap(bitmap, new Rectangle(Point.Empty, rig.Host.Size));
+        // PrintWindow with PW_RENDERFULLCONTENT asks the window (and the native list inside it) to paint everything it shows; DrawToBitmap leaves the
+        // cells of a virtual list empty.
+        // An off-screen window paints lazily: the native list draws its cells on the take after the first. The take is repeated, with the real message
+        // queue run in between, until two in a row agree (the smoke run does the same).
+        using var bitmap = new Bitmap(rig.Host.Width, rig.Host.Height);
+        byte[]? before = null;
+        for (var take = 0; take < 6; take++)
+        {
+            Application.DoEvents();
+            Thread.Sleep(120);
+            rig.Page.Invalidate(true);
+            rig.Page.Update();
+            using var g = Graphics.FromImage(bitmap);
+            var hdc = g.GetHdc();
+            try
+            {
+                Assert.True(PrintWindow(rig.Host.Handle, hdc, 2));
+            }
+            finally
+            {
+                g.ReleaseHdc(hdc);
+            }
+
+            var now = Bytes(bitmap);
+            if (before is not null && before.AsSpan().SequenceEqual(now))
+            {
+                break;
+            }
+
+            before = now;
+        }
+
         bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
+
+    private static byte[] Bytes(Bitmap bitmap)
+    {
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Bmp);
+        return stream.ToArray();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
 }

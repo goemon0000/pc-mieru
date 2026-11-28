@@ -27,10 +27,10 @@ internal sealed class LoadCheckTab : RunCheckTab
     private readonly ToneLabel _rate = new() { AutoSize = true, Name = "checksLoadRate" };
     private CheckKind _kind = CheckKind.Cpu;
 
-    public LoadCheckTab(CheckController controller, Func<int, int> px)
+    public LoadCheckTab(CheckController controller, Func<int, int> px, Action<Control>? themed = null)
         : base(controller, px, "checksLoad", controller.Gpu is null ? "gui.chk.load.intro" : "gui.chk.load.intro.gpu")
     {
-        _gpu = controller.Gpu is { } offer ? new LoadGpuPart(offer, px, RefreshState) : null;
+        _gpu = controller.Gpu is { } offer ? new LoadGpuPart(offer, px, RefreshState, themed) : null;
         _cpu.Click += (_, _) => SelectKind(CheckKind.Cpu);
         _memory.Click += (_, _) => SelectKind(CheckKind.Memory);
         _gpu?.Button.Click += (_, _) => SelectKind(CheckKind.Gpu);

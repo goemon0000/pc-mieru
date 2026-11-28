@@ -38,6 +38,7 @@ internal sealed class LoadGpuPart
     private readonly ToneLabel _note = new() { Name = "checksLoadGpuNote", AutoSize = true };
     private readonly List<(GpuDeviceChoice Device, ToggleButton Card)> _items = [];
     private readonly Func<int, int> _px;
+    private readonly Action<Control>? _themed;
     private Phase _phase;
     private GpuDeviceListing? _listing;
     private string? _chosen;
@@ -45,10 +46,11 @@ internal sealed class LoadGpuPart
     private bool _locked;
     private bool _refused;
 
-    public LoadGpuPart(GpuOffer offer, Func<int, int> px, Action changed)
+    public LoadGpuPart(GpuOffer offer, Func<int, int> px, Action changed, Action<Control>? themed = null)
     {
         _offer = offer;
         _px = px;
+        _themed = themed;
         _changed = changed;
         _caption.Margin = new Padding(0, px(6), px(8), 0);
         _single.Margin = new Padding(0, px(6), px(12), 0);
@@ -252,6 +254,8 @@ internal sealed class LoadGpuPart
                 card.Click += (_, _) => Choose(device.AdapterId);
                 _items.Add((device, card));
                 _cards.Controls.Add(card);
+                // The cards are made after the window was painted with the theme: they take it here, or the chosen one would not look chosen.
+                _themed?.Invoke(card);
             }
         }
 
