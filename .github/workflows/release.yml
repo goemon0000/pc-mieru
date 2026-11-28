@@ -41,8 +41,12 @@ jobs:
 
       # Same gate as CI: RealMachine tests need a real workstation (live hardware, real processes, the host registry)
       # and cannot run on a headless runner, so the release is gated on the environment-independent tests.
+      # The WARP (software D3D11) tests use every CPU and starve the timing tests beside them, so they run after the rest, alone.
       - name: Test
-        run: dotnet test PcMieru.slnx -c Release --nologo --filter "Category!=RealMachine"
+        run: dotnet test PcMieru.slnx -c Release --nologo --filter "Category!=RealMachine&Category!=Warp"
+
+      - name: Test (WARP, alone)
+        run: dotnet test PcMieru.slnx -c Release --nologo --filter "Category=Warp"
 
       - name: Publish and run the folder
         shell: pwsh

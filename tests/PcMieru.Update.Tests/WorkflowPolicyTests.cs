@@ -94,19 +94,38 @@ public partial class WorkflowPolicyTests
         // 2026-11-22: the Update tests used the whole 20 minutes of the job and the log said nothing about where. A hung test is now stopped after the blame time and named.
         var yaml = Read(".github", "workflows", "ci.yml");
         var tests = Steps(yaml).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
-        Assert.Single(tests);
-        var code = CodeOf(tests[0]);
+        Assert.Equal(2, tests.Length); // the rest, then the WARP tests alone (Ci_and_release_run_the_warp_tests_after_the_rest_in_a_step_of_their_own)
 
-        var hang = Regex.Match(code, @"--blame-hang-timeout\s+(?<n>\d+)(?<unit>m|min|s|h)\b");
-        Assert.True(hang.Success, "the test step has no --blame-hang-timeout");
-        var minutes = int.Parse(hang.Groups["n"].Value) * hang.Groups["unit"].Value switch { "s" => 1.0 / 60, "h" => 60.0, _ => 1.0 };
-        Assert.InRange(minutes, 1, 10);
-        Assert.Matches(@"--blame-hang-dump-type\s+none\b", code);
-        Assert.Contains("--filter \"Category!=RealMachine\"", code, StringComparison.Ordinal); // the flags were added to the line, nothing else of it was taken away
-
-        // The hang timeout must come before the job's own limit, or it can never be the one that speaks.
+        // The hang timeout of every step must come before the job's own limit, or it can never be the one that speaks.
         var limit = int.Parse(Regex.Match(yaml, @"^  test:\s*\r?\n(?:    .*\r?\n)*?    timeout-minutes:\s*(?<n>\d+)", RegexOptions.Multiline).Groups["n"].Value);
-        Assert.True(minutes < limit, "the hang timeout is not shorter than the limit of the job");
+
+        foreach (var test in tests)
+        {
+            var code = CodeOf(test);
+            var hang = Regex.Match(code, @"--blame-hang-timeout\s+(?<n>\d+)(?<unit>m|min|s|h)\b");
+            Assert.True(hang.Success, "a test step has no --blame-hang-timeout");
+            var minutes = int.Parse(hang.Groups["n"].Value) * hang.Groups["unit"].Value switch { "s" => 1.0 / 60, "h" => 60.0, _ => 1.0 };
+            Assert.InRange(minutes, 1, 10);
+            Assert.Matches(@"--blame-hang-dump-type\s+none\b", code);
+            Assert.True(minutes < limit, "the hang timeout is not shorter than the limit of the job");
+        }
+    }
+
+    [Fact]
+    public void Ci_and_release_run_the_warp_tests_after_the_rest_in_a_step_of_their_own()
+    {
+        // 2026-11-29: the v0.7.0 Release failed three times, each on a different timing assert. The tests that create a WARP (software D3D11) device use every CPU
+        // of a small runner while the other test projects run beside them. So the rest runs without them, and they run after it, in one step, alone.
+        foreach (var name in new[] { "ci.yml", "release.yml" })
+        {
+            var tests = Steps(Read(".github", "workflows", name)).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
+            Assert.True(tests.Length == 2, $"{name}: expected the test step and the WARP step, found {tests.Length} dotnet test steps");
+
+            // RealMachine stays out of the first (nothing of the rest is taken away), and the second runs only the WARP tests, on the same solution.
+            Assert.Contains("--filter \"Category!=RealMachine&Category!=Warp\"", CodeOf(tests[0]), StringComparison.Ordinal);
+            Assert.Contains("--filter \"Category=Warp\"", CodeOf(tests[1]), StringComparison.Ordinal);
+            Assert.Contains("PcMieru.slnx", CodeOf(tests[1]), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

@@ -34,8 +34,13 @@ jobs:
       # ends in a failure that says which test, not in the 20 minutes of the job (2026-11-22: the Update tests used the whole
       # limit and the log did not say where). No dump is written (the dump of a test host is large and says nothing more here).
       # The console logger lists every test with its time, so a slow run (and not a hang) shows where the time went.
+      #
+      # WARP (software D3D11) tests use every CPU and starve the timing tests beside them, so they run after the rest, alone.
       - name: Test
-        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category!=RealMachine" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category!=RealMachine&Category!=Warp" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
+
+      - name: Test (WARP, alone)
+        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category=Warp" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
 
       # Opens the real window off screen on sample data (--fakes), walks every page in both languages and themes,
       # exits 0 only if every check holds. Sample data so a headless runner (no windowed app, no icons) is enough.

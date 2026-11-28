@@ -116,7 +116,12 @@ internal sealed class DecoratedCompute(IGpuCompute inner) : IGpuCompute
     }
 }
 
+// WARP uses every CPU of the machine; the tests of this collection run one at a time and nothing else runs beside them.
+[CollectionDefinition("Warp", DisableParallelization = true)]
+public sealed class WarpCollection;
+
 [Trait("Category", "Warp")]
+[Collection("Warp")]
 public sealed class GpuLoadWarpTests
 {
     private static GpuLoadTarget WarpTarget(bool wrongLuid = false)
