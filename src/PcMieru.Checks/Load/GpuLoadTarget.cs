@@ -6,6 +6,26 @@ namespace PcMieru.Checks.Load;
 internal readonly record struct GpuLuid(uint Low, int High)
 {
     public string Text => $"luid_0x{(uint)High:x8}_0x{Low:x8}";
+
+    /// <summary>Reads what <see cref="Text"/> writes: <c>luid_0x</c>, the high part in 8 hex digits, <c>_0x</c>, the low part in 8 hex digits. Nothing else is accepted.</summary>
+    public static bool TryParse(string? text, out GpuLuid luid)
+    {
+        luid = default;
+        if (text is not { Length: 26 } || !text.StartsWith("luid_0x", StringComparison.Ordinal) || !text.AsSpan(15, 3).SequenceEqual("_0x"))
+        {
+            return false;
+        }
+
+        const System.Globalization.NumberStyles hex = System.Globalization.NumberStyles.AllowHexSpecifier;
+        if (!uint.TryParse(text.AsSpan(7, 8), hex, System.Globalization.CultureInfo.InvariantCulture, out var high)
+            || !uint.TryParse(text.AsSpan(18, 8), hex, System.Globalization.CultureInfo.InvariantCulture, out var low))
+        {
+            return false;
+        }
+
+        luid = new GpuLuid(low, unchecked((int)high));
+        return true;
+    }
 }
 
 /// <summary>PCI bus, device and function. DXGI and the display kernel driver give no domain, so a domain is never part of this.</summary>
@@ -132,7 +152,7 @@ internal sealed record GpuTargetResult(GpuLoadTarget? Target, GpuTargetRefusal? 
 /// is inferred from a name, a memory size or an enumeration order. The two lists come through small interfaces so tests can feed fixtures.
 /// <see cref="Verify"/> asks again just before the start: any change in the NVIDIA cards since the selection is a refusal.
 /// </summary>
-internal sealed class GpuTargetResolver
+internal sealed class GpuTargetResolver : IGpuTargetSource
 {
     public const uint NvidiaVendorId = 0x10DE;
 

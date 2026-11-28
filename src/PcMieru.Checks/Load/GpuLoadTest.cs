@@ -53,6 +53,19 @@ internal sealed class GpuRetryLatch
 /// <summary>A device made for the target, or the reason it could not be (the adapter was no longer the selected one).</summary>
 internal sealed record GpuComputeCreation(IGpuCompute? Compute, GpuTargetRefusal? Refusal, string Detail);
 
+/// <summary>
+/// What the supervising thread says about the run while it goes (the procedure turns it into progress). Both are called on the thread that called
+/// <see cref="GpuLoadTest.Run"/>, never on the owner thread, and a handler that throws is ignored: it must not be able to stop the supervisor.
+/// </summary>
+internal sealed class GpuLoadObserver
+{
+    /// <summary>The first dispatch is permitted: matching and the start temperature are done, the load begins.</summary>
+    public Action? Started { get; init; }
+
+    /// <summary>About once a second: seconds since the first dispatch, and the Giter/s of the last second (null while only calibration is done).</summary>
+    public Action<double, double?>? Tick { get; init; }
+}
+
 /// <summary>The pieces of a run that touch the machine: NVML, the target match, the adapter lease and the device. All called on the owner thread.</summary>
 internal interface IGpuSession
 {
@@ -149,6 +162,20 @@ internal sealed record GpuLoadResult
 
     public bool RanOnSoftware { get; init; }
 
+    /// <summary>The first dispatch was permitted. False for every refusal and for a stop that came before the start.</summary>
+    public bool Started { get; init; }
+
+    /// <summary>From the first dispatch (calibration included) to the end of new dispatches being confirmed, on the run's clock. 0 when it never started.</summary>
+    public double RunSeconds { get; init; }
+
+    /// <summary>After calibration: seconds up to the last measured batch, and the work (billions of element-iterations) done in them.</summary>
+    public double MeasuredSeconds { get; init; }
+
+    public double MeasuredWork { get; init; }
+
+    /// <summary>Giter/s of each whole second since the first dispatch (the first one holds the calibration). The second that was cut by the end is not in it.</summary>
+    public IReadOnlyList<double> Samples { get; init; } = [];
+
     /// <summary>The owner thread came back and cleaned up inside the stop limit. False when the run was sealed (a native call that did not return).</summary>
     public bool EndConfirmed { get; init; }
 
@@ -163,7 +190,8 @@ internal sealed record GpuLoadResult
 
     /// <summary>
     /// The gpu.safety evidence code this result carries (DESIGN-D 4.2), for the procedure of step 4 to read. Null when the run ended well or was
-    /// stopped by the user, and also for a wrong computed value, which has no code of its own yet: step 4 decides what that one says.
+    /// stopped by the user, and also for a wrong computed value, which has no code of its own: a wrong value is reported by gpu.compute_errors with
+    /// the evidence code compute_mismatch (DESIGN-D 4.2), not by gpu.safety.
     /// </summary>
     public CheckEvidenceCode? Evidence => Refusal switch
     {
@@ -203,18 +231,18 @@ internal sealed record GpuLoadResult
 /// </summary>
 internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetryLatch latch)
 {
-    public GpuLoadResult Run(GpuLoadTarget target, GpuLoadOptions options, CancellationToken userStop)
+    public GpuLoadResult Run(GpuLoadTarget target, GpuLoadOptions options, CancellationToken userStop, GpuLoadObserver? observer = null)
     {
         if (latch.Retired)
         {
             return new GpuLoadResult { Refusal = GpuStartRefusal.Retired, Detail = "an earlier GPU run did not end; no retry in this process" };
         }
 
-        var run = new Execution(session, clock, target, options);
+        var run = new Execution(session, clock, target, options, observer);
         return run.Go(userStop, latch);
     }
 
-    private sealed class Execution(IGpuSession session, ILoadClock clock, GpuLoadTarget target, GpuLoadOptions options)
+    private sealed class Execution(IGpuSession session, ILoadClock clock, GpuLoadTarget target, GpuLoadOptions options, GpuLoadObserver? observer)
     {
         private readonly object _gate = new();
         private readonly GpuRunState _state = new();
@@ -239,6 +267,14 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         private uint _iterations;
         private bool _software;
         private bool _released; // the run has returned: whatever the owner thread says from here on is dropped
+        private bool _measuring; // calibration is done: batches count for the throughput
+        private double _measureFrom; // seconds since the first dispatch at which the measuring began
+        private double _lastAt; // seconds since the first dispatch of the last measured batch's end
+        private double _work; // billions of element-iterations of the measured batches
+        private readonly List<double> _bins = [];
+        private bool _announced;
+        private double _lastTickSeconds;
+        private double _lastTickWork;
 
         public GpuLoadResult Go(CancellationToken userStop, GpuRetryLatch latch)
         {
@@ -250,6 +286,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             while (!_ownerDone.Wait(TimeSpan.FromMilliseconds(10)))
             {
                 Supervise();
+                Observe();
                 if (_state.End is not null && Stopwatch.GetElapsedTime(_state.EndedAt) >= _limits.Stop)
                 {
                     confirmed = false;
@@ -290,6 +327,11 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                     PermittedDispatches = _state.PermittedDispatches,
                     AbandonedTemperatureReads = _reader?.AbandonedReads ?? 0,
                     RanOnSoftware = _software,
+                    Started = _runStarted,
+                    RunSeconds = _runStarted ? clock.Elapsed(_runStart).TotalSeconds : 0,
+                    MeasuredSeconds = Math.Max(0, _lastAt - _measureFrom),
+                    MeasuredWork = _work,
+                    Samples = CompleteSeconds(),
                     EndConfirmed = confirmed,
                     StopTook = stopTook,
                     ComAcquired = _ledger.Acquired,
@@ -299,6 +341,62 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
             _reader?.Dispose();
             return result;
+        }
+
+        // The whole seconds of work since the first dispatch (the caller holds the lock). The second the end cut short is not counted.
+        private double[] CompleteSeconds()
+        {
+            var whole = Math.Min(_bins.Count, (int)Math.Floor(_lastAt));
+            return whole <= 0 ? [] : [.. _bins.Take(whole)];
+        }
+
+        // Progress for the caller, on the supervising thread: "started" once, then about every second while the run is on.
+        private void Observe()
+        {
+            if (observer is null)
+            {
+                return;
+            }
+
+            try
+            {
+                bool started;
+                long runStart;
+                double work;
+                lock (_gate)
+                {
+                    started = _runStarted;
+                    runStart = _runStart;
+                    work = _work;
+                }
+
+                if (!started || _state.End is not null)
+                {
+                    return;
+                }
+
+                var seconds = Math.Min(clock.Elapsed(runStart).TotalSeconds, options.Duration.TotalSeconds);
+                if (!_announced)
+                {
+                    _announced = true;
+                    observer.Started?.Invoke();
+                    return;
+                }
+
+                if (seconds - _lastTickSeconds < 1.0)
+                {
+                    return;
+                }
+
+                double? rate = work <= 0 ? null : (work - _lastTickWork) / (seconds - _lastTickSeconds);
+                _lastTickSeconds = seconds;
+                _lastTickWork = work;
+                observer.Tick?.Invoke(seconds, rate);
+            }
+            catch (Exception)
+            {
+                // A handler of the caller must not be able to stop the supervisor: the run goes on and ends by its own rules.
+            }
         }
 
         // The supervisor's rules: the time is up, or a native call has been inside longer than its deadline.
@@ -535,6 +633,9 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             lock (_gate)
             {
                 _iterations = iterations;
+                _measureFrom = clock.Elapsed(_runStart).TotalSeconds;
+                _lastAt = _measureFrom;
+                _measuring = true;
             }
 
             var seed = 1u;
@@ -631,6 +732,20 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 if (!_released)
                 {
                     _batches++;
+                    if (_measuring)
+                    {
+                        var at = clock.Elapsed(_runStart).TotalSeconds;
+                        var billions = compute.Elements * (double)iterations / 1e9;
+                        var bin = (int)Math.Floor(at);
+                        while (_bins.Count <= bin)
+                        {
+                            _bins.Add(0);
+                        }
+
+                        _bins[bin] += billions;
+                        _work += billions;
+                        _lastAt = at;
+                    }
                 }
             }
 

@@ -45,10 +45,18 @@ public sealed class CheckRunner : ICheckRunner
         _procedures = procedures.ToDictionary(static p => p.Kind);
     }
 
-    // The procedures of the public runner. The gpu procedure is added here, and only when CheckFeatures.GpuLoadEnabled: the later step that
-    // writes GpuCheckProcedure puts its one line under that gate. Until then, and whenever the gate is closed, there is none.
-    private static List<ICheckProcedure> DefaultProcedures() =>
-        [new StorageCheckProcedure(), new SystemCheckProcedure(), new CpuCheckProcedure(), new MemoryCheckProcedure()];
+    // The procedures of the public runner. The gpu procedure is added here, and only when the gate is open (CheckFeatures.GpuLoadOpen, a
+    // compile-time constant that is false): a build with the gate closed registers none, and nothing else can add it (DESIGN-D 2, 9).
+    private static List<ICheckProcedure> DefaultProcedures()
+    {
+        List<ICheckProcedure> procedures = [new StorageCheckProcedure(), new SystemCheckProcedure(), new CpuCheckProcedure(), new MemoryCheckProcedure()];
+        if (CheckFeatures.GpuLoadOpen)
+        {
+            procedures.Add(GpuCheckProcedure.Live());
+        }
+
+        return procedures;
+    }
 
     /// <summary>The kinds this runner can run.</summary>
     public IReadOnlyCollection<CheckKind> SupportedKinds => _procedures.Keys;
