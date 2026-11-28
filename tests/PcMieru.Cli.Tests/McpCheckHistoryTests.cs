@@ -744,4 +744,37 @@ public class McpCheckHistoryTests
         Assert.True(IsError(McpRun.Reply(messages, "a")["result"]!));
         Assert.NotNull(McpRun.Reply(messages, "b")["result"]);
     }
+
+    [Fact]
+    public async Task When_the_gate_is_open_the_kind_enum_and_parser_accept_gpu_and_saved_gpu_runs_are_returned_read_only()
+    {
+        // The open surface is reached only from here: an internal constructor parameter, never an environment variable, a registry value or an argument.
+        Assert.False(CheckFeatures.GpuLoadOpen);
+        using var services = McpRun.Services();
+        var messages = await McpRun.RunWithHistoryAsync(McpRun.EmptyHistory(), null, true, services.Insights, services.Redactor, McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
+        var tool = McpRun.Reply(messages, "t")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == ToolName)!;
+        Assert.Contains("gpu", tool["inputSchema"]!["properties"]!["kind"]!["enum"]!.AsArray().Select(n => (string)n!), StringComparer.Ordinal);
+        Assert.Contains("gpu", (string?)tool["description"], StringComparison.OrdinalIgnoreCase);
+
+        using var data = new TempFolder();
+        var gpu = CheckSamples.Failed(CheckKind.Gpu, 6);
+        await CheckSamples.SeedAsync(data.Checks, CheckSamples.SystemOk(1), gpu);
+        var history = CheckHistory.OpenReadOnly(data.Checks);
+
+        var byKind = await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}", gpuOffered: true);
+        Assert.False(IsError(byKind), byKind.ToJsonString());
+        var entries = Data(byKind)["entries"]!.AsArray();
+        Assert.Equal([gpu.RunId.ToString("D")], entries.Select(e => (string)e!["runId"]!).ToArray());
+        Assert.Equal("gpu", (string?)entries[0]!["kind"]);
+
+        var byId = await McpRun.HistoryToolAsync(history, Args(gpu.RunId), gpuOffered: true);
+        Assert.False(IsError(byId), byId.ToJsonString());
+        Assert.Equal("gpu", (string?)Data(byId)["result"]!["kind"]);
+
+        // A kind that does not exist is still an argument error, and the closed (product) server still refuses gpu on the very same history.
+        Assert.True(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"nope\"}", gpuOffered: true)));
+        Assert.True(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}")));
+        Assert.True(IsError(await McpRun.HistoryToolAsync(history, "{\"kind\":\"gpu\"}", gpuOffered: false)));
+        Assert.False(IsError(await McpRun.HistoryToolAsync(history, Args(gpu.RunId))));
+    }
 }

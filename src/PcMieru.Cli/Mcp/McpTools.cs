@@ -35,7 +35,19 @@ internal sealed class McpTools
     /// stays redacted even when the server was started with redaction off.
     /// </param>
     public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor)
+        : this(insights, history, historyRedactor, CheckFeatures.GpuLoadOpen)
     {
+    }
+
+    /// <param name="gpuOffered">
+    /// Whether <c>get_check_history</c> names gpu among the kinds it takes (DESIGN-D §2). The product passes the gate (<see cref="CheckFeatures.GpuLoadOpen"/>,
+    /// false); only a test assembly can pass anything else. There is no switch for it in the environment, the registry or an argument.
+    /// </param>
+    internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, bool gpuOffered)
+    {
+        var offeredKinds = OfferedKindsFor(gpuOffered);
+        var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
+        var offeredEnum = string.Join(",", offeredKinds.Select(static k => "\"" + k.ToString().ToLowerInvariant() + "\""));
         All =
         [
             new(
@@ -130,24 +142,29 @@ internal sealed class McpTools
             new(
                 "get_check_history",
                 "Check history",
-                "Results of the PC checks (" + OfferedKindList + ") that were run and saved on this PC, newest first. With kind and limit (default 20, 1 to 200) it lists summaries; with runId it returns the saved result of that one run. Reads saved results only: it never starts a check and never shows an elevation prompt.",
+                "Results of the PC checks (" + offeredList + ") that were run and saved on this PC, newest first. With kind and limit (default 20, 1 to 200) it lists summaries; with runId it returns the saved result of that one run. Reads saved results only: it never starts a check and never shows an elevation prompt.",
                 Schema("""
                     {"kind":{"type":"string","enum":[KINDS],"description":"Only this kind of check"},
                      "limit":{"type":"integer","minimum":1,"maximum":200,"default":20},
                      "runId":{"type":"string","description":"The runId of one saved run (use it alone)"}}
-                    """.Replace("KINDS", OfferedKindEnum, StringComparison.Ordinal)),
+                    """.Replace("KINDS", offeredEnum, StringComparison.Ordinal)),
                 false,
-                (args, ct) => CheckHistoryAsync(history, historyRedactor, args, ct)),
+                (args, ct) => CheckHistoryAsync(history, historyRedactor, offeredKinds, offeredList, args, ct)),
         ];
     }
 
-    // The kinds a caller may name in get_check_history (DESIGN-D §2): every kind, minus gpu while CheckFeatures.GpuLoadEnabled is false. A saved gpu
-    // result is still returned by runId and in the list without a kind; only the name is not offered or accepted as a filter.
-    private static readonly CheckKind[] OfferedKinds = [.. CheckFeatures.OfferedKinds];
+    // The kinds a caller may name in get_check_history (DESIGN-D §2): every kind, minus gpu while the gate is closed. A saved gpu result is still
+    // returned by runId and in the list without a kind; only the name is not offered or accepted as a filter.
+    private static CheckKind[] OfferedKindsFor(bool gpuOffered)
+    {
+        List<CheckKind> kinds = [.. CheckFeatures.OfferedKinds];
+        if (gpuOffered && !kinds.Contains(CheckKind.Gpu))
+        {
+            kinds.Add(CheckKind.Gpu);
+        }
 
-    private static string OfferedKindList { get; } = string.Join(", ", OfferedKinds.Select(static k => k.ToString().ToLowerInvariant()));
-
-    private static string OfferedKindEnum { get; } = string.Join(",", OfferedKinds.Select(static k => "\"" + k.ToString().ToLowerInvariant() + "\""));
+        return [.. kinds];
+    }
 
     public IReadOnlyList<McpTool> All { get; }
 
@@ -158,14 +175,14 @@ internal sealed class McpTools
     /// (its warning code), so a model never takes a locked or damaged result for a missing one. Everything returned, text included, goes
     /// through <paramref name="redactor"/> whatever the server's own redaction setting is.
     /// </summary>
-    private static async Task<JsonNode?> CheckHistoryAsync(IReadOnlyCheckHistory history, IRedactor redactor, JsonNode? args, CancellationToken ct)
+    private static async Task<JsonNode?> CheckHistoryAsync(IReadOnlyCheckHistory history, IRedactor redactor, CheckKind[] offeredKinds, string offeredList, JsonNode? args, CancellationToken ct)
     {
         var a = new ToolArgs(args, "kind", "limit", "runId");
         var runIdText = a.Text("runId", 64);
         var kind = a.Enum<CheckKind>("kind");
-        if (kind is { } named && !OfferedKinds.Contains(named))
+        if (kind is { } named && !offeredKinds.Contains(named))
         {
-            throw new ToolException($"argument 'kind' must be one of {OfferedKindList}");
+            throw new ToolException($"argument 'kind' must be one of {offeredList}");
         }
 
         var limit = a.Integer("limit", 1, CheckHistoryQuery.McpMaxLimit);

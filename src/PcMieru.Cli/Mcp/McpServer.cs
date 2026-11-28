@@ -50,12 +50,15 @@ public sealed class McpServer
     /// The timeout is a knob for tests only; the public constructor fixes it at 45 seconds. <paramref name="historyRedactor"/> is a test's
     /// stand-in for the always-on redactor of the check history (null: the real one, for this user and this PC).
     /// </summary>
-    internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout, IRedactor? historyRedactor = null)
+    internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout, IRedactor? historyRedactor = null, bool? gpuOffered = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
         _version = version;
-        _tools = new McpTools(insights, history, historyRedactor ?? new SimpleRedactor(RedactionContext.FromEnvironment(), true));
+        var redactorOfHistory = historyRedactor ?? new SimpleRedactor(RedactionContext.FromEnvironment(), true);
+
+        // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer gpu to see the open surface.
+        _tools = gpuOffered is { } offered ? new McpTools(insights, history, redactorOfHistory, offered) : new McpTools(insights, history, redactorOfHistory);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
