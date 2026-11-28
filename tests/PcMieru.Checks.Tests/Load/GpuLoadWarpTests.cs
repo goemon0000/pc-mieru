@@ -163,6 +163,7 @@ public sealed class GpuLoadWarpTests
             Assert.True(result.Sealed);
             Assert.False(result.EndConfirmed);
             Assert.Contains("did not return", result.Detail);
+            Assert.Equal("GpuDeviceTimeout", result.Evidence?.ToString());
             Assert.True(latch.Retired);
             Assert.True(releasedAtHang >= 0);
             Assert.Equal(releasedAtHang, result.ComReleased); // nothing was released between the hang and the seal: only the owner thread releases, and it is inside the call
@@ -186,6 +187,7 @@ public sealed class GpuLoadWarpTests
         var session = new WarpSession(_ => GpuTemperatureSample.Of(78));
         var result = Run(session, Options());
         Assert.Equal(GpuStartRefusal.TooHotBeforeDevice, result.Refusal);
+        Assert.Equal("GpuStartHot", result.Evidence?.ToString());
         Assert.Equal(0, session.Creates);
         Assert.Equal(0, result.PermittedDispatches);
     }
@@ -216,6 +218,7 @@ public sealed class GpuLoadWarpTests
         var session = new WarpSession(call => GpuTemperatureSample.Of(call <= 2 ? 50 : 84));
         var result = Run(session, Options(20));
         Assert.Equal(GpuRunEnd.ThermalStop, result.End);
+        Assert.Equal("GpuThermalStop", result.Evidence?.ToString());
         Assert.Equal(84, result.Heat?.Celsius);
         Assert.Equal(84, result.MaxCelsius);
         Assert.True(result.EndConfirmed);
@@ -228,6 +231,7 @@ public sealed class GpuLoadWarpTests
         var other = new WarpSession(Cool);
         var wrongLuid = Run(other, Options(), target: WarpTarget(wrongLuid: true));
         Assert.Equal(GpuStartRefusal.DeviceMismatch, wrongLuid.Refusal);
+        Assert.Equal("GpuTargetMismatch", wrongLuid.Evidence?.ToString());
         Assert.Equal(0, wrongLuid.PermittedDispatches);
         Assert.Equal(other.Ledger!.Acquired, other.Ledger.Released);
 

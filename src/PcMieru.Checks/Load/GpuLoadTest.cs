@@ -160,6 +160,27 @@ internal sealed record GpuLoadResult
     public int ComAcquired { get; init; }
 
     public int ComReleased { get; init; }
+
+    /// <summary>
+    /// The gpu.safety evidence code this result carries (DESIGN-D 4.2), for the procedure of step 4 to read. Null when the run ended well or was
+    /// stopped by the user, and also for a wrong computed value, which has no code of its own yet: step 4 decides what that one says.
+    /// </summary>
+    public CheckEvidenceCode? Evidence => Refusal switch
+    {
+        GpuStartRefusal.Retired => CheckEvidenceCode.GpuDeviceTimeout,
+        GpuStartRefusal.TargetRefused => TargetRefusal is { } refusal ? GpuTargetRefusals.Evidence(refusal) : CheckEvidenceCode.GpuTargetUnavailable,
+        GpuStartRefusal.NoStartReading => CheckEvidenceCode.GpuTemperatureUnavailable,
+        GpuStartRefusal.TooHotBeforeDevice or GpuStartRefusal.TooHotBeforeFirstDispatch => CheckEvidenceCode.GpuStartHot,
+        GpuStartRefusal.DeviceMismatch => CheckEvidenceCode.GpuTargetMismatch,
+        GpuStartRefusal.DeviceCreateFailed => CheckEvidenceCode.GpuDeviceLost,
+        _ => End switch
+        {
+            GpuRunEnd.ThermalStop => CheckEvidenceCode.GpuThermalStop,
+            GpuRunEnd.TemperatureUnavailable => CheckEvidenceCode.GpuTemperatureUnavailable,
+            GpuRunEnd.DeviceFault => Fault is null || Fault.Value.Status == GpuCallStatus.TimedOut ? CheckEvidenceCode.GpuDeviceTimeout : CheckEvidenceCode.GpuDeviceLost,
+            _ => null,
+        },
+    };
 }
 
 /// <summary>
