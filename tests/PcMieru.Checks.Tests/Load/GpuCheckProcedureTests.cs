@@ -62,6 +62,21 @@ internal sealed class FakeGpuTargets(GpuLoadTarget target, GpuLuid targetLuid, I
         luid.Equals(targetLuid) ? GpuTargetResult.Of(target) : GpuTargetResult.Refuse(GpuTargetRefusal.NotACandidate, "not listed");
 }
 
+/// <summary>A target source whose listing never returns until the test lets it: NVML or DXGI stuck inside the selection.</summary>
+internal sealed class HungGpuTargets(ManualResetEventSlim gate) : IGpuTargetSource
+{
+    public int Lists { get; private set; }
+
+    public GpuTargetListing List()
+    {
+        Lists++;
+        gate.Wait();
+        return new GpuTargetListing([], null);
+    }
+
+    public GpuTargetResult Select(GpuLuid luid) => GpuTargetResult.Refuse(GpuTargetRefusal.NotACandidate, "never asked");
+}
+
 /// <summary>
 /// The GPU check as a procedure of the run framework (DESIGN-D 4, 7 step 4b), over WARP and fakes: no card of the machine, no NVML. Each outcome pins
 /// the JSON of the rows that carry the judgment, and the result is validated, saved and read back through the history like any other kind's.
@@ -374,5 +389,60 @@ public sealed class GpuCheckProcedureTests
         future["kind"] = "gpu_future";
         Assert.False(CheckJson.TryRead(future.ToJsonString(), CheckReadMode.Tolerant, out _, out var error));
         Assert.NotNull(error);
+    }
+
+    // ---- the selection of the card is bounded too ----
+
+    [Fact]
+    public async Task A_selection_that_never_returns_is_a_refusal_after_the_bound_and_the_process_is_retired()
+    {
+        using var rig = new RunRig();
+        using var gate = new ManualResetEventSlim(false);
+        var hung = new HungGpuTargets(gate);
+        var session = new WarpSession(Cool);
+        var seams = Seams(session, hung) with { SelectBound = TimeSpan.FromMilliseconds(100) };
+        try
+        {
+            var run = await Saved(rig, await Go(rig, seams));
+            Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
+            Assert.Equal(0, session.Creates);
+            Assert.True(seams.Latch.Retired);
+            var safety = run.Result.Items.Single(static i => i.Id == "gpu.safety");
+            Assert.Equal(ItemVerdict.Unavailable, safety.Verdict);
+            Assert.Equal(CheckReason.Timeout, safety.Reason);
+            Assert.Equal(CheckEvidenceCode.GpuTargetUnavailable, safety.Evidence?.Code);
+
+            // The next run in this process is not tried: the library that did not answer is not asked again.
+            var second = await Saved(rig, await Go(rig, seams));
+            Assert.Equal(1, hung.Lists);
+            Assert.Equal(CheckEvidenceCode.GpuDeviceTimeout, second.Result.Items.Single(static i => i.Id == "gpu.safety").Evidence?.Code);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task A_stop_while_the_card_is_being_looked_for_ends_the_wait_at_once()
+    {
+        using var rig = new RunRig();
+        using var gate = new ManualResetEventSlim(false);
+        using var cts = new CancellationTokenSource();
+        var hung = new HungGpuTargets(gate);
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromMinutes(5) };
+        try
+        {
+            var running = Go(rig, seams, cts.Token);
+            Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, TimeSpan.FromSeconds(10)), "the selection began");
+            cts.Cancel();
+            var run = await running.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+            Assert.False(seams.Latch.Retired, "a stop is not a hung library");
+        }
+        finally
+        {
+            gate.Set();
+        }
     }
 }

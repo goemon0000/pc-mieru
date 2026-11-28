@@ -138,6 +138,12 @@ internal sealed record GpuLoadResult
 
     public string Detail { get; init; } = string.Empty;
 
+    /// <summary>
+    /// The refusal came from a call that did not return in time before the device existed (NVML, the match, the adapter), not from an answer: the
+    /// temperature or the target is unavailable, which is not a device timeout (DESIGN-D 4.2).
+    /// </summary>
+    public bool TimedOut { get; init; }
+
     public GpuRunEnd? End { get; init; }
 
     public GpuCallResult? Fault { get; init; }
@@ -197,7 +203,7 @@ internal sealed record GpuLoadResult
     /// stopped by the user, and also for a wrong computed value, which has no code of its own: a wrong value is reported by gpu.compute_errors with
     /// the evidence code compute_mismatch (DESIGN-D 4.2), not by gpu.safety.
     /// </summary>
-    public CheckEvidenceCode? Evidence => Sealed && Heat is null && End != GpuRunEnd.ThermalStop ? CheckEvidenceCode.GpuDeviceTimeout : Refusal switch
+    public CheckEvidenceCode? Evidence => Sealed && !TimedOut && Heat is null && End != GpuRunEnd.ThermalStop ? CheckEvidenceCode.GpuDeviceTimeout : Refusal switch
     {
         GpuStartRefusal.Retired => CheckEvidenceCode.GpuDeviceTimeout,
         GpuStartRefusal.TargetRefused => TargetRefusal is { } refusal ? GpuTargetRefusals.Evidence(refusal) : CheckEvidenceCode.GpuTargetUnavailable,
@@ -266,6 +272,8 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         private GpuTemperatureReader? _reader;
         private GpuTemperatureWatch? _watch;
         private Thread? _monitor;
+        private bool _timedOut; // the refusal is a call that did not return before the device existed
+        private long _ownerDoneAt; // the owner thread's own clock at the moment it was done: the end is confirmed by it, not by when the supervisor looked
         private IGpuCompute? _compute; // the device, from the moment it exists: only the owner thread touches it, and it gives it back whatever happens
         private GpuStartRefusal _refusal;
         private GpuTargetRefusal? _targetRefusal;
@@ -292,20 +300,20 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             var owner = new Thread(Own) { IsBackground = true, Name = "PCMieru.GpuOwner" };
             owner.Start();
 
-            var confirmed = true;
             while (!_ownerDone.Wait(TimeSpan.FromMilliseconds(10)))
             {
                 Supervise();
                 Observe();
                 if (_state.End is not null && Stopwatch.GetElapsedTime(_state.EndedAt) >= _limits.Stop)
                 {
-                    confirmed = false;
                     break;
                 }
             }
 
-            // A stop that was decided as the owner finished still has to be confirmed inside the limit.
-            confirmed &= _state.End is null || Stopwatch.GetElapsedTime(_state.EndedAt) <= _limits.Stop + TimeSpan.FromMilliseconds(50);
+            // Confirmed when the owner thread is done, and it was done inside the limit by its own time: a supervisor that looked late (a handler of the
+            // caller, a pause) does not turn a clean end into a seal, and an owner that is still away is not confirmed.
+            var confirmed = _ownerDone.IsSet
+                && (_state.End is null || Stopwatch.GetElapsedTime(_state.EndedAt, Volatile.Read(ref _ownerDoneAt)) <= _limits.Stop + TimeSpan.FromMilliseconds(50));
             if (!confirmed)
             {
                 latch.Retire();
@@ -313,6 +321,13 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             else
             {
                 _monitor?.Join(_limits.Stop);
+            }
+
+            // A temperature read that missed its deadline and is still inside the library: nothing more is asked of it in this process, so a hung NVML
+            // is never fed another thread (a retry would make one per run).
+            if (_reader is { HungRead: true })
+            {
+                latch.Retire();
             }
 
             var stopTook = _state.End is null ? TimeSpan.Zero : Stopwatch.GetElapsedTime(_state.EndedAt);
@@ -324,6 +339,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 {
                     Refusal = _refusal,
                     TargetRefusal = _targetRefusal,
+                    TimedOut = _timedOut,
                     Detail = _state.End is null or GpuRunEnd.Refused ? _detail : _state.EndDetail,
                     End = _state.End is GpuRunEnd.Refused ? null : _state.End,
                     Fault = _fault,
@@ -433,7 +449,20 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
             if (op is not null && clock.Elapsed(since) > deadline + _limits.WatchdogGrace)
             {
-                _state.TryFinish(GpuRunEnd.DeviceFault, $"{op} did not return");
+                // Before the device exists a call that does not return is the temperature or the target being unavailable (a refusal), not a device that
+                // timed out. Only a call into the device that does not return is a device fault.
+                switch (op)
+                {
+                    case "nvml":
+                        Refuse(GpuStartRefusal.NoStartReading, "NVML did not return", timedOut: true);
+                        break;
+                    case "target" or "device":
+                        Refuse(GpuStartRefusal.TargetRefused, $"{op} did not return", GpuTargetRefusal.EnumerationIncomplete, timedOut: true);
+                        break;
+                    default:
+                        _state.TryFinish(GpuRunEnd.DeviceFault, $"{op} did not return");
+                        break;
+                }
             }
         }
 
@@ -455,11 +484,12 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
             }
         }
 
-        private void Refuse(GpuStartRefusal refusal, string detail, GpuTargetRefusal? target = null)
+        // The first refusal stands (the supervisor's watchdog and the owner thread may both have one to give).
+        private void Refuse(GpuStartRefusal refusal, string detail, GpuTargetRefusal? target = null, bool timedOut = false)
         {
             lock (_gate)
             {
-                if (_released)
+                if (_released || _refusal != GpuStartRefusal.None)
                 {
                     return;
                 }
@@ -467,6 +497,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 _refusal = refusal;
                 _detail = detail;
                 _targetRefusal = target;
+                _timedOut = timedOut;
             }
 
             // The refusal is the end: a stop that comes later (the device is still being given back) cannot replace it. A stop that came first stands.
@@ -524,6 +555,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                     // Nothing is left to report to: the run was decided before this.
                 }
 
+                Volatile.Write(ref _ownerDoneAt, Stopwatch.GetTimestamp());
                 _ownerDone.Set();
             }
         }
@@ -556,8 +588,14 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         // Everything before the first dispatch. Returns the device when the run may start, null (with the refusal set) when it may not.
         private IGpuCompute? Start()
         {
-            Enter("start", _limits.Startup);
+            Enter("nvml", _limits.Startup);
             var source = session.OpenTemperature(target);
+            Leave();
+            if (_state.End is not null)
+            {
+                return null; // the end was decided while NVML was being opened (a stop, or the watchdog's refusal): nothing more is started
+            }
+
             if (source is null)
             {
                 Refuse(GpuStartRefusal.TargetRefused, "NVML is not available", GpuTargetRefusal.NvmlUnavailable);
@@ -579,14 +617,23 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 return null;
             }
 
+            Enter("target", _limits.Startup);
             var verified = session.Verify(target);
+            Leave();
+            if (_state.End is not null)
+            {
+                return null;
+            }
+
             if (!verified.Ok)
             {
                 Refuse(GpuStartRefusal.TargetRefused, verified.Detail, verified.Refusal);
                 return null;
             }
 
+            Enter("device", _limits.Startup);
             var created = session.CreateCompute(target, options.Groups, _ledger);
+            Leave();
             if (created.Compute is null)
             {
                 Refuse(GpuStartRefusal.TargetRefused, created.Detail, created.Refusal);
@@ -595,6 +642,11 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
             var compute = created.Compute;
             _compute = compute;
+            if (_state.End is not null)
+            {
+                return compute; // made after the end was decided: no check, no dispatch, only the owner thread's clean-up
+            }
+
             var identity = compute.Identity;
             lock (_gate)
             {
@@ -782,6 +834,11 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         // Up to 256 values of the batch just made against the CPU's. A wrong value is recorded and ends the run.
         private bool Verify(IGpuCompute compute, uint seed, uint iterations)
         {
+            if (_state.StopToken.IsCancellationRequested)
+            {
+                return false; // the end is decided: nothing more is asked of the device, a read-back included
+            }
+
             Enter("readback", _limits.Readback);
             var call = compute.ReadBack(options.VerifyCount, _limits.Readback, out var values);
             Leave();

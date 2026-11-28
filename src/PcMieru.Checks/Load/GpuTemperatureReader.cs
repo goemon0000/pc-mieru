@@ -91,6 +91,18 @@ internal sealed class GpuTemperatureReader : IGpuTemperatureReads, IDisposable
     /// <summary>How many times the source was called (a read that was refused as busy does not count).</summary>
     public int SourceCalls => Volatile.Read(ref _sourceCalls);
 
+    /// <summary>A read that missed its deadline is still inside the source: it has not come back in at least one whole deadline (a read cut short by a stop does not count).</summary>
+    public bool HungRead
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _inFlight is { TimedOut: true };
+            }
+        }
+    }
+
     /// <summary>A read is still inside the source (the thread may be in the vendor library).</summary>
     public bool Busy
     {
@@ -131,7 +143,7 @@ internal sealed class GpuTemperatureReader : IGpuTemperatureReads, IDisposable
         }
         catch (OperationCanceledException)
         {
-            Abandon(request);
+            Abandon(request, timedOut: false);
             return GpuTemperatureRead.Of(GpuTemperatureReadStatus.Cancelled);
         }
 
@@ -141,7 +153,7 @@ internal sealed class GpuTemperatureReader : IGpuTemperatureReads, IDisposable
         }
 
         // A value that landed between the end of the wait and here still came back in time for practical purposes: take it.
-        return Abandon(request) ? GpuTemperatureRead.Of(GpuTemperatureReadStatus.TimedOut) : new GpuTemperatureRead(GpuTemperatureReadStatus.Value, request.Sample);
+        return Abandon(request, timedOut: true) ? GpuTemperatureRead.Of(GpuTemperatureReadStatus.TimedOut) : new GpuTemperatureRead(GpuTemperatureReadStatus.Value, request.Sample);
     }
 
     /// <summary>Tells the thread to end once its current read (if any) comes back. Does not wait and releases nothing the source uses.</summary>
@@ -156,7 +168,7 @@ internal sealed class GpuTemperatureReader : IGpuTemperatureReads, IDisposable
     }
 
     // True when the request was still open and is now abandoned.
-    private bool Abandon(Request request)
+    private bool Abandon(Request request, bool timedOut)
     {
         lock (_gate)
         {
@@ -166,6 +178,7 @@ internal sealed class GpuTemperatureReader : IGpuTemperatureReads, IDisposable
             }
 
             request.Abandoned = true;
+            request.TimedOut = timedOut;
             _abandoned++;
             return true;
         }
@@ -233,5 +246,8 @@ internal sealed class GpuTemperatureReader : IGpuTemperatureReads, IDisposable
         public GpuTemperatureSample Sample { get; set; } = GpuTemperatureSample.Failed(-1);
 
         public bool Abandoned { get; set; }
+
+        /// <summary>It was abandoned because its deadline passed (not because the wait was cancelled).</summary>
+        public bool TimedOut { get; set; }
     }
 }

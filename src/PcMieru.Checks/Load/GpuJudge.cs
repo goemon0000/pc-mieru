@@ -63,7 +63,7 @@ internal static class GpuJudge
         const string id = "gpu.safety";
 
         // Not confirmed to have ended: the answer is the timeout, whatever stopped the run. Only a reading at or above the stop temperature outranks it.
-        if (r.Sealed && r.Heat is null && r.End != GpuRunEnd.ThermalStop)
+        if (r.Sealed && !r.TimedOut && r.Heat is null && r.End != GpuRunEnd.ThermalStop)
         {
             return Stopped(id, false, ItemVerdict.Caution, CheckEvidenceCode.GpuDeviceTimeout);
         }
@@ -80,9 +80,9 @@ internal static class GpuJudge
             case GpuStartRefusal.Retired:
                 return Unknown(id, CheckReason.Timeout, CheckEvidenceCode.GpuDeviceTimeout);
             case GpuStartRefusal.TargetRefused:
-                return Unknown(id, r.Evidence == CheckEvidenceCode.GpuTargetMismatch ? CheckReason.Error : CheckReason.Unsupported, r.Evidence);
+                return Unknown(id, r.TimedOut ? CheckReason.Timeout : r.Evidence == CheckEvidenceCode.GpuTargetMismatch ? CheckReason.Error : CheckReason.Unsupported, r.Evidence);
             case GpuStartRefusal.NoStartReading:
-                return Unknown(id, r.AbandonedTemperatureReads > 0 ? CheckReason.Timeout : CheckReason.Error, CheckEvidenceCode.GpuTemperatureUnavailable);
+                return Unknown(id, r.TimedOut || r.AbandonedTemperatureReads > 0 ? CheckReason.Timeout : CheckReason.Error, CheckEvidenceCode.GpuTemperatureUnavailable);
             case GpuStartRefusal.TooHotBeforeDevice:
             case GpuStartRefusal.TooHotBeforeFirstDispatch:
                 return CheckItem.Create(id, CheckValue.Bool(false), ItemVerdict.Caution, CheckSource.Load, evidence: CheckEvidence.OfCode(CheckEvidenceCode.GpuStartHot));

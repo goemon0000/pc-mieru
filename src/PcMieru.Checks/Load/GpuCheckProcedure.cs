@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace PcMieru.Checks.Load;
 
 /// <summary>The target of the GPU load: the cards that may be picked, and the one that was. <see cref="GpuTargetResolver"/> is the real one.</summary>
@@ -16,6 +18,9 @@ internal interface IGpuTargetSource
 internal sealed record GpuCheckSeams(IGpuSession Session, ILoadClock Clock, IGpuTargetSource Targets, GpuRetryLatch Latch)
 {
     public Func<TimeSpan, GpuLoadOptions> Options { get; init; } = static duration => new GpuLoadOptions(duration);
+
+    /// <summary>The most the target selection may take (NVML and DXGI calls that may never return). Past it the run is a refusal and the process is retired.</summary>
+    public TimeSpan SelectBound { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>The product's: NVML and DXGI of this machine, the real clock, and the latch of this process.</summary>
     public static GpuCheckSeams Live() => new(new RealGpuSession(), new RealLoadClock(), GpuTargetResolver.CreateDefault(), GpuRetryLatch.Process);
@@ -87,13 +92,19 @@ internal sealed class GpuCheckProcedure(Func<GpuCheckSeams> seams) : ICheckProce
     {
         var made = seams();
         var options = made.Options(duration);
-        var selected = Select(made.Targets, context.Request.GpuAdapter);
+        if (made.Latch.Retired)
+        {
+            // An earlier run left a call inside NVML or the driver: nothing is asked of the machine again in this process, the selection included.
+            return new GpuRunReport(Synthetic(new GpuLoadResult { Refusal = GpuStartRefusal.Retired, Detail = "an earlier GPU run did not end; no retry in this process" }), null);
+        }
+
+        var (selected, timedOut) = SelectBounded(made, context.Request.GpuAdapter, ct);
         if (selected.Target is not { } target)
         {
             // A refusal of the whole run, before any dispatch. A stop that came while the card was being looked for is the stop, not a refusal.
             return ct.IsCancellationRequested
                 ? new GpuRunReport(Synthetic(new GpuLoadResult { End = GpuRunEnd.UserStopped }), null)
-                : new GpuRunReport(Synthetic(new GpuLoadResult { Refusal = GpuStartRefusal.TargetRefused, TargetRefusal = selected.Refusal, Detail = selected.Detail }), null);
+                : new GpuRunReport(Synthetic(new GpuLoadResult { Refusal = GpuStartRefusal.TargetRefused, TargetRefusal = selected.Refusal, Detail = selected.Detail, TimedOut = timedOut }), null);
         }
 
         if (ct.IsCancellationRequested)
@@ -113,6 +124,35 @@ internal sealed class GpuCheckProcedure(Func<GpuCheckSeams> seams) : ICheckProce
 
     // A result the procedure makes itself, for a run that never reached the load test: nothing was started, so nothing is left to confirm.
     private static GpuLoadResult Synthetic(GpuLoadResult result) => result with { EndConfirmed = true };
+
+    // The selection asks NVML and DXGI, which may never answer: it runs on a thread of its own and the run waits at most the bound. Past it the run is
+    // a refusal (the target is unavailable) and the process is retired, so a hung library is not asked again; a stop ends the wait at once.
+    private static (GpuTargetResult Result, bool TimedOut) SelectBounded(GpuCheckSeams made, string? adapter, CancellationToken ct)
+    {
+        var answer = new StrongBox<GpuTargetResult>();
+        var done = new ManualResetEventSlim(false); // not disposed: a worker that comes back late still sets it
+        new Thread(() =>
+        {
+            answer.Value = Select(made.Targets, adapter);
+            done.Set();
+        })
+        { IsBackground = true, Name = "PCMieru.GpuSelect" }.Start();
+
+        try
+        {
+            if (!done.Wait(made.SelectBound, ct))
+            {
+                made.Latch.Retire();
+                return (GpuTargetResult.Refuse(GpuTargetRefusal.EnumerationIncomplete, "the selection did not return"), true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return (GpuTargetResult.Refuse(GpuTargetRefusal.EnumerationIncomplete, "stopped while the card was being looked for"), false);
+        }
+
+        return (answer.Value!, false);
+    }
 
     private static GpuTargetResult Select(IGpuTargetSource targets, string? adapter)
     {

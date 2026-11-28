@@ -27,9 +27,23 @@ internal sealed class WarpSession(Func<int, GpuTemperatureSample> temperatures, 
     /// <summary>Runs on the owner thread just before the device is made: a test makes the creation fail here (a ledger checkpoint, an exception).</summary>
     public Action<ComLedger>? BeforeCreate { get; init; }
 
-    public IGpuTemperatureSource? OpenTemperature(GpuLoadTarget target) => new FuncTemperatureSource(temperatures);
+    /// <summary>Runs on the owner thread when NVML is opened: a test makes the call not return here.</summary>
+    public Action? OnOpenTemperature { get; init; }
 
-    public GpuTargetResult Verify(GpuLoadTarget target) => GpuTargetResult.Of(target);
+    /// <summary>Runs on the owner thread when the target is looked at again (the match): a test makes the call not return here.</summary>
+    public Action? OnVerify { get; init; }
+
+    public IGpuTemperatureSource? OpenTemperature(GpuLoadTarget target)
+    {
+        OnOpenTemperature?.Invoke();
+        return new FuncTemperatureSource(temperatures);
+    }
+
+    public GpuTargetResult Verify(GpuLoadTarget target)
+    {
+        OnVerify?.Invoke();
+        return GpuTargetResult.Of(target);
+    }
 
     public GpuComputeCreation CreateCompute(GpuLoadTarget target, int groups, ComLedger ledger)
     {
@@ -59,9 +73,13 @@ internal sealed class DecoratedCompute(IGpuCompute inner) : IGpuCompute
 
     private int _dispatches;
     private int _readBacks;
+    private int _readBackCalls;
     private int _disposed;
 
     public int Disposed => Volatile.Read(ref _disposed);
+
+    /// <summary>Every call of ReadBack, whether it came back whole or not.</summary>
+    public int ReadBackCalls => Volatile.Read(ref _readBackCalls);
 
     public int Elements => inner.Elements;
 
@@ -75,6 +93,7 @@ internal sealed class DecoratedCompute(IGpuCompute inner) : IGpuCompute
 
     public GpuCallResult ReadBack(int count, TimeSpan deadline, out uint[] values)
     {
+        Interlocked.Increment(ref _readBackCalls);
         var call = inner.ReadBack(count, deadline, out values);
         if (call.Ok && OnValues is not null)
         {
@@ -418,5 +437,173 @@ public sealed class GpuLoadWarpTests
         var result = Run(session, Options());
         Assert.Equal(GpuRunEnd.Completed, result.End);
         Assert.Equal(60, result.StartCelsius);
+    }
+
+    // ---- every wait has a bound, and a call that does not return before the device exists is not a device timeout ----
+
+    // The start-up deadline is short: the supervisor's watchdog (deadline + grace) gives up on a call that did not return after 150 ms.
+    private static GpuLimits StartupLimits() => new(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50));
+
+    [Fact]
+    public void A_hang_in_NVML_before_the_device_exists_is_a_temperature_that_is_unavailable_not_a_device_timeout()
+    {
+        using var hang = new ManualResetEventSlim(false);
+        var session = new WarpSession(Cool) { OnOpenTemperature = () => hang.Wait() };
+        var latch = new GpuRetryLatch();
+        try
+        {
+            var result = Run(session, Options() with { Limits = StartupLimits() }, latch);
+            Assert.Equal(GpuStartRefusal.NoStartReading, result.Refusal);
+            Assert.True(result.TimedOut);
+            Assert.Null(result.End);
+            Assert.Equal(CheckEvidenceCode.GpuTemperatureUnavailable, result.Evidence);
+            Assert.Equal(0, session.Creates);
+            Assert.Equal(0, result.PermittedDispatches);
+            Assert.True(latch.Retired);
+            var judged = GpuJudge.Judge(result, "WARP");
+            var safety = SafetyRow(judged);
+            Assert.Equal(ItemVerdict.Unavailable, safety.Verdict);
+            Assert.Equal(CheckReason.Timeout, safety.Reason);
+            Assert.Equal(CheckEvidenceCode.GpuTemperatureUnavailable, safety.Evidence?.Code);
+            Assert.Equal(CheckOutcome.Failed, judged.Outcome); // the owner thread is still away: the end is not confirmed, and the run says so
+            Assert.Contains(CheckNotes.GpuShutdownUnconfirmed, judged.Notes);
+        }
+        finally
+        {
+            hang.Set();
+        }
+    }
+
+    [Fact]
+    public void A_hang_in_the_match_is_a_target_that_is_unavailable_not_a_device_timeout()
+    {
+        using var hang = new ManualResetEventSlim(false);
+        var session = new WarpSession(Cool) { OnVerify = () => hang.Wait() };
+        var latch = new GpuRetryLatch();
+        try
+        {
+            var result = Run(session, Options() with { Limits = StartupLimits() }, latch);
+            Assert.Equal(GpuStartRefusal.TargetRefused, result.Refusal);
+            Assert.True(result.TimedOut);
+            Assert.Equal(GpuTargetRefusals.Evidence(GpuTargetRefusal.EnumerationIncomplete), result.Evidence);
+            Assert.Equal(0, session.Creates);
+            Assert.True(latch.Retired);
+            var safety = SafetyRow(GpuJudge.Judge(result, "WARP"));
+            Assert.Equal(ItemVerdict.Unavailable, safety.Verdict);
+            Assert.Equal(CheckReason.Timeout, safety.Reason);
+            Assert.Equal(GpuTargetRefusals.Evidence(GpuTargetRefusal.EnumerationIncomplete), safety.Evidence?.Code);
+        }
+        finally
+        {
+            hang.Set();
+        }
+    }
+
+    [Fact]
+    public void A_hang_in_making_the_device_is_a_target_that_is_unavailable_and_a_device_that_comes_late_is_given_back_by_its_own_thread()
+    {
+        using var hang = new ManualResetEventSlim(false);
+        DecoratedCompute? made = null;
+        var session = new WarpSession(Cool, c => made = new DecoratedCompute(c)) { BeforeCreate = _ => hang.Wait() };
+        var latch = new GpuRetryLatch();
+        try
+        {
+            var result = Run(session, Options() with { Limits = StartupLimits() }, latch);
+            Assert.Equal(GpuStartRefusal.TargetRefused, result.Refusal);
+            Assert.True(result.TimedOut);
+            Assert.Equal(GpuTargetRefusals.Evidence(GpuTargetRefusal.EnumerationIncomplete), result.Evidence);
+            Assert.Equal(0, result.PermittedDispatches);
+            Assert.True(latch.Retired);
+            Assert.Equal(CheckEvidenceCode.GpuTargetUnavailable, SafetyRow(GpuJudge.Judge(result, "WARP")).Evidence?.Code);
+        }
+        finally
+        {
+            hang.Set();
+        }
+
+        // The device is made after the run has returned: nothing is dispatched on it, and the thread that made it gives it back.
+        Assert.True(SpinWait.SpinUntil(() => made is { Disposed: 1 } && session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(10)), "the late device was given back");
+        Assert.True(session.Ledger!.Acquired > 0);
+    }
+
+    [Fact]
+    public void An_owner_that_finished_inside_the_limit_is_confirmed_even_when_the_supervisor_looks_late()
+    {
+        using var cts = new CancellationTokenSource();
+        using var ownerGaveBack = new ManualResetEventSlim(false);
+        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnDispose = ownerGaveBack.Set });
+        var latch = new GpuRetryLatch();
+        var limits = new GpuLimits(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50));
+
+        // The supervisor's first look after the load began: it stops the run, and is then kept away from the loop until well after the stop limit, while
+        // the owner thread gives the device back at once. The end was inside the limit by the owner's own time, whenever the supervisor came to look.
+        var observer = new GpuLoadObserver
+        {
+            Started = () =>
+            {
+                var at = Stopwatch.GetTimestamp();
+                cts.Cancel();
+                ownerGaveBack.Wait(TimeSpan.FromSeconds(10));
+                SpinWait.SpinUntil(() => Stopwatch.GetElapsedTime(at) > TimeSpan.FromMilliseconds(1300));
+            },
+        };
+
+        var result = new GpuLoadTest(session, new RealLoadClock(), latch).Run(WarpTarget(), Options(30) with { Limits = limits }, cts.Token, observer);
+        Assert.Equal(GpuRunEnd.UserStopped, result.End);
+        Assert.True(result.StopTook > TimeSpan.FromMilliseconds(1200), "the supervisor really was late");
+        Assert.True(result.EndConfirmed);
+        Assert.False(result.Sealed);
+        Assert.False(latch.Retired);
+        Assert.Equal(session.Ledger!.Acquired, session.Ledger.Released);
+    }
+
+    [Fact]
+    public void Nothing_is_read_back_from_the_device_once_the_stop_is_decided()
+    {
+        using var cts = new CancellationTokenSource();
+        DecoratedCompute? made = null;
+        var session = new WarpSession(Cool, c => made = new DecoratedCompute(c) { OnDispatch = _ => { if (made!.ReadBackCalls >= 1) { cts.Cancel(); } } });
+
+        // Every batch is checked (VerifyEvery 0). The second batch is stopped while it runs: its read-back is not asked for.
+        var result = Run(session, Options(30) with { VerifyEvery = TimeSpan.Zero }, stop: cts.Token);
+        Assert.Equal(GpuRunEnd.UserStopped, result.End);
+        Assert.Equal(1, made!.ReadBackCalls);
+        Assert.True(result.EndConfirmed);
+        Assert.Equal(session.Ledger!.Acquired, session.Ledger.Released);
+    }
+
+    [Fact]
+    public void A_temperature_read_that_never_returns_ends_the_run_and_retires_the_process_so_no_second_reader_is_made()
+    {
+        using var hang = new ManualResetEventSlim(false);
+        var calls = 0;
+        var session = new WarpSession(call =>
+        {
+            Interlocked.Increment(ref calls);
+            if (call >= 3)
+            {
+                hang.Wait(); // the two start checks are 1 and 2: the first read of the watch never comes back
+            }
+
+            return GpuTemperatureSample.Of(50);
+        });
+        var latch = new GpuRetryLatch();
+        try
+        {
+            var result = Run(session, Options(30), latch);
+            Assert.Equal(GpuRunEnd.TemperatureUnavailable, result.End);
+            Assert.True(result.EndConfirmed);
+            Assert.True(result.AbandonedTemperatureReads >= 1);
+            Assert.True(latch.Retired, "a read that is still inside the library must not be followed by another reader");
+
+            var seen = Volatile.Read(ref calls);
+            var again = new GpuLoadTest(new WarpSession(Cool), new RealLoadClock(), latch).Run(WarpTarget(), Options(), CancellationToken.None);
+            Assert.Equal(GpuStartRefusal.Retired, again.Refusal);
+            Assert.Equal(seen, Volatile.Read(ref calls));
+        }
+        finally
+        {
+            hang.Set();
+        }
     }
 }

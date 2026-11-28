@@ -61,6 +61,28 @@ public sealed class GpuTabTests
     private static CheckController Open(Func<ICheckRunner> runner, IReadOnlyCheckHistory history, IGpuPickerSource devices) =>
         new(runner, history) { Gpu = new GpuOffer(() => devices) };
 
+    /// <summary>A listing of cards whose first call does not return until the test lets it (NVML or DXGI stuck inside the picker's list).</summary>
+    private sealed class HungGpuPicker(ManualResetEventSlim gate) : IGpuPickerSource
+    {
+        private int _lists;
+        private int _returned;
+
+        public int Lists => Volatile.Read(ref _lists);
+
+        public bool Returned => Volatile.Read(ref _returned) != 0;
+
+        public GpuDeviceListing List()
+        {
+            if (Interlocked.Increment(ref _lists) == 1)
+            {
+                gate.Wait();
+                Volatile.Write(ref _returned, 1);
+            }
+
+            return new GpuDeviceListing([new GpuDeviceChoice(FakeGpuDevices.CardA, FakeGpuDevices.NameA)], null);
+        }
+    }
+
     private static IEnumerable<Control> All(Control root)
     {
         foreach (Control child in root.Controls)
@@ -508,4 +530,40 @@ public sealed class GpuTabTests
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
+    [Fact]
+    public void A_list_of_cards_that_never_comes_back_is_given_up_and_the_next_press_asks_again()
+    {
+        Ui.Run(ui =>
+        {
+            using var gate = new ManualResetEventSlim(false);
+            var devices = new HungGpuPicker(gate);
+            var checks = new CheckController(() => new ScriptedRunner { Hold = false }, new InMemoryCheckHistory([])) { Gpu = new GpuOffer(() => devices) { AskBound = TimeSpan.FromMilliseconds(100) } };
+            using var rig = new Rig(checks);
+            try
+            {
+                rig.Load.PressKind(CheckKind.Gpu);
+                var part = rig.Load.GpuPart!;
+                Assert.True(part.Asking);
+                Assert.True(ui.Until(() => !part.Asking), "the window is not left asking for good");
+                Assert.False(part.Listed);
+
+                // The answer that comes late is dropped: it does not change the window.
+                gate.Set();
+                Assert.True(ui.Until(() => devices.Returned));
+                ui.Pump();
+                Assert.False(part.Listed);
+                Assert.False(part.Asking);
+
+                // The next press asks again, and that answer is taken.
+                part.AskIfNew();
+                Assert.True(ui.Until(() => part.Listed));
+                Assert.Equal(2, devices.Lists);
+            }
+            finally
+            {
+                gate.Set();
+            }
+        });
+    }
 }

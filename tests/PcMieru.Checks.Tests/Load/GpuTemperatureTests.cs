@@ -354,6 +354,7 @@ public sealed class GpuTemperatureTests
             Assert.True(took < TimeSpan.FromSeconds(2), $"the read waited {took}");
             Assert.Equal(1, reader.AbandonedReads);
             Assert.True(reader.Busy);
+            Assert.True(reader.HungRead, "a read that missed its deadline and is still inside the source is a hung read");
 
             // While the read is inside the source no second request is made: one thread in the library at most.
             sw.Restart();
@@ -369,6 +370,7 @@ public sealed class GpuTemperatureTests
 
         // The late 99 is dropped; the next request gets its own, newer value.
         WaitUntil(() => !reader.Busy);
+        Assert.False(reader.HungRead, "a read that came back late is not hung any more");
         var next = reader.Read(TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.Equal(GpuTemperatureReadStatus.Value, next.Status);
         Assert.Equal(55, next.Sample.Celsius);
@@ -392,6 +394,8 @@ public sealed class GpuTemperatureTests
             Assert.Equal(GpuTemperatureReadStatus.Cancelled, read.Status);
             Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5));
             Assert.Equal(1, reader.AbandonedReads);
+            Assert.True(reader.Busy);
+            Assert.False(reader.HungRead, "a read cut short by a stop is not a read that missed its deadline");
         }
         finally
         {

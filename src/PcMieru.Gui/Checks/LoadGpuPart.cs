@@ -11,6 +11,9 @@ internal sealed class GpuOffer(Func<IGpuPickerSource> factory)
 {
     private readonly Lazy<IGpuPickerSource> _source = new(factory, LazyThreadSafetyMode.ExecutionAndPublication);
 
+    /// <summary>How long the window waits for the list of cards (NVML and DXGI calls that may never return) before it goes back to not having asked. A test shortens it.</summary>
+    public TimeSpan AskBound { get; init; } = TimeSpan.FromSeconds(5);
+
     public IGpuPickerSource Source => _source.Value;
 }
 
@@ -128,8 +131,19 @@ internal sealed class LoadGpuPart
         _refused = false;
         var generation = ++_generation;
         var context = SynchronizationContext.Current;
-        _ = Task.Run(() => ListSafely(_offer)).ContinueWith(
-            task => Deliver(context, generation, task.Result),
+        var list = Task.Run(() => ListSafely(_offer));
+        _ = Task.WhenAny(list, Task.Delay(_offer.AskBound)).ContinueWith(
+            _ =>
+            {
+                if (list.IsCompletedSuccessfully)
+                {
+                    Deliver(context, generation, list.Result);
+                }
+                else
+                {
+                    GiveUp(context, generation);
+                }
+            },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -180,9 +194,45 @@ internal sealed class LoadGpuPart
         }
     }
 
+    // The list did not come back in time: the window is not left "asking" for good. It goes back to not having asked (the next press asks again), and
+    // an answer that comes late is dropped, because the generation has moved on.
+    private void GiveUp(SynchronizationContext? context, int generation)
+    {
+        Post(context, () =>
+        {
+            if (generation != _generation || _panel.IsDisposed || _phase != Phase.Asking)
+            {
+                return;
+            }
+
+            _generation++;
+            _phase = Phase.NotAsked;
+            Render();
+            _changed();
+        });
+    }
+
+    private static void Post(SynchronizationContext? context, Action apply)
+    {
+        if (context is null)
+        {
+            apply();
+            return;
+        }
+
+        try
+        {
+            context.Post(static state => ((Action)state!)(), apply);
+        }
+        catch (Exception)
+        {
+            // The window is gone: nobody is left to draw the cards.
+        }
+    }
+
     private void Deliver(SynchronizationContext? context, int generation, GpuDeviceListing listing)
     {
-        void Apply(object? _)
+        void Apply()
         {
             if (generation != _generation || _panel.IsDisposed)
             {
@@ -200,21 +250,7 @@ internal sealed class LoadGpuPart
             _changed();
         }
 
-        if (context is null)
-        {
-            Apply(null);
-        }
-        else
-        {
-            try
-            {
-                context.Post(Apply, null);
-            }
-            catch (Exception)
-            {
-                // The window is gone: nobody is left to draw the cards.
-            }
-        }
+        Post(context, Apply);
     }
 
     private void Render()
