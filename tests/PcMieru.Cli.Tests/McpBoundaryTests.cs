@@ -1,6 +1,9 @@
 using System.Reflection;
 using PcMieru.Checks;
 using PcMieru.Cli.Mcp;
+using PcMieru.Party.Game;
+using PcMieru.Party.Import;
+using PcMieru.Party.View;
 
 namespace PcMieru.Cli.Tests;
 
@@ -61,24 +64,159 @@ public class McpBoundaryTests
         "CreateCheckRunner",
     ];
 
+    /// <summary>What may save, import or move the game save: none of these is ever handed to the server, held by it, or named in its sources.</summary>
+    private static readonly Type[] PartyWriters =
+    [
+        typeof(PartyState),
+        typeof(PartySaveWriter),
+        typeof(ImportEngine),
+        typeof(ImportLock),
+    ];
+
+    private static readonly string[] ForbiddenForParty =
+    [
+        "PartyState",
+        "PartySaveWriter",
+        "ImportEngine",
+        "ImportLock",
+        "SaveBlocked",
+    ];
+
+    /// <summary>Code (not comments) of the reader that parses the save for the tool: none of these may appear in it.</summary>
+    private static readonly string[] ForbiddenInReader =
+    [
+        "PartyState.Load",
+        "LoadExisting",
+        "KeepBadCopy",
+        "PartySaveWriter",
+        "ImportEngine",
+        "ImportLock",
+        ".Migrate(",
+        "File.Move",
+        "File.Copy",
+        "File.Delete",
+        "File.Write",
+        "File.Create",
+        "FileMode.Create",
+        "FileMode.CreateNew",
+        "FileMode.Append",
+        "FileMode.OpenOrCreate",
+        "FileMode.Truncate",
+        "FileAccess.Write",
+        "FileAccess.ReadWrite",
+        "Directory.Create",
+        "Mutex",
+    ];
+
+    [Fact]
+    public void The_sources_under_Mcp_and_the_McpCommand_never_name_a_game_save_writer()
+    {
+        var files = Directory.GetFiles(Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Mcp"), "*.cs", SearchOption.AllDirectories)
+            .Append(Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Commands", "McpCommand.cs"))
+            .ToArray();
+        Assert.True(files.Length >= 4);
+        foreach (var file in files)
+        {
+            var text = CodeOf(File.ReadAllText(file));
+            foreach (var word in ForbiddenForParty)
+            {
+                Assert.False(text.Contains(word, StringComparison.Ordinal), $"{Path.GetFileName(file)} mentions {word}");
+            }
+        }
+
+        // The command gives the server the read-only party view and nothing else of the game.
+        var command = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Commands", "McpCommand.cs"));
+        Assert.Contains("context.OpenPartyView()", command, StringComparison.Ordinal);
+    }
+
+    /// <summary>The source without its comment lines, so a word is only found where it is code.</summary>
+    private static string CodeOf(string text) =>
+        string.Join('\n', text.Split('\n').Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+
     [Fact]
     public void The_constructor_takes_only_the_read_interfaces_the_redactor_and_a_version_text()
     {
         var constructor = Assert.Single(typeof(McpServer).GetConstructors());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView)],
             constructor.GetParameters().Select(p => p.ParameterType).ToArray());
 
-        // The one more constructor (tests give it a short timeout, a fixed redactor and, last, the GPU gate the product leaves to CheckFeatures) has the same four first, and nothing that writes.
+        // The one more constructor (tests give it a short timeout, a fixed redactor, the party view and, last, the GPU gate the product leaves to CheckFeatures) has the same four first, and nothing that writes.
         var all = typeof(McpServer).GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.Equal(2, all.Length);
-        var wider = all.Single(c => c.GetParameters().Length > 4);
+        var wider = all.Single(c => c.GetParameters().Length > 5);
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(bool?)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?)],
             wider.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor)],
+            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView)],
             Assert.Single(typeof(McpTools).GetConstructors()).GetParameters().Select(p => p.ParameterType).ToArray());
+    }
+
+    [Fact]
+    public void Nothing_the_server_holds_or_takes_can_write_the_game_save()
+    {
+        var mcp = typeof(McpServer).Assembly.GetTypes().Where(t => t.Namespace == "PcMieru.Cli.Mcp").ToArray();
+        foreach (var type in mcp)
+        {
+            var held = type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                .Select(f => f.FieldType)
+                .Concat(type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).Select(p => p.PropertyType))
+                .Concat(type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).SelectMany(c => c.GetParameters()).Select(p => p.ParameterType))
+                .Concat(type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).SelectMany(m => m.GetParameters()).Select(p => p.ParameterType));
+            foreach (var heldType in held)
+            {
+                foreach (var writer in PartyWriters)
+                {
+                    Assert.False(writer.IsAssignableFrom(heldType),
+                        $"{type.Name} holds or takes {heldType.Name}, which reaches {writer.Name}");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void The_party_view_is_one_read_method_unrelated_to_the_state_the_window_saves()
+    {
+        Assert.Equal(["ReadAsync"], typeof(IReadOnlyPartyView).GetMethods().Select(m => m.Name).ToArray());
+        Assert.Empty(typeof(IReadOnlyPartyView).GetProperties());
+        foreach (var writer in PartyWriters)
+        {
+            Assert.False(typeof(IReadOnlyPartyView).IsAssignableFrom(writer), writer.Name);
+            Assert.False(writer.IsAssignableFrom(typeof(PartyViewReader)), writer.Name);
+        }
+
+        // The reader's whole public surface: a way to make one, the one read, and the size above which a file is not read.
+        var methods = typeof(PartyViewReader).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
+        Assert.Equal(["ForCurrentUser", "ReadAsync"], methods.Select(m => m.Name).Order().ToArray());
+    }
+
+    [Fact]
+    public void The_party_reader_never_loads_saves_moves_or_deletes()
+    {
+        var text = CodeOf(File.ReadAllText(Path.Combine(RepoRoot(), "src", "PcMieru.Party.Core", "View", "PartyViewReader.cs")));
+        foreach (var word in ForbiddenInReader)
+        {
+            Assert.False(text.Contains(word, StringComparison.Ordinal), $"PartyViewReader.cs mentions {word}");
+        }
+
+        // It parses in memory and opens the file for reading with the sharing the window's replace-on-save needs.
+        Assert.Contains("PartyState.FromJson(", text, StringComparison.Ordinal);
+        Assert.Contains("FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_nine_tools_are_the_ones_listed_and_each_is_marked_read_only()
+    {
+        using var services = McpRun.Services();
+        var tools = new McpTools(services.Insights, McpRun.EmptyHistory(), services.Redactor, new NoPartyView()).All;
+        Assert.Equal(
+            ["diagnose", "get_check_history", "get_hardware", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "list_processes"],
+            tools.Select(t => t.Name).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(9, tools.Count);
+        var partyLife = tools.Single(t => t.Name == "get_parts_life");
+        Assert.False(partyLife.Observes);
+        Assert.Contains("never changes the save", partyLife.Description, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -5,6 +5,7 @@ using PcMieru.Checks;
 using PcMieru.Checks.Build;
 using PcMieru.Cli.Mcp;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Party.View;
 
 namespace PcMieru.Cli.Tests;
 
@@ -264,7 +265,7 @@ internal static class McpRun
         params string[] lines)
     {
         var sink = new LineSink();
-        var server = new McpServer(insights, redactor, "9.9.9", history, TimeSpan.FromSeconds(45), historyRedactor, gpuOffered);
+        var server = new McpServer(insights, redactor, "9.9.9", history, TimeSpan.FromSeconds(45), historyRedactor, partyView: null, gpuOffered: gpuOffered);
         await server.RunAsync(new StringReader(string.Join("\n", lines) + "\n"), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
         return sink.Messages;
     }
@@ -280,6 +281,23 @@ internal static class McpRun
     {
         using var services = Services(redact);
         var messages = await RunWithHistoryAsync(history, historyRedactor, gpuOffered, services.Insights, services.Redactor, InitializeWith(version), Initialized, Call("c", "get_check_history", arguments));
+        return Reply(messages, "c")["result"]!;
+    }
+
+    /// <summary>One server with the given party view (and nothing else of the game), the fake machine and an empty history.</summary>
+    public static async Task<List<JsonNode>> RunWithPartyAsync(IReadOnlyPartyView party, IReadOnlyInsights insights, IRedactor redactor, params string[] lines)
+    {
+        var sink = new LineSink();
+        var server = new McpServer(insights, redactor, "9.9.9", EmptyHistory(), TimeSpan.FromSeconds(45), historyRedactor: null, partyView: party);
+        await server.RunAsync(new StringReader(string.Join("\n", lines) + "\n"), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+        return sink.Messages;
+    }
+
+    /// <summary>Initialize, then one get_parts_life call against the given party view; returns the call result object.</summary>
+    public static async Task<JsonNode> PartyToolAsync(IReadOnlyPartyView party, string arguments = "{}")
+    {
+        using var services = Services();
+        var messages = await RunWithPartyAsync(party, services.Insights, services.Redactor, InitializeWith("2025-06-18"), Initialized, Call("c", "get_parts_life", arguments));
         return Reply(messages, "c")["result"]!;
     }
 

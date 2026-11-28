@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using PcMieru.Checks;
 using PcMieru.Core;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Party.View;
 
 namespace PcMieru.Cli.Mcp;
 
@@ -17,9 +18,9 @@ internal sealed record McpTool(
     Func<JsonNode?, CancellationToken, Task<JsonNode?>> Run);
 
 /// <summary>
-/// The eight read-only tools. This file and the rest of Mcp/ see <see cref="IReadOnlyInsights"/> and
-/// <see cref="IReadOnlyCheckHistory"/> and nothing else: no process control, no services, no Helper, nothing that saves or
-/// moves a check result (a test greps the sources and pins the constructor). Descriptions are fixed text; names found
+/// The nine read-only tools. This file and the rest of Mcp/ see <see cref="IReadOnlyInsights"/>, <see cref="IReadOnlyCheckHistory"/> and
+/// <see cref="IReadOnlyPartyView"/> and nothing else: no process control, no services, no Helper, nothing that saves or
+/// moves a check result or the game's save (a test greps the sources and pins the constructor). Descriptions are fixed text; names found
 /// on the PC only ever travel inside the JSON results.
 /// </summary>
 internal sealed class McpTools
@@ -34,8 +35,9 @@ internal sealed class McpTools
     /// Applied to what <c>get_check_history</c> returns, on top of the server's own redactor. A check result is meant to be shared, so it
     /// stays redacted even when the server was started with redaction off.
     /// </param>
-    public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor)
-        : this(insights, history, historyRedactor, CheckFeatures.GpuLoadOpen)
+    /// <param name="partyView">The Parts Life save, for reading only (<see cref="PartyViewReader"/>). The tool never opens the game or its window.</param>
+    public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView)
+        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen)
     {
     }
 
@@ -43,7 +45,7 @@ internal sealed class McpTools
     /// Whether <c>get_check_history</c> names gpu among the kinds it takes (DESIGN-D §2). The product passes the gate (<see cref="CheckFeatures.GpuLoadOpen"/>,
     /// false); only a test assembly can pass anything else. There is no switch for it in the environment, the registry or an argument.
     /// </param>
-    internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, bool gpuOffered)
+    internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView, bool gpuOffered)
     {
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -150,6 +152,17 @@ internal sealed class McpTools
                     """.Replace("KINDS", offeredEnum, StringComparison.Ordinal)),
                 false,
                 (args, ct) => CheckHistoryAsync(history, historyRedactor, offeredKinds, offeredList, args, ct)),
+            new(
+                "get_parts_life",
+                "Parts Life",
+                "The Parts Life game inside PC Mieru, as its window shows it: the level of each part that has saved experience (not the board roster), how far the story has gone, the adventure (gold, current journey), when it was last saved, and whether a save of the old app is still there (the window asks before carrying it over). Reads the saved file only: it never opens the window, never carries anything over and never changes the save. A save that is missing, damaged, in use or from a newer version is reported, not an error.",
+                Schema("{}"),
+                false,
+                async (args, ct) =>
+                {
+                    _ = new ToolArgs(args);
+                    return PartyViewJson.ToNode(await partyView.ReadAsync(ct).ConfigureAwait(false));
+                }),
         ];
     }
 

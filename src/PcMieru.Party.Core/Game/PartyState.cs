@@ -527,6 +527,54 @@ public sealed class PartyState
             // state.json が中身の無いファイルになりうる（点検: 読めない物は退避されて最初からになる）
             fs.Flush(flushToDisk: true);
         }
-        File.Move(tmp, path, overwrite: true);
+        // 置き換えは POSIX の意味づけの名前替え（AtomicReplace）で行う。FileShare.Delete を付けて開かれていても（MCP の get_parts_life が読む約 1 ms）、
+        // 閉じるときの保存は断られない。使えない所（古い Windows・対応しないファイル系）では、これまでの File.Move に切り替える。
+        // どちらも、ほかの者が掴んでいる瞬間（共有違反・削除待ちのアクセス拒否）だけ、短く待って数回やり直す。ほかの失敗は待たずに例外のまま返す。
+        // 最後まで置き換えられなければ、自分の書いた .tmp を片づけ、元の例外をそのまま返す（片づけの失敗で隠さない）
+        try
+        {
+            Replace(tmp, path);
+        }
+        catch
+        {
+            try { File.Delete(tmp); }
+            catch (Exception) { /* 元の例外を返す */ }
+            throw;
+        }
     }
+
+    private static void Replace(string tmp, string path)
+    {
+        var posix = true;
+        for (int attempt = 1; ; attempt++)
+        {
+            Exception failure;
+            if (posix)
+            {
+                int error = AtomicReplace.Replace(tmp, path);
+                if (error == 0) return;
+                if (AtomicReplace.IsUnsupported(error))
+                {
+                    posix = false;
+                    attempt--;   // 使えなかったのは待つ理由ではない。同じ回数を File.Move で数え直す
+                    continue;
+                }
+                failure = AtomicReplace.ToException(error, path);
+            }
+            else
+            {
+                try { File.Move(tmp, path, overwrite: true); return; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failure = e; }
+            }
+
+            if (attempt >= MoveAttempts || !AtomicReplace.IsContention(AtomicReplace.Win32Of(failure)))
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            }
+            System.Threading.Thread.Sleep(MoveRetryDelayMs);
+        }
+    }
+
+    internal const int MoveAttempts = 5;
+    internal const int MoveRetryDelayMs = 20;
 }
