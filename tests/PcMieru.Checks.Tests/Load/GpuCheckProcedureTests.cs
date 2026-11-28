@@ -1,0 +1,321 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PcMieru.Checks.Load;
+using PcMieru.Checks.Tests.Run;
+using PcMieru.Core.Hardware.Sensors;
+using Xunit;
+
+namespace PcMieru.Checks.Tests.Load;
+
+/// <summary>A device that is lost on the n-th dispatch (a failure of the compute itself, not of the clock or the card's temperature).</summary>
+internal sealed class FaultingCompute(IGpuCompute inner, int failFrom) : IGpuCompute
+{
+    private int _calls;
+
+    public int Elements => inner.Elements;
+
+    public GpuDeviceIdentity Identity => inner.Identity;
+
+    public GpuCallResult Dispatch(uint seed, uint iters, TimeSpan deadline) =>
+        Interlocked.Increment(ref _calls) >= failFrom
+            ? new GpuCallResult(GpuCallStatus.DeviceLost, unchecked((int)0x887A0005), 6, "Dispatch")
+            : inner.Dispatch(seed, iters, deadline);
+
+    public GpuCallResult ReadBack(int count, TimeSpan deadline, out uint[] values) => inner.ReadBack(count, deadline, out values);
+
+    public void Dispose() => inner.Dispose();
+}
+
+/// <summary>The cards of a pretend machine: the candidates a listing gives, and the one target a selection of the first of them gives.</summary>
+internal sealed class FakeGpuTargets(GpuLoadTarget target, GpuLuid targetLuid, IReadOnlyList<GpuTargetCandidate> candidates) : IGpuTargetSource
+{
+    public GpuTargetListing List() => new(candidates, null);
+
+    public GpuTargetResult Select(GpuLuid luid) =>
+        luid.Equals(targetLuid) ? GpuTargetResult.Of(target) : GpuTargetResult.Refuse(GpuTargetRefusal.NotACandidate, "not listed");
+}
+
+/// <summary>
+/// The GPU check as a procedure of the run framework (DESIGN-D 4, 7 step 4b), over WARP and fakes: no card of the machine, no NVML. Each outcome pins
+/// the JSON of the rows that carry the judgment, and the result is validated, saved and read back through the history like any other kind's.
+/// </summary>
+[Trait("Category", "Warp")]
+public sealed class GpuCheckProcedureTests
+{
+    private static readonly string[] Rows = ["gpu.safety", "gpu.adapter", "gpu.start_temperature", "gpu.peak_temperature", "gpu.compute_errors"];
+
+    private static (GpuLoadTarget Target, GpuLuid Luid, GpuPciLocation Pci) Warp()
+    {
+        var ledger = new ComLedger();
+        using var probe = D3D11Compute.Create(new WarpDeviceSource(), 4, ledger);
+        var luid = probe.Identity.Luid;
+        Assert.True(probe.Identity.IsSoftware, "WARP reports itself as a software adapter");
+        var pci = new GpuPciLocation(0, 0, 0);
+        return (new GpuLoadTarget("WARP", luid, pci, new NvmlHandle(IntPtr.Zero, 0), "WARP", "test"), luid, pci);
+    }
+
+    private static FakeGpuTargets OneCard(int candidates = 1)
+    {
+        var (target, luid, pci) = Warp();
+        var list = new List<GpuTargetCandidate>();
+        for (var i = 0; i < candidates; i++)
+        {
+            list.Add(new GpuTargetCandidate("WARP", new GpuLuid(luid.Low + (uint)i, luid.High), pci));
+        }
+
+        return new FakeGpuTargets(target, luid, list);
+    }
+
+    private static GpuLoadOptions Short(GpuLimits? limits = null) => new(TimeSpan.FromSeconds(20))
+    {
+        Groups = 16,
+        TargetBatch = TimeSpan.FromMilliseconds(8),
+        VerifyEvery = TimeSpan.FromMilliseconds(100),
+        ExpectSoftware = true,
+        Limits = limits ?? new GpuLoadOptions(TimeSpan.FromSeconds(20)).Limits,
+    };
+
+    private static GpuTemperatureSample Cool(int call) => GpuTemperatureSample.Of(50);
+
+    private static GpuCheckSeams Seams(IGpuSession session, IGpuTargetSource targets, GpuLimits? limits = null) =>
+        new(session, new RealLoadClock(), targets, new GpuRetryLatch()) { Options = _ => Short(limits) };
+
+    private static Task<CheckRun> Go(RunRig rig, GpuCheckSeams seams, CancellationToken ct = default, string? adapter = null) =>
+        new CheckRunner(rig.Services, [new GpuCheckProcedure(seams)]).RunAsync(new CheckRequest(CheckKind.Gpu, TimeSpan.FromSeconds(30), false, adapter), null, ct);
+
+    /// <summary>The outcome, the failure code, the notes and the judged rows of a run, as the compact JSON they are saved as.</summary>
+    private static string Pin(CheckRun run)
+    {
+        using var document = JsonDocument.Parse(CheckJson.Serialize(run.Result));
+        var root = document.RootElement;
+        var items = root.GetProperty("items").EnumerateArray().Where(i => Rows.Contains(i.GetProperty("id").GetString())).Select(static i => i.GetRawText());
+        return $"outcome={root.GetProperty("outcome").GetString()} failure={run.FailureCode ?? "-"} notes={root.GetProperty("notes").GetRawText()} items=[{string.Join(",", items)}]";
+    }
+
+    private static void Same(string expected, string actual) => Assert.True(expected == actual, "ACTUAL<<" + actual + ">>");
+
+    private static async Task<CheckRun> Saved(RunRig rig, CheckRun run)
+    {
+        Assert.True(run.IsSaved, "the run is saved whatever its outcome");
+        Assert.Empty(CheckResultValidator.Validate(run.Result));
+        var back = await rig.ReadBackAsync(run.Result.RunId);
+        Assert.NotNull(back);
+        Assert.Equal(CheckKind.Gpu, back.Kind);
+        Assert.Equal(run.Result.Items.Select(static i => i.Id), back.Items.Select(static i => i.Id));
+        Assert.Equal(CheckJson.Serialize(run.Result), CheckJson.Serialize(back));
+        return run;
+    }
+
+    // ---- a start that is refused is a completed run with a reason, never a pass ----
+
+    [Fact]
+    public async Task Too_hot_at_the_start_is_a_completed_run_that_says_so_and_is_saved()
+    {
+        using var rig = new RunRig();
+        var run = await Saved(rig, await Go(rig, Seams(new WarpSession(_ => GpuTemperatureSample.Of(78)), OneCard())));
+
+        Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
+        Same("""outcome=completed failure=- notes=[] items=[{"id":"gpu.safety","value":false,"unit":null,"verdict":"caution","source":"load","reason":null,"evidence":{"code":"gpu_start_hot"}},{"id":"gpu.adapter","value":"WARP","unit":null,"verdict":"info","source":"dxgi","reason":null},{"id":"gpu.compute_errors","value":null,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":78,"unit":"°C","verdict":"info","source":"nvml","reason":null},{"id":"gpu.peak_temperature","value":null,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+    }
+
+    [Fact]
+    public async Task No_NVIDIA_card_is_a_refusal_with_no_load()
+    {
+        using var rig = new RunRig();
+        var session = new WarpSession(Cool);
+        var run = await Saved(rig, await Go(rig, Seams(session, OneCard(0))));
+
+        Assert.Equal(0, session.Creates);
+        Same("""outcome=completed failure=- notes=[] items=[{"id":"gpu.safety","value":null,"unit":null,"verdict":"unavailable","source":"load","reason":"unsupported","evidence":{"code":"gpu_target_unavailable"}},{"id":"gpu.adapter","value":null,"unit":null,"verdict":"info","source":"dxgi","reason":"unsupported"},{"id":"gpu.compute_errors","value":null,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":null,"unit":"°C","verdict":"info","source":"nvml","reason":"partial"},{"id":"gpu.peak_temperature","value":null,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+    }
+
+    [Fact]
+    public async Task Two_cards_and_no_choice_is_a_refusal_and_a_named_card_is_run()
+    {
+        using var rig = new RunRig();
+        var session = new WarpSession(Cool);
+        var run = await Saved(rig, await Go(rig, Seams(session, OneCard(2))));
+        Assert.Equal(0, session.Creates);
+        Same("""outcome=completed failure=- notes=[] items=[{"id":"gpu.safety","value":null,"unit":null,"verdict":"unavailable","source":"load","reason":"error","evidence":{"code":"gpu_target_mismatch"}},{"id":"gpu.adapter","value":null,"unit":null,"verdict":"info","source":"dxgi","reason":"unsupported"},{"id":"gpu.compute_errors","value":null,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":null,"unit":"°C","verdict":"info","source":"nvml","reason":"partial"},{"id":"gpu.peak_temperature","value":null,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+
+        // The same two cards with the card named: the named one is run (a stop of the caller ends it at once; only the choice is under test).
+        var (_, luid, _) = Warp();
+        using var cts = new CancellationTokenSource();
+        var chosen = new WarpSession(Cool, c => new DecoratedCompute(c) { OnDispatch = n => { if (n == 3) { cts.Cancel(); } } });
+        var named = await Go(rig, Seams(chosen, OneCard(2)), cts.Token, luid.Text);
+        Assert.Equal(1, chosen.Creates);
+        Assert.Equal(CheckOutcome.Stopped, named.Result.Outcome);
+    }
+
+    // ---- a run that was stopped keeps what it found, and none of it is whole ----
+
+    [Fact]
+    public async Task A_stop_by_the_user_is_a_stopped_run_with_partial_rows()
+    {
+        using var rig = new RunRig();
+        using var cts = new CancellationTokenSource();
+        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnDispatch = n => { if (n == 3) { cts.Cancel(); } } });
+        var run = await Saved(rig, await Go(rig, Seams(session, OneCard()), cts.Token));
+
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.Null(run.FailureCode);
+        Assert.Equal(session.Ledger!.Acquired, session.Ledger.Released);
+        Same("""outcome=stopped failure=- notes=[] items=[{"id":"gpu.safety","value":null,"unit":null,"verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.adapter","value":"WARP","unit":null,"verdict":"info","source":"dxgi","reason":null},{"id":"gpu.compute_errors","value":0,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":50,"unit":"°C","verdict":"info","source":"nvml","reason":null},{"id":"gpu.peak_temperature","value":50,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+    }
+
+    [Fact]
+    public async Task Eighty_three_degrees_stops_the_run_and_the_peak_is_kept_as_a_check()
+    {
+        using var rig = new RunRig();
+        var session = new WarpSession(call => GpuTemperatureSample.Of(call <= 2 ? 50 : 84));
+        var run = await Saved(rig, await Go(rig, Seams(session, OneCard())));
+
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.Null(run.FailureCode);
+        Same("""outcome=stopped failure=- notes=[] items=[{"id":"gpu.safety","value":false,"unit":null,"verdict":"check","source":"load","reason":"partial","evidence":{"code":"gpu_thermal_stop"}},{"id":"gpu.adapter","value":"WARP","unit":null,"verdict":"info","source":"dxgi","reason":null},{"id":"gpu.compute_errors","value":null,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":50,"unit":"°C","verdict":"info","source":"nvml","reason":null},{"id":"gpu.peak_temperature","value":84,"unit":"°C","verdict":"check","source":"nvml","reason":"partial"}]""", Pin(run));
+    }
+
+    [Fact]
+    public async Task A_value_the_card_got_wrong_is_found_and_the_run_is_stopped_with_the_count()
+    {
+        using var rig = new RunRig();
+        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnValues = v => { v[3] ^= 1; return v; } });
+        var run = await Saved(rig, await Go(rig, Seams(session, OneCard())));
+
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.Null(run.FailureCode);
+        Same("""outcome=stopped failure=- notes=[] items=[{"id":"gpu.safety","value":null,"unit":null,"verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.adapter","value":"WARP","unit":null,"verdict":"info","source":"dxgi","reason":null},{"id":"gpu.compute_errors","value":1,"unit":"count","verdict":"check","source":"load","reason":"partial","evidence":{"code":"compute_mismatch"}},{"id":"gpu.start_temperature","value":50,"unit":"°C","verdict":"info","source":"nvml","reason":null},{"id":"gpu.peak_temperature","value":50,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+    }
+
+    // ---- a failure of the compute is a failed run that still keeps its rows ----
+
+    [Fact]
+    public async Task A_device_that_is_lost_is_a_failed_run_with_the_code_and_the_rows_it_had()
+    {
+        using var rig = new RunRig();
+        var session = new WarpSession(Cool, c => new FaultingCompute(c, 3));
+        var run = await Saved(rig, await Go(rig, Seams(session, OneCard())));
+
+        Assert.Equal(CheckOutcome.Failed, run.Result.Outcome);
+        Assert.Equal(CheckRunFailureCodes.GpuComputeFailed, run.FailureCode);
+        Same("""outcome=failed failure=gpu_compute_failed notes=[] items=[{"id":"gpu.safety","value":false,"unit":null,"verdict":"check","source":"load","reason":"partial","evidence":{"code":"gpu_device_lost"}},{"id":"gpu.adapter","value":"WARP","unit":null,"verdict":"info","source":"dxgi","reason":null},{"id":"gpu.compute_errors","value":0,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":50,"unit":"°C","verdict":"info","source":"nvml","reason":null},{"id":"gpu.peak_temperature","value":50,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+    }
+
+    [Fact]
+    public async Task A_shutdown_that_is_not_confirmed_is_a_failed_run_with_the_fixed_note()
+    {
+        using var rig = new RunRig();
+        using var hang = new ManualResetEventSlim(false);
+        var session = new WarpSession(Cool, c => new DecoratedCompute(c) { OnDispatch = n => { if (n == 3) { hang.Wait(); } } });
+        var limits = new GpuLimits(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50));
+        try
+        {
+            var run = await Saved(rig, await Go(rig, Seams(session, OneCard(), limits)));
+
+            Assert.Equal(CheckOutcome.Failed, run.Result.Outcome);
+            Assert.Equal(CheckRunFailureCodes.GpuComputeFailed, run.FailureCode);
+            Assert.Contains(CheckNotes.GpuShutdownUnconfirmed, run.Result.Notes);
+            Same("""outcome=failed failure=gpu_compute_failed notes=["gpu.shutdown_unconfirmed"] items=[{"id":"gpu.safety","value":false,"unit":null,"verdict":"caution","source":"load","reason":"partial","evidence":{"code":"gpu_device_timeout"}},{"id":"gpu.adapter","value":"WARP","unit":null,"verdict":"info","source":"dxgi","reason":null},{"id":"gpu.compute_errors","value":0,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":50,"unit":"°C","verdict":"info","source":"nvml","reason":null},{"id":"gpu.peak_temperature","value":50,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+        }
+        finally
+        {
+            hang.Set();
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(5)), "the owner thread released everything once the call came back");
+    }
+
+    // ---- a save that fails does not lose the result ----
+
+    [Fact]
+    public async Task A_save_that_fails_keeps_the_result_and_says_it_was_not_saved()
+    {
+        using var rig = new RunRig();
+        rig.HistoryFaults.CreateNewFault = _ => new IOException("disk full");
+        var run = await Go(rig, Seams(new WarpSession(_ => GpuTemperatureSample.Of(78)), OneCard()));
+
+        Assert.False(run.IsSaved);
+        Assert.NotEqual(CheckSaveStatus.Saved, run.Save.Status);
+        Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
+        Assert.Empty(CheckResultValidator.Validate(run.Result));
+        Assert.Null(await rig.ReadBackAsync(run.Result.RunId));
+        Same("""outcome=completed failure=- notes=[] items=[{"id":"gpu.safety","value":false,"unit":null,"verdict":"caution","source":"load","reason":null,"evidence":{"code":"gpu_start_hot"}},{"id":"gpu.adapter","value":"WARP","unit":null,"verdict":"info","source":"dxgi","reason":null},{"id":"gpu.compute_errors","value":null,"unit":"count","verdict":"unavailable","source":"load","reason":"partial"},{"id":"gpu.start_temperature","value":78,"unit":"°C","verdict":"info","source":"nvml","reason":null},{"id":"gpu.peak_temperature","value":null,"unit":"°C","verdict":"unavailable","source":"nvml","reason":"partial"}]""", Pin(run));
+    }
+
+    // ---- the gate ----
+
+    [Fact]
+    public void The_public_runner_does_not_have_the_check_while_the_gate_is_closed_and_a_runner_given_the_procedure_does()
+    {
+        using var rig = new RunRig();
+
+        Assert.False(CheckFeatures.GpuLoadOpen);
+        Assert.DoesNotContain(CheckKind.Gpu, new CheckRunner(rig.Services).SupportedKinds);
+        Assert.Contains(CheckKind.Gpu, new CheckRunner(rig.Services, [new GpuCheckProcedure(Seams(new WarpSession(Cool), OneCard()))]).SupportedKinds);
+    }
+
+    // ---- the request names a card only in the spelling of the list ----
+
+    [Fact]
+    public void An_adapter_ID_round_trips_and_belongs_to_the_gpu_check_only()
+    {
+        var (_, luid, _) = Warp();
+
+        Assert.True(GpuLuid.TryParse(luid.Text, out var back));
+        Assert.Equal(luid, back);
+        Assert.False(GpuLuid.TryParse("WARP", out _));
+        Assert.False(GpuLuid.TryParse(null, out _));
+        Assert.Null(new CheckRequest(CheckKind.Gpu, null, false, luid.Text).Problem);
+        Assert.NotNull(new CheckRequest(CheckKind.Gpu, null, false, "WARP").Problem);
+        Assert.NotNull(new CheckRequest(CheckKind.Cpu, null, false, luid.Text).Problem);
+    }
+
+    // ---- histories read both ways ----
+
+    [Fact]
+    public async Task The_v06_histories_still_read_next_to_the_gpu_runs_that_are_saved_now()
+    {
+        using var rig = new RunRig();
+        foreach (var (_, sample) in Samples.All)
+        {
+            Kit.Put(rig.HistoryRoot, sample);
+        }
+
+        await Saved(rig, await Go(rig, Seams(new WarpSession(_ => GpuTemperatureSample.Of(78)), OneCard())));
+
+        var page = await CheckHistory.OpenReadOnly(rig.HistoryRoot).ListAsync(Kit.All, CancellationToken.None);
+
+        Assert.Equal(5, page.Entries.Count);
+        Assert.Empty(page.Warnings);
+        Assert.Contains(CheckKind.Gpu, page.Entries.Select(static e => e.Kind));
+    }
+
+    [Fact]
+    public async Task A_reader_that_does_not_know_a_row_or_the_kind_skips_it_and_the_reader_that_does_reads_it()
+    {
+        using var rig = new RunRig();
+        var run = await Saved(rig, await Go(rig, Seams(new WarpSession(_ => GpuTemperatureSample.Of(78)), OneCard())));
+        var json = CheckJson.Serialize(run.Result);
+
+        // A newer reader: the strict and the tolerant read give the same result.
+        Assert.Equal(json, CheckJson.Serialize(CheckJson.Deserialize(json)));
+        Assert.Equal(json, CheckJson.Serialize(CheckJson.Read(json, CheckReadMode.Tolerant).Result));
+
+        // An older reader that meets a row it does not know (a later version's) skips that row and reads the rest.
+        var node = JsonNode.Parse(json)!;
+        var items = node["items"]!.AsArray();
+        var template = items.First(static i => i!["verdict"]!.GetValue<string>() == "info")!;
+        var extra = JsonNode.Parse(template.ToJsonString())!;
+        extra["id"] = "gpu.future_row";
+        items.Add(extra);
+        node["counts"]!["info"] = node["counts"]!["info"]!.GetValue<int>() + 1;
+        var withFuture = CheckJson.Read(node.ToJsonString(), CheckReadMode.Tolerant);
+        Assert.Equal(run.Result.Items.Select(static i => i.Id), withFuture.Result.Items.Select(static i => i.Id));
+
+        // An older reader that does not know the kind at all does not read the result, and says so (the history lists it as a warning, not as a crash).
+        var future = JsonNode.Parse(json)!;
+        future["kind"] = "gpu_future";
+        Assert.False(CheckJson.TryRead(future.ToJsonString(), CheckReadMode.Tolerant, out _, out var error));
+        Assert.NotNull(error);
+    }
+}
