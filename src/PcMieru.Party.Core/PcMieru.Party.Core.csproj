@@ -19,6 +19,12 @@
     <ProjectReference Include="..\PcMieru.Core\PcMieru.Core.csproj" />
   </ItemGroup>
 
+  <!-- The game's own story and adventure tables (the files the Parts Life window reads), so PartyViewReader can hold a save to the game's real bounds. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../assets/party/story.json" LogicalName="PcMieru.Party.Catalog.story.json" />
+    <EmbeddedResource Include="../../assets/party/adventure.json" LogicalName="PcMieru.Party.Catalog.adventure.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="PcMieru.Party.Core.Tests" />
   </ItemGroup>

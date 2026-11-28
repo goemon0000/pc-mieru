@@ -143,7 +143,7 @@ internal sealed class McpTools
             new(
                 "get_parts_life",
                 "Parts Life",
-                "The Parts Life game inside PC Mieru, as its window shows it: the level of each part, how far the story has gone, the adventure (gold, current journey), when it was last saved, and whether a save of the old app is still waiting to be carried over. Reads the saved file only: it never opens the window, never carries anything over and never changes the save. A save that is missing, damaged, in use or from a newer version is reported, not an error.",
+                "The Parts Life game inside PC Mieru, as its window shows it: the level of each part that has saved experience (not the board roster), how far the story has gone, the adventure (gold, current journey), when it was last saved, and whether a save of the old app is still there (the window asks before carrying it over). Reads the saved file only: it never opens the window, never carries anything over and never changes the save. A save that is missing, damaged, in use or from a newer version is reported, not an error.",
                 Schema("{}"),
                 false,
                 async (args, ct) =>

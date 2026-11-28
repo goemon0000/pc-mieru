@@ -32,7 +32,7 @@ internal static class PartyViewJson
         if (!view.Exists)
         {
             node["hint"] = view.OldAppSaveNotCarriedOver
-                ? MissingHint + " The old app's progress is waiting there and is carried over (with a question first) at that time."
+                ? MissingHint + " An old app save is still there: the Parts Life window checks it for carry-over when it is opened and asks before carrying anything over (this tool carries nothing over)."
                 : MissingHint;
         }
         else

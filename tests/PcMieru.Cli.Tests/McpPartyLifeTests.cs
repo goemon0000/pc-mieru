@@ -71,13 +71,13 @@ public class McpPartyLifeTests
         var state = new PartyState { SaveVersion = PartyState.CurrentVersion, Chapter = 2, Scene = 3, Journey = 12.34 };
         state.Experience["cpu#0"] = PartyState.ExpForLevel(5) + 1;
         state.Experience["gpu#0"] = PartyState.ExpForLevel(3) + 1;
-        state.Experience["ram#0"] = 0;
+        state.Experience["memory"] = 0;
         state.Adventure = new AdventureState
         {
             Mode = AdventureMode.Out,
             Phase = TownPhase.Depart,
             Town = 1,
-            Place = "Old Forest",
+            Place = "scorched-sand",
             Depth = 4,
             Planned = 9,
             Hp = 0.75,
@@ -105,10 +105,43 @@ public class McpPartyLifeTests
 
     private static void AssertNoPath(JsonNode data, Roaming roaming)
     {
-        var text = data.ToJsonString();
+        // The decoded string values and property names, not the JSON text: a path in JSON text has doubled backslashes and would never match.
+        var texts = Texts(data).ToList();
         foreach (var leak in new[] { roaming.Root, "state.json", "PCMieru", "AppData", "Roaming", ".bad-", ".tmp" })
         {
-            Assert.False(text.Contains(leak, StringComparison.OrdinalIgnoreCase), $"the answer names '{leak}': {text}");
+            Assert.DoesNotContain(texts, t => t.Contains(leak, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static IEnumerable<string> Texts(JsonNode? node)
+    {
+        if (node is JsonValue value)
+        {
+            if (value.TryGetValue<string>(out var s))
+            {
+                yield return s;
+            }
+        }
+        else if (node is JsonObject obj)
+        {
+            foreach (var (key, child) in obj)
+            {
+                yield return key;
+                foreach (var t in Texts(child))
+                {
+                    yield return t;
+                }
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            foreach (var child in array)
+            {
+                foreach (var t in Texts(child))
+                {
+                    yield return t;
+                }
+            }
         }
     }
 
@@ -194,9 +227,9 @@ public class McpPartyLifeTests
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", (string)data["savedAt"]!);
 
         var parts = data["parts"]!.AsArray();
-        Assert.Equal(["cpu#0", "gpu#0", "ram#0"], parts.Select(p => (string)p!["id"]!).ToArray());
+        Assert.Equal(["cpu#0", "gpu#0", "memory"], parts.Select(p => (string)p!["id"]!).ToArray());
         Assert.Equal([5, 3, 1], parts.Select(p => (int)p!["level"]!).ToArray());
-        Assert.Equal(["cpu", "gpu", "ram"], parts.Select(p => (string)p!["kind"]!).ToArray());
+        Assert.Equal(["cpu", "gpu", "memory"], parts.Select(p => (string)p!["kind"]!).ToArray());
         foreach (var part in parts)
         {
             var progress = (double)part!["progressToNextLevel"]!;
@@ -211,7 +244,7 @@ public class McpPartyLifeTests
         Assert.Equal("out", (string)adventure["mode"]!);
         Assert.Equal("depart", (string)adventure["phase"]!);
         Assert.Equal(321, (long)adventure["gold"]!);
-        Assert.Equal("Old Forest", (string)adventure["destination"]!);
+        Assert.Equal("scorched-sand", (string)adventure["destination"]!);
         Assert.Equal(3, (int)adventure["inventoryCount"]!);
         Assert.Equal(6, (int)adventure["expeditions"]!);
         Assert.Equal(0.75, (double)adventure["hp"]!, 6);
@@ -452,6 +485,95 @@ public class McpPartyLifeTests
         Assert.InRange((int)data["parts"]![1]!["level"]!, 1, 100000);
         Assert.Equal(0, (long)data["adventure"]!["gold"]!);
         Assert.Equal(32, (int)data["adventure"]!["depth"]!);
+        Assert.Contains("party_partly_unreadable", Codes(data)); // brought into range, and said so
+    }
+
+    // ---- what the game does not have, and what is out of range ----------------------------------------------------------------------
+
+    [Fact]
+    public async Task Part_keys_and_destinations_the_game_does_not_have_are_left_out_and_nothing_of_their_text_is_returned()
+    {
+        using var roaming = new Roaming();
+        roaming.WriteState("""
+            {"SaveVersion":1,"Chapter":1,"Scene":1,"Journey":3,
+             "Experience":{"cpu#0":500,"C:\\Users\\zz_owner\\secret.txt":9,"gpu#x":3,"ram#0":1,"zz_host-PC#1":2},
+             "Log":["zz_owner wrote C:\\Users\\zz_owner\\Desktop\\a.txt"],
+             "Adventure":{"Town":1,"Place":"C:\\Users\\zz_owner\\Desktop","LastPlace":"zz_owner","Inventory":["C:\\Users\\zz_owner\\item"],
+                          "Equipped":{"NVIDIA zz_gpu_4090#0":["a","b","c"]}}}
+            """);
+        var before = roaming.Take();
+        var data = Data(await McpRun.PartyToolAsync(roaming.Reader()));
+
+        Assert.True((bool)data["readable"]!);
+        Assert.Equal(["cpu#0"], data["parts"]!.AsArray().Select(p => (string)p!["id"]!).ToArray());
+        Assert.Null(data["adventure"]!["destination"]);
+        Assert.All(Codes(data), c => Assert.Equal("party_partly_unreadable", c));
+        Assert.NotEmpty(Codes(data));
+        // the values and names that come back, decoded: nothing of the save's own text, whatever it held
+        var texts = Texts(data).ToList();
+        foreach (var leak in new[] { "zz_owner", "zz_host", "zz_gpu", "secret.txt", "Desktop", roaming.Root })
+        {
+            Assert.DoesNotContain(texts, t => t.Contains(leak, StringComparison.OrdinalIgnoreCase));
+        }
+
+        AssertNoPath(data, roaming);
+        AssertUntouched(before, roaming);
+    }
+
+    [Fact]
+    public async Task A_destination_that_belongs_to_another_town_is_left_out()
+    {
+        using var roaming = new Roaming();
+        roaming.WriteState("{\"SaveVersion\":1,\"Adventure\":{\"Town\":0,\"Place\":\"scorched-sand\"}}");
+        var data = Data(await McpRun.PartyToolAsync(roaming.Reader()));
+
+        Assert.Null(data["adventure"]!["destination"]);
+        Assert.Equal(["party_partly_unreadable"], Codes(data));
+    }
+
+    [Theory]
+    [InlineData("\"Mode\":\"Ship\"")]
+    [InlineData("\"Phase\":99")]
+    [InlineData("\"Town\":99999")]
+    [InlineData("\"Town\":-1")]
+    [InlineData("\"Gold\":-1")]
+    [InlineData("\"Gold\":100000")]
+    [InlineData("\"Loot\":-3")]
+    [InlineData("\"Depth\":33")]
+    [InlineData("\"Planned\":-1")]
+    [InlineData("\"Wins\":-1")]
+    [InlineData("\"Hp\":2")]
+    public async Task An_unknown_name_or_an_out_of_range_adventure_value_is_reported_and_not_changed_silently(string field)
+    {
+        using var roaming = new Roaming();
+        roaming.WriteState("{\"SaveVersion\":1,\"Adventure\":{" + field + "}}");
+        var data = Data(await McpRun.PartyToolAsync(roaming.Reader()));
+
+        Assert.True((bool)data["readable"]!);
+        Assert.Contains("party_partly_unreadable", Codes(data));
+        Assert.NotNull(data["adventure"]);
+    }
+
+    [Fact]
+    public async Task An_adventure_inside_the_games_ranges_has_no_warning()
+    {
+        using var roaming = new Roaming();
+        roaming.WriteState("{\"SaveVersion\":1,\"Chapter\":0,\"Scene\":0,\"Adventure\":{\"Mode\":\"Back\",\"Phase\":\"Depart\",\"Town\":0,\"Gold\":99999,\"Depth\":32,\"Planned\":0,\"Hp\":1,\"Fatigue\":0,\"Loot\":0,\"Wins\":0}}");
+        var data = Data(await McpRun.PartyToolAsync(roaming.Reader()));
+
+        Assert.Empty(Codes(data));
+        Assert.Equal("back", (string)data["adventure"]!["mode"]!);
+    }
+
+    [Fact]
+    public async Task The_saved_time_is_the_write_time_of_the_file_that_was_read()
+    {
+        using var roaming = new Roaming();
+        roaming.WriteState(NormalSave());
+        File.SetLastWriteTimeUtc(roaming.State, new DateTime(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+        var data = Data(await McpRun.PartyToolAsync(roaming.Reader()));
+
+        Assert.Equal("2025-01-02T03:04:05Z", (string)data["savedAt"]!);
     }
 
     // ---- the tool as a client sees it ---------------------------------------------------------------------------------------------
