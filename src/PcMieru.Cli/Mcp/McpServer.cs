@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using PcMieru.Checks;
 using PcMieru.Core;
 using PcMieru.Core.Reporting;
+using PcMieru.Party.View;
 
 namespace PcMieru.Cli.Mcp;
 
@@ -41,21 +42,22 @@ public sealed class McpServer
     private volatile string _protocol = SupportedVersions[0];
     private volatile bool _initialized;
 
-    public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history)
-        : this(insights, redactor, version, history, DefaultCallTimeout)
+    public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, IReadOnlyPartyView partyView)
+        : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView)
     {
     }
 
     /// <summary>
     /// The timeout is a knob for tests only; the public constructor fixes it at 45 seconds. <paramref name="historyRedactor"/> is a test's
     /// stand-in for the always-on redactor of the check history (null: the real one, for this user and this PC).
+    /// <paramref name="partyView"/> null (tests that do not ask for the game) is a view with no save, never the real one of this user.
     /// </summary>
-    internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout, IRedactor? historyRedactor = null)
+    internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout, IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
         _version = version;
-        _tools = new McpTools(insights, history, historyRedactor ?? new SimpleRedactor(RedactionContext.FromEnvironment(), true));
+        _tools = new McpTools(insights, history, historyRedactor ?? new SimpleRedactor(RedactionContext.FromEnvironment(), true), partyView ?? new NoPartyView());
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>

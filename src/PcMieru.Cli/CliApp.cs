@@ -2,6 +2,7 @@ using System.Reflection;
 using PcMieru.Checks;
 using PcMieru.Checks.Build;
 using PcMieru.Core;
+using PcMieru.Party.View;
 
 namespace PcMieru.Cli;
 
@@ -53,7 +54,8 @@ public sealed record CliEnvironment(
     string? HelperDirectory = null,
     CliChecks? Checks = null,
     IBuildCodeProvider? BuildCodeProvider = null,
-    bool ErrorIsTerminal = false)
+    bool ErrorIsTerminal = false,
+    string? PartyRoamingRoot = null)
 {
     public static Func<PcMieruOptions, PcMieruServices> DefaultFactory { get; } = static o => PcMieruServices.Create(o);
 }
@@ -97,6 +99,13 @@ public sealed class CliContext : IDisposable
     /// the only way the CLI hands a history to anything that does not save (the MCP server gets nothing else).
     /// </summary>
     public IReadOnlyCheckHistory OpenHistory() => CheckHistory.OpenReadOnly(ChecksFolder);
+
+    /// <summary>
+    /// The Parts Life save, for reading only (what the MCP tool get_parts_life gets, and nothing else of the game). Under the real
+    /// <c>%APPDATA%</c> unless a test gave <see cref="CliEnvironment.PartyRoamingRoot"/> (the folder that stands for it).
+    /// </summary>
+    public IReadOnlyPartyView OpenPartyView() =>
+        _env.PartyRoamingRoot is { } root ? new PartyViewReader(new PcMieru.Party.Import.ImportPaths(root)) : PartyViewReader.ForCurrentUser();
 
     /// <summary>The maker of the configuration code: the one a test gave, else the one that reads this PC (made now; making it reads nothing).</summary>
     public IBuildCodeProvider BuildCodeProvider => _env.BuildCodeProvider ?? BuildCodeProviders.Windows();

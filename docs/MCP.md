@@ -15,12 +15,12 @@ English: a read-only MCP server over stdio. It answers questions about this PC a
 
 | 守り | 中身 |
 |---|---|
-| 呼べる範囲 | MCP のコードが受け取るのは `IReadOnlyInsights`（読むだけの窓口）、`IReadOnlyCheckHistory`（保存済みの確認結果を読むだけの窓口。保存・退避・削除ができる `CheckHistoryStore` は、この型を実装しないので渡せない）、`IRedactor`（伏せ字）の 3 つだけ。プロセス操作・サービス・Helper（管理者権限の小さな実行体）への参照を持たない |
-| 試験で固定 | `McpBoundaryTests` が、コンストラクタの引数・公開メンバ・ソース中の禁止語（`IProcessControl`・`IHelperClient`・`ITaskLauncher` など）を毎回調べる |
+| 呼べる範囲 | MCP のコードが受け取るのは `IReadOnlyInsights`（読むだけの窓口）、`IReadOnlyCheckHistory`（保存済みの確認結果を読むだけの窓口。保存・退避・削除ができる `CheckHistoryStore` は、この型を実装しないので渡せない）、`IReadOnlyPartyView`（パーツぐらしの保存を読むだけの窓口。`PartyState`・`PartySaveWriter`・取り込みの型は、この型を実装しないので渡せない）、`IRedactor`（伏せ字）の 4 つだけ。プロセス操作・サービス・Helper（管理者権限の小さな実行体）への参照を持たない |
+| 試験で固定 | `McpBoundaryTests` が、コンストラクタの引数・公開メンバ・ソース中の禁止語（`IProcessControl`・`IHelperClient`・`ITaskLauncher`・`PartyState`・`PartySaveWriter` など）を毎回調べる |
 | 注釈 | 全ツールに `readOnlyHint: true`・`destructiveHint: false`・`openWorldHint: false` を付ける（これは目印で、守りの本体は上の 2 つ） |
 | UAC | 読み取りの途中で UAC を出しません。権限が足りない値（例: 一部のドライブの健康状態）は `status: "denied"` のまま返します |
 
-将来、終了などの変更操作を MCP に載せる場合は「承認待ちの札を返し、人が GUI で対象を見て実行する」形にする予定です。AI が付ける `confirmed: true` を人の確認とはみなしません。
+将来、終了などの変更操作を MCP に載せる場合は「承認待ちの札を返し、人が GUI で対象を見て実行する」形にする予定です。AI が付ける `confirmed: true` を人の確認とはみなしません。これからの順番と、まだ決めていないことは [MCP-roadmap.md](MCP-roadmap.md) にあります。
 
 ## 設定
 
@@ -75,7 +75,7 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 
 ツールの引数で伏せ字を外すことはできません（そういう引数がそもそもありません）。外した状態では、コマンドライン・ユーザー名・PC 名・シリアル・MAC・IP などがそのまま AI に渡ります。
 
-## ツール（8 つ・すべて読み取りのみ）
+## ツール（9 つ・すべて読み取りのみ）
 
 | ツール | 引数 | 返すもの |
 |---|---|---|
@@ -87,6 +87,26 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 | `diagnose` | `duration`（1〜30 秒・既定 5） | その時間だけ観測し、観察（根拠つき）と上位プロセスを返す |
 | `get_report` | `duration`（0〜30 秒・既定 5） | GUI・CLI の `pcmi report` と同じ診断レポート（伏せ字つき） |
 | `get_check_history` | `kind`（system / cpu / memory / storage）と `limit`（1〜200・既定 20）、または `runId`（単独） | 保存済みの確認結果。一覧は `{ "entries": [...], "warnings": [...] }`、`runId` は当時の `pcm-check/1` を `{ "result": {...} }` で返す。確認は始めない |
+| `get_parts_life` | なし | パーツぐらし（PC ミエルの中のゲーム）の今の様子。保存があるか、パーツごとのレベル、物語の進み、冒険の状態（所持金・今の旅）、最後に保存した時刻、旧アプリの保存がまだ引き継がれていないか。窓は開かず、保存も変えない |
+
+### `get_parts_life`（パーツぐらしの保存を読む）
+
+パーツぐらしの窓が見せているものを、AI に読ませるためのツールです。**保存ファイルを読むだけ**で、窓を開くことも、旧アプリの保存を引き継ぐことも、保存を書き換えることもありません。引数はありません（`additionalProperties: false`）。結果には `"format": "pcm-party-view/1"` が付きます。
+
+- **保存が無いとき**: `{ "exists": false, "hint": "…", "oldAppSaveNotCarriedOver": …, "warnings": [] }`。エラーではありません（窓を一度も開いていないだけ）。
+- **保存があるとき**: `exists: true`、`readable`、`savedAt`（最後に保存した時刻・UTC）、`parts`（`id`・`kind`・`level`・`progressToNextLevel`）、`story`（`chapter`・`scene`・`journey`）、`adventure`（`mode`・`phase`・`town`・`destination`・`depth`・`plannedDepth`・`hp`・`fatigue`・`gold`・`loot`・`inventoryCount` と、遠出・帰還・勝ち・負けの回数）。
+- **`oldAppSaveNotCarriedOver`**: 旧アプリ（パーツぐらし・PartsParty）の保存が残っていて、新しい保存がまだ無いときだけ `true`（窓を最初に開いたときに、確認のうえ引き継がれる）。旧アプリの保存の**場所は返さず**、開いてもいません（あるかどうかを尋ねるだけ）。
+- **読めない保存は `warnings`**（`{ code, message }`）。`get_check_history` と同じ調子で、エラーにはしません。
+  - `party_locked`: 別のプロセスが使用中。後でもう一度。
+  - `party_unreadable`: 壊れている（JSON として読めない・大きすぎる）。**脇へ移す（`.bad-…`）のは窓だけ**で、MCP は移さず、写しも作りません。
+  - `party_future_format`: 新しい版が書いた形式。中身は出しません。
+  - `party_partly_unreadable`: 一部の欄だけ読めず、読めた分を出している。ファイルは直しません。
+  - `party_access_denied` / `party_read_failed`: 権限がない・そのほかの読み取りの失敗。
+- **読み取り専用**: `PartyState.Load`（壊れた保存を脇へ移したり、写したり、書き込み用に整えたりする）は使いません。読むときは他の読み書きを拒まない共有（`FileShare.ReadWrite | FileShare.Delete`）で開き、すぐ読み切って閉じ、メモリの上で解釈します。ファイルは作らず、移さず、消さず、書きません。試験は、読む前後でファイルの中身・更新時刻・フォルダの中身が同じで、`.bad-` や `.tmp` が増えないことを確かめます。
+- **窓の保存との重なり**: Windows は、どんな共有で開いていても、開かれているファイルの差し替えを断ります（この PC で実測）。読んでいる 1 ミリ秒ほどの間にパーツぐらしの窓の保存（別名で書いて置き換える）が重なると、その 1 回の保存は失敗し、窓は黙って次の自動保存（60 秒ごと）でやり直します。呼び出しは人や AI が手で行う回数なので、重なりは稀ですが、ゼロではありません。
+- **観測の枠を取りません**: 観測を伴うツールが走っている間も答えます。
+- **出さないもの**: 装備・GPU の席・物語の文面・窓の位置や言語・ファイルの場所（パス）は返しません。
+- 伏せ字は、サーバの伏せ字の設定にそのまま従います（返すのはゲームの数値と短い名前だけで、パス・ユーザー名・PC 名は含みません）。
 
 ### `get_check_history`（保存済みの確認結果を読む）
 
@@ -114,7 +134,7 @@ PC の確認（システム・CPU・メモリ・ストレージ）が保存し�
 | 1 回の結果の大きさ | 1,000,000 文字まで。超えたら `isError`（`top`・`limit`・`filter` などで減らす）を返す |
 | バッチ | 1〜16 件。空・17 件以上は `-32600` |
 | 1 回の呼び出し | 45 秒で打ち切り、`isError`（時間切れ）を返す |
-| 同時に走る観測 | 1 つ。観測を伴うツール（`get_system_summary`・`list_processes`・`get_process`・`diagnose`・`get_report`）を重ねて呼ぶと、後の呼び出しは「別の観測が走っています」という `isError` を返す。観測を伴わない `get_hardware`・`get_storage_health`・`get_check_history` は止まらない |
+| 同時に走る観測 | 1 つ。観測を伴うツール（`get_system_summary`・`list_processes`・`get_process`・`diagnose`・`get_report`）を重ねて呼ぶと、後の呼び出しは「別の観測が走っています」という `isError` を返す。観測を伴わない `get_hardware`・`get_storage_health`・`get_check_history`・`get_parts_life` は止まらない |
 | キャンセル | `notifications/cancelled`（`requestId`）で、走っている呼び出しを止める。止めた呼び出しには返事を返さない。キャンセルが呼び出しの直後の行でも取りこぼさない |
 | 終了 | クライアントが stdin を閉じると、走っている呼び出しの返事を書いてから終わる |
 | プロトコルの版 | `2025-06-18`・`2025-03-26`・`2024-11-05`。相手が挙げた版が対応表にあればそれを、無ければ `2025-06-18` を返す。`title`・`annotations`・`structuredContent` はそれを定義した版にだけ付ける |
