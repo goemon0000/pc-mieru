@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The real-machine trial of the GPU load check (docs/unify/DESIGN-D.md 6 and 9). NOT in PcMieru.slnx: CI, the release and the full suite never
+    build or run it. Every test carries Category=RealMachine and drives the RTX 5070 of this PC with a real load. The host runs it through
+    tools/gpu-trial.ps1 only, never while a game is running.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>PcMieru.GpuTrial.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PcMieru.Checks\PcMieru.Checks.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PcMieru.Checks.Tests" />
+    <!-- The real-machine trial of the GPU load (tests/PcMieru.GpuTrial.Tests, outside the solution) builds the same procedure from its seams, DESIGN-D 6 and 9. -->
+    <InternalsVisibleTo Include="PcMieru.GpuTrial.Tests" />
   </ItemGroup>
 
 </Project>
