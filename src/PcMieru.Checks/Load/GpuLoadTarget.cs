@@ -34,8 +34,35 @@ internal readonly record struct GpuPciLocation(uint Bus, uint Device, uint Funct
     public override string ToString() => $"{Bus:x2}:{Device:x2}.{Function:x}";
 }
 
-/// <summary>A display adapter as DXGI lists it. Pci is null when the display kernel driver gave no PCI location for it.</summary>
-internal sealed record DxgiGpu(string Name, GpuLuid Luid, uint VendorId, bool IsSoftware, GpuPciLocation? Pci);
+/// <summary>The D3DKMT_ADAPTERTYPE bits the target match reads (the display kernel driver's own words for what an adapter is).</summary>
+internal static class GpuAdapterTypeFlags
+{
+    /// <summary>Bit 0: the adapter can render. A copy that cannot is a display-only or streaming surface.</summary>
+    public const uint RenderSupported = 1u << 0;
+
+    /// <summary>Bit 6: an indirect display device (a streaming or virtual display driver).</summary>
+    public const uint IndirectDisplayDevice = 1u << 6;
+
+    /// <summary>Bit 7: a paravirtualized adapter (Hyper-V, WSL and the like).</summary>
+    public const uint Paravirtualized = 1u << 7;
+}
+
+/// <summary>
+/// A display adapter as DXGI lists it. Pci is null when the display kernel driver gave no PCI location for it. TypeFlags is the D3DKMT adapter
+/// type bits, or null when they could not be read (then nothing is concluded from them).
+/// </summary>
+internal sealed record DxgiGpu(string Name, GpuLuid Luid, uint VendorId, bool IsSoftware, GpuPciLocation? Pci, uint? TypeFlags = null)
+{
+    /// <summary>
+    /// A virtual copy of a card, which is not a card in a slot: no PCI location AND the type bits say it is an indirect display, cannot render or
+    /// is paravirtualized. Either half alone is not enough: no location with unknown or ordinary bits stays unexplained and is refused.
+    /// </summary>
+    public bool IsVirtualCopy => Pci is null
+        && TypeFlags is { } flags
+        && ((flags & GpuAdapterTypeFlags.IndirectDisplayDevice) != 0
+            || (flags & GpuAdapterTypeFlags.RenderSupported) == 0
+            || (flags & GpuAdapterTypeFlags.Paravirtualized) != 0);
+}
 
 /// <summary>The DXGI adapter list and whether it is the whole list (enumeration ended normally, nothing skipped or cut).</summary>
 internal sealed record DxgiGpuScan(IReadOnlyList<DxgiGpu> Adapters, bool Complete);
@@ -76,16 +103,19 @@ internal enum GpuTargetRefusal
     /// <summary>Two DXGI adapters carry the same LUID.</summary>
     LuidAlias,
 
-    /// <summary>No NVIDIA hardware adapter (an iGPU-only machine, or AMD only).</summary>
+    /// <summary>No NVIDIA hardware adapter (an iGPU-only machine, or AMD only; virtual copies of an NVIDIA card do not count).</summary>
     NoNvidiaAdapter,
 
     /// <summary>An NVIDIA adapter or an NVML device has no usable PCI location (function included).</summary>
     PciAddressMissing,
 
-    /// <summary>Two candidates that cannot be told apart: two adapters or two NVML devices at the same PCI location.</summary>
+    /// <summary>
+    /// Two candidates that cannot be told apart: two adapters or two NVML devices at the same PCI location. Also the count disagreement on a
+    /// machine with a virtual copy set aside: the physical NVIDIA adapters and the NVML devices are not the same number, so no one-to-one match.
+    /// </summary>
     AmbiguousCandidates,
 
-    /// <summary>The LUID asked for is not one of the NVIDIA hardware adapters.</summary>
+    /// <summary>The LUID asked for is not one of the physical NVIDIA hardware adapters (a virtual copy that was set aside is not one).</summary>
     NotACandidate,
 
     /// <summary>No NVML device at the adapter's PCI location, and none in the same slot either.</summary>
@@ -168,7 +198,7 @@ internal sealed class GpuTargetResolver : IGpuTargetSource
     /// <summary>The resolver over the real DXGI and NVML.</summary>
     public static GpuTargetResolver CreateDefault() => new(new DxgiGpuSource(), new NvmlGpuSource());
 
-    /// <summary>The cards the user may pick from (hardware NVIDIA adapters with a PCI location), or the reason there are none.</summary>
+    /// <summary>The cards the user may pick from (physical NVIDIA adapters with a PCI location; virtual copies are not listed), or the reason there are none.</summary>
     public GpuTargetListing List()
     {
         var snapshot = Take(out var refusal, out _);
@@ -192,7 +222,11 @@ internal sealed class GpuTargetResolver : IGpuTargetSource
         var adapter = snapshot.Nvidia.FirstOrDefault(a => a.Luid == luid);
         if (adapter is null)
         {
-            return GpuTargetResult.Refuse(GpuTargetRefusal.NotACandidate, $"{luid.Text} is not an NVIDIA hardware adapter");
+            return GpuTargetResult.Refuse(
+                GpuTargetRefusal.NotACandidate,
+                snapshot.SetAside.Any(a => a.Luid == luid)
+                    ? $"{luid.Text} is a virtual copy of an NVIDIA adapter, not a card in a slot"
+                    : $"{luid.Text} is not an NVIDIA hardware adapter");
         }
 
         var pci = adapter.Pci!.Value;
@@ -238,7 +272,8 @@ internal sealed class GpuTargetResolver : IGpuTargetSource
     /// </summary>
     public static bool IsSameAdapter(GpuLoadTarget target, GpuLuid luid, GpuPciLocation? pci) => luid == target.Luid && pci == target.Pci;
 
-    private sealed record Snapshot(IReadOnlyList<DxgiGpu> Nvidia, IReadOnlyList<NvmlGpu> Nvml, string Fingerprint);
+    /// <summary>Nvidia is the physical adapters only; SetAside is the virtual copies that were left out of it (never candidates, never targets).</summary>
+    private sealed record Snapshot(IReadOnlyList<DxgiGpu> Nvidia, IReadOnlyList<DxgiGpu> SetAside, IReadOnlyList<NvmlGpu> Nvml, string Fingerprint);
 
     /// <summary>Takes both lists and applies the checks that hold for the whole machine. Null (with the reason) when any of them fails.</summary>
     private Snapshot? Take(out GpuTargetRefusal? refusal, out string detail)
@@ -258,10 +293,19 @@ internal sealed class GpuTargetResolver : IGpuTargetSource
             return Fail(GpuTargetRefusal.LuidAlias, $"{alias.Key.Text} appears on {alias.Count()} adapters", out refusal, out detail);
         }
 
-        var nvidia = dxgi.Adapters.Where(a => a.VendorId == NvidiaVendorId && !a.IsSoftware).ToList();
-        if (nvidia.Count == 0)
+        var allNvidia = dxgi.Adapters.Where(a => a.VendorId == NvidiaVendorId && !a.IsSoftware).ToList();
+        if (allNvidia.Count == 0)
         {
             return Fail(GpuTargetRefusal.NoNvidiaAdapter, "no NVIDIA hardware adapter", out refusal, out detail);
+        }
+
+        // A streaming tool's virtual display lists the card again with no PCI location. Only that exact shape is set aside (see DxgiGpu.IsVirtualCopy);
+        // any other adapter without a location still reaches the PciAddressMissing check below.
+        var nvidia = allNvidia.Where(a => !a.IsVirtualCopy).ToList();
+        var setAside = allNvidia.Where(a => a.IsVirtualCopy).ToList();
+        if (nvidia.Count == 0)
+        {
+            return Fail(GpuTargetRefusal.NoNvidiaAdapter, "the only NVIDIA adapters are virtual copies with no PCI location", out refusal, out detail);
         }
 
         var nvml = _nvml.Scan();
@@ -297,11 +341,25 @@ internal sealed class GpuTargetResolver : IGpuTargetSource
             return Fail(GpuTargetRefusal.AmbiguousCandidates, $"{twinDevices.Count()} NVML devices at one PCI location", out refusal, out detail);
         }
 
-        // Identity of the set, not of an order: the same cards in a different enumeration order are the same configuration.
+        // With a virtual copy set aside, the physical adapters and the NVML devices must be the same number: a count that differs means a real card
+        // may have been set aside, or NVML sees one DXGI does not, and a one-to-one match cannot be confirmed. (Without a copy the per-card
+        // NoNvmlMatch of Select still applies, as before.)
+        if (setAside.Count > 0 && nvidia.Count != nvml.Devices.Count)
+        {
+            return Fail(
+                GpuTargetRefusal.AmbiguousCandidates,
+                $"{nvidia.Count} physical NVIDIA adapters and {nvml.Devices.Count} NVML devices, with {setAside.Count} virtual copies set aside",
+                out refusal,
+                out detail);
+        }
+
+        // Identity of the set, not of an order: the same cards in a different enumeration order are the same configuration. The virtual copies are
+        // part of it: one that appears or goes between the selection and the start is a change (the safe side).
         var parts = nvidia.Select(a => $"d:{a.Luid.Text}@{a.Pci}")
             .Concat(nvml.Devices.Select(d => $"n:{d.Bus:x2}:{d.Device:x2}.{d.Function:x}"))
+            .Concat(setAside.Select(a => $"v:{a.Luid.Text}"))
             .OrderBy(p => p, StringComparer.Ordinal);
-        return new Snapshot(nvidia, nvml.Devices, string.Join('|', parts));
+        return new Snapshot(nvidia, setAside, nvml.Devices, string.Join('|', parts));
     }
 
     private static Snapshot? Fail(GpuTargetRefusal why, string text, out GpuTargetRefusal? refusal, out string detail)

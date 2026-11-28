@@ -21,6 +21,7 @@ internal sealed class DxgiGpuSource : IDxgiGpuSource
         foreach (var a in scan.Adapters)
         {
             GpuPciLocation? pci = null;
+            uint? typeFlags = null;
             if (a.VendorId == GpuTargetResolver.NvidiaVendorId && !a.IsSoftware)
             {
                 var kmt = Dxgi.QueryKmt(a.LuidLow, a.LuidHigh);
@@ -28,9 +29,12 @@ internal sealed class DxgiGpuSource : IDxgiGpuSource
                 {
                     pci = new GpuPciLocation(kmt.Bus, kmt.Device, kmt.Function);
                 }
+
+                // The D3DKMT adapter type bits, so the target match can tell a virtual copy (no PCI location, indirect display) from an unexplained gap.
+                typeFlags = kmt?.TypeFlags;
             }
 
-            list.Add(new DxgiGpu(a.Name, new GpuLuid(a.LuidLow, a.LuidHigh), a.VendorId, a.IsSoftware, pci));
+            list.Add(new DxgiGpu(a.Name, new GpuLuid(a.LuidLow, a.LuidHigh), a.VendorId, a.IsSoftware, pci, typeFlags));
         }
 
         return new DxgiGpuScan(list, scan.Complete);

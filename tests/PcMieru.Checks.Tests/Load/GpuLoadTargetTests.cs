@@ -29,10 +29,17 @@ public sealed class GpuLoadTargetTests
         public NvmlGpuScan? Scan() => Result;
     }
 
-    private static DxgiGpu Dx(string name, uint luid, uint bus, uint device = 0, uint function = 0, uint vendor = Nvidia, bool software = false) =>
-        new(name, new GpuLuid(luid, 0), vendor, software, new GpuPciLocation(bus, device, function));
+    private static DxgiGpu Dx(string name, uint luid, uint bus, uint device = 0, uint function = 0, uint vendor = Nvidia, bool software = false, uint? flags = null) =>
+        new(name, new GpuLuid(luid, 0), vendor, software, new GpuPciLocation(bus, device, function), flags);
 
-    private static DxgiGpu DxNoPci(string name, uint luid, uint vendor = Nvidia) => new(name, new GpuLuid(luid, 0), vendor, false, null);
+    private static DxgiGpu DxNoPci(string name, uint luid, uint vendor = Nvidia, uint? flags = null) => new(name, new GpuLuid(luid, 0), vendor, false, null, flags);
+
+    // The copy the real machine lists (11-28): an indirect-display copy of the RTX 5070, address all ones. D3DKMT type 0x342 = DisplaySupported,
+    // IndirectDisplayDevice, ACG, SetTimings; no RenderSupported.
+    private const uint IndirectCopyFlags = 0x342;
+
+    // The real card's type bits on that machine: Render, Display, Post, HybridDiscrete, ACG, SetTimings.
+    private const uint RealCardFlags = 0x31B;
 
     // The handle is a function of the PCI location, as a real handle is a function of the card: the same card has the same handle in any order.
     private static NvmlGpu Nv(int index, string name, uint bus, uint device = 0, uint? function = 0, uint domain = 0) =>
@@ -339,6 +346,163 @@ public sealed class GpuLoadTargetTests
         Assert.False(GpuTargetResolver.IsSameAdapter(target, new GpuLuid(0xA, 0), new GpuPciLocation(1, 0, 1)));
         Assert.False(GpuTargetResolver.IsSameAdapter(target, new GpuLuid(0xA, 0), null));
         Assert.False(GpuTargetResolver.IsSameAdapter(target, new GpuLuid(0xA, 1), new GpuPciLocation(1, 0, 0)));
+    }
+
+    // The machine as the host probed it: a streaming tool's indirect-display copy of the RTX 5070 sits beside the real card, the iGPU and WARP.
+    private static GpuTargetResolver RealMachine(out FakeDxgi dxgi, out FakeNvml nvml) => Resolver(
+        Dxs(
+            Dx("NVIDIA GeForce RTX 5070", 0x1B796, 1, flags: RealCardFlags),
+            Dx("AMD Radeon(TM) Graphics", 0x1CE54, 12, vendor: Amd, flags: 0x2323),
+            DxNoPci("NVIDIA GeForce RTX 5070", 0x298DD, flags: IndirectCopyFlags),
+            Dx("Microsoft Basic Render Driver", 0x77, 0, vendor: Microsoft, software: true)),
+        Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1)), out dxgi, out nvml);
+
+    [Fact]
+    public void The_real_machine_with_an_indirect_display_copy_selects_the_bus_1_card_and_lists_one_candidate()
+    {
+        var resolver = RealMachine(out _, out _);
+
+        var listing = resolver.List();
+        Assert.Null(listing.Refusal);
+        var only = Assert.Single(listing.Candidates);
+        Assert.Equal(new GpuLuid(0x1B796, 0), only.Luid);
+        Assert.Equal(new GpuPciLocation(1, 0, 0), only.Pci);
+
+        var result = resolver.Select(only.Luid);
+        Assert.True(result.Ok);
+        Assert.Equal(new GpuPciLocation(1, 0, 0), result.Target!.Pci);
+        Assert.Equal((IntPtr)0x10100, result.Target.NvmlHandle.Value);
+        Assert.True(resolver.Verify(result.Target).Ok);
+    }
+
+    [Fact]
+    public void The_copy_that_was_set_aside_is_never_a_target()
+    {
+        var resolver = RealMachine(out _, out _);
+
+        var result = resolver.Select(new GpuLuid(0x298DD, 0));
+        AssertRefused(result, GpuTargetRefusal.NotACandidate);
+        Assert.Contains("virtual copy", result.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_copy_whose_type_flags_could_not_be_read_is_still_refused()
+    {
+        var resolver = Resolver(
+            Dxs(Dx("NVIDIA GeForce RTX 5070", 0x1B796, 1, flags: RealCardFlags), DxNoPci("NVIDIA GeForce RTX 5070", 0x298DD, flags: null)),
+            Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1)), out _, out _);
+
+        AssertRefused(resolver.Select(new GpuLuid(0x1B796, 0)), GpuTargetRefusal.PciAddressMissing);
+        Assert.Equal(GpuTargetRefusal.PciAddressMissing, resolver.List().Refusal);
+        Assert.Empty(resolver.List().Candidates);
+    }
+
+    [Theory]
+    [InlineData(0x342u, true)] // the real copy: indirect display, cannot render
+    [InlineData(0x041u, true)] // indirect display that can render: bit 6 alone is enough
+    [InlineData(0x081u, true)] // paravirtualized that can render: bit 7 alone is enough
+    [InlineData(0x002u, true)] // cannot render, neither indirect nor paravirtual: bit 0 clear alone is enough
+    [InlineData(0x31Bu, false)] // a real card's bits: renders, not indirect, not paravirtual
+    [InlineData(0x001u, false)] // renders, nothing else
+    [InlineData(0x319u, false)] // renders, hybrid and ACG bits only
+    public void An_nvidia_adapter_with_no_pci_location_is_set_aside_only_for_those_type_flags(uint flags, bool setAside)
+    {
+        var resolver = Resolver(
+            Dxs(Dx("NVIDIA GeForce RTX 5070", 0x1B796, 1, flags: RealCardFlags), DxNoPci("NVIDIA GeForce RTX 5070", 0x298DD, flags: flags)),
+            Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1)), out _, out _);
+
+        var result = resolver.Select(new GpuLuid(0x1B796, 0));
+        if (setAside)
+        {
+            Assert.True(result.Ok);
+            Assert.Single(resolver.List().Candidates);
+        }
+        else
+        {
+            AssertRefused(result, GpuTargetRefusal.PciAddressMissing);
+            Assert.Equal(GpuTargetRefusal.PciAddressMissing, resolver.List().Refusal);
+        }
+    }
+
+    [Fact]
+    public void An_indirect_adapter_that_has_a_pci_location_is_not_set_aside()
+    {
+        // Both halves are needed: no location AND the type bits. With a location it is an ordinary candidate and must match NVML like any card.
+        var resolver = Resolver(
+            Dxs(Dx("NVIDIA GeForce RTX 5070", 0x1B796, 1, flags: RealCardFlags), Dx("NVIDIA GeForce RTX 5070", 0x298DD, 6, flags: IndirectCopyFlags)),
+            Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1)), out _, out _);
+
+        Assert.Equal(2, resolver.List().Candidates.Count);
+        Assert.True(resolver.Select(new GpuLuid(0x1B796, 0)).Ok);
+        AssertRefused(resolver.Select(new GpuLuid(0x298DD, 0)), GpuTargetRefusal.NoNvmlMatch);
+    }
+
+    [Fact]
+    public void Physical_adapters_and_nvml_devices_must_be_the_same_number_once_a_copy_is_set_aside()
+    {
+        var copy = DxNoPci("NVIDIA GeForce RTX 5070", 0x298DD, flags: IndirectCopyFlags);
+
+        // Two physical cards, one copy, NVML sees one: one of the two cards has no device. The machine is refused, not half-matched.
+        var tooFewDevices = Resolver(
+            Dxs(Dx("NVIDIA GeForce RTX 5070", 0xA, 1, flags: RealCardFlags), Dx("NVIDIA GeForce RTX 5070", 0xB, 6, flags: RealCardFlags), copy),
+            Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1)), out _, out _);
+        AssertRefused(tooFewDevices.Select(new GpuLuid(0xA, 0)), GpuTargetRefusal.AmbiguousCandidates);
+        AssertRefused(tooFewDevices.Select(new GpuLuid(0xB, 0)), GpuTargetRefusal.AmbiguousCandidates);
+        Assert.Empty(tooFewDevices.List().Candidates);
+        Assert.Equal(GpuTargetRefusal.AmbiguousCandidates, tooFewDevices.List().Refusal);
+
+        // One physical card, one copy, NVML sees two: a real card may have been set aside, or DXGI missed one.
+        var tooManyDevices = Resolver(
+            Dxs(Dx("NVIDIA GeForce RTX 5070", 0xA, 1, flags: RealCardFlags), copy),
+            Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1), Nv(1, "NVIDIA GeForce RTX 5070", 6)), out _, out _);
+        AssertRefused(tooManyDevices.Select(new GpuLuid(0xA, 0)), GpuTargetRefusal.AmbiguousCandidates);
+
+        // The same machine with the copy gone keeps the old per-card behaviour: the matched card is selectable, the other is not.
+        var noCopy = Resolver(
+            Dxs(Dx("NVIDIA GeForce RTX 5070", 0xA, 1, flags: RealCardFlags), Dx("NVIDIA GeForce RTX 5070", 0xB, 6, flags: RealCardFlags)),
+            Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1)), out _, out _);
+        Assert.True(noCopy.Select(new GpuLuid(0xA, 0)).Ok);
+        AssertRefused(noCopy.Select(new GpuLuid(0xB, 0)), GpuTargetRefusal.NoNvmlMatch);
+    }
+
+    [Fact]
+    public void A_machine_whose_only_nvidia_adapters_are_virtual_copies_has_no_nvidia_adapter()
+    {
+        var resolver = Resolver(
+            Dxs(DxNoPci("NVIDIA GeForce RTX 5070", 0x298DD, flags: IndirectCopyFlags), Dx("AMD Radeon(TM) Graphics", 0x1CE54, 12, vendor: Amd)),
+            Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1)), out _, out _);
+
+        AssertRefused(resolver.Select(new GpuLuid(0x298DD, 0)), GpuTargetRefusal.NoNvidiaAdapter);
+        Assert.Equal(GpuTargetRefusal.NoNvidiaAdapter, resolver.List().Refusal);
+    }
+
+    [Fact]
+    public void A_virtual_copy_that_appears_or_goes_between_the_selection_and_the_start_is_a_configuration_change()
+    {
+        var card = Dx("NVIDIA GeForce RTX 5070", 0x1B796, 1, flags: RealCardFlags);
+        var nvidiaNvml = Nvs(Nv(0, "NVIDIA GeForce RTX 5070", 1));
+        var copy = DxNoPci("NVIDIA GeForce RTX 5070", 0x298DD, flags: IndirectCopyFlags);
+
+        // Selected with no copy; a streaming session starts and a copy appears.
+        var resolver = Resolver(Dxs(card), nvidiaNvml, out var dxgi, out _);
+        var without = resolver.Select(new GpuLuid(0x1B796, 0)).Target!;
+        dxgi.Result = Dxs(card, copy);
+        AssertRefused(resolver.Verify(without), GpuTargetRefusal.ConfigurationChanged);
+
+        // Selected with a copy; the session ends and the copy goes. The fingerprints differ both ways.
+        var with = resolver.Select(new GpuLuid(0x1B796, 0)).Target!;
+        Assert.NotEqual(without.Fingerprint, with.Fingerprint);
+        Assert.True(resolver.Verify(with).Ok);
+        dxgi.Result = Dxs(card);
+        AssertRefused(resolver.Verify(with), GpuTargetRefusal.ConfigurationChanged);
+
+        // A different copy (another LUID) is also a change.
+        dxgi.Result = Dxs(card, DxNoPci("NVIDIA GeForce RTX 5070", 0x2A001, flags: IndirectCopyFlags));
+        AssertRefused(resolver.Verify(with), GpuTargetRefusal.ConfigurationChanged);
+
+        // Back to the selected configuration: verified again.
+        dxgi.Result = Dxs(card, copy);
+        Assert.True(resolver.Verify(with).Ok);
     }
 
     [Fact]

@@ -9,9 +9,10 @@ using PcMieru.Core.Hardware.Sensors;
 namespace PcMieru.GpuTrial.Tests;
 
 /// <summary>
-/// The one card the trial runs on and the facts it records about the machine (DESIGN-D 6 step 1). The card is found through the product's own
-/// <see cref="GpuTargetResolver"/> (DXGI and NVML matched on the PCI location), then picked by name: exactly one NVIDIA adapter whose name has
-/// "RTX 5070". With none or several the trial is skipped with the reason. Looking at the machine here reads DXGI and NVML only: no device is made.
+/// The one card the trial runs on and the facts it records about the machine (DESIGN-D 6 step 1). The card is chosen from the product's own
+/// <see cref="GpuTargetResolver.List"/> (DXGI and NVML matched on the PCI location, a streaming tool's indirect-display copy of the card set
+/// aside), never by counting DXGI adapter names: exactly one listed candidate whose name has "RTX 5070". With none or several the trial is
+/// skipped with the reason. Looking at the machine here reads DXGI and NVML only: no device is made.
 /// </summary>
 internal sealed record TrialTarget(
     GpuLoadTarget Target,
