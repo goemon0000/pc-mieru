@@ -58,7 +58,17 @@ internal static class CheckStrings
         new("gui.chk.load.stage.stopping", "停止中", "Stopping"),
         new("gui.chk.gpu.caption", "試験する GPU", "GPU to test"),
         new("gui.chk.gpu.listing", "GPU を探しています", "Looking for GPUs"),
-        new("gui.chk.gpu.choose", "試験する GPU を選んでください", "Choose the GPU to test"),
+        new("gui.chk.gpu.choose", "試験する GPU を選ぶと、負荷をかけられます。", "Choose a GPU to enable Start load."),
+        // The temperatures are the engine's (GpuTemperaturePolicy: refused at 78 C, stopped at 83 C); the Checks library gives no text, so they are written here.
+        new("gui.chk.load.intro.gpu.limits", "開始時に 78 °C 以上なら始めず、実行中に 83 °C に達したら止めます。", "It does not start at 78 °C or above, and stops if the GPU reaches 83 °C."),
+        new("gui.chk.load.intro.join", "{first}{second}", "{first} {second}"),
+        new("gui.chk.gpu.stopnote", "GPU の故障とは限りません。冷え方を確かめ、温度が下がってから試し直してください。", "This does not necessarily mean the GPU is faulty. Check its cooling and try again once it has cooled down."),
+        new("gui.chk.state.notstarted", "開始しませんでした", "Not started"),
+        // A GPU row that was cut short by a stop but still shows a number: the number is kept, and the cell says what it is not (a count, or a score that was not judged).
+        new("gui.chk.value.partial.count", "{value}（途中までの確認）", "{value} (checked only until the stop)"),
+        new("gui.chk.value.partial.judged", "{value}（途中で止まったため判定なし）", "{value} (not judged: the run stopped early)"),
+        new("gui.chk.load.rate.giters", "計算の速さ {rate}（10 億回/秒）", "Rate {rate} (billion iterations/s)"),
+        new("gui.chk.evf.giters", "1 Giter/秒 = 1 秒に 10 億回の繰り返し計算", "1 Giter/s = one billion iterations per second"),
 
         new("gui.chk.sto.intro", "ディスクの状態と、前回の点検からの増え方を調べます。増減は前回の記録との差です。", "Reads the state of each disk and how its counters changed since the last check. A change is the difference from the previous record."),
         new("gui.chk.sto.denied", "通常の権限では読めなかったディスクがあります", "Some disks could not be read with normal rights"),
@@ -227,11 +237,13 @@ internal static class CheckStrings
         new("gui.chk.ev.current_threshold_breach", "いま、しきい値を超えています", "A threshold is breached now"),
         new("gui.chk.ev.temp_over_critical_before", "過去に危険な温度を超えたことがあります", "Went over the critical temperature before"),
         new("gui.chk.ev.media_errors_in_log", "エラーログにメディアエラーの記録があります", "The error log holds media errors"),
-        new("gui.chk.ev.gpu_target_unavailable", "対象の GPU が見つからず、負荷をかけていません", "No suitable GPU was found, so no load was applied"),
-        new("gui.chk.ev.gpu_target_mismatch", "対象の GPU を一つに特定できず、負荷をかけていません", "The GPU could not be identified with certainty, so no load was applied"),
-        new("gui.chk.ev.gpu_start_hot", "開始前の GPU 温度が高く、負荷をかけていません", "The GPU was too hot to start, so no load was applied"),
-        new("gui.chk.ev.gpu_thermal_stop", "GPU の温度が上限に達し、負荷を止めました", "The GPU reached the temperature limit and the load was stopped"),
-        new("gui.chk.ev.gpu_temperature_unavailable", "GPU の温度を読めず、安全のため負荷を止めました（または開始しませんでした）", "The GPU temperature could not be read, so the load was stopped (or not started) for safety"),
+        new("gui.chk.ev.gpu_target_unavailable", "対象の GPU が見つからず、負荷をかけていません。GPU とドライバーが有効なことを確かめてから、試し直してください。", "No suitable GPU was found, so no load was applied. Make sure the GPU and its driver are enabled, then try again."),
+        new("gui.chk.ev.gpu_target_mismatch", "対象の GPU を一つに特定できず、負荷をかけていません。GPU を選び直して、試し直してください。", "The GPU could not be identified with certainty, so no load was applied. Choose the GPU again and try once more."),
+        new("gui.chk.ev.gpu_start_hot", "開始前の温度が 78 °C 以上だったため、負荷をかけていません。温度が下がってから試し直してください。", "The GPU was at 78 °C or more before the start, so no load was applied. Try again once it has cooled down."),
+        new("gui.chk.ev.gpu_thermal_stop", "温度の上限（83 °C）に達したため止めました", "Stopped at the temperature limit (83 °C)"),
+        // The temperature code is on two rows of the result: a run that was stopped for it (value "no") and a start that was refused for it (no value). Each says what to do.
+        new("gui.chk.ev.gpu_temperature_unavailable", "GPU の温度を読めなくなったため、安全のため負荷を止めました。ドライバーの状態を確かめて、試し直してください。", "The GPU temperature could no longer be read, so the load was stopped for safety. Check the graphics driver and try again."),
+        new("gui.chk.ev.gpu_temperature_unavailable_start", "GPU の温度を読めなかったため、負荷をかけていません。ドライバーの状態を確かめて、試し直してください。", "The GPU temperature could not be read, so no load was applied. Check the graphics driver and try again."),
         new("gui.chk.ev.gpu_device_lost", "GPU のデバイスが失われた、またはリセットされました", "The GPU device was lost or reset"),
         new("gui.chk.ev.gpu_device_timeout", "GPU が期限内に応答しませんでした", "The GPU did not answer in time"),
 

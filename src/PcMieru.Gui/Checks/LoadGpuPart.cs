@@ -87,6 +87,10 @@ internal sealed class LoadGpuPart
     /// <summary>The adapter ID the next request carries (null: none chosen, or no card).</summary>
     internal string? Chosen => _chosen;
 
+    /// <summary>Where the card with this adapter ID sits (its PCI location, as the picker shows it), or null when it is not in the listing or has none. Never written to the history.</summary>
+    internal string? LocationOf(string adapterId) =>
+        _listing?.Devices.FirstOrDefault(d => d.AdapterId == adapterId)?.Location is { Length: > 0 } where ? where : null;
+
     internal bool Listed => _phase == Phase.Known;
 
     internal bool Asking => _phase == Phase.Asking;

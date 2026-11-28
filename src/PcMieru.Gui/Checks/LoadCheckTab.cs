@@ -25,6 +25,7 @@ internal sealed class LoadCheckTab : RunCheckTab
     private readonly CheckProgressBar _bar = new() { Name = "checksLoadBar" };
     private readonly Label _elapsed = new() { AutoSize = true, Name = "checksLoadElapsed" };
     private readonly ToneLabel _rate = new() { AutoSize = true, Name = "checksLoadRate" };
+    private readonly Dictionary<Guid, string> _places = [];
     private CheckKind _kind = CheckKind.Cpu;
 
     public LoadCheckTab(CheckController controller, Func<int, int> px, Action<Control>? themed = null)
@@ -35,6 +36,7 @@ internal sealed class LoadCheckTab : RunCheckTab
         _memory.Click += (_, _) => SelectKind(CheckKind.Memory);
         _gpu?.Button.Click += (_, _) => SelectKind(CheckKind.Gpu);
         _duration.Width = Px(110);
+        Grid.PlaceOf = id => _places.GetValueOrDefault(id);
         _rate.SetTone(CellTone.Dim);
         List<ToggleButton> toggles = [_cpu, _memory];
         if (_gpu is not null)
@@ -124,6 +126,12 @@ internal sealed class LoadCheckTab : RunCheckTab
 
     protected override string StartKey => "gui.chk.load.start";
 
+    // In GPU mode the intro also says when the check does not start and when it stops (the temperature limits are not a surprise after the press).
+    protected override string IntroText =>
+        _kind == CheckKind.Gpu && _gpu is not null
+            ? Strings.Format("gui.chk.load.intro.join", Fmt.Dict(("first", Strings.Get("gui.chk.load.intro.gpu")), ("second", Strings.Get("gui.chk.load.intro.gpu.limits"))))
+            : base.IntroText;
+
     protected override bool CanStart => _kind != CheckKind.Gpu || (_gpu?.CanStart ?? false);
 
     protected override CheckRequest? BuildRequest() =>
@@ -166,6 +174,7 @@ internal sealed class LoadCheckTab : RunCheckTab
             ShowKind();
         }
 
+        RememberPlace(state);
         _cpu.Enabled = !busy;
         _memory.Enabled = !busy;
         _gpu?.SetLocked(busy);
@@ -239,6 +248,23 @@ internal sealed class LoadCheckTab : RunCheckTab
         _cpu.Checked = _kind == CheckKind.Cpu;
         _memory.Checked = _kind == CheckKind.Memory;
         _gpu?.ShowSelected(_kind == CheckKind.Gpu);
+        IntroLabel.Text = IntroText;
+    }
+
+    // The card a finished GPU run used, by that run's ID: only the state when the run is over names it (while a run goes again, Request is the new run's and Run is still the old result).
+    private void RememberPlace(CheckKindState state)
+    {
+        if (state.State is CheckRunState.Running or CheckRunState.Stopping
+            || CheckFormat.DisplayResult(state.Run) is not { Kind: CheckKind.Gpu } result
+            || state.Request?.GpuAdapter is not { } adapter
+            || _places.ContainsKey(result.RunId)
+            || _gpu?.LocationOf(adapter) is not { } where)
+        {
+            return;
+        }
+
+        _places[result.RunId] = where;
+        Grid.Reload();
     }
 
     private void FillDurations(int select)

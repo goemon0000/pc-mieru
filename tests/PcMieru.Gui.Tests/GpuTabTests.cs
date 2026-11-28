@@ -12,6 +12,9 @@ public sealed class GpuTabTests
 {
     private const string ShotsFolderVariable = "PCMIERU_C48_SHOTS";
 
+    // A second switch for the same pictures, named in this project only: a re-shoot after a change of the texts goes to a folder of its own and the first set stays.
+    private const string ShotsFolderVariableSecond = "PCMIERU_C51_SHOTS";
+
     private sealed class Rig : IDisposable
     {
         private readonly IDisposable _locale;
@@ -146,7 +149,7 @@ public sealed class GpuTabTests
             Assert.Contains("PCI", part.Cards[1].Text, StringComparison.Ordinal);
             Assert.Null(part.Chosen);
             Assert.False(rig.Load.StartButton.Enabled);
-            Assert.Equal("Choose the GPU to test", part.NoteText);
+            Assert.Equal("Choose a GPU to enable Start load.", part.NoteText);
             Assert.Equal(CellTone.Accent, part.NoteTone);
             Assert.All(part.Cards, static card => Assert.False(card.Checked));
             rig.Load.PressStart(); // Nothing is chosen: no card is picked for the person, so nothing starts.
@@ -198,8 +201,8 @@ public sealed class GpuTabTests
     }
 
     [Theory]
-    [InlineData(0, null, "No suitable GPU was found, so no load was applied")]
-    [InlineData(2, CheckEvidenceCode.GpuTargetMismatch, "The GPU could not be identified with certainty, so no load was applied")]
+    [InlineData(0, null, "No suitable GPU was found, so no load was applied. Make sure the GPU and its driver are enabled, then try again.")]
+    [InlineData(2, CheckEvidenceCode.GpuTargetMismatch, "The GPU could not be identified with certainty, so no load was applied. Choose the GPU again and try once more.")]
     public void No_card_or_a_refusal_leaves_the_button_and_refuses_the_start_with_the_reason(int cards, CheckEvidenceCode? refusal, string reason)
     {
         Ui.Run(ui =>
@@ -253,7 +256,7 @@ public sealed class GpuTabTests
 
             runner.Reporter!.Report(new CheckProgress(runner.RunId, CheckStage.Loading, 12, 120, 1.84, "Giter/s"));
             ui.Pump();
-            Assert.Equal("Current rate: 1.8 Giter/s", rig.Load.RateLabel.Text);
+            Assert.Equal("Rate 1.8 Giter/s (billion iterations/s)", rig.Load.RateLabel.Text);
 
             // Kind, card and length are locked while it runs.
             Assert.False(rig.Load.CpuButton.Enabled);
@@ -411,10 +414,162 @@ public sealed class GpuTabTests
         });
     }
 
+    private static int RowOf(CheckResultGrid grid, string id) => Enumerable.Range(0, grid.RowCount).Single(r => grid.ItemAt(r)?.Id == id);
+
+    private static void RunGpu(QueueContext ui, Rig rig)
+    {
+        PickGpu(ui, rig);
+        rig.Load.GpuPart!.Choose(FakeGpuDevices.CardA);
+        rig.Load.PressStart();
+        Assert.True(ui.UntilRunEnded(rig.Checks));
+        ui.Pump();
+    }
+
+    [Fact]
+    public void A_temperature_stop_reads_as_a_safety_stop_and_a_partial_count_or_score_does_not_read_as_clean()
+    {
+        Ui.Run(ui =>
+        {
+            var history = new InMemoryCheckHistory([]);
+            using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.Zero, history.Add, gpu: FakeGpuScenario.ThermalStop), history, new FakeGpuDeviceSource(2)));
+            RunGpu(ui, rig);
+            var grid = rig.Load.Grid;
+
+            // Item 1: the safety row says what the limit is and the status line says it is not a verdict on the card (the verdict word stays the shared one).
+            Assert.Contains("Stopped at the temperature limit (83 °C)", grid.TextAt(RowOf(grid, "gpu.safety"), 3), StringComparison.Ordinal);
+            Assert.StartsWith("Stopped", rig.Load.StateLabel.Text, StringComparison.Ordinal);
+            Assert.Contains("This does not necessarily mean the GPU is faulty. Check its cooling and try again once it has cooled down.", rig.Load.StateLabel.Text, StringComparison.Ordinal);
+
+            // Item 3: a count and a score that a stopped run left on an unavailable row say so; a row judged on its own is left as it was.
+            Assert.Equal("0 (checked only until the stop)", grid.TextAt(RowOf(grid, "gpu.compute_errors"), 2));
+            var steadiness = grid.TextAt(RowOf(grid, "gpu.steadiness"), 2);
+            Assert.StartsWith("94", steadiness, StringComparison.Ordinal);
+            Assert.EndsWith("(not judged: the run stopped early)", steadiness, StringComparison.Ordinal);
+            Assert.DoesNotContain("not judged", grid.TextAt(RowOf(grid, "gpu.peak_temperature"), 2), StringComparison.Ordinal);
+
+            // Item 7: the unit is explained once, on the row that carries it.
+            Assert.Contains("1 Giter/s = one billion iterations per second", grid.TextAt(RowOf(grid, "gpu.throughput"), 3), StringComparison.Ordinal);
+            Assert.Equal(1, Enumerable.Range(0, grid.RowCount).Count(r => grid.TextAt(r, 3).Contains("billion iterations", StringComparison.Ordinal)));
+
+            // Item 6: the card of this session is named with its place on the result screen.
+            Assert.Equal(FakeGpuDevices.NameA + " (PCI 01:00.0)", grid.TextAt(RowOf(grid, "gpu.adapter"), 2));
+        });
+    }
+
+    [Fact]
+    public void The_history_shows_the_card_by_its_name_only()
+    {
+        Ui.Run(ui =>
+        {
+            var history = new InMemoryCheckHistory([]);
+            using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.Zero, history.Add, gpu: FakeGpuScenario.ThermalStop), history, new FakeGpuDeviceSource(2)));
+            RunGpu(ui, rig);
+            Assert.Contains("PCI", rig.Load.Grid.TextAt(RowOf(rig.Load.Grid, "gpu.adapter"), 2), StringComparison.Ordinal);
+
+            // The list takes a selection only with a window handle: the window is shown far outside every screen and fully transparent (as for the pictures).
+            rig.Host.StartPosition = FormStartPosition.Manual;
+            rig.Host.Location = new Point(-20000, -20000);
+            rig.Host.Opacity = 0;
+            rig.Host.Show();
+            rig.Page.SelectTab("history");
+            Assert.True(ui.Until(() => rig.History.Entries.Any(static e => e.Kind == CheckKind.Gpu)));
+            ui.Pump();
+            var row = Enumerable.Range(0, rig.History.Entries.Count).First(i => rig.History.Entries[i].Kind == CheckKind.Gpu);
+            rig.History.SelectEntry(row);
+            Assert.True(ui.Until(() => rig.History.SelectedRunId == rig.History.Entries[row].RunId));
+            var opening = rig.History.DetailTask;
+            Assert.True(ui.Until(() => opening.IsCompleted));
+            var detail = rig.History.Detail;
+            Assert.Equal(CheckKind.Gpu, detail.Result!.Kind);
+            Assert.Equal(FakeGpuDevices.NameA, detail.TextAt(RowOf(detail, "gpu.adapter"), 2));
+        });
+    }
+
+    [Fact]
+    public void Every_refused_start_says_not_started_with_its_own_advice_and_a_finished_run_still_says_completed()
+    {
+        Ui.Run(ui =>
+        {
+            var history = new InMemoryCheckHistory([]);
+            using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.Zero, history.Add, gpu: FakeGpuScenario.StartHot), history, new FakeGpuDeviceSource(2)));
+            RunGpu(ui, rig);
+            Assert.Equal("Not started", rig.Load.StateLabel.Text);
+            var grid = rig.Load.Grid;
+            Assert.Equal(
+                "The GPU was at 78 °C or more before the start, so no load was applied. Try again once it has cooled down.",
+                grid.TextAt(RowOf(grid, "gpu.safety"), 3));
+        });
+
+        Ui.Run(ui =>
+        {
+            var history = new InMemoryCheckHistory([]);
+            using var rig = new Rig(Open(() => new FakeCheckRunner(TimeSpan.Zero, history.Add), history, new FakeGpuDeviceSource(2)));
+            RunGpu(ui, rig);
+            Assert.Equal("Completed", rig.Load.StateLabel.Text);
+        });
+
+        // The other refusals, as the judge writes them: no target, an ambiguous target, no temperature before the start. A run that lost the temperature
+        // while it ran is a stop, not a refusal.
+        var started = DateTimeOffset.UtcNow;
+        CheckResult Make(CheckOutcome outcome, CheckValue? safety, ItemVerdict verdict, CheckEvidenceCode code) => CheckResult.Create(
+            FakeCheckData.App, Guid.NewGuid(), CheckKind.Gpu, started, started.AddSeconds(1), outcome,
+            [CheckItem.Create("gpu.safety", safety, verdict, CheckSource.Load, evidence: CheckEvidence.OfCode(code))]);
+
+        using var locale = Harness.Locale(Language.En);
+        foreach (var (code, advice) in new[]
+        {
+            (CheckEvidenceCode.GpuTargetUnavailable, "then try again."),
+            (CheckEvidenceCode.GpuTargetMismatch, "try once more."),
+            (CheckEvidenceCode.GpuTemperatureUnavailable, "Check the graphics driver and try again."),
+        })
+        {
+            var refused = Make(CheckOutcome.Completed, null, ItemVerdict.Unavailable, code);
+            Assert.True(CheckFormat.IsRefusedStart(refused), code.ToString());
+            var text = CheckFormat.EvidenceText(refused.Items[0], withChange: false);
+            Assert.Contains("so no load was applied", text, StringComparison.Ordinal);
+            Assert.EndsWith(advice, text, StringComparison.Ordinal);
+        }
+
+        var lost = Make(CheckOutcome.Stopped, CheckValue.Bool(false), ItemVerdict.Caution, CheckEvidenceCode.GpuTemperatureUnavailable);
+        Assert.False(CheckFormat.IsRefusedStart(lost));
+        Assert.Contains("so the load was stopped for safety", CheckFormat.EvidenceText(lost.Items[0], withChange: false), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_intro_names_the_temperature_limits_in_gpu_mode_only()
+    {
+        Ui.Run(ui =>
+        {
+            using var rig = new Rig(Open(() => new ScriptedRunner(), new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)));
+            const string limits = "It does not start at 78 °C or above, and stops if the GPU reaches 83 °C.";
+            Assert.DoesNotContain(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);
+            PickGpu(ui, rig);
+            Assert.EndsWith(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);
+            rig.Load.PressKind(CheckKind.Cpu);
+            Assert.DoesNotContain(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void The_cpu_and_memory_results_are_shown_as_before()
+    {
+        // The count and the score of a stopped CPU run keep their plain text (the "checked only until the stop" words are the GPU's), and the memory rate its line.
+        var started = DateTimeOffset.UtcNow;
+        var cpu = CheckResult.Create(FakeCheckData.App, Guid.NewGuid(), CheckKind.Cpu, started, started.AddSeconds(1), CheckOutcome.Stopped,
+        [
+            CheckItem.Create("cpu.compute_errors", CheckValue.Int(0), ItemVerdict.Unavailable, CheckSource.Load, CheckReason.Partial),
+            CheckItem.Create("cpu.steadiness", CheckValue.Number(94), ItemVerdict.Unavailable, CheckSource.Load, CheckReason.Partial),
+        ]);
+        using var locale = Harness.Locale(Language.En);
+        Assert.Equal("0", CheckFormat.ValueText(cpu.Items[0]));
+        Assert.DoesNotContain("stop", CheckFormat.ValueText(cpu.Items[1]), StringComparison.Ordinal);
+        Assert.Equal("Current rate: 5,300 MiB/s", CheckFormat.RateText(new CheckProgress(Guid.NewGuid(), CheckStage.Loading, 5, 30, 5300, "MiB/s")));
+    }
+
     [Fact]
     public void Writes_the_off_screen_pictures_only_when_the_test_switch_is_set()
     {
-        var folder = Environment.GetEnvironmentVariable(ShotsFolderVariable);
+        var folder = Environment.GetEnvironmentVariable(ShotsFolderVariableSecond) is { Length: > 0 } second ? second : Environment.GetEnvironmentVariable(ShotsFolderVariable);
         if (string.IsNullOrWhiteSpace(folder))
         {
             return; // A test switch, named in this project only. The product has none.
