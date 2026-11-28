@@ -653,38 +653,41 @@ public sealed class GpuTabTests
         }
     }
 
-    private static void Shoot(QueueContext ui, Rig rig, string path)
+    private static void Shoot(QueueContext ui, Rig rig, string path) => Shoot(ui, rig.Host, rig.Page, path);
+
+    /// <summary>The picture of a window hosting a page, taken off-screen. Shared with <c>GpuTabRealMachineTests</c>, which has a rig of its own.</summary>
+    internal static void Shoot(QueueContext ui, Form host, Control page, string path)
     {
         ui.Pump();
-        if (!rig.Host.Visible)
+        if (!host.Visible)
         {
             // Shown far outside every screen and fully transparent: the controls are laid out and painted for the picture, and nothing appears on the desktop.
-            rig.Host.StartPosition = FormStartPosition.Manual;
-            rig.Host.Location = new Point(-20000, -20000);
-            rig.Host.Opacity = 0;
-            rig.Host.Show();
+            host.StartPosition = FormStartPosition.Manual;
+            host.Location = new Point(-20000, -20000);
+            host.Opacity = 0;
+            host.Show();
         }
 
-        rig.Host.PerformLayout();
-        rig.Page.PerformLayout();
+        host.PerformLayout();
+        page.PerformLayout();
         ui.Pump();
         // PrintWindow with PW_RENDERFULLCONTENT asks the window (and the native list inside it) to paint everything it shows; DrawToBitmap leaves the
         // cells of a virtual list empty.
         // An off-screen window paints lazily: the native list draws its cells on the take after the first. The take is repeated, with the real message
         // queue run in between, until two in a row agree (the smoke run does the same).
-        using var bitmap = new Bitmap(rig.Host.Width, rig.Host.Height);
+        using var bitmap = new Bitmap(host.Width, host.Height);
         byte[]? before = null;
         for (var take = 0; take < 6; take++)
         {
             Application.DoEvents();
             Thread.Sleep(120);
-            rig.Page.Invalidate(true);
-            rig.Page.Update();
+            page.Invalidate(true);
+            page.Update();
             using var g = Graphics.FromImage(bitmap);
             var hdc = g.GetHdc();
             try
             {
-                Assert.True(PrintWindow(rig.Host.Handle, hdc, 2));
+                Assert.True(PrintWindow(host.Handle, hdc, 2));
             }
             finally
             {
