@@ -82,6 +82,7 @@ internal sealed class HungGpuTargets(ManualResetEventSlim gate) : IGpuTargetSour
 /// the JSON of the rows that carry the judgment, and the result is validated, saved and read back through the history like any other kind's.
 /// </summary>
 [Trait("Category", "Warp")]
+[Collection("Warp")]
 public sealed class GpuCheckProcedureTests
 {
     private static readonly string[] Rows = ["gpu.safety", "gpu.adapter", "gpu.start_temperature", "gpu.peak_temperature", "gpu.compute_errors"];
