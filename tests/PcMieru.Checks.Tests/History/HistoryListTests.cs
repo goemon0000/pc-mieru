@@ -295,8 +295,8 @@ public sealed class HistoryListTests : IDisposable
     public void A_file_of_a_kind_this_version_does_not_know_is_kept_and_reported_future_format()
     {
         var result = Kit.Make(CheckKind.Cpu, T(10), Kit.Id(1));
-        var name = $"gpu-{Kit.Stamp(T(10))}-{Kit.Id(1):N}.json";
-        Kit.PutText(Root, name, Kit.Edited(result, "\"kind\": \"cpu\"", "\"kind\": \"gpu\""));
+        var name = $"network-{Kit.Stamp(T(10))}-{Kit.Id(1):N}.json";
+        Kit.PutText(Root, name, Kit.Edited(result, "\"kind\": \"cpu\"", "\"kind\": \"network\""));
         var before = Kit.Snapshot(Root);
 
         var scan = Store().Scan(Kit.All, CancellationToken.None);

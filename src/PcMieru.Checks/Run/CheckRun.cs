@@ -15,7 +15,13 @@ public static class CheckRunFailureCodes
     /// <summary>Anything else that was not expected.</summary>
     public const string InternalError = "internal_error";
 
-    public static IReadOnlyList<string> All { get; } = [InspectionFailed, ResultInvalid, InternalError];
+    /// <summary>
+    /// The gpu check failed as a whole (DESIGN-D §4.2): the D3D device could not be made, or was lost, reset or hung, or did not answer in time.
+    /// Values confirmed before the failure stay in the result.
+    /// </summary>
+    public const string GpuComputeFailed = "gpu_compute_failed";
+
+    public static IReadOnlyList<string> All { get; } = [InspectionFailed, ResultInvalid, InternalError, GpuComputeFailed];
 }
 
 /// <summary>

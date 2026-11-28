@@ -141,12 +141,12 @@ public class McpBoundaryTests
             [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView)],
             constructor.GetParameters().Select(p => p.ParameterType).ToArray());
 
-        // The one more constructor (tests give it a short timeout and a fixed redactor) has the same five first, and nothing that writes.
+        // The one more constructor (tests give it a short timeout, a fixed redactor, the party view and, last, the GPU gate the product leaves to CheckFeatures) has the same four first, and nothing that writes.
         var all = typeof(McpServer).GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.Equal(2, all.Length);
         var wider = all.Single(c => c.GetParameters().Length > 5);
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?)],
             wider.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
             [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView)],

@@ -45,8 +45,8 @@ public sealed class HistoryNamesTests
     public void A_kind_this_version_does_not_know_still_parses_as_a_name()
     {
         // The name alone says nothing about whether the kind is known; the reader decides (future kind: kept, not touched).
-        Assert.True(CheckHistoryNames.TryParse("gpu-" + Stamp + "-" + Id + ".json", out var parsed));
-        Assert.Equal("gpu", parsed.Kind);
+        Assert.True(CheckHistoryNames.TryParse("network-" + Stamp + "-" + Id + ".json", out var parsed));
+        Assert.Equal("network", parsed.Kind);
     }
 
     [Theory]
@@ -83,7 +83,7 @@ public sealed class HistoryNamesTests
     [InlineData("cpu-" + Stamp + "-" + Id + ".json.pcmtmp-4242-0000abcd.tmp", true)]
     [InlineData("system-" + Stamp + "-" + Id + ".json.pcmtmp-4242-0000abcd.tmp", true)]
     [InlineData("storage-" + Stamp + "-" + Id + ".json.pcmtmp-4242-0000abcd.tmp", true)]
-    [InlineData("gpu-" + Stamp + "-" + Id + ".json.pcmtmp-4242-0000abcd.tmp", false)]   // a kind of a newer version
+    [InlineData("network-" + Stamp + "-" + Id + ".json.pcmtmp-4242-0000abcd.tmp", false)]   // a kind of a newer version
     [InlineData(Final + ".pcmtmp-4242-0000ABCD.tmp", false)]                           // upper case nonce
     [InlineData(Final + ".pcmtmp-4242-0000abc.tmp", false)]                            // 7 digits
     [InlineData(Final + ".pcmtmp-4242-0000abcde.tmp", false)]                          // 9 digits
@@ -126,7 +126,7 @@ public sealed class HistoryNamesTests
     {
         Assert.False(CheckHistoryNames.TryParseTemp(Final, out var none));
         Assert.Equal(default, none);
-        Assert.False(CheckHistoryNames.TryParseTemp("gpu-" + Stamp + "-" + Id + ".json.pcmtmp-4242-0000abcd.tmp", out var future));
+        Assert.False(CheckHistoryNames.TryParseTemp("network-" + Stamp + "-" + Id + ".json.pcmtmp-4242-0000abcd.tmp", out var future));
         Assert.Equal(default, future);
     }
 

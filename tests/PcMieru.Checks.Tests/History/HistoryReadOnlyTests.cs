@@ -59,7 +59,7 @@ public sealed class HistoryReadOnlyTests : IDisposable
         var future = Kit.Make(CheckKind.System, T(40), Kit.Id(40));
         Kit.PutText(Root, Kit.NameOf(future), Kit.Edited(future, "\"format\": \"pcm-check/1\"", "\"format\": \"pcm-check/2\""));
         var gpu = Kit.Make(CheckKind.System, T(41), Kit.Id(41));
-        Kit.PutText(Root, $"gpu-{Kit.Stamp(T(41))}-{Kit.Id(41):N}.json", Kit.Edited(gpu, "\"kind\": \"system\"", "\"kind\": \"gpu\""));
+        Kit.PutText(Root, $"network-{Kit.Stamp(T(41))}-{Kit.Id(41):N}.json", Kit.Edited(gpu, "\"kind\": \"system\"", "\"kind\": \"network\""));
 
         // Held by another process.
         var locked = Kit.Make(CheckKind.Storage, T(50), Kit.Id(50));
@@ -150,7 +150,7 @@ public sealed class HistoryReadOnlyTests : IDisposable
         Assert.Equal(("history_unreadable", "name_id_mismatch"), byName[Kit.NameOf(CheckKind.Cpu, T(32), Kit.Id(33))]);
         Assert.Equal(("history_unreadable", "name_kind_mismatch"), byName[Kit.NameOf(CheckKind.Memory, T(34), Kit.Id(34))]);
         Assert.Equal(("history_future_format", "future_format"), byName[Kit.NameOf(CheckKind.System, T(40), Kit.Id(40))]);
-        Assert.Equal(("history_future_format", "future_kind"), byName[$"gpu-{Kit.Stamp(T(41))}-{Kit.Id(41):N}.json"]);
+        Assert.Equal(("history_future_format", "future_kind"), byName[$"network-{Kit.Stamp(T(41))}-{Kit.Id(41):N}.json"]);
         Assert.All(scan.Problems, p =>
         {
             Assert.Null(p.QuarantinedAs);

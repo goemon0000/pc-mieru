@@ -4,6 +4,7 @@
 // (checked against AMD's public ADLX headers by the original) and read-only calls only.
 
 using System.Runtime.InteropServices;
+using PcMieru.Core.Hardware.Sensors;
 
 namespace PcMieru.SensorHost;
 

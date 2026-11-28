@@ -27,11 +27,21 @@ public sealed class CheckRunner : ICheckRunner
     private readonly CheckServices _services;
     private readonly Dictionary<CheckKind, ICheckProcedure> _procedures;
 
-    /// <summary>The runner of these services: the checks this build has (storage, system, CPU and memory).</summary>
+    /// <summary>
+    /// The runner of these services: the checks this build has (storage, system, CPU and memory, and the GPU load check while its gate is open:
+    /// <see cref="CheckFeatures.GpuLoadEnabled"/>, DESIGN-D §2). With the gate closed a request for the GPU check is refused before a run exists,
+    /// like any kind this runner does not have.
+    /// </summary>
     public CheckRunner(CheckServices services)
-        : this(services, [new StorageCheckProcedure(), new SystemCheckProcedure(), new CpuCheckProcedure(), new MemoryCheckProcedure()])
+        : this(services, DefaultProcedures(CheckFeatures.GpuLoadOpen))
     {
     }
+
+    /// <summary>
+    /// The runner a build whose gate is <paramref name="gpuOpen"/> has. The product never calls it (its gate is the constant); a test uses it
+    /// to keep the closed path covered once the constant is open.
+    /// </summary>
+    internal static CheckRunner ForGate(CheckServices services, bool gpuOpen) => new(services, DefaultProcedures(gpuOpen));
 
     internal CheckRunner(CheckServices services, IEnumerable<ICheckProcedure> procedures)
     {
@@ -39,6 +49,19 @@ public sealed class CheckRunner : ICheckRunner
         ArgumentNullException.ThrowIfNull(procedures);
         _services = services;
         _procedures = procedures.ToDictionary(static p => p.Kind);
+    }
+
+    // The procedures of the public runner. The gpu procedure is added here, and only when the gate is open (CheckFeatures.GpuLoadOpen, a
+    // compile-time constant): a build with the gate closed registers none, and nothing else can add it (DESIGN-D 2, 9).
+    private static List<ICheckProcedure> DefaultProcedures(bool gpuOpen)
+    {
+        List<ICheckProcedure> procedures = [new StorageCheckProcedure(), new SystemCheckProcedure(), new CpuCheckProcedure(), new MemoryCheckProcedure()];
+        if (gpuOpen)
+        {
+            procedures.Add(GpuCheckProcedure.Live());
+        }
+
+        return procedures;
     }
 
     /// <summary>The kinds this runner can run.</summary>

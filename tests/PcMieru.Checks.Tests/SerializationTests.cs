@@ -649,20 +649,20 @@ public class SerializationTests
     [Fact]
     public void A_kind_this_version_does_not_know_is_a_newer_versions_file_in_both_modes()
     {
-        var json = Mutate("\"kind\":\"memory\"", "\"kind\":\"gpu\"");
+        var json = Mutate("\"kind\":\"memory\"", "\"kind\":\"network\"");
 
         var strict = Assert.Throws<CheckFormatException>(() => CheckJson.Deserialize(json));
-        Assert.Equal("gpu", strict.UnknownKind);
+        Assert.Equal("network", strict.UnknownKind);
         Assert.True(strict.IsFromFutureVersion);
         Assert.Null(strict.UnknownFormat);
 
         var tolerant = Assert.Throws<CheckFormatException>(() => Tolerant(json));
-        Assert.Equal("gpu", tolerant.UnknownKind);
+        Assert.Equal("network", tolerant.UnknownKind);
         Assert.True(tolerant.IsFromFutureVersion);
 
         Assert.False(CheckJson.TryRead(json, CheckReadMode.Tolerant, out var reading, out var error));
         Assert.Null(reading);
-        Assert.Equal("gpu", error!.UnknownKind);
+        Assert.Equal("network", error!.UnknownKind);
 
         // An unknown format is a newer version too, and a plainly broken file is neither.
         Assert.True(Assert.Throws<CheckFormatException>(() => Tolerant(Mutate("pcm-check/1", "pcm-check/2"))).IsFromFutureVersion);

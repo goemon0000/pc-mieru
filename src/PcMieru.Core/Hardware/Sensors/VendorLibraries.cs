@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace PcMieru.SensorHost;
+namespace PcMieru.Core.Hardware.Sensors;
 
 /// <summary>
 /// Finds and loads a GPU vendor's monitoring DLL. Only fixed, administrator-owned places are looked at, and always by the full path: System32

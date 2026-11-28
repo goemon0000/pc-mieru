@@ -347,7 +347,7 @@ public sealed class HistoryRetentionTests : IDisposable
             $"{finalName}.pcmtmp-{Kit.Pid}-1234567.tmp",        // seven digits
             $"{finalName}.pcmtmp-{Kit.Pid}-00000001.tmp.bak",
             $"{finalName}.pcmtmp-x-00000001.tmp",
-            $"gpu-{Kit.Stamp(T(1))}-{Kit.Id(1):N}.json.pcmtmp-{Kit.Pid}-00000001.tmp", // a kind of a newer version
+            $"network-{Kit.Stamp(T(1))}-{Kit.Id(1):N}.json.pcmtmp-{Kit.Pid}-00000001.tmp", // a kind of a newer version
             $"{finalName}.bad-20261120T000000000Z",
             finalName,
             "notes.txt",
@@ -512,7 +512,7 @@ public sealed class HistoryRetentionTests : IDisposable
         yield return new object[] { "not json", "{ corrupt" };
         yield return new object[] { "empty", string.Empty };
         yield return new object[] { "a newer format", Kit.Edited(Kit.Make(CheckKind.Memory, T(1), Kit.Id(1)), "\"format\": \"pcm-check/1\"", "\"format\": \"pcm-check/9\"") };
-        yield return new object[] { "an unknown kind", Kit.Edited(Kit.Make(CheckKind.Memory, T(1), Kit.Id(1)), "\"kind\": \"memory\"", "\"kind\": \"gpu\"") };
+        yield return new object[] { "an unknown kind", Kit.Edited(Kit.Make(CheckKind.Memory, T(1), Kit.Id(1)), "\"kind\": \"memory\"", "\"kind\": \"network\"") };
         yield return new object[] { "an unknown field", Kit.Edited(Kit.Make(CheckKind.Memory, T(1), Kit.Id(1)), "\"kind\": \"memory\"", "\"surprise\": 1,\n  \"kind\": \"memory\"") };
     }
 

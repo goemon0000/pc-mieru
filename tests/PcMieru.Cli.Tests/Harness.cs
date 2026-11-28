@@ -247,15 +247,25 @@ internal static class McpRun
         RunWithHistoryAsync(EmptyHistory(), historyRedactor: null, insights, redactor, lines);
 
     /// <summary>One server with the given history (and, to make a test exact, the redactor the history tool applies; null: the real one).</summary>
+    public static Task<List<JsonNode>> RunWithHistoryAsync(
+        IReadOnlyCheckHistory history,
+        IRedactor? historyRedactor,
+        IReadOnlyInsights insights,
+        IRedactor redactor,
+        params string[] lines) =>
+        RunWithHistoryAsync(history, historyRedactor, gpuOffered: null, insights, redactor, lines);
+
+    /// <summary>The same, with the GPU gate of the MCP server given (null: the product's; true: the open surface, reached only from here).</summary>
     public static async Task<List<JsonNode>> RunWithHistoryAsync(
         IReadOnlyCheckHistory history,
         IRedactor? historyRedactor,
+        bool? gpuOffered,
         IReadOnlyInsights insights,
         IRedactor redactor,
         params string[] lines)
     {
         var sink = new LineSink();
-        var server = new McpServer(insights, redactor, "9.9.9", history, TimeSpan.FromSeconds(45), historyRedactor);
+        var server = new McpServer(insights, redactor, "9.9.9", history, TimeSpan.FromSeconds(45), historyRedactor, partyView: null, gpuOffered: gpuOffered);
         await server.RunAsync(new StringReader(string.Join("\n", lines) + "\n"), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
         return sink.Messages;
     }
@@ -266,10 +276,11 @@ internal static class McpRun
         string arguments = "{}",
         bool redact = true,
         IRedactor? historyRedactor = null,
-        string version = "2025-06-18")
+        string version = "2025-06-18",
+        bool? gpuOffered = null)
     {
         using var services = Services(redact);
-        var messages = await RunWithHistoryAsync(history, historyRedactor, services.Insights, services.Redactor, InitializeWith(version), Initialized, Call("c", "get_check_history", arguments));
+        var messages = await RunWithHistoryAsync(history, historyRedactor, gpuOffered, services.Insights, services.Redactor, InitializeWith(version), Initialized, Call("c", "get_check_history", arguments));
         return Reply(messages, "c")["result"]!;
     }
 

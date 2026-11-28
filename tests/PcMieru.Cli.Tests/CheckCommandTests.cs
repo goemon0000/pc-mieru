@@ -52,6 +52,8 @@ public class CheckCommandTests
     [InlineData("SYSTEM")]
     [InlineData("Storage")]
     [InlineData("cpu")]
+    [InlineData("gpu")]
+    [InlineData("gpu 30")]
     [InlineData("memory")]
     [InlineData("system storage")]
     [InlineData("system extra")]
@@ -108,6 +110,37 @@ public class CheckCommandTests
         var two = await CliRun.CheckAsync(["check", "system", "storage"], data, runner);
         Assert.Contains("unexpected argument 'storage'", two.Err, StringComparison.Ordinal);
         Assert.Empty(runner.Requests);
+    }
+
+    [Theory]
+    [InlineData("gpu")]
+    [InlineData("GPU")]
+    [InlineData("gpu 30")]
+    [InlineData("gpu --json")]
+    [InlineData("gpu --elevate")]
+    [InlineData("gpu --duration 30")]
+    [InlineData("load gpu")]
+    [InlineData("system gpu")]
+    [InlineData("storage gpu")]
+    [InlineData("history gpu")]
+    [InlineData("history --kind gpu")]
+    [InlineData("--kind gpu")]
+    public async Task A_gpu_load_cannot_be_started_from_the_command_line_while_the_gate_is_open(string args)
+    {
+        // DESIGN-D §2 and §7-7. The open gate offers the GPU load to the window, and the saved results to the history and the MCP tool; the command
+        // line has no verb for a load, so the refusal here does not depend on the gate. The runner is a recording one: it must be asked for nothing.
+        Assert.True(CheckFeatures.GpuLoadOpen);
+        using var data = new TempFolder();
+        var runner = FakeCheckRunner.Returning(CheckSamples.SystemOk());
+
+        var r = await CliRun.CheckAsync(["check", .. Split(args)], data, runner);
+
+        Assert.Equal(2, r.ExitCode);
+        Assert.Equal("", r.Out);
+        Assert.StartsWith("pcmi check: ", r.Err, StringComparison.Ordinal);
+        Assert.Contains("pcmi check system [--json] | storage [--elevate] [--json] | history [--json]", r.Err, StringComparison.Ordinal);
+        Assert.Empty(runner.Requests);
+        Assert.False(Directory.Exists(data.Path), "a refused command must not make the data folder");
     }
 
     [Fact]

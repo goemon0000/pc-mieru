@@ -171,11 +171,13 @@ public sealed class CheckRunnerTests
     }
 
     [Fact]
-    public void The_runner_of_the_services_knows_the_system_the_cpu_the_memory_and_the_storage_checks()
+    public void The_runner_of_the_services_knows_the_system_the_cpu_the_memory_the_storage_and_the_gpu_checks_while_the_gate_is_open()
     {
+        // Only the registration is looked at: nothing is run, so no GPU load starts.
         using var rig = new RunRig();
 
-        Assert.Equal([CheckKind.System, CheckKind.Cpu, CheckKind.Memory, CheckKind.Storage], [.. new CheckRunner(rig.Services).SupportedKinds.OrderBy(static k => k)]);
+        Assert.Equal([CheckKind.System, CheckKind.Cpu, CheckKind.Memory, CheckKind.Storage, CheckKind.Gpu], [.. new CheckRunner(rig.Services).SupportedKinds.OrderBy(static k => k)]);
+        Assert.Equal([CheckKind.System, CheckKind.Cpu, CheckKind.Memory, CheckKind.Storage], [.. CheckRunner.ForGate(rig.Services, gpuOpen: false).SupportedKinds.OrderBy(static k => k)]);
     }
 
     // ---- stopped ----
@@ -345,9 +347,9 @@ public sealed class CheckRunnerTests
     }
 
     [Fact]
-    public void The_failure_codes_are_the_three_the_framework_uses()
+    public void The_failure_codes_are_the_three_the_framework_uses_and_the_one_the_gpu_check_adds()
     {
-        Assert.Equal(["inspection_failed", "result_invalid", "internal_error"], CheckRunFailureCodes.All);
+        Assert.Equal(["inspection_failed", "result_invalid", "internal_error", "gpu_compute_failed"], CheckRunFailureCodes.All);
     }
 
     // ---- a result that does not pass ----

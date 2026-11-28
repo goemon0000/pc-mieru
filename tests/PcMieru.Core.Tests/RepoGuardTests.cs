@@ -134,6 +134,32 @@ public class RepoGuardTests
         Assert.All(named, rel => Assert.True(notice.Contains(rel, StringComparison.Ordinal), $"{rel} names its origin but NOTICE.txt does not list it"));
     }
 
+    /// <summary>
+    /// DESIGN-D step 2: the sensor host and the GPU check share ONE nvml.dll binding, so which library loads is decided by one search. A second
+    /// binding would silently load a different DLL for the check than the monitor shows.
+    /// </summary>
+    [Fact]
+    public void Nvml_is_bound_in_exactly_one_source_file()
+    {
+        var binding = new Regex("\"nvml\\.dll\"|DllImport\\(\\s*\"nvml|GetExport\\([^)]*\"nvml|LoadLibrary\\w*\\([^)]*nvml", RegexOptions.IgnoreCase);
+        var bound = new List<string>();
+        foreach (var path in Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(Root, path).Replace('\\', '/');
+            if (rel.Contains("/obj/", StringComparison.Ordinal) || rel.Contains("/bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (binding.IsMatch(File.ReadAllText(path)))
+            {
+                bound.Add(rel);
+            }
+        }
+
+        Assert.Equal(["src/PcMieru.Core/Hardware/Sensors/Nvml.cs"], bound);
+    }
+
     [Theory]
     [InlineData("PcMieru.Gui")]
     [InlineData("PcMieru.Cli")]

@@ -38,6 +38,13 @@ internal sealed class CheckResultGrid : GridView
     /// <summary>The result on show (null: none).</summary>
     public CheckResult? Result => _result;
 
+    /// <summary>
+    /// Where the card of a result sat (its PCI location), by the result's run ID, for the result of this session only: the tested-GPU row of that result
+    /// shows it after the name. A result read back from the history has no entry (the history holds the name only).
+    /// </summary>
+    [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<Guid, string?>? PlaceOf { get; set; }
+
     /// <summary>The number of rows on the screen, headers included.</summary>
     public int RowCount => _rows.Count;
 
@@ -156,6 +163,9 @@ internal sealed class CheckResultGrid : GridView
         _result = result;
         Rebuild();
     }
+
+    /// <summary>The rows are written again from the result on show (a place became known).</summary>
+    public void Reload() => Rebuild();
 
     /// <summary>The language changed: the headers and every row are written again.</summary>
     public void ApplyLanguage()
@@ -305,10 +315,17 @@ internal sealed class CheckResultGrid : GridView
             case ValueColumn:
                 return item.Value is null
                     ? new GridCell(Fmt.Dash, CellTone.Dim)
-                    : new GridCell(CheckFormat.Safe(() => CheckFormat.ValueText(item), () => CheckFormat.RawValueText(item)));
+                    : new GridCell(CheckFormat.Safe(() => ValueTextWithPlace(item), () => CheckFormat.RawValueText(item)));
             default:
                 return new GridCell(Evidence(line), CellTone.Dim);
         }
+    }
+
+    // The tested GPU's name, and after it the PCI location of the card chosen in this session (the picker shows the same), when this result has one.
+    private string ValueTextWithPlace(CheckItem item)
+    {
+        var text = CheckFormat.ValueText(item);
+        return item.Id == "gpu.adapter" && _result is { } result && PlaceOf?.Invoke(result.RunId) is { Length: > 0 } place ? text + " (" + place + ")" : text;
     }
 
     /// <summary>The evidence cell of a row. A value that cannot be written (a result that did not pass validation is shown anyway) falls back to its raw text and never takes the table down.</summary>

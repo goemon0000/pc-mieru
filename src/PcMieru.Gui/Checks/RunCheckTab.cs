@@ -86,13 +86,16 @@ internal abstract class RunCheckTab : CheckTab
     {
         StartButton.Text = Strings.Get(StartKey);
         StopButton.Text = Strings.Get("gui.chk.stop");
-        IntroLabel.Text = Strings.Get(_introKey);
+        IntroLabel.Text = IntroText;
         Grid.AccessibleName = Strings.Get("gui.chk.table.name");
         Grid.ApplyLanguage();
         _shown = Grid.Result;
         LanguageApplied();
         RefreshState();
     }
+
+    /// <summary>The intro line under the bar (a tab may add to it what depends on what is chosen).</summary>
+    protected virtual string IntroText => Strings.Get(_introKey);
 
     /// <summary>The key of the start button's text.</summary>
     protected virtual string StartKey => "gui.chk.start";

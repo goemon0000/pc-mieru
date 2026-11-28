@@ -201,8 +201,8 @@ public class HistoryDtoTests
     [Fact]
     public void An_entry_of_a_kind_this_version_does_not_know_is_skipped_and_counted_not_fatal()
     {
-        // "gpu" is what a later version may add. One such row must not take the whole page down (§3 "読み手の寛容さ").
-        var page = CheckJson.DeserializeHistory(Page(Entry(kind: "gpu") + "," + Entry() + "," + Entry(kind: "network")));
+        // "fan" stands for a kind a later version may add (gpu is known since v0.7, DESIGN-D). One such row must not take the whole page down (§3 "読み手の寛容さ").
+        var page = CheckJson.DeserializeHistory(Page(Entry(kind: "fan") + "," + Entry() + "," + Entry(kind: "network")));
 
         var entry = Assert.Single(page.Entries);
         Assert.Equal(CheckKind.Memory, entry.Kind);
@@ -215,7 +215,7 @@ public class HistoryDtoTests
     public void The_skipped_future_rows_are_added_to_a_future_format_warning_that_is_already_there()
     {
         var page = CheckJson.DeserializeHistory(
-            Page(Entry(kind: "gpu"), "{\"code\":\"history_future_format\",\"count\":3},{\"code\":\"history_unreadable\",\"count\":1}"));
+            Page(Entry(kind: "fan"), "{\"code\":\"history_future_format\",\"count\":3},{\"code\":\"history_unreadable\",\"count\":1}"));
 
         Assert.Empty(page.Entries);
         Assert.Equal(
@@ -299,7 +299,7 @@ public class HistoryDtoTests
     public void A_row_of_an_unknown_kind_is_still_checked_for_the_rest_and_a_malformed_kind_is_not_a_future_one()
     {
         // Unknown kind + a broken field: the row is unreadable (it is not silently skipped).
-        Assert.Throws<CheckFormatException>(() => CheckJson.DeserializeHistory(Page(Entry(kind: "gpu", verdict: "stale"))));
+        Assert.Throws<CheckFormatException>(() => CheckJson.DeserializeHistory(Page(Entry(kind: "fan", verdict: "stale"))));
         // A kind that is not even a lowercase name is a broken row, not a future one.
         Assert.Throws<CheckFormatException>(() => CheckJson.DeserializeHistory(Page(Entry(kind: "GPU"))));
         Assert.Throws<CheckFormatException>(() => CheckJson.DeserializeHistory(Page(Entry(kind: ""))));

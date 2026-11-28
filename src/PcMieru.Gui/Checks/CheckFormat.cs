@@ -144,8 +144,26 @@ internal static class CheckFormat
 
     // ---- values ----
 
-    public static string ValueText(CheckItem item) =>
-        item.Value is { } value ? ValueText(item.Id, value, item.Unit) : Fmt.Dash;
+    public static string ValueText(CheckItem item)
+    {
+        if (item.Value is not { } value)
+        {
+            return Fmt.Dash;
+        }
+
+        var text = ValueText(item.Id, value, item.Unit);
+        return PartialValueKey(item) is { } key ? Strings.Format(key, Fmt.Dict(("value", text))) : text;
+    }
+
+    /// <summary>
+    /// The template that says what a number is that a stopped run left on an unavailable row: "0（途中までの確認）" for a count, "94 %（途中で止まったため判定なし）"
+    /// for a score. A bare 0 under "calculation errors" would read as a clean result. GPU rows only: a stopped CPU or memory run holds the same shape
+    /// (cpu.mismatches 0, cpu.steadiness) and the display of those results is not changed by the GPU work. Null for every other row.
+    /// </summary>
+    private static string? PartialValueKey(CheckItem item) =>
+        item is { Verdict: ItemVerdict.Unavailable, Reason: CheckReason.Partial, Value: { } value } && item.Id.StartsWith("gpu.", StringComparison.Ordinal)
+            ? value.Type == CheckValueType.Int ? "gui.chk.value.partial.count" : "gui.chk.value.partial.judged"
+            : null;
 
     /// <summary>
     /// The text of a cell, or <paramref name="raw"/> when writing it throws. A result that did not pass validation is shown anyway
@@ -270,6 +288,7 @@ internal static class CheckFormat
         "d" => "gui.chk.unit.d",
         "code" => "gui.chk.unit.code",
         "chunks/s" => "gui.chk.unit.chunks",
+        "Giter/s" => "gui.chk.unit.giters",
         "%" => "gui.chk.unit.percent",
         "W" => "gui.chk.unit.w",
         "MiB/s" => "gui.chk.unit.mibs",
@@ -354,11 +373,26 @@ internal static class CheckFormat
 
         if (evidence is not null)
         {
-            AddEvidence(parts, evidence, withChange);
+            AddEvidence(parts, item, evidence, withChange);
+        }
+
+        if (item.Value is not null && item.Unit == "Giter/s")
+        {
+            // The unit is said once, on the row that carries it (the live rate under the bar says it in its own line).
+            parts.Add(Strings.Get("gui.chk.evf.giters"));
         }
 
         return Join(parts);
     }
+
+    /// <summary>
+    /// The words of an evidence code on one row. The GPU temperature code stands on two rows: a start that was refused (the safety row has no value)
+    /// and a run that was stopped for it (the value is "no"); each says what happened and what to do.
+    /// </summary>
+    private static string EvidenceCodeText(CheckItem item, CheckEvidenceCode code) =>
+        code == CheckEvidenceCode.GpuTemperatureUnavailable && item.Id == "gpu.safety" && item.Value is null
+            ? Strings.Get("gui.chk.ev.gpu_temperature_unavailable_start")
+            : EvidenceCodeText(code);
 
     /// <summary>The change of a compared counter ("1,204 → 1,227（+23）"), or null when the evidence has no before and after.</summary>
     public static string? ChangeText(CheckEvidence evidence)
@@ -378,7 +412,7 @@ internal static class CheckFormat
         return Strings.Format("gui.chk.evf.change", Fmt.Dict(("before", Whole(before.Value)), ("after", Whole(after.Value)), ("delta", Whole(after.Value - before.Value, signed: true))));
     }
 
-    private static void AddEvidence(List<string> parts, CheckEvidence e, bool withChange)
+    private static void AddEvidence(List<string> parts, CheckItem item, CheckEvidence e, bool withChange)
     {
         if (withChange && ChangeText(e) is { } change)
         {
@@ -387,7 +421,7 @@ internal static class CheckFormat
 
         if (e.Code is { } code)
         {
-            parts.Add(EvidenceCodeText(code));
+            parts.Add(EvidenceCodeText(item, code));
         }
 
         if (e.SinceUtc is { } since)
@@ -531,9 +565,15 @@ internal static class CheckFormat
     /// </summary>
     public static string StateText(CheckKindState state)
     {
+        var shown = DisplayResult(state.Run);
         var text = state.State == CheckRunState.Failed
             ? Strings.Format(StateKey(state.State), Fmt.Dict(("reason", FailureReason(state))))
-            : Strings.Get(StateKey(state.State));
+            : Strings.Get(state.State == CheckRunState.Completed && IsRefusedStart(shown) ? "gui.chk.state.notstarted" : StateKey(state.State));
+        if (state.State == CheckRunState.Stopped && StopNote(shown) is { Length: > 0 } note)
+        {
+            text = Pair(text, note);
+        }
+
         if (state.SaveFailed && state.State is not (CheckRunState.Running or CheckRunState.Stopping) && state.Run is { } run)
         {
             var saved = Strings.Format("gui.chk.state.savefailed", Fmt.Dict(("reason", SaveFailureText(run.Save.FailureCode))));
@@ -542,6 +582,23 @@ internal static class CheckFormat
 
         return text;
     }
+
+    /// <summary>
+    /// A GPU run that never put a load on the card: it ended "completed" with a safety row that is not "yes" (the judge writes "completed" only for the
+    /// time that passed, which makes that row "yes", or for a start that was refused: too hot, no target, an ambiguous target, no temperature).
+    /// The status line then says "not started", not "completed".
+    /// </summary>
+    public static bool IsRefusedStart(CheckResult? result) =>
+        result is { Kind: CheckKind.Gpu, Outcome: CheckOutcome.Completed }
+        && result.Items.FirstOrDefault(static i => i.Id == "gpu.safety") is { } safety
+        && (safety.Value is null || (safety.Value.Type == CheckValueType.Bool && !safety.Value.AsBool));
+
+    /// <summary>What to tell the person under a GPU run that the temperature limit stopped: it is a safety stop, not a finding about the card. Empty for any other result.</summary>
+    public static string StopNote(CheckResult? result) =>
+        result is { Kind: CheckKind.Gpu, Outcome: CheckOutcome.Stopped }
+        && result.Items.Any(static i => i.Id == "gpu.safety" && i.Evidence?.Code == CheckEvidenceCode.GpuThermalStop)
+            ? Strings.Get("gui.chk.gpu.stopnote")
+            : string.Empty;
 
     /// <summary>
     /// Why a run failed, in words: the fixed sentence of its failure code, and, for a runner that threw, the type and the HRESULT after it
@@ -611,6 +668,7 @@ internal static class CheckFormat
 
         var number = rate >= 100 ? rate.ToString("N0", Inv) : Decimal(rate);
         var value = UnitKey(unit) is { } key ? Strings.Format(key, Fmt.Dict(("value", number))) : number + " " + unit;
-        return Strings.Format("gui.chk.load.rate", Fmt.Dict(("rate", value)));
+        // The GPU's unit is not common knowledge: its line says what a Giter is.
+        return Strings.Format(unit == "Giter/s" ? "gui.chk.load.rate.giters" : "gui.chk.load.rate", Fmt.Dict(("rate", value)));
     }
 }

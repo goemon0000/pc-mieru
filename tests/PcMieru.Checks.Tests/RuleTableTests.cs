@@ -170,13 +170,16 @@ public class RuleTableTests
             CheckEvidenceCode.MixedCapacity => ["system.memory.modules"],
             CheckEvidenceCode.BelowRated or CheckEvidenceCode.AboveRated => ["system.memory.configured_speed"],
             CheckEvidenceCode.DisabledCode22 or CheckEvidenceCode.DeviceError => ["system.gpu.device_status"],
-            CheckEvidenceCode.TooShort => ["cpu.steadiness"],
+            CheckEvidenceCode.TooShort => ["cpu.steadiness", "gpu.steadiness"],
             CheckEvidenceCode.PinUnknown => ["cpu.peer_ratio"],
             CheckEvidenceCode.PatternMismatch => ["memory.mismatches"],
-            CheckEvidenceCode.ComputeMismatch => ["cpu.compute_errors"],
+            CheckEvidenceCode.ComputeMismatch => ["cpu.compute_errors", "gpu.compute_errors"],
             CheckEvidenceCode.PastThresholdBreach or CheckEvidenceCode.CurrentThresholdBreach => ["storage.ata.threshold_status"],
             CheckEvidenceCode.TempOverCriticalBefore => ["storage.temperature"],
             CheckEvidenceCode.MediaErrorsInLog => ["storage.nvme.error_log_entries"],
+            CheckEvidenceCode.GpuTargetUnavailable or CheckEvidenceCode.GpuTargetMismatch or CheckEvidenceCode.GpuStartHot
+                or CheckEvidenceCode.GpuThermalStop or CheckEvidenceCode.GpuTemperatureUnavailable or CheckEvidenceCode.GpuDeviceLost
+                or CheckEvidenceCode.GpuDeviceTimeout => ["gpu.safety"],
             _ => throw new InvalidOperationException($"{code} has no placement written in this test."),
         };
         return rows.Order(StringComparer.Ordinal).ToArray();

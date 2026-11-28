@@ -16,6 +16,7 @@ public partial class RegistryTests
         "memory.duration", "memory.total", "memory.available_at_start", "memory.borrowed", "memory.passes", "memory.verified", "memory.write_rate", "memory.verify_rate",
         "storage.devices", "storage.capacity", "storage.nvme.spare_threshold", "storage.nvme.unsafe_shutdowns", "storage.nvme.power_cycles",
         "storage.nvme.power_on_hours", "storage.nvme.data_units_written", "storage.ata.9",
+        "gpu.adapter", "gpu.duration", "gpu.batches", "gpu.checked_values", "gpu.start_temperature", "gpu.throughput", "gpu.variation",
     ];
 
     // DESIGN-A §3.3 / §14.5: the counters with a ".delta", and which of those deltas are judged (the old GrowthVerdict table).
@@ -56,6 +57,7 @@ public partial class RegistryTests
             "system.eventlog.stornvme7d", "system.eventlog.volmgr7d", "system.eventlog.kp41_7d",
             "cpu.compute_errors", "cpu.steadiness", "cpu.peer_ratio", "cpu.effective_clock",
             "memory.mismatches",
+            "gpu.safety", "gpu.compute_errors", "gpu.peak_temperature", "gpu.steadiness",
             "storage.health", "storage.temperature", "storage.nvme.critical_warning", "storage.nvme.available_spare",
             "storage.nvme.percentage_used", "storage.nvme.media_errors", "storage.nvme.error_log_entries",
             "storage.ata.predict_failure", "storage.ata.threshold_status",
@@ -239,7 +241,7 @@ public partial class RegistryTests
     public void Sources_are_exactly_the_fixed_list_of_section_14_0()
     {
         Same(
-            ["os", "win32", "smbios", "setupapi", "dxgi", "wmi", "eventlog", "pdh", "energy_meter", "load", "nvme", "ata", "storage_query", "baseline"],
+            ["os", "win32", "smbios", "setupapi", "dxgi", "wmi", "eventlog", "pdh", "energy_meter", "load", "nvme", "ata", "storage_query", "baseline", "nvml"],
             SnakeCaseEnum<CheckSource>.Names);
     }
 
@@ -253,6 +255,7 @@ public partial class RegistryTests
                 "counter_increased", "counter_decreased", "new_bits", "likely_cable", "mixed_capacity", "below_rated", "above_rated",
                 "disabled_code22", "device_error", "too_short", "pin_unknown", "pattern_mismatch", "compute_mismatch",
                 "past_threshold_breach", "current_threshold_breach", "temp_over_critical_before", "media_errors_in_log",
+                "gpu_target_unavailable", "gpu_target_mismatch", "gpu_start_hot", "gpu_thermal_stop", "gpu_temperature_unavailable", "gpu_device_lost", "gpu_device_timeout",
             ],
             SnakeCaseEnum<CheckEvidenceCode>.Names);
 
@@ -266,7 +269,7 @@ public partial class RegistryTests
     [Fact]
     public void Other_vocabularies_are_lowercase_strings()
     {
-        Same(["system", "cpu", "memory", "storage"], SnakeCaseEnum<CheckKind>.Names);
+        Same(["system", "cpu", "memory", "storage", "gpu"], SnakeCaseEnum<CheckKind>.Names);
         Same(["completed", "stopped", "failed"], SnakeCaseEnum<CheckOutcome>.Names);
         Same(["ok", "caution", "check", "unavailable"], SnakeCaseEnum<CheckVerdict>.Names);
         Same(["ok", "caution", "check", "unavailable", "info"], SnakeCaseEnum<ItemVerdict>.Names);

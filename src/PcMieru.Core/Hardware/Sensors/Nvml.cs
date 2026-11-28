@@ -2,13 +2,34 @@
 // Changes for PC Mieru: the library is loaded from System32 or the driver store by full path only; more read-only functions (VBIOS, driver
 // version, PCIe link, power limit range, memory total); results carry the NVML result code; no thread guard because this whole process
 // is thrown away by its parent when a call hangs.
+// Since DESIGN-D step 2 this is the ONE nvml.dll binding of the program: the sensor host and the GPU check (Checks/Load/GpuLoadTarget.cs)
+// both use it, so which nvml.dll loads is decided by one search (VendorLibraries) only.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace PcMieru.SensorHost;
+namespace PcMieru.Core.Hardware.Sensors;
 
 /// <summary>A GPU as NVML lists it. The PCI position is what joins it to the display adapter Windows lists.</summary>
 internal sealed record NvmlDevice(int Index, string Name, uint Domain, uint Bus, uint Device);
+
+/// <summary>
+/// One NVML device by the handle the library gave for it. A handle is only meaningful for the reader that produced it. Index is where the
+/// library listed it (not a stable identity: the PCI position is).
+/// </summary>
+internal readonly record struct NvmlHandle(IntPtr Value, int Index);
+
+/// <summary>
+/// The PCI position of one NVML device. <see cref="Function"/> is null when the library's bus id text (domain:bus:device.function) could not be
+/// read or does not agree with the numeric fields: a caller that needs the function must then refuse, not guess.
+/// </summary>
+internal sealed record NvmlPciInfo(uint Domain, uint Bus, uint Device, uint? Function, string BusId);
+
+/// <summary>A device with the handle and PCI position read in the same pass, for matching it to a display adapter.</summary>
+internal sealed record NvmlScannedDevice(NvmlHandle Handle, string Name, NvmlPciInfo Pci);
+
+/// <summary>Every NVML device in one pass. <see cref="Complete"/> is false when the count, a handle or a PCI read failed or the cap cut the list.</summary>
+internal sealed record NvmlScan(IReadOnlyList<NvmlScannedDevice> Devices, bool Complete);
 
 /// <summary>What changes from second to second. Power in W, memory in bytes, clocks in MHz.</summary>
 internal sealed record NvmlLive(
@@ -99,6 +120,29 @@ internal sealed unsafe class NvmlReader
     /// <summary>The path of the library that was loaded, for the diagnostic line.</summary>
     public string? LoadedFrom { get; private init; }
 
+    private const int MaxDevices = 16;
+    private static readonly object SharedLock = new();
+    private static NvmlReader? _shared;
+
+    /// <summary>
+    /// The reader the GPU check keeps for the life of the process once NVML has started (the library is never unloaded). A failure is not
+    /// remembered: the next call looks again. Goes through <see cref="TryOpen"/>, so there is no second library search.
+    /// </summary>
+    public static NvmlReader? OpenShared(out string reason)
+    {
+        lock (SharedLock)
+        {
+            if (_shared != null)
+            {
+                reason = string.Empty;
+                return _shared;
+            }
+
+            _shared = TryOpen(out reason);
+            return _shared;
+        }
+    }
+
     /// <summary>Opens NVML. Null (with the reason) when there is no NVIDIA driver, the library is too old, or it refuses to start.</summary>
     public static NvmlReader? TryOpen(out string reason)
     {
@@ -141,7 +185,7 @@ internal sealed unsafe class NvmlReader
 
         var name = stackalloc byte[96];
         var pci = stackalloc byte[128];
-        for (uint i = 0; i < count && i < 16; i++)
+        for (uint i = 0; i < count && i < MaxDevices; i++)
         {
             IntPtr h;
             if (_handle(i, &h) != 0)
@@ -163,6 +207,95 @@ internal sealed unsafe class NvmlReader
         }
 
         return list;
+    }
+
+    /// <summary>The handle of the device at this index, or false (with the library's result code) when the library refuses it.</summary>
+    public bool TryGetHandle(int index, out NvmlHandle handle, out int result)
+    {
+        IntPtr h = IntPtr.Zero;
+        result = index < 0 ? -1 : _handle((uint)index, &h);
+        handle = result == 0 ? new NvmlHandle(h, index) : default;
+        return result == 0;
+    }
+
+    /// <summary>The PCI position of one device: domain, bus, device and the function parsed from the bus id text. Null when the library fails.</summary>
+    public NvmlPciInfo? ReadPci(NvmlHandle handle)
+    {
+        var pci = stackalloc byte[128];
+        new Span<byte>(pci, 128).Clear();
+        if (_pci(handle.Value, pci) != 0)
+        {
+            return null;
+        }
+
+        // nvmlPciInfo_t: busIdLegacy[16], domain, bus, device, pciDeviceId, pciSubSystemId, busId[32]
+        uint domain = *(uint*)(pci + 16), bus = *(uint*)(pci + 20), device = *(uint*)(pci + 24);
+        var busId = Marshal.PtrToStringUTF8((IntPtr)(pci + 36)) ?? string.Empty;
+        return new NvmlPciInfo(domain, bus, device, FunctionOf(busId, domain, bus, device), busId);
+    }
+
+    /// <summary>
+    /// The function out of "dddddddd:bb:dd.f" (hexadecimal). Only trusted when domain, bus and device in the text are the numbers the library
+    /// gave as numbers, so a changed text format becomes "unknown", never a wrong function.
+    /// </summary>
+    internal static uint? FunctionOf(string busId, uint domain, uint bus, uint device)
+    {
+        var parts = busId.Trim().Split(':');
+        if (parts.Length != 3)
+        {
+            return null;
+        }
+
+        var tail = parts[2].Split('.');
+        if (tail.Length != 2
+            || !uint.TryParse(parts[0], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var d)
+            || !uint.TryParse(parts[1], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var b)
+            || !uint.TryParse(tail[0], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var v)
+            || !uint.TryParse(tail[1], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var f)
+            || d != domain || b != bus || v != device || f > 7)
+        {
+            return null;
+        }
+
+        return f;
+    }
+
+    /// <summary>The GPU core temperature of one device in degrees C, and nothing else. The only read the GPU check's safety stop needs.</summary>
+    public VendorNumber ReadTemperature(NvmlHandle handle) => WithArgument(_temperature, handle.Value, 0); // NVML_TEMPERATURE_GPU
+
+    /// <summary>Every device with handle and PCI position, for matching to the display adapters. Complete is false if anything was skipped or cut.</summary>
+    public NvmlScan Scan()
+    {
+        var list = new List<NvmlScannedDevice>();
+        uint count = 0;
+        if (_count(&count) != 0)
+        {
+            return new NvmlScan(list, false);
+        }
+
+        var complete = count <= MaxDevices;
+        var name = stackalloc byte[96];
+        for (uint i = 0; i < count && i < MaxDevices; i++)
+        {
+            if (!TryGetHandle((int)i, out var handle, out _))
+            {
+                complete = false;
+                continue;
+            }
+
+            new Span<byte>(name, 96).Clear();
+            var text = _name(handle.Value, name, 96) == 0 ? Marshal.PtrToStringUTF8((IntPtr)name) ?? string.Empty : string.Empty;
+            var info = ReadPci(handle);
+            if (info == null)
+            {
+                complete = false;
+                continue;
+            }
+
+            list.Add(new NvmlScannedDevice(handle, text, info));
+        }
+
+        return new NvmlScan(list, complete);
     }
 
     public VendorText DriverVersion()

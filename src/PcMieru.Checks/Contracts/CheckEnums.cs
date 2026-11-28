@@ -6,7 +6,10 @@ namespace PcMieru.Checks;
 // snake_case ("energy_meter"), digits stay attached to the word ("win32"). One generic converter does both ways
 // and rejects any string that is not a member (SnakeCaseEnumConverter).
 
-/// <summary>What a run checks. DESIGN-A §3: stage A has no gpu (added by the version that opens the gate).</summary>
+/// <summary>
+/// What a run checks. DESIGN-A §3: stage A had no gpu. <see cref="Gpu"/> is here so a saved gpu result can be read and written (DESIGN-D §2);
+/// whether a run of it can be started is the gate <see cref="CheckFeatures.GpuLoadEnabled"/>, not this enum.
+/// </summary>
 [JsonConverter(typeof(SnakeCaseEnumConverter<CheckKind>))]
 public enum CheckKind
 {
@@ -14,6 +17,7 @@ public enum CheckKind
     Cpu,
     Memory,
     Storage,
+    Gpu,
 }
 
 /// <summary>How the run ended. Individual missing readings do not make a run failed (DESIGN-A §2).</summary>
@@ -87,6 +91,9 @@ public enum CheckSource
     Ata,
     StorageQuery,
     Baseline,
+
+    /// <summary>The GPU temperature the gpu check reads itself through NVML (DESIGN-D §4.2).</summary>
+    Nvml,
 }
 
 /// <summary>The fixed values of evidence.code (DESIGN-A §14.0). Written as snake_case strings.</summary>
@@ -125,6 +132,15 @@ public enum CheckEvidenceCode
     CurrentThresholdBreach,
     TempOverCriticalBefore,
     MediaErrorsInLog,
+
+    // Why gpu.safety has the value it has (DESIGN-D §4.2). Fixed: free-form driver text or paths never go into a history file.
+    GpuTargetUnavailable,
+    GpuTargetMismatch,
+    GpuStartHot,
+    GpuThermalStop,
+    GpuTemperatureUnavailable,
+    GpuDeviceLost,
+    GpuDeviceTimeout,
 }
 
 public static class CheckEvidenceCodes

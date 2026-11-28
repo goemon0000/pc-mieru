@@ -40,6 +40,7 @@ public sealed class CheckCommand : ICliCommand
         new("cli.check.kind.cpu", "CPU", "CPU"),
         new("cli.check.kind.memory", "メモリ", "Memory"),
         new("cli.check.kind.storage", "ストレージ", "Storage"),
+        new("cli.check.kind.gpu", "GPU", "GPU"),
         new("cli.check.outcome.completed", "完了", "Completed"),
         new("cli.check.outcome.stopped", "中断", "Stopped"),
         new("cli.check.outcome.failed", "失敗", "Failed"),
@@ -74,6 +75,7 @@ public sealed class CheckCommand : ICliCommand
         new("cli.check.note.memory.pressure", "ほかの処理がメモリを使っていたため、調べた範囲が狭くなっています", "Other programs were using memory, so the tested range is narrower"),
         new("cli.check.note.storage.baseline_read_failed", "ストレージの前回の記録を読めなかったため、前回との比べは出していません", "The earlier storage record could not be read, so there is no comparison with last time"),
         new("cli.check.note.storage.legacy_import_abandoned", "旧版の記録の取り込みを途中でやめました", "Importing the old version's record was given up"),
+        new("cli.check.note.gpu.shutdown_unconfirmed", "GPU の終了を確認できませんでした", "The GPU could not be confirmed to have stopped"),
         new("cli.check.note.unknown", "{code}（この版では説明を持たない注記）", "{code} (a note this version has no text for)"),
 
         // Why a run is not a plain success. Printed on stderr.
@@ -81,6 +83,7 @@ public sealed class CheckCommand : ICliCommand
         new("cli.check.fail.inspection_failed", "ドライブの情報を読み取れず、確認を終えられませんでした", "The drives could not be read, so the check could not finish"),
         new("cli.check.fail.result_invalid", "確認の結果が決まりに合わず、中身のない失敗として記録しました（アプリ側の不具合です）", "The result broke the format rules, so an empty failed result was saved instead (a bug of the app)"),
         new("cli.check.fail.internal_error", "予期しない問題で確認を終えられませんでした", "The check stopped on an unexpected problem"),
+        new("cli.check.fail.gpu_compute_failed", "GPU の計算を最後まで行えませんでした", "The GPU computation could not be carried through"),
         new("cli.check.fail.unknown", "確認を終えられませんでした（{code}）", "The check could not finish ({code})"),
         new("cli.check.savefail.invalid_result", "結果が決まりに合わないため、保存しませんでした", "The result was not saved because it breaks the format rules"),
         new("cli.check.savefail.already_exists", "同じ結果がすでにあるため、保存しませんでした", "The result was not saved because the same result already exists"),

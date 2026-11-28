@@ -1,4 +1,4 @@
-namespace PcMieru.SensorHost;
+namespace PcMieru.Core.Hardware.Sensors;
 
 /// <summary>
 /// One number as a vendor library gave it. <see cref="Code"/> 0 means it was read; <see cref="PcMieru.Core.Hardware.Sensors.SensorMapping.FunctionMissing"/>
