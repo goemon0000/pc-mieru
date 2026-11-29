@@ -666,18 +666,32 @@ public sealed class StorageCheckRunTests
     [Fact]
     public async Task A_progress_handler_that_never_returns_does_not_hold_up_the_run()
     {
-        using var rig = new RunRig();
+        // The product's patience (250 ms) is what is under test, so the rig keeps it. The time the run took is not measured: a run that waited for
+        // the handler would still be waiting when the safety net below ends it (the handler lets go only after 60 s, or when the test does).
+        using var rig = new RunRig(progressPatience: CheckRunner.ProgressPatience);
         using var release = new ManualResetEventSlim();
-        var log = new ProgressLog { OnReport = _ => release.Wait(TimeSpan.FromSeconds(30)) };
+        using var entered = new ManualResetEventSlim();
+        var log = new ProgressLog
+        {
+            OnReport = _ =>
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(60));
+            },
+        };
         rig.Source.Returns(Drives.Inspect(Nvme()));
 
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var run = await rig.RunAsync(progress: log).WaitAsync(TimeSpan.FromSeconds(20));
-        watch.Stop();
-        release.Set();
+        try
+        {
+            var run = await rig.RunAsync(progress: log).WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.True(run.IsSaved);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"the run took {watch.Elapsed}");
+            Assert.True(run.IsSaved);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(30)), "the handler was never called"); // and it is still blocked: nothing has set release
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     // ---- the request ----
