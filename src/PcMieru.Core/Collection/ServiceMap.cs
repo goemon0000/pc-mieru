@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace PcMieru.Core.Collection;
@@ -26,6 +25,7 @@ internal sealed unsafe class ServiceMap
 
     private readonly Func<IReadOnlyDictionary<uint, string[]>?> _load;
     private readonly TimeSpan _maxAge;
+    private readonly TimeProvider _time;
     private readonly object _lock = new();
     private IReadOnlyDictionary<uint, string[]> _table = new Dictionary<uint, string[]>();
     private long _loadedAt = long.MinValue;
@@ -36,10 +36,11 @@ internal sealed unsafe class ServiceMap
     {
     }
 
-    internal ServiceMap(Func<IReadOnlyDictionary<uint, string[]>?> load, TimeSpan maxAge)
+    internal ServiceMap(Func<IReadOnlyDictionary<uint, string[]>?> load, TimeSpan maxAge, TimeProvider? time = null)
     {
         _load = load;
         _maxAge = maxAge;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>How many times the service manager was asked (for tests and the cost report).</summary>
@@ -56,7 +57,7 @@ internal sealed unsafe class ServiceMap
         IReadOnlyDictionary<uint, string[]> table;
         lock (_lock)
         {
-            if (_loadedAt == long.MinValue || Stopwatch.GetElapsedTime(_loadedAt) > _maxAge)
+            if (_loadedAt == long.MinValue || _time.GetElapsedTime(_loadedAt) > _maxAge)
             {
                 var fresh = _load();
                 Interlocked.Increment(ref _loads);
@@ -67,7 +68,7 @@ internal sealed unsafe class ServiceMap
                     _table = fresh;
                 }
 
-                _loadedAt = Stopwatch.GetTimestamp();
+                _loadedAt = _time.GetTimestamp();
             }
 
             table = _table;

@@ -15,6 +15,7 @@ internal static class ObservationRun
     /// running (pcmi, MCP), paused, or does not deliver, the window samples the source itself, as it always did.
     /// </param>
     /// <param name="loopTimeout">Tests shorten the wait for a stalled loop; the default is <see cref="DefaultLoopTimeout"/>.</param>
+    /// <param name="time">The clock the window and the waits are measured on. Default: the loop's (so a window waits on the beat it reads), else the system's.</param>
     public static async Task<(IReadOnlyList<Snapshot> History, SystemSummary Summary)> RunAsync(
         ISnapshotSource source,
         IObservationEngine engine,
@@ -22,18 +23,20 @@ internal static class ObservationRun
         IReadOnlyList<DriveHealth>? storage,
         CancellationToken ct,
         SamplerLoop? loop = null,
-        TimeSpan? loopTimeout = null)
+        TimeSpan? loopTimeout = null,
+        TimeProvider? time = null)
     {
-        if (loop is not null && await FromLoopAsync(loop, duration, loopTimeout ?? DefaultLoopTimeout, ct).ConfigureAwait(false) is { } window)
+        var clock = time ?? loop?.Time ?? TimeProvider.System;
+        if (loop is not null && await FromLoopAsync(loop, duration, loopTimeout ?? DefaultLoopTimeout, clock, ct).ConfigureAwait(false) is { } window)
         {
             return (window, Summarize(window[^1], window, engine, storage));
         }
 
         var history = new List<Snapshot> { await source.SampleAsync(ct).ConfigureAwait(false) };
-        var until = DateTime.UtcNow + duration;
+        var until = clock.GetUtcNow().UtcDateTime + duration;
         do
         {
-            var step = until - DateTime.UtcNow;
+            var step = until - clock.GetUtcNow().UtcDateTime;
             if (step > TimeSpan.FromSeconds(1))
             {
                 step = TimeSpan.FromSeconds(1);
@@ -41,12 +44,12 @@ internal static class ObservationRun
 
             if (step > TimeSpan.Zero)
             {
-                await Task.Delay(step, ct).ConfigureAwait(false);
+                await Task.Delay(step, clock, ct).ConfigureAwait(false);
             }
 
             history.Add(await source.SampleAsync(ct).ConfigureAwait(false));
         }
-        while (DateTime.UtcNow < until);
+        while (clock.GetUtcNow().UtcDateTime < until);
 
         return (history, Summarize(history[^1], history, engine, storage));
     }
@@ -57,7 +60,7 @@ internal static class ObservationRun
     /// Null when the loop cannot answer: not running, paused (a paused loop takes nothing new), no sample yet, or no new sample
     /// within the timeout of asking for one.
     /// </summary>
-    private static async Task<IReadOnlyList<Snapshot>?> FromLoopAsync(SamplerLoop loop, TimeSpan duration, TimeSpan timeout, CancellationToken ct)
+    private static async Task<IReadOnlyList<Snapshot>?> FromLoopAsync(SamplerLoop loop, TimeSpan duration, TimeSpan timeout, TimeProvider clock, CancellationToken ct)
     {
         if (!loop.Running || loop.Control.Paused || loop.Latest is not { } first)
         {
@@ -83,7 +86,7 @@ internal static class ObservationRun
 
             if (duration > TimeSpan.Zero)
             {
-                await Task.Delay(duration, ct).ConfigureAwait(false);
+                await Task.Delay(duration, clock, ct).ConfigureAwait(false);
             }
 
             if (!fresh.Task.IsCompleted)
@@ -97,7 +100,7 @@ internal static class ObservationRun
                 loop.RequestSampleNow();
                 try
                 {
-                    await fresh.Task.WaitAsync(timeout, ct).ConfigureAwait(false);
+                    await fresh.Task.WaitAsync(timeout, clock, ct).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
