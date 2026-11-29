@@ -256,7 +256,7 @@ public sealed class GpuTabTests
 
             runner.Reporter!.Report(new CheckProgress(runner.RunId, CheckStage.Loading, 12, 120, 1.84, "Giter/s"));
             ui.Pump();
-            Assert.Equal("Rate 1.8 Giter/s (billion iterations/s)", rig.Load.RateLabel.Text);
+            Assert.Equal("Rate 1.8 Giter/s (1 Giter/s = one billion iterations per second)", rig.Load.RateLabel.Text);
 
             // Kind, card and length are locked while it runs.
             Assert.False(rig.Load.CpuButton.Enabled);
@@ -466,7 +466,7 @@ public sealed class GpuTabTests
             var grid = rig.Load.Grid;
 
             // Item 1: the safety row says what the limit is and the status line says it is not a verdict on the card (the verdict word stays the shared one).
-            Assert.Contains("Stopped at the temperature limit (83 °C)", grid.TextAt(RowOf(grid, "gpu.safety"), 3), StringComparison.Ordinal);
+            Assert.Contains($"Stopped at the temperature limit (83{CheckStrings.Celsius})", grid.TextAt(RowOf(grid, "gpu.safety"), 3), StringComparison.Ordinal);
             Assert.StartsWith("Stopped", rig.Load.StateLabel.Text, StringComparison.Ordinal);
             Assert.Contains("This does not necessarily mean the GPU is faulty. Check its cooling and try again once it has cooled down.", rig.Load.StateLabel.Text, StringComparison.Ordinal);
 
@@ -526,7 +526,7 @@ public sealed class GpuTabTests
             Assert.Equal("Not started", rig.Load.StateLabel.Text);
             var grid = rig.Load.Grid;
             Assert.Equal(
-                "The GPU was at 78 °C or more before the start, so no load was applied. Try again once it has cooled down.",
+                $"The GPU was at 78{CheckStrings.Celsius} or more before the start, so no load was applied. Try again once it has cooled down.",
                 grid.TextAt(RowOf(grid, "gpu.safety"), 3));
         });
 
@@ -571,7 +571,7 @@ public sealed class GpuTabTests
         Ui.Run(ui =>
         {
             using var rig = new Rig(Open(() => new ScriptedRunner(), new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)));
-            const string limits = "It does not start at 78 °C or above, and stops if the GPU reaches 83 °C.";
+            var limits = $"It does not start at 78{CheckStrings.Celsius} or above, and stops if the GPU reaches 83{CheckStrings.Celsius}.";
             Assert.DoesNotContain(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);
             PickGpu(ui, rig);
             Assert.EndsWith(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);

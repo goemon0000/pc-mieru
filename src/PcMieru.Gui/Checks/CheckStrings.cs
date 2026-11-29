@@ -11,6 +11,13 @@ internal static class CheckStrings
     /// <summary>The key of the label of a check item ID.</summary>
     public const string ItemPrefix = "gui.chk.item.";
 
+    /// <summary>
+    /// The unit of a temperature written inside a sentence: no-break space, degree sign, word joiner, "C". The no-break space keeps the number with its
+    /// unit. The word joiner is there because the text a Label draws (GDI) may break a line between "°" and "C" ("83 °" at the end of a line, "C." at
+    /// the start of the next). Every "n °C" of this table is written with it, so a temperature is never split.
+    /// </summary>
+    internal const string Celsius = " °⁠C";
+
     private static StringEntry Item(string id, string ja, string en) => new(ItemPrefix + id, ja, en);
 
     private static readonly StringEntry[] Frame =
@@ -60,14 +67,15 @@ internal static class CheckStrings
         new("gui.chk.gpu.listing", "GPU を探しています", "Looking for GPUs"),
         new("gui.chk.gpu.choose", "試験する GPU を選ぶと、負荷をかけられます。", "Choose a GPU to enable Start load."),
         // The temperatures are the engine's (GpuTemperaturePolicy: refused at 78 C, stopped at 83 C); the Checks library gives no text, so they are written here.
-        new("gui.chk.load.intro.gpu.limits", "開始時に 78 °C 以上なら始めず、実行中に 83 °C に達したら止めます。", "It does not start at 78 °C or above, and stops if the GPU reaches 83 °C."),
+        new("gui.chk.load.intro.gpu.limits", $"開始時に 78{Celsius} 以上なら始めず、実行中に 83{Celsius} に達したら止めます。", $"It does not start at 78{Celsius} or above, and stops if the GPU reaches 83{Celsius}."),
         new("gui.chk.load.intro.join", "{first}{second}", "{first} {second}"),
         new("gui.chk.gpu.stopnote", "GPU の故障とは限りません。冷え方を確かめ、温度が下がってから試し直してください。", "This does not necessarily mean the GPU is faulty. Check its cooling and try again once it has cooled down."),
         new("gui.chk.state.notstarted", "開始しませんでした", "Not started"),
         // A GPU row that was cut short by a stop but still shows a number: the number is kept, and the cell says what it is not (a count, or a score that was not judged).
         new("gui.chk.value.partial.count", "{value}（途中までの確認）", "{value} (checked only until the stop)"),
         new("gui.chk.value.partial.judged", "{value}（途中で止まったため判定なし）", "{value} (not judged: the run stopped early)"),
-        new("gui.chk.load.rate.giters", "計算の速さ {rate}（10 億回/秒）", "Rate {rate} (billion iterations/s)"),
+        // The rate already ends in the unit ("795 Giter/s"); the bracket says what one Giter/s is, in the words of the results legend below (gui.chk.evf.giters).
+        new("gui.chk.load.rate.giters", "計算の速さ {rate}（1 Giter/秒 = 1 秒に 10 億回）", "Rate {rate} (1 Giter/s = one billion iterations per second)"),
         new("gui.chk.evf.giters", "1 Giter/秒 = 1 秒に 10 億回の繰り返し計算", "1 Giter/s = one billion iterations per second"),
 
         new("gui.chk.sto.intro", "ディスクの状態と、前回の点検からの増え方を調べます。増減は前回の記録との差です。", "Reads the state of each disk and how its counters changed since the last check. A change is the difference from the previous record."),
@@ -190,7 +198,7 @@ internal static class CheckStrings
         new("gui.chk.unit.percent", "{value} %", "{value} %"),
         new("gui.chk.unit.w", "{value} W", "{value} W"),
         new("gui.chk.unit.mibs", "{value} MiB/s", "{value} MiB/s"),
-        new("gui.chk.unit.celsius", "{value} ℃", "{value} °C"),
+        new("gui.chk.unit.celsius", "{value} ℃", "{value}" + Celsius),
         new("gui.chk.unit.bits", "{value}", "{value}"),
         new("gui.chk.unit.h", "{value} 時間", "{value} h"),
         new("gui.chk.unit.nvme", "{value} 単位（{size}）", "{value} units ({size})"),
@@ -239,8 +247,8 @@ internal static class CheckStrings
         new("gui.chk.ev.media_errors_in_log", "エラーログにメディアエラーの記録があります", "The error log holds media errors"),
         new("gui.chk.ev.gpu_target_unavailable", "対象の GPU が見つからず、負荷をかけていません。GPU とドライバーが有効なことを確かめてから、試し直してください。", "No suitable GPU was found, so no load was applied. Make sure the GPU and its driver are enabled, then try again."),
         new("gui.chk.ev.gpu_target_mismatch", "対象の GPU を一つに特定できず、負荷をかけていません。GPU を選び直して、試し直してください。", "The GPU could not be identified with certainty, so no load was applied. Choose the GPU again and try once more."),
-        new("gui.chk.ev.gpu_start_hot", "開始前の温度が 78 °C 以上だったため、負荷をかけていません。温度が下がってから試し直してください。", "The GPU was at 78 °C or more before the start, so no load was applied. Try again once it has cooled down."),
-        new("gui.chk.ev.gpu_thermal_stop", "温度の上限（83 °C）に達したため止めました", "Stopped at the temperature limit (83 °C)"),
+        new("gui.chk.ev.gpu_start_hot", $"開始前の温度が 78{Celsius} 以上だったため、負荷をかけていません。温度が下がってから試し直してください。", $"The GPU was at 78{Celsius} or more before the start, so no load was applied. Try again once it has cooled down."),
+        new("gui.chk.ev.gpu_thermal_stop", $"温度の上限（83{Celsius}）に達したため止めました", $"Stopped at the temperature limit (83{Celsius})"),
         // The temperature code is on two rows of the result: a run that was stopped for it (value "no") and a start that was refused for it (no value). Each says what to do.
         new("gui.chk.ev.gpu_temperature_unavailable", "GPU の温度を読めなくなったため、安全のため負荷を止めました。ドライバーの状態を確かめて、試し直してください。", "The GPU temperature could no longer be read, so the load was stopped for safety. Check the graphics driver and try again."),
         new("gui.chk.ev.gpu_temperature_unavailable_start", "GPU の温度を読めなかったため、負荷をかけていません。ドライバーの状態を確かめて、試し直してください。", "The GPU temperature could not be read, so no load was applied. Check the graphics driver and try again."),
