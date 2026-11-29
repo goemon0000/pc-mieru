@@ -354,7 +354,7 @@ public sealed class HandOffTrialKitTests : IDisposable
             ?? throw new InvalidOperationException("ping did not start");
         try
         {
-            Assert.True(TrialWait.Until(() => TrialProcesses.Under(root).Any(line => line.StartsWith(mine.Id + " ", StringComparison.Ordinal)), TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(100)));
+            Assert.True(TrialWait.Until(() => TrialProcesses.Under(root).Any(line => line.StartsWith(mine.Id + " ", StringComparison.Ordinal)), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(100)));
             Assert.DoesNotContain(TrialProcesses.Under(root), line => line.StartsWith(theirs.Id + " ", StringComparison.Ordinal));
 
             var killed = TrialProcesses.KillUnder(root);

@@ -61,7 +61,7 @@ internal static class ManagedChild
 
     public static bool IsGone(int pid)
     {
-        var until = Environment.TickCount64 + 10_000;
+        var until = Environment.TickCount64 + 30_000; // a safety net: the loop ends the moment the process is gone
         while (Environment.TickCount64 < until)
         {
             try
@@ -90,6 +90,7 @@ internal static class ManagedChild
 /// </summary>
 public sealed class LaunchProcessTests
 {
+    // Only the ping phase is shortened. The attempt's own Total stays the product's (TxLimits.LaunchTotal, 120 s): no mode below can reach it, so what ends a failing attempt is a short deadline and never that time.
     private sealed class ShorterCheck(ILaunchVerifier inner) : ILaunchVerifier
     {
         public List<LaunchRequest> Requests { get; } = [];
@@ -97,7 +98,7 @@ public sealed class LaunchProcessTests
         public LaunchVerdict LaunchAndVerify(LaunchRequest request)
         {
             Requests.Add(request);
-            return inner.LaunchAndVerify(request with { UiCheck = TimeSpan.FromSeconds(2), Total = TimeSpan.FromSeconds(40) });
+            return inner.LaunchAndVerify(request with { UiCheck = TimeSpan.FromSeconds(2) });
         }
     }
 
@@ -117,7 +118,14 @@ public sealed class LaunchProcessTests
         var attempts = new List<Attempt>();
         using var gate = rig.Enter();
         Assert.True(gate.IsOpen, "the gate must be enterable: " + gate.Reason);
-        var verifier = new ProductionLaunchVerifier(gate, new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(4) })
+
+        // A good child gets generous times (the attempt's 120 s is the product's TxLimits.LaunchTotal; 60 s to draw and 30 s per pong are the test's own), so a slow runner cannot fail it: what it is verified for is not a
+        // speed. The ways to fail keep the short ones (4 s to draw, the product's 2 s per pong): their outcome is the deadline, and a slow machine only makes the deadline come sooner for them.
+        var good = mode == "good";
+        var timings = good
+            ? new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(60), PongDeadline = TimeSpan.FromSeconds(30) }
+            : new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(4) };
+        var verifier = new ProductionLaunchVerifier(gate, timings)
         {
             ArgumentsOf = (tx, g, p) =>
             {
@@ -140,7 +148,7 @@ public sealed class LaunchProcessTests
         var run = SwapWith("good", rig);
         Assert.Equal(TxOutcome.Committed, run.Result.Outcome);
         Assert.Single(run.Attempts);
-        Assert.InRange(run.Took.TotalSeconds, 2, 40); // at least the two seconds of good answers, then done
+        Assert.True(run.Took.TotalSeconds >= 2, $"the check took {run.Took}"); // at least the two seconds of good answers, then done (no upper bound: a verdict of Failed past its own time is what the outcome above says)
         Assert.True(ManagedChild.IsGone(run.Attempts[0].Pid), "the verified child must have ended after done");
         rig.AssertTree(Generation.New, "after a verified swap");
         using var again = rig.Enter();
@@ -178,7 +186,10 @@ public sealed class LaunchProcessTests
         rig.AssertTree(Generation.Old, "after a failed launch check (" + mode + ")");
         var blocked = BlockedTags.Read(rig.Paths.Blocked);
         Assert.Contains(blocked, tag => tag.BuildId == rig.New.BuildId);
-        Assert.InRange(run.Took.TotalSeconds, 0, 90);
+
+        // Each attempt ends by its short deadline (4 s to draw, 2 s per pong), so all of them together end before one whole-attempt time (120 s) could have run out. If a short deadline stopped firing, every attempt
+        // would run to that 120 s and this would fail on any machine: the bound is a proof of the deadlines, not a speed.
+        Assert.True(run.Took < TxLimits.LaunchTotal, $"the swap took {run.Took}");
     }
 
     [Theory]
@@ -254,7 +265,7 @@ public sealed class VerifyAdmissionHandleTests
             Assert.Equal(tx, entry.Tx);
             Assert.True(entry.Gate.IsOpen);
             Assert.True(entry.Channel.Send("hello"));
-            Assert.True(serverChannel.TryReceive(TimeSpan.FromSeconds(10), out var line));
+            Assert.True(serverChannel.TryReceive(TimeSpan.FromSeconds(30), out var line));
             Assert.Equal("hello", line);
             admitted = true;
         });

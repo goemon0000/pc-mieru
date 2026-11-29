@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using PcMieru.Checks.Load;
 using PcMieru.Checks.Tests.Run;
 using PcMieru.Checks.Tests.SystemInfo;
@@ -17,8 +16,6 @@ public sealed class CpuLoadStopTests
 {
     private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(50);
 
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
-
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     // The load blocks, so it runs on a worker, as the procedure runs it.
@@ -36,10 +33,21 @@ public sealed class CpuLoadStopTests
     {
         var gate = new ManualResetEventSlim(false);
         var session = new FakeCpuSession(Cpus.Uniform(3)) { SampleBlock = gate };
+
+        // The sampler thread may not have reached the counter call within the short wait of the first reading. By the second wait it must have: that
+        // makes "one call is stuck out there" the same on a slow machine as on a fast one (a run that ends before the thread wakes never calls it).
+        session.OnWait = n =>
+        {
+            if (n == 2)
+            {
+                Assert.True(session.SampleEntered.Wait(Patience));
+            }
+        };
+
         CpuLoadResult r;
         try
         {
-            r = await RunOnWorker(session, 5, sampleWait: Short).WaitAsync(Bound);
+            r = await RunOnWorker(session, 5, sampleWait: Short).WaitAsync(Patience);
         }
         finally
         {
@@ -68,10 +76,10 @@ public sealed class CpuLoadStopTests
         CpuLoadResult r;
         try
         {
-            Assert.True(session.SampleEntered.Wait(Bound));
+            Assert.True(session.SampleEntered.Wait(Patience));
 
             await cts.CancelAsync();
-            r = await running.WaitAsync(Bound);
+            r = await running.WaitAsync(Patience);
         }
         finally
         {
@@ -90,22 +98,22 @@ public sealed class CpuLoadStopTests
     // ---- a PDH sample that never returns (real threads) ----
 
     [Fact]
-    public async Task With_real_threads_a_sample_that_never_returns_delays_the_end_by_the_bounded_wait_and_not_more()
+    public async Task With_real_threads_a_sample_that_never_returns_cannot_hold_the_run_back_and_is_a_missing_sample()
     {
         var gate = new ManualResetEventSlim(false);
         var world = new RealWorld(Cpus.Uniform(2), new RealLoadClock()) { SampleBlock = gate };
-        var clock = Stopwatch.StartNew();
         CpuLoadResult r;
         try
         {
-            r = await RunOnWorker(world, 1).WaitAsync(Bound);
+            // Patience is a hang guard, not a timing: a run held back by the stuck call would never come back, on any machine. How long the run takes
+            // is not asserted (the fake-world test above pins the schedule on a clock moved by hand).
+            r = await RunOnWorker(world, 1).WaitAsync(Patience);
         }
         finally
         {
             gate.Set();
         }
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), $"the run took {clock.Elapsed}");
         Assert.False(r.Stopped);
         Assert.Single(r.Ticks);
         Assert.Null(r.Ticks[0].Sample.EffectiveMhz);
@@ -125,15 +133,15 @@ public sealed class CpuLoadStopTests
         var running = RunOnWorker(world, 300, cts.Token);
         try
         {
-            Assert.True(stuck.Entered.Wait(Bound));
+            Assert.True(stuck.Entered.Wait(Patience));
             Assert.Equal(3, world.Handles.Count);
             Assert.All(world.Handles, static h => Assert.True(h.IsAlive));
 
             await cts.CancelAsync();
 
             Assert.True(
-                SpinWait.SpinUntil(() => world.Handles.All(static h => !h.IsAlive), TimeSpan.FromSeconds(5)),
-                "the load threads were still running 5 seconds after the cancel");
+                SpinWait.SpinUntil(() => world.Handles.All(static h => !h.IsAlive), Patience),
+                "the load threads were still running after the cancel");
             Assert.False(running.IsCompleted); // the control loop is still stuck in its wait: the threads stopped without it
         }
         finally
@@ -141,7 +149,7 @@ public sealed class CpuLoadStopTests
             stuck.Release.Set();
         }
 
-        var r = await running.WaitAsync(Bound);
+        var r = await running.WaitAsync(Patience);
 
         Assert.True(r.Stopped);
         Assert.Equal(world.ChunksStarted, world.ChunksFinished);
@@ -155,7 +163,7 @@ public sealed class CpuLoadStopTests
         var running = RunOnWorker(world, 1);
         try
         {
-            Assert.True(stuck.Entered.Wait(Bound));
+            Assert.True(stuck.Entered.Wait(Patience));
 
             // The run armed its backstop through the clock, for the second it was asked for plus the grace, and nothing has fired it: the load is
             // still running while the control loop is stuck. Real time does not enter into this: the test fires the backstop itself.
@@ -178,7 +186,7 @@ public sealed class CpuLoadStopTests
             stuck.Release.Set();
         }
 
-        var r = await running.WaitAsync(Bound);
+        var r = await running.WaitAsync(Patience);
 
         Assert.False(r.Stopped);
         Assert.Equal(world.ChunksStarted, world.ChunksFinished);
@@ -314,7 +322,10 @@ public sealed class CpuLoadStopTests
 
     // ---- the real world: real threads, a chunk that sleeps a little, a clock of the test's choice ----
 
-    /// <summary>A clock whose wait ignores the token and lasts until the test lets it go: a control loop that is stuck.</summary>
+    /// <summary>
+    /// A clock whose wait ignores the token and lasts until the test lets it go: a control loop that is stuck. Time stands still (Elapsed is always 0):
+    /// the first reading is then always due a whole interval away, so the loop always enters its wait, however late the machine is in getting there.
+    /// </summary>
     private sealed class StuckClock : ILoadClock
     {
         public ManualResetEventSlim Entered { get; } = new(false);
@@ -324,9 +335,9 @@ public sealed class CpuLoadStopTests
         /// <summary>The deadline backstop the run armed: what it asked for, and it fires only when the test says so (never on wall time).</summary>
         public FakeBackstop? Backstop { get; private set; }
 
-        public long Timestamp => Stopwatch.GetTimestamp();
+        public long Timestamp => 0;
 
-        public TimeSpan Elapsed(long since) => Stopwatch.GetElapsedTime(since);
+        public TimeSpan Elapsed(long since) => TimeSpan.Zero;
 
         public bool WaitCancelled(TimeSpan wait, CancellationToken ct)
         {

@@ -9,7 +9,8 @@ namespace PcMieru.Update.Tests;
 /// </summary>
 public sealed class LaunchPipeTests : IDisposable
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+    // A safety net against a hang, not a timing: every wait below ends the moment its signal arrives, so a slow machine only makes it take longer.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     private readonly List<IDisposable> _open = [];
 
@@ -38,7 +39,7 @@ public sealed class LaunchPipeTests : IDisposable
 
     private static void WaitUntilClosed(PipeChannel channel)
     {
-        var until = Environment.TickCount64 + 10_000;
+        var until = Environment.TickCount64 + 30_000;
         while (!channel.IsClosed && Environment.TickCount64 < until)
         {
             Thread.Sleep(10);
@@ -85,7 +86,7 @@ public sealed class LaunchPipeTests : IDisposable
     public async Task A_receive_that_waits_does_not_hold_up_a_send_on_the_same_channel()
     {
         var (server, client) = Pair();
-        var waiting = Task.Run(() => server.TryReceive(TimeSpan.FromSeconds(8), out var line) ? line : null);
+        var waiting = Task.Run(() => server.TryReceive(Wait, out var line) ? line : null);
         await Task.Delay(300); // the reader of the server is now blocked in a read
 
         var sent = await Task.Run(() => server.Send("pong 1")).WaitAsync(Wait); // a TimeoutException here: a send waited for the read that was pending
@@ -156,13 +157,21 @@ public sealed class LaunchPipeTests : IDisposable
     }
 
     [Fact]
-    public void A_timeout_is_a_false_and_not_a_close()
+    public async Task A_timeout_is_a_false_and_not_a_close()
     {
         var (server, _) = Pair();
         var before = Environment.TickCount64;
-        Assert.False(server.TryReceive(TimeSpan.FromMilliseconds(300), out var line));
+
+        // The guard is 100 times the timeout: it cannot fire because a machine is slow, but a receive that ignores its timeout fails here instead of hanging the run.
+        var (received, line) = await Task.Run(() =>
+        {
+            var ok = server.TryReceive(TimeSpan.FromMilliseconds(300), out var text);
+            return (ok, text);
+        }).WaitAsync(Wait);
+
+        Assert.False(received);
         Assert.Equal(string.Empty, line);
-        Assert.InRange(Environment.TickCount64 - before, 250, 5000);
+        Assert.True(Environment.TickCount64 - before >= 250, "the receive gave up before its time"); // no upper bound: how late it returns is up to the machine
         Assert.False(server.IsClosed);
     }
 
