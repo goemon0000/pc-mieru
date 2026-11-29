@@ -421,8 +421,8 @@ public class ChecksPageTests
             rig.Page.OnActivated();
 
             rig.SystemTab.PressStart();
-            Assert.True(ui.Until(() => rig.Checks.StateOf(CheckKind.System).State == CheckRunState.Failed));
-            ui.Pump();
+            Assert.True(rig.UntilRunEnded(ui));
+            Assert.Equal(CheckRunState.Failed, rig.Checks.StateOf(CheckKind.System).State);
 
             Assert.Same(built, rig.SystemTab.Grid.Result);
             Assert.True(rig.SystemTab.Grid.RowCount > 0);
@@ -546,8 +546,8 @@ public class ChecksPageTests
             rig.Page.SelectTab("storage");
 
             rig.StorageTab.PressStart();
-            Assert.True(ui.Until(() => rig.Checks.StateOf(CheckKind.Storage).State == CheckRunState.Completed));
-            ui.Pump();
+            Assert.True(rig.UntilRunEnded(ui));
+            Assert.Equal(CheckRunState.Completed, rig.Checks.StateOf(CheckKind.Storage).State);
 
             var grid = rig.StorageTab.Grid;
             var counter = RowOf(grid, "storage.nvme.power_on_hours", "disk-1");
@@ -589,8 +589,8 @@ public class ChecksPageTests
             rig.Page.OnActivated();
 
             rig.SystemTab.PressStart();
-            Assert.True(ui.Until(() => rig.Checks.StateOf(CheckKind.System).State == CheckRunState.Failed));
-            ui.Pump();
+            Assert.True(rig.UntilRunEnded(ui));
+            Assert.Equal(CheckRunState.Failed, rig.Checks.StateOf(CheckKind.System).State);
 
             var grid = rig.SystemTab.Grid;
             Assert.Same(built, grid.Result);
