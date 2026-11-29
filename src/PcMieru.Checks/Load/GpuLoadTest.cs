@@ -23,6 +23,7 @@ internal sealed record GpuLoadOptions(TimeSpan Duration)
 
     public TimeSpan TargetBatch { get; init; } = TimeSpan.FromMilliseconds(30);
 
+    /// <summary>The share of the measured time that is spent inside a dispatch call. The rest after each batch is kept on the totals of the run, so the share comes to this and does not go over it.</summary>
     public double Duty { get; init; } = 0.75;
 
     public TimeSpan VerifyEvery { get; init; } = TimeSpan.FromSeconds(2);
@@ -268,6 +269,9 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
     private sealed class Execution(IGpuSession session, ILoadClock clock, GpuLoadTarget target, GpuLoadOptions options, GpuLoadObserver? observer)
     {
+        // The most lost time (seconds) the rests make up for at once: 0.25 s is paid back by 0.75 s of batches with no rest at all at Duty 0.75.
+        private const double MaxCatchUp = 0.25;
+
         private readonly object _gate = new();
         private readonly GpuRunState _state = new(clock);
         private readonly ComLedger _ledger = new();
@@ -299,6 +303,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         private double _lastAt; // seconds since the first dispatch of the last measured batch's end
         private double _work; // billions of element-iterations of the measured batches
         private double _busy; // seconds the measured dispatch calls took (their wall time, the poll's lag included)
+        private double _letGo; // seconds of lost time the rest does not make up (owner thread only, see Rest)
         private readonly List<double> _bins = [];
         private bool _announced;
         private double _lastTickSeconds;
@@ -746,7 +751,7 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                     return;
                 }
 
-                if (!Batch(compute, seed, iterations, out var took))
+                if (!Batch(compute, seed, iterations, out _))
                 {
                     return;
                 }
@@ -763,12 +768,38 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
                 }
 
                 seed++;
-                var rest = TimeSpan.FromMilliseconds(took.TotalMilliseconds * (1 - options.Duty) / Math.Max(0.05, options.Duty));
+                var rest = Rest();
                 if (rest > TimeSpan.Zero && clock.WaitCancelled(rest, _state.StopToken))
                 {
                     return;
                 }
             }
+        }
+
+        // The rest after a batch, kept on the totals of the measured run and not on the last batch alone: busy / Duty is how long the run should have
+        // taken by now, and what is left of it after the time that really passed is the rest. Everything that is not a dispatch call counts as time
+        // passed (the answer check, the timer's overshoot, the waits for a permit, the loop itself), so what an earlier rest or batch lost is made up by
+        // this one, and the busy share of the measured time comes to Duty and, but for the batch that has just ended, does not go over it. Zero or
+        // below: the run is behind, and the next batch starts at once. A stall is not paid back in full (MaxCatchUp): a long stretch of batches with no rest
+        // at all is not the load that was asked for either, so what is owed beyond that is let go and the run ends a little under Duty.
+        private TimeSpan Rest()
+        {
+            double busy;
+            double from;
+            lock (_gate)
+            {
+                busy = _busy;
+                from = _measureFrom;
+            }
+
+            var behind = clock.Elapsed(_runStart).TotalSeconds - from - busy / Math.Max(0.05, options.Duty) - _letGo;
+            if (behind > MaxCatchUp)
+            {
+                _letGo += behind - MaxCatchUp;
+                behind = MaxCatchUp;
+            }
+
+            return behind >= 0 ? TimeSpan.Zero : TimeSpan.FromTicks((long)(-behind * TimeSpan.TicksPerSecond));
         }
 
         // 64 iterations to start (the old port's), doubling to 5 ms, then scaled to the target batch. Every dispatch here asks permission first.
