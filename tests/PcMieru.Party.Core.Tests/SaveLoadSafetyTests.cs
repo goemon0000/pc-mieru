@@ -150,11 +150,12 @@ public sealed class SaveLoadSafetyTests : IDisposable
         var writer = new PartySaveWriter(saveBlocked: false);
 
         var submitted = writer.Submit("{}", StatePath);
-        var flushed = writer.Flush(TimeSpan.FromSeconds(10));
+        // The write runs on the thread pool; the flush waits for it. 30 s is a guard, not a time the write is held to (a CI VM once missed 10 s).
+        var flushed = writer.Flush(TimeSpan.FromSeconds(30));
 
         Assert.True(submitted.Ok);
         Assert.False(submitted.Blocked);
-        Assert.True(flushed.Ok);
+        Assert.True(flushed.Ok, flushed.Message);
         Assert.False(flushed.Blocked);
     }
 }
