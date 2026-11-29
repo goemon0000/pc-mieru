@@ -311,10 +311,6 @@ public sealed class HistoryRingTests
     }
 }
 
-// Wall-clock asserts; nothing runs beside them.
-[CollectionDefinition("Timing", DisableParallelization = true)]
-public sealed class TimingCollection;
-
 public sealed class SamplerLoopTests
 {
     private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 30_000)

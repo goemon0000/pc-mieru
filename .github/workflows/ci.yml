@@ -35,18 +35,14 @@ jobs:
       # limit and the log did not say where). No dump is written (the dump of a test host is large and says nothing more here).
       # The console logger lists every test with its time, so a slow run (and not a hang) shows where the time went.
       #
-      # The WARP and Timing tests starve beside other tests (WARP uses every CPU; Timing asserts on the wall clock), so they are not here: they run after, each alone.
+      # The WARP tests use every CPU of the runner, so they are not here: they run after, alone.
       # -m:1: one test project at a time (seven test hosts at once on the runner starved waits of 5 s, CI 46251082268).
       - name: Test
-        run: dotnet test PcMieru.slnx -c Release --no-build --nologo -m:1 --filter "Category!=RealMachine&Category!=Warp&Category!=Timing" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        run: dotnet test PcMieru.slnx -c Release --no-build --nologo -m:1 --filter "Category!=RealMachine&Category!=Warp" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
 
       # WARP (software D3D11) tests use every CPU of the runner, so nothing else runs beside them.
       - name: Test (WARP, alone)
         run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category=Warp" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
-
-      # Tests that assert on the wall clock (samples in a window, elapsed time) run last, one at a time, with nothing beside them.
-      - name: Test (timing, alone)
-        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category=Timing" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
 
       # Opens the real window off screen on sample data (--fakes), walks every page in both languages and themes,
       # exits 0 only if every check holds. Sample data so a headless runner (no windowed app, no icons) is enough.
