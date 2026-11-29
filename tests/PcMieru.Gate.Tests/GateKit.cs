@@ -188,34 +188,55 @@ internal sealed class RunningChild : IDisposable
     private readonly StringBuilder _out = new();
     private readonly StringBuilder _err = new();
     private readonly object _lock = new();
+    private readonly Thread _outReader;
+    private readonly Thread _errReader;
 
     public RunningChild(Process process)
     {
         _process = process;
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                lock (_lock)
-                {
-                    _out.Append(e.Data).Append('\n');
-                }
 
-                _lines.Add(e.Data);
-            }
-        };
-        process.ErrorDataReceived += (_, e) =>
+        // Each stream is read on a thread of its own, not with BeginOutputReadLine: those callbacks run on the thread pool, which a loaded CI VM
+        // starved for seconds, so the streams of a child that had ended still looked open.
+        _outReader = StartReader(process.StandardOutput, line =>
         {
-            if (e.Data is not null)
+            lock (_lock)
             {
-                lock (_lock)
+                _out.Append(line).Append('\n');
+            }
+
+            _lines.Add(line);
+        });
+        _errReader = StartReader(process.StandardError, line =>
+        {
+            lock (_lock)
+            {
+                _err.Append(line).Append('\n');
+            }
+        });
+    }
+
+    private static Thread StartReader(StreamReader reader, Action<string> onLine)
+    {
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                while (reader.ReadLine() is { } line)
                 {
-                    _err.Append(e.Data).Append('\n');
+                    onLine(line);
                 }
             }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                // The child was disposed of while it was still writing.
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "child stream",
         };
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        thread.Start();
+        return thread;
     }
 
     public bool HasExited => _process.HasExited;
@@ -250,8 +271,8 @@ internal sealed class RunningChild : IDisposable
             throw new TimeoutException("the child did not end within " + timeoutMs + " ms");
         }
 
-        // The one without a time also waits for the end of the redirected streams: that wait has a bound too (a grandchild that holds the pipe open must not hold the test).
-        Assert.True(Task.Run(() => _process.WaitForExit()).Wait(TimeSpan.FromSeconds(15)), "the streams of the ended child did not close");
+        // The streams end when the pipes close. 30 s is a guard, not a time the reads are held to (a grandchild that holds a pipe open must not hold the test).
+        Assert.True(_outReader.Join(TimeSpan.FromSeconds(30)) && _errReader.Join(TimeSpan.FromSeconds(30)), "the streams of the ended child did not close");
         lock (_lock)
         {
             return new Ran(_process.ExitCode, _out.ToString(), _err.ToString());
@@ -272,6 +293,9 @@ internal sealed class RunningChild : IDisposable
         {
         }
 
+        // The readers end at the end of the pipes; a grandchild that keeps one open leaves its reader behind (a background thread).
+        _outReader.Join(TimeSpan.FromSeconds(10));
+        _errReader.Join(TimeSpan.FromSeconds(10));
         _process.Dispose();
         _lines.Dispose();
     }

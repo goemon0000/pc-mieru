@@ -382,15 +382,24 @@ public sealed class ProcessIconSourceTests(ITestOutputHelper output)
     [Fact]
     public async Task A_cancelled_caller_stops_waiting()
     {
+        // The cancel is made by hand once the work is inside the source, not by a timer: a timer fires on the thread pool, which a loaded CI VM
+        // starved past the end of the work (the call then gave the icon and no cancel was seen).
+        using var entered = new ManualResetEventSlim(false);
         var release = new ManualResetEventSlim(false);
         var source = new ProcessIconSource((_, _) =>
         {
-            release.Wait(5000);
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
             return Value.Ok(new byte[] { 1 }, "test");
         });
-        using var cts = new CancellationTokenSource(100);
+        using var cts = new CancellationTokenSource();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.GetPngAsync(typeof(ProcessIconSource).Assembly.Location, 32, cts.Token));
+        var call = source.GetPngAsync(typeof(ProcessIconSource).Assembly.Location, 32, cts.Token);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
+        cts.Cancel();
+
+        // The work is held inside the source until it is released (30 s is a guard): only the cancel can end the wait before that.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
 
         release.Set();
     }

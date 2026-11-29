@@ -331,11 +331,10 @@ public sealed class PartyFixtureTests
             using var process = Process.Start(info) ?? throw new InvalidOperationException("Party did not start");
             try
             {
-                var stdout = process.StandardOutput.ReadToEndAsync();
-                var stderr = process.StandardError.ReadToEndAsync();
+                var output = new BoundedProcess.Output(process);
                 Assert.True(BoundedProcess.WaitOrKill(process, TimeSpan.FromSeconds(60)), "Party did not exit within 60 s");
-                Assert.True(Task.WaitAll([stdout, stderr], TimeSpan.FromSeconds(15)), "Party did not close its output streams");
-                return (process.ExitCode, stdout.Result, stderr.Result);
+                Assert.True(output.Drain(), "Party did not close its output streams");
+                return (process.ExitCode, output.Out, output.Err);
             }
             finally
             {

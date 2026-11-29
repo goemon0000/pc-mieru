@@ -31,15 +31,14 @@ public sealed class TxKillTests
         }
 
         using var process = Process.Start(info)!;
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        var output = new BoundedProcess.Output(process);
         var clock = Stopwatch.StartNew();
         while (!File.Exists(marker))
         {
             if (process.HasExited)
             {
                 Assert.True(process.WaitForExit(15_000), "the ended child did not report its end");
-                return new ChildRun(true, process.ExitCode, BoundedProcess.Drained(stdout, stderr));
+                return new ChildRun(true, process.ExitCode, output.Drained());
             }
 
             if (clock.Elapsed > WaitForMarker)
