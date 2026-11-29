@@ -300,6 +300,8 @@ public sealed class GpuTabTests
             PickGpu(ui, rig);
             rig.Load.PressStart();
             Assert.True(ui.Until(() => rig.Checks.Active == CheckKind.Gpu));
+            // The runner has begun (its first report): a stop before that ends with no run at all, by design (CheckController.ExecuteAsync).
+            Assert.True(ui.Until(() => rig.Checks.Progress is not null));
 
             // What the window's close does: stop, and wait for the stop and the save (the close itself waits for at most CheckCloseGuard.StopWait).
             var closing = rig.Checks.StopAndWaitAsync();
