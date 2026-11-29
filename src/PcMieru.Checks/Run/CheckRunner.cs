@@ -21,7 +21,10 @@ namespace PcMieru.Checks;
 /// </summary>
 public sealed class CheckRunner : ICheckRunner
 {
-    /// <summary>How long a finished run waits for the caller's progress handler to take the last notifications. The result and its save are done by then.</summary>
+    /// <summary>
+    /// How long a finished run waits for the caller's progress handler to take the last notifications. The result and its save are done by then.
+    /// It is the default of <see cref="CheckServices.ProgressPatience"/>, which only a test changes.
+    /// </summary>
     internal static readonly TimeSpan ProgressPatience = TimeSpan.FromMilliseconds(250);
 
     private readonly CheckServices _services;
@@ -102,7 +105,7 @@ public sealed class CheckRunner : ICheckRunner
         }
         finally
         {
-            await pump.CompleteAsync(ProgressPatience).ConfigureAwait(false);
+            await pump.CompleteAsync(_services.ProgressPatience).ConfigureAwait(false);
         }
     }
 

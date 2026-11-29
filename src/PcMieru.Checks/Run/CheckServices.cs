@@ -66,6 +66,11 @@ public sealed class CheckServices
     /// own worker, never on the caller's thread, once per check; the session is disposed when the run ends. Every test but the RealMachine
     /// ones gives a fake.
     /// </param>
+    /// <param name="progressPatience">
+    /// How long a finished run waits for the caller's progress handler to take the last notifications (null: <see cref="CheckRunner.ProgressPatience"/>,
+    /// 250 ms, which is what every product caller gets). A test that reads the whole progress after a run gives a long one, so that a starved thread
+    /// pool cannot cost it the last notifications; a test of the patience itself leaves it null.
+    /// </param>
     internal CheckServices(
         TimeProvider time,
         IStorageInspectionSource storage,
@@ -77,7 +82,8 @@ public sealed class CheckServices
         IWmiReader? wmi = null,
         IEventCounter? events = null,
         Func<ICpuTestSession>? cpuSessionFactory = null,
-        Func<IMemoryTestSession>? memorySessionFactory = null)
+        Func<IMemoryTestSession>? memorySessionFactory = null,
+        TimeSpan? progressPatience = null)
     {
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(storage);
@@ -94,6 +100,8 @@ public sealed class CheckServices
         Events = events ?? new WevtEventCounter();
         CpuSessionFactory = cpuSessionFactory ?? NewRealCpuSession;
         MemorySessionFactory = memorySessionFactory ?? NewRealMemorySession;
+        ProgressPatience = progressPatience ?? CheckRunner.ProgressPatience;
+        ArgumentOutOfRangeException.ThrowIfLessThan(ProgressPatience, TimeSpan.Zero);
     }
 
     // A provider of the real machine for one system check: it reads nothing until the check asks.
@@ -156,6 +164,9 @@ public sealed class CheckServices
     /// (DESIGN-A §2). A unit test gives one with managed arrays for memory and no real load; only the RealMachine tests use the real one.
     /// </summary>
     internal Func<IMemoryTestSession> MemorySessionFactory { get; }
+
+    /// <summary>How long a finished run waits for the progress handler to take the last notifications (<see cref="CheckRunner.ProgressPatience"/> unless a test gave another).</summary>
+    internal TimeSpan ProgressPatience { get; }
 
     /// <summary>
     /// The services of the real machine: the real storage inspection (<see cref="RealStorageInspectionSource"/>), the real hardware provider,

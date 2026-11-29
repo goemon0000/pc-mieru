@@ -646,7 +646,7 @@ public sealed class CheckRunnerTests
     {
         using var rig = new RunRig();
         var time = new TickTime(Drives.T0);
-        var services = new CheckServices(time, rig.Source, rig.History, rig.Baseline.Engine, Samples.App, rig.NextRunId);
+        var services = new CheckServices(time, rig.Source, rig.History, rig.Baseline.Engine, Samples.App, rig.NextRunId, progressPatience: RunRig.PatientProgress);
         var log = new ProgressLog();
         var runner = new CheckRunner(
             services,

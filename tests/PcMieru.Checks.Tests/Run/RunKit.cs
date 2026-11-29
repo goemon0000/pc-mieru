@@ -126,6 +126,12 @@ internal sealed class RecordingHistory(ICheckHistoryMaintainer inner) : ICheckHi
 /// </summary>
 internal sealed class RunRig : IDisposable
 {
+    /// <summary>
+    /// The patience a rig gives the progress pump unless a test asks for another: far longer than any fast handler of these tests, so a starved thread
+    /// pool can never cost a test the last notifications (the handler of such a test returns at once, so the run does not wait this long).
+    /// </summary>
+    internal static readonly TimeSpan PatientProgress = TimeSpan.FromSeconds(30);
+
     private long _runs;
 
     /// <param name="withLegacy">The baseline has an old install's records to read.</param>
@@ -140,7 +146,11 @@ internal sealed class RunRig : IDisposable
     /// The factory of the memory check's test session. Null: a factory that throws, for the same reason (the real one borrows a quarter of the free
     /// memory). Only the RealMachine tests pass the real memory session's factory themselves.
     /// </param>
-    public RunRig(bool withLegacy = false, TimeProvider? clock = null, Func<IHardwareProvider>? hardwareFactory = null, Func<ICpuTestSession>? cpuSessionFactory = null, Func<IMemoryTestSession>? memorySessionFactory = null)
+    /// <param name="progressPatience">
+    /// How long a finished run waits for the progress handler. Null: <see cref="PatientProgress"/>, so that a test which reads the whole progress after a
+    /// run does not depend on the speed of the machine. A test of the patience itself (a handler that blocks) passes <see cref="CheckRunner.ProgressPatience"/>.
+    /// </param>
+    public RunRig(bool withLegacy = false, TimeProvider? clock = null, Func<IHardwareProvider>? hardwareFactory = null, Func<ICpuTestSession>? cpuSessionFactory = null, Func<IMemoryTestSession>? memorySessionFactory = null, TimeSpan? progressPatience = null)
     {
         Baseline = new BaselineRig(withLegacy);
         Source = new FakeStorageSource();
@@ -150,7 +160,7 @@ internal sealed class RunRig : IDisposable
         Hardware = new FakeHardware();
         Wmi = FakeWmiReader.Typical(FakeWmiReader.AnyDisks());
         Events = new FakeEventCounter();
-        Services = new CheckServices(clock ?? Baseline.Time, Source, History, Baseline.Engine, Samples.App, NextRunId, hardwareFactory ?? (() => Hardware), Wmi, Events, cpuSessionFactory ?? NoCpuSession, memorySessionFactory ?? NoMemorySession);
+        Services = new CheckServices(clock ?? Baseline.Time, Source, History, Baseline.Engine, Samples.App, NextRunId, hardwareFactory ?? (() => Hardware), Wmi, Events, cpuSessionFactory ?? NoCpuSession, memorySessionFactory ?? NoMemorySession, progressPatience ?? PatientProgress);
         Runner = new CheckRunner(Services);
     }
 
