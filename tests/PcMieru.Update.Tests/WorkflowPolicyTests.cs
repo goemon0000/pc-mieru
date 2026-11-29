@@ -127,8 +127,9 @@ public partial class WorkflowPolicyTests
             Assert.Contains("--filter \"Category!=RealMachine&Category!=Warp\"", CodeOf(tests[0]), StringComparison.Ordinal);
             Assert.Contains("--filter \"Category=Warp\"", CodeOf(tests[1]), StringComparison.Ordinal);
 
-            // The rest runs one test project at a time: seven test hosts at once on the runner starved waits of 5 s (CI 46251082268).
-            Assert.Matches(@"\s-m:1\s", CodeOf(tests[0]));
+            // 2026-11-30: the rest runs its test projects side by side again. The waits that starved beside seven test hosts (CI 46251082268) no longer
+            // depend on how fast the runner is, so -m:1 (one project at a time) is gone.
+            Assert.DoesNotMatch(@"\s-m:1\s", CodeOf(tests[0]));
             foreach (var test in tests)
             {
                 Assert.Contains("PcMieru.slnx", CodeOf(test), StringComparison.Ordinal);
