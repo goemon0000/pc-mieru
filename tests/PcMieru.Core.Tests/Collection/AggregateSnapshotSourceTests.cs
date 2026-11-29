@@ -369,8 +369,28 @@ public sealed class AggregateSnapshotSourceStageTests
 {
     private static readonly PdhSystemReading PdhOk = new([], Value.Ok(3000.0, "fake"), Value.Ok(0, "fake"));
 
-    private static AggregateSnapshotSource Make(IGpuSampling gpu, Func<IPdhSampling> pdh, Func<long>? now = null, double timeoutSeconds = 5) =>
-        new(static () => DateTime.UtcNow, null, pdh, gpu, now ?? (static () => 0L), TimeSpan.FromSeconds(timeoutSeconds));
+    // Every wait in these tests is a signal the code under test sets; the limits below only end a test that would otherwise hang. A stage's join
+    // limit is long for the same reason: a stage that is merely slow to get a thread must be waited for, not given up on. The tests that need a
+    // join to give up say when, through gpuJoinWait, instead of leaving it to a short limit and the pool.
+    private static readonly TimeSpan SafetyNet = TimeSpan.FromSeconds(30);
+
+    private static AggregateSnapshotSource Make(IGpuSampling gpu, Func<IPdhSampling> pdh, Func<long>? now = null, Func<Task, TimeSpan, bool>? gpuJoinWait = null) =>
+        new(static () => DateTime.UtcNow, null, pdh, gpu, now ?? (static () => 0L), TimeSpan.FromSeconds(60), gpuJoinWait: gpuJoinWait);
+
+    /// <summary>A GPU join that gives up on the first stage as soon as <paramref name="inside"/> is set (that stage is inside the fake and held), and waits for every later one.</summary>
+    private static Func<Task, TimeSpan, bool> GiveUpOnTheFirstStageOnceItIsInside(ManualResetEventSlim inside)
+    {
+        var joins = 0;
+        return (task, limit) =>
+        {
+            if (Interlocked.Increment(ref joins) > 1)
+            {
+                return task.Wait(limit);
+            }
+
+            return inside.Wait(SafetyNet) ? false : throw new TimeoutException("the first GPU stage never reached the fake");
+        };
+    }
 
     [Fact]
     public async Task Dispose_while_a_stage_is_running_frees_nothing_until_that_stage_and_the_sample_have_finished()
@@ -378,10 +398,10 @@ public sealed class AggregateSnapshotSourceStageTests
         var hold = new ManualResetEventSlim();
         var pdh = new FakePdh { Hold = hold };
         var gpu = new FakeGpu();
-        var source = Make(gpu, () => pdh, timeoutSeconds: 20);
+        var source = Make(gpu, () => pdh);
 
         var sample = source.SampleAsync();
-        Assert.True(pdh.Entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(pdh.Entered.Wait(SafetyNet));
         source.Dispose();
 
         Assert.Equal(0, pdh.Disposed);
@@ -414,63 +434,66 @@ public sealed class AggregateSnapshotSourceStageTests
     {
         var hold = new ManualResetEventSlim();
         var gpu = new FakeGpu { HoldFirstCall = hold };
-        using var source = Make(gpu, () => new FakePdh(), timeoutSeconds: 0.5);
-
-        var first = await source.SampleAsync();
-        Assert.Equal(ValueStatus.Timeout, first.System.GpusState.Status);
-
-        hold.Set();
-        Assert.True(SpinWait.SpinUntil(() => gpu.Log.Contains("end 1"), TimeSpan.FromSeconds(10)));
-        for (var i = 0; i < 100 && !gpu.Log.Contains("start 2"); i++)
+        try
         {
-            _ = await source.SampleAsync();
-            await Task.Delay(20);
-        }
+            using var source = Make(gpu, () => new FakePdh(), gpuJoinWait: GiveUpOnTheFirstStageOnceItIsInside(gpu.FirstCallEntered));
 
-        Assert.Equal(["start 1", "end 1", "reset", "start 2"], gpu.Log.Take(4));
+            // The first stage is inside its sample, held, when its join gives up.
+            var first = await source.SampleAsync();
+            Assert.Equal(ValueStatus.Timeout, first.System.GpusState.Status);
+
+            hold.Set();
+            await SampleUntilTheGpuLogs(source, gpu, "start 2");
+
+            Assert.Equal(["start 1", "end 1", "reset", "start 2"], gpu.Log.Take(4));
+        }
+        finally
+        {
+            hold.Set();
+        }
     }
 
     [Fact]
     public async Task A_gpu_stage_given_up_on_before_it_sampled_never_samples_and_the_next_stage_resets_then_reads_no_rate_from_it()
     {
-        // The scenario needs stage 1 to be inside its reset when the join gives up. The stage is a thread-pool task: on a starved pool it can start
-        // after the join's limit, and then it correctly skips the reset (it was given up on before it got going), which is a different scenario.
-        // So the test waits on the fake's own signal (the first reset has been entered) and runs the scenario again on a fresh source when it
-        // was not, instead of asserting on a log that depends on how quickly the pool started the worker.
-        const int Attempts = 5;
-        for (var attempt = 1; attempt <= Attempts; attempt++)
+        var hold = new ManualResetEventSlim();
+        var gpu = new FakeGpu { HoldFirstReset = hold };
+        try
         {
-            var hold = new ManualResetEventSlim();
-            var gpu = new FakeGpu { HoldFirstReset = hold };
-            using var source = Make(gpu, () => new FakePdh(), timeoutSeconds: 0.5);
+            using var source = Make(gpu, () => new FakePdh(), gpuJoinWait: GiveUpOnTheFirstStageOnceItIsInside(gpu.FirstResetEntered));
 
-            // Stage 1 is scheduled with the reset and sits inside it; its join gives up (stage 1 times out).
+            // Stage 1 is scheduled with the reset and sits inside it, held, when its join gives up.
             source.ResetBaseline();
             var first = await source.SampleAsync();
             Assert.Equal(ValueStatus.Timeout, first.System.GpusState.Status);
-            if (!gpu.FirstResetEntered.IsSet)
-            {
-                hold.Set();
-                continue;
-            }
 
-            // Stage 1 comes back late. It must not sample: that would move the baseline stage 2 is about to read.
+            // Stage 1 comes back after it was given up on. It must not sample: that would move the baseline stage 2 is about to read.
             hold.Set();
-            for (var i = 0; i < 100 && !gpu.Log.Contains("start 1"); i++)
-            {
-                _ = await source.SampleAsync();
-                await Task.Delay(20);
-            }
-
-            Assert.True(SpinWait.SpinUntil(() => gpu.Log.Contains("end 1"), TimeSpan.FromSeconds(10)));
+            await SampleUntilTheGpuLogs(source, gpu, "end 1");
 
             // Stage 1's reset, then (stage 1 skipped its sample) stage 2: reset, then its first sample, which builds on nothing.
             Assert.Equal(["reset", "reset", "start 1", "end 1"], gpu.Log.Take(4));
             Assert.Equal("1 builds on nothing", gpu.Rates.First());
-            return;
         }
+        finally
+        {
+            hold.Set();
+        }
+    }
 
-        Assert.Fail($"The GPU stage never reached its reset before the join gave up, in {Attempts} tries (the thread pool was starved).");
+    /// <summary>
+    /// Samples again until the fake has logged <paramref name="entry"/>. A sample taken while the given-up stage is still running skips its GPU stage and
+    /// so logs nothing; the first one after that stage has returned starts the next stage, which is what the test waits for.
+    /// </summary>
+    private static async Task SampleUntilTheGpuLogs(AggregateSnapshotSource source, FakeGpu gpu, string entry)
+    {
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (!gpu.Log.Contains(entry))
+        {
+            Assert.True(deadline.Elapsed < SafetyNet, $"the GPU stage never logged \"{entry}\"");
+            _ = await source.SampleAsync();
+            await Task.Delay(10);
+        }
     }
 
     [Fact]
@@ -577,6 +600,9 @@ public sealed class AggregateSnapshotSourceStageTests
 
         public ManualResetEventSlim? HoldFirstCall { get; init; }
 
+        /// <summary>Set when the first <see cref="Sample"/> call has been entered (before it waits on <see cref="HoldFirstCall"/>).</summary>
+        public ManualResetEventSlim FirstCallEntered { get; } = new();
+
         public ManualResetEventSlim? HoldFirstReset { get; init; }
 
         /// <summary>Set when the first <see cref="Reset"/> call has been entered (before it waits on <see cref="HoldFirstReset"/>).</summary>
@@ -611,6 +637,7 @@ public sealed class AggregateSnapshotSourceStageTests
             Log.Enqueue($"start {n}");
             if (n == 1)
             {
+                FirstCallEntered.Set();
                 _ = HoldFirstCall?.Wait(TimeSpan.FromSeconds(30));
             }
 

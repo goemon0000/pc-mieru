@@ -139,32 +139,62 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
     [Fact]
     public async Task Signature_checks_never_run_more_than_two_at_a_time_and_share_one_check_per_file()
     {
+        // The first two checks are held until the test lets them go, so two are provably inside at once and a third has every chance to get in
+        // beside them; no check takes a fixed time, so nothing here depends on how fast the machine runs the pool.
+        const int MaxChecks = ProcessMetadataProvider.MaxConcurrentSignatureChecks;
         var running = 0;
         var peak = 0;
         var checks = 0;
+        var twoInside = new CountdownEvent(MaxChecks);
+        var thirdInside = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
         var provider = Make(
             new FakeReader(),
             verify: file =>
             {
-                _ = Interlocked.Increment(ref checks);
+                var n = Interlocked.Increment(ref checks);
                 var now = Interlocked.Increment(ref running);
                 int seen;
                 while (now > (seen = Volatile.Read(ref peak)) && Interlocked.CompareExchange(ref peak, now, seen) != seen)
                 {
                 }
 
-                Thread.Sleep(60);
+                if (n <= MaxChecks)
+                {
+                    _ = twoInside.Signal();
+                    _ = release.Wait(TimeSpan.FromSeconds(30));
+                }
+                else if (n == MaxChecks + 1)
+                {
+                    thirdInside.Set();
+                }
+
                 _ = Interlocked.Decrement(ref running);
                 return Value.Ok(Signed, "test");
-            });
+            },
+            budget: TimeSpan.FromSeconds(60));
 
-        // Eight different files, each asked about by three callers at once.
-        var all = Enumerable.Range(1, 8).SelectMany(i => Enumerable.Range(0, 3).Select(_ => provider.GetAsync(Key((uint)i)))).ToList();
-        _ = await Task.WhenAll(all);
+        try
+        {
+            // Eight different files, each asked about by three callers at once.
+            var all = Enumerable.Range(1, 8).SelectMany(i => Enumerable.Range(0, 3).Select(_ => provider.GetAsync(Key((uint)i)))).ToList();
 
-        output.WriteLine($"signature checks: {checks}, peak concurrent: {peak}");
-        Assert.InRange(peak, 1, ProcessMetadataProvider.MaxConcurrentSignatureChecks);
-        Assert.Equal(8, checks);
+            Assert.True(twoInside.Wait(TimeSpan.FromSeconds(30)), "two signature checks never ran at once");
+
+            // A slow machine only makes this pass without having tested much; it can never make it fail.
+            Assert.False(thirdInside.Wait(TimeSpan.FromMilliseconds(200)), "a third signature check ran while two were held");
+
+            release.Set();
+            _ = await Task.WhenAll(all);
+
+            output.WriteLine($"signature checks: {checks}, peak concurrent: {peak}");
+            Assert.Equal(MaxChecks, peak);
+            Assert.Equal(8, checks);
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Fact]

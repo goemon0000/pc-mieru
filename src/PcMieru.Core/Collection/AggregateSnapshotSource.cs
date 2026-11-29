@@ -30,7 +30,7 @@ public sealed class AggregateSnapshotSource : ISnapshotSource, IBeatAware
     private readonly IGpuSampling _gpu;
     private readonly GuardedStage<PdhSystemReading> _pdhStage = new();
     private readonly GuardedStage<NicReading> _nicStage = new();
-    private readonly GuardedStage<GpuReading> _gpuStage = new();
+    private readonly GuardedStage<GpuReading> _gpuStage;
 
     // The drive kinds and volumes, read on their own background loop (null: no reader given, so every disk kind stays unknown). It is started by
     // the first sample and stopped by Dispose at once; it holds no handle past a read, so it needs no deferred release of its own.
@@ -67,6 +67,7 @@ public sealed class AggregateSnapshotSource : ISnapshotSource, IBeatAware
 
     /// <summary>The seam for tests: the PDH sampler is opened by <paramref name="openPdh"/> inside its stage, and the GPU sampler is given.</summary>
     /// <param name="stageTimeout">Overrides the join limit of every stage (tests only); null keeps the production limits.</param>
+    /// <param name="gpuJoinWait">Replaces the GPU stage's join (tests only), so a test decides when that stage is given up on; null keeps the timed wait.</param>
     internal AggregateSnapshotSource(
         Func<DateTime> clock,
         ISamplerControl? control,
@@ -74,8 +75,10 @@ public sealed class AggregateSnapshotSource : ISnapshotSource, IBeatAware
         IGpuSampling gpu,
         Func<long> nowMs,
         TimeSpan? stageTimeout,
-        IStorageTopologyReader? storage = null)
+        IStorageTopologyReader? storage = null,
+        Func<Task, TimeSpan, bool>? gpuJoinWait = null)
     {
+        _gpuStage = new GuardedStage<GpuReading>(gpuJoinWait);
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _control = control ?? new SamplerSettings();
         _openPdh = openPdh ?? throw new ArgumentNullException(nameof(openPdh));
