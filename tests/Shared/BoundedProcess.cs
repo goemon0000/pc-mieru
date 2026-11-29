@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Xunit;
 
 namespace PcMieru.TestSupport;
@@ -15,8 +16,8 @@ internal static class BoundedProcess
     /// <summary>The limit when a test gives none: far above what any helper of these tests needs (<c>mklink</c> is milliseconds), far below the job's.</summary>
     internal static readonly TimeSpan DefaultLimit = TimeSpan.FromSeconds(60);
 
-    /// <summary>How long the last words of an ended child may take to arrive (its pipes close when it ends, unless something it started holds them).</summary>
-    private static readonly TimeSpan DrainLimit = TimeSpan.FromSeconds(15);
+    /// <summary>A guard on the end of the streams of an ended child (its pipes close when it ends, unless something it started holds them): not a time the reads are held to.</summary>
+    private static readonly TimeSpan DrainLimit = TimeSpan.FromSeconds(30);
 
     internal readonly record struct Result(int ExitCode, string Output);
 
@@ -30,15 +31,14 @@ internal static class BoundedProcess
         var bound = limit ?? DefaultLimit;
 
         using var process = Process.Start(info) ?? throw new InvalidOperationException($"'{info.FileName}' did not start");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        var output = new Output(process);
         if (!process.WaitForExit(checked((int)bound.TotalMilliseconds)))
         {
             Kill(process);
-            Assert.Fail($"'{Path.GetFileName(info.FileName)}' did not end within {bound.TotalSeconds:0} s (killed). It had said: {Drained(stdout, stderr)}");
+            Assert.Fail($"'{Path.GetFileName(info.FileName)}' did not end within {bound.TotalSeconds:0} s (killed). It had said: {output.Drained()}");
         }
 
-        return new Result(process.ExitCode, Drained(stdout, stderr));
+        return new Result(process.ExitCode, output.Drained());
     }
 
     /// <summary>Waits for a child a test started itself and keeps a handle of. False at the limit; the child is then killed (its tree too), so nothing is left behind.</summary>
@@ -66,18 +66,78 @@ internal static class BoundedProcess
         }
     }
 
-    /// <summary>What the child wrote; a pipe that is still held open by something the child started is given up after <see cref="DrainLimit"/> (what arrived so far is returned).</summary>
-    internal static string Drained(Task<string> stdout, Task<string> stderr)
+    /// <summary>
+    /// The two output streams of a started child, each read on a thread of its own as it arrives. Not ReadToEndAsync: that reads on the thread pool, which a loaded CI VM
+    /// starved for seconds, and it gives nothing until the end of the stream, so a child whose runner still held the pipe was seen to have said nothing.
+    /// </summary>
+    internal sealed class Output
     {
-        try
+        private readonly StringBuilder _out = new();
+        private readonly StringBuilder _err = new();
+        private readonly Thread _outReader;
+        private readonly Thread _errReader;
+
+        internal Output(Process process)
         {
-            Task.WaitAll([stdout, stderr], DrainLimit);
-        }
-        catch (AggregateException)
-        {
-            // a stream that failed has nothing more to say
+            _outReader = Read(process.StandardOutput, _out);
+            _errReader = Read(process.StandardError, _err);
         }
 
-        return (stdout.IsCompletedSuccessfully ? stdout.Result : string.Empty) + (stderr.IsCompletedSuccessfully ? stderr.Result : string.Empty);
+        internal string Out => Text(_out);
+
+        internal string Err => Text(_err);
+
+        /// <summary>Waits for the end of both streams; false when a pipe is still held open (by something the child started) at <see cref="DrainLimit"/>.</summary>
+        internal bool Drain()
+        {
+            var guard = Stopwatch.StartNew();
+            var outEnded = _outReader.Join(DrainLimit);
+            var left = DrainLimit - guard.Elapsed;
+            return _errReader.Join(left > TimeSpan.Zero ? left : TimeSpan.Zero) && outEnded;
+        }
+
+        /// <summary>What the child wrote, after <see cref="Drain"/>: a pipe still held open is given up and what arrived so far is returned.</summary>
+        internal string Drained()
+        {
+            Drain();
+            return Out + Err;
+        }
+
+        private static string Text(StringBuilder text)
+        {
+            lock (text)
+            {
+                return text.ToString();
+            }
+        }
+
+        private static Thread Read(StreamReader reader, StringBuilder into)
+        {
+            var thread = new Thread(() =>
+            {
+                var buffer = new char[4096];
+                try
+                {
+                    int count;
+                    while ((count = reader.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        lock (into)
+                        {
+                            into.Append(buffer, 0, count);
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+                {
+                    // the child was disposed of while something it started still held the pipe: what arrived is kept
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "child output",
+            };
+            thread.Start();
+            return thread;
+        }
     }
 }
