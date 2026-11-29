@@ -32,24 +32,31 @@ public sealed class ReportFromLoopTests
 
     private static bool InLoop(SamplerLoop loop, Snapshot snapshot) => loop.History.Any(h => ReferenceEquals(h, snapshot));
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_running_loop_supplies_the_window_and_nobody_else_samples_the_source()
     {
-        var source = new ScriptedSource();
-        using var loop = new SamplerLoop(source, new TestControl());
+        using var rig = new LoopRig(); // a 40 ms beat
         var taken = 0;
-        loop.Sampled += _ => Interlocked.Increment(ref taken);
-        loop.Start();
-        Assert.True(await UntilAsync(() => loop.Latest is not null));
+        rig.Loop.Sampled += _ => Interlocked.Increment(ref taken);
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 40);
 
-        var (history, summary) = await ObservationRun.RunAsync(source, Engine, TimeSpan.FromMilliseconds(300), null, CancellationToken.None, loop);
-        await loop.StopAsync();
+        var run = ObservationRun.RunAsync(rig.Source, Engine, TimeSpan.FromMilliseconds(300), null, CancellationToken.None, rig.Loop);
+        await rig.ParkedAsync(1, 40, 300); // the window's own timer (300) beside the loop's beat (40)
+        for (var call = 2; call <= 7; call++)
+        {
+            await rig.StepAsync(call, call * 40, 300);
+        }
 
-        Assert.True(history.Count >= 3, history.Count + " snapshots in a 300 ms window at a 40 ms beat");
-        Assert.All(history, s => Assert.True(InLoop(loop, s), "a snapshot that did not come from the loop"));
-        Assert.Equal(taken, source.Calls); // every call on the source was the loop's own
-        Assert.Equal(1, source.PeakConcurrency);
+        await rig.StepAsync(8, 300, 320); // the last beat inside the window is at 280; the loop's next one (320) is after it ends
+        rig.Clock.AdvanceToNextTimer(); // 300: the window ends
+        var (history, summary) = await run.WaitAsync(Pulse.SafetyNet);
+        await rig.Loop.StopAsync();
+
+        Assert.Equal(8, history.Count); // the samples at 0, 40, ... 280 of a 300 ms window at a 40 ms beat
+        Assert.All(history, s => Assert.True(InLoop(rig.Loop, s), "a snapshot that did not come from the loop"));
+        Assert.Equal(taken, rig.Source.Calls); // every call on the source was the loop's own
+        Assert.Equal(1, rig.Source.PeakConcurrency);
         Assert.True(history.Zip(history.Skip(1)).All(pair => pair.Second.IntervalMs == pair.First.IntervalMs + 1), "the window is a run of consecutive samples");
         Assert.Equal(history[^1].IntervalMs, summary.IntervalMs); // the summary describes the newest sample
     }

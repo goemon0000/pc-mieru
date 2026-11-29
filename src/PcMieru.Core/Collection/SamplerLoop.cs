@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Threading.Channels;
 
 namespace PcMieru.Core.Collection;
@@ -106,6 +105,7 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
     private readonly Func<ISensorCadence?>? _cadence;
     private readonly TimeSpan _recordingPeriod;
     private readonly int _queueLength;
+    private readonly TimeProvider _time;
     private readonly HistoryRing<Snapshot> _history = new(HistoryLength);
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -143,7 +143,8 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
     {
     }
 
-    internal SamplerLoop(ISnapshotSource source, ISamplerControl control, Func<ISensorCadence?>? sensorCadence, TimeSpan recordingPeriod, int queueLength)
+    /// <param name="time">The clock the beat is measured and waited on (the system's by default). A test supplies a hand-moved one, so what the loop does between two beats does not depend on how fast the machine is.</param>
+    internal SamplerLoop(ISnapshotSource source, ISamplerControl control, Func<ISensorCadence?>? sensorCadence, TimeSpan recordingPeriod, int queueLength, TimeProvider? time = null)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _control = control ?? throw new ArgumentNullException(nameof(control));
@@ -152,6 +153,7 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
         ArgumentOutOfRangeException.ThrowIfLessThan(queueLength, 1);
         _recordingPeriod = recordingPeriod;
         _queueLength = queueLength;
+        _time = time ?? TimeProvider.System;
         if (source is IBeatAware beatAware)
         {
             beatAware.UseBeat(() => EffectivePeriod); // the first sample's nominal interval is this loop's beat, the recording period under a lease
@@ -194,6 +196,9 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
 
     /// <summary>The settings this loop follows (pause, interval, minimized). Whoever drives the loop writes them here.</summary>
     public ISamplerControl Control => _control;
+
+    /// <summary>The clock this loop's beat runs on. A consumer that waits for the loop to sample (a report window) times its wait on the same one.</summary>
+    internal TimeProvider Time => _time;
 
     public Snapshot? Latest => Volatile.Read(ref _latest);
 
@@ -519,7 +524,7 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
                     _source.ResetBaseline();
                 }
 
-                var start = Stopwatch.GetTimestamp();
+                var start = _time.GetTimestamp();
                 await TakeOneAsync(ct).ConfigureAwait(false);
                 await WaitForNextBeatAsync(start, ct).ConfigureAwait(false);
             }
@@ -533,20 +538,21 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
     private async Task WaitForNextBeatAsync(long start, CancellationToken ct)
     {
         // A sample that overran its beat must not be followed by another at once: leave a quarter interval of rest.
-        var end = Stopwatch.GetTimestamp();
+        var frequency = _time.TimestampFrequency;
+        var end = _time.GetTimestamp();
         var period = EffectivePeriod;
-        var rest = Stopwatch.GetElapsedTime(start, end) >= period ? period / 4 : TimeSpan.Zero;
-        var earliest = end + (long)(rest.TotalSeconds * Stopwatch.Frequency);
+        var rest = _time.GetElapsedTime(start, end) >= period ? period / 4 : TimeSpan.Zero;
+        var earliest = end + (long)(rest.TotalSeconds * frequency);
         while (!ct.IsCancellationRequested && !PausedForSampling)
         {
-            var now = Stopwatch.GetTimestamp();
-            var due = Math.Max(start + (long)(EffectivePeriod.TotalSeconds * Stopwatch.Frequency), earliest);
+            var now = _time.GetTimestamp();
+            var due = Math.Max(start + (long)(EffectivePeriod.TotalSeconds * frequency), earliest);
             if (due <= now)
             {
                 return;
             }
 
-            var remaining = TimeSpan.FromSeconds((double)(due - now) / Stopwatch.Frequency);
+            var remaining = TimeSpan.FromSeconds((double)(due - now) / frequency);
             if (!await WaitAsync(remaining < WaitSlice ? remaining : WaitSlice, ct).ConfigureAwait(false))
             {
                 continue;
@@ -565,11 +571,20 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
         }
     }
 
+    /// <summary>True when woken, false when <paramref name="timeout"/> (on this loop's clock, not the semaphore's own real-time one) ran out. Cancelling <paramref name="ct"/> throws.</summary>
     private async Task<bool> WaitAsync(TimeSpan timeout, CancellationToken ct)
     {
+        using var slice = new CancellationTokenSource(timeout, _time);
+        using var stop = ct.UnsafeRegister(static s => ((CancellationTokenSource)s!).Cancel(), slice);
         try
         {
-            return await _wake.WaitAsync(timeout, ct).ConfigureAwait(false);
+            await _wake.WaitAsync(slice.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return false;
         }
         catch (ObjectDisposedException)
         {
@@ -610,7 +625,7 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
             return;
         }
 
-        var now = Stopwatch.GetTimestamp();
+        var now = _time.GetTimestamp();
         if (Volatile.Read(ref _recording) != 0)
         {
             // Before the window's share, so a test (or a reader) that has seen the window's sample knows the recording one is queued.
@@ -647,7 +662,7 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
         }
 
         var last = Volatile.Read(ref _lastDisplayed);
-        return last == 0 || Stopwatch.GetElapsedTime(last, now) >= _control.EffectiveInterval - DisplaySlack;
+        return last == 0 || _time.GetElapsedTime(last, now) >= _control.EffectiveInterval - DisplaySlack;
     }
 
     /// <summary>Builds the immutable recording sample and queues it for the dispatcher. Never blocks: a full queue drops its oldest entry.</summary>

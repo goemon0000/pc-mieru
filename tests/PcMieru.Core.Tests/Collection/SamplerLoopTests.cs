@@ -16,6 +16,12 @@ internal sealed class ScriptedSource : ISnapshotSource
 
     public TimeSpan Duration { get; set; }
 
+    /// <summary>The clock the call times and <see cref="Duration"/> run on: the system's, unless a test hands in a manual one.</summary>
+    public TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>Raised whenever a call starts, blocks, is let go or ends, so a test can wait on that instead of polling.</summary>
+    public Pulse? Pulse { get; set; }
+
     /// <summary>While set, a call blocks until it is completed or the call is cancelled (a sampler that is stuck).</summary>
     public TaskCompletionSource? Hold { get; set; }
 
@@ -58,7 +64,7 @@ internal sealed class ScriptedSource : ISnapshotSource
         {
             lock (_lock)
             {
-                return [.. _starts.Zip(_starts.Skip(1), (a, b) => Stopwatch.GetElapsedTime(a, b).TotalMilliseconds)];
+                return [.. _starts.Zip(_starts.Skip(1), (a, b) => Clock.GetElapsedTime(a, b).TotalMilliseconds)];
             }
         }
     }
@@ -78,9 +84,10 @@ internal sealed class ScriptedSource : ISnapshotSource
         {
             n = ++_calls;
             _log.Add("sample");
-            _starts.Add(Stopwatch.GetTimestamp());
+            _starts.Add(Clock.GetTimestamp());
         }
 
+        Pulse?.Raise();
         var now = Interlocked.Increment(ref _running);
         int seen;
         do
@@ -94,6 +101,7 @@ internal sealed class ScriptedSource : ISnapshotSource
             if (Hold is { } hold)
             {
                 _ = Interlocked.Increment(ref _held);
+                Pulse?.Raise();
                 try
                 {
                     await hold.Task.WaitAsync(ct).ConfigureAwait(false);
@@ -101,12 +109,13 @@ internal sealed class ScriptedSource : ISnapshotSource
                 finally
                 {
                     _ = Interlocked.Decrement(ref _held);
+                    Pulse?.Raise();
                 }
             }
 
             if (Duration > TimeSpan.Zero)
             {
-                await Task.Delay(Duration, ct).ConfigureAwait(false);
+                await Task.Delay(Duration, Clock, ct).ConfigureAwait(false);
             }
 
             if (Fail?.Invoke(n) is { } error)
@@ -119,6 +128,7 @@ internal sealed class ScriptedSource : ISnapshotSource
         finally
         {
             _ = Interlocked.Decrement(ref _running);
+            Pulse?.Raise();
         }
     }
 
@@ -345,23 +355,24 @@ public sealed class SamplerLoopTests
         Assert.False(loop.Running);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task The_next_sample_is_one_interval_after_the_start_of_the_last_not_after_its_end()
     {
-        var source = new ScriptedSource { Duration = TimeSpan.FromMilliseconds(80) };
-        var control = new TestControl { Interval = TimeSpan.FromMilliseconds(200) };
-        using var loop = new SamplerLoop(source, control);
+        // A beat of 200 ms with 80 ms of work: the next sample starts 200 ms after the last one started, not 280 ms.
+        using var rig = new LoopRig(interval: TimeSpan.FromMilliseconds(200), sampleTakes: TimeSpan.FromMilliseconds(80));
 
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 4));
-        await loop.StopAsync();
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 80); // sample 1 started at 0 and works until 80
+        for (var call = 1; call <= 3; call++)
+        {
+            var started = (call - 1) * 200;
+            await rig.StepAsync(call, started + 200); // the work is done at +80; the loop waits for the beat, one interval after the start
+            await rig.StepAsync(call + 1, started + 280); // the beat: the next sample starts at +200 and works until +280
+        }
 
-        // A beat of 200 ms with 80 ms of work is a 200 ms gap, not a 280 ms one. A busy machine only makes a gap longer (a CI runner gave one of 372 ms),
-        // so no gap may be short and at least one of the first three must be a beat: a loop that waits after the end never has a gap under 280 ms.
-        var gaps = source.StartGapsMs.Take(3).ToList();
-        Assert.All(gaps, gap => Assert.True(gap >= 180, $"a sample started {gap:F1} ms after the previous one with a 200 ms interval"));
-        Assert.Contains(gaps, gap => gap < 260);
+        await rig.Loop.StopAsync();
+
+        Assert.Equal([200.0, 200.0, 200.0], rig.Source.StartGapsMs);
     }
 
     [Trait("Category", "Timing")]
@@ -464,30 +475,31 @@ public sealed class SamplerLoopTests
         Assert.Equal(2, source.Calls);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task Minimizing_slows_the_beat_within_a_slice_and_restoring_speeds_it_up()
     {
-        var source = new ScriptedSource();
-        var control = new TestControl { Interval = TimeSpan.FromMilliseconds(40), MinimizedInterval = TimeSpan.FromMilliseconds(500) };
-        using var loop = new SamplerLoop(source, control);
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 3));
+        using var rig = new LoopRig(interval: TimeSpan.FromMilliseconds(40), minimized: TimeSpan.FromMilliseconds(500));
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 40);
+        await rig.StepAsync(2, 80);
+        await rig.StepAsync(3, 120); // samples at 0, 40 and 80; the 40 ms beat is next due at 120
 
-        control.Minimized = true;
-        await Task.Delay(100); // a sample or two may still be due from the old beat
-        var before = source.Calls;
-        await Task.Delay(1000);
-        var slow = source.Calls - before;
+        // Nothing wakes the loop: it reads the setting again at the end of the slice it is in (120). The 500 ms beat, counted from the
+        // sample at 80, is due at 580, 460 ms away, so it rests one 250 ms slice (to 370) and then the 210 ms that are left.
+        rig.Control.Minimized = true;
+        await rig.StepAsync(3, 370);
+        await rig.StepAsync(3, 580);
+        await rig.StepAsync(4, 830); // the slow sample at 580; its next beat (1080) is again further than a slice away
 
-        control.Minimized = false;
-        var fastFrom = source.Calls;
-        await Task.Delay(800); // the loop re-reads the setting at least every 250 ms, so the speed-up starts within that
-        var fast = source.Calls - fastFrom;
-        await loop.StopAsync();
+        // Restored: seen at the end of the slice it is in (830), where the 40 ms beat from 580 is long past, so the next sample is taken at once.
+        rig.Control.Minimized = false;
+        await rig.StepAsync(5, 870);
+        await rig.StepAsync(6, 910);
+        await rig.StepAsync(7, 950);
+        await rig.StepAsync(8, 990);
+        await rig.Loop.StopAsync();
 
-        Assert.InRange(slow, 1, 3); // 500 ms beat over one second
-        Assert.True(fast >= 8, $"only {fast} samples in 0.8 s after restoring a 40 ms interval");
+        Assert.Equal([40.0, 40.0, 500.0, 250.0, 40.0, 40.0, 40.0], rig.Source.StartGapsMs);
     }
 
     [Fact]
