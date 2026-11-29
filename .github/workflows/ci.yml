@@ -36,8 +36,9 @@ jobs:
       # The console logger lists every test with its time, so a slow run (and not a hang) shows where the time went.
       #
       # The WARP and Timing tests starve beside other tests (WARP uses every CPU; Timing asserts on the wall clock), so they are not here: they run after, each alone.
+      # -m:1: one test project at a time (seven test hosts at once on the runner starved waits of 5 s, CI 46251082268).
       - name: Test
-        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category!=RealMachine&Category!=Warp&Category!=Timing" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
+        run: dotnet test PcMieru.slnx -c Release --no-build --nologo -m:1 --filter "Category!=RealMachine&Category!=Warp&Category!=Timing" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
 
       # WARP (software D3D11) tests use every CPU of the runner, so nothing else runs beside them.
       - name: Test (WARP, alone)
