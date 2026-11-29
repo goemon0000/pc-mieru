@@ -36,6 +36,9 @@ public sealed class ProcessGrouperTests
         return result;
     }
 
+    // Only ends a test that would otherwise hang: the worker answers when it has run, however long a busy machine takes to get it going.
+    private static readonly TimeSpan SafetyNet = TimeSpan.FromSeconds(30);
+
     private static readonly GroupVerdict BackgroundVerdict = new(ProcessGroup.Background, "test: background");
     private static readonly GroupVerdict WindowsVerdict = new(ProcessGroup.Windows, "test: windows");
 
@@ -46,7 +49,7 @@ public sealed class ProcessGrouperTests
         var list = new[] { P(1), P(2) };
 
         grouper.Update(list, Windows(1), ValueStatus.Ok, null);
-        Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+        Assert.True(grouper.WaitForIdle(SafetyNet));
 
         var app = grouper.GroupOf(list[0].Key);
         Assert.Equal(ProcessGroup.App, app.Data);
@@ -61,7 +64,7 @@ public sealed class ProcessGrouperTests
         var release = new ManualResetEventSlim(false);
         using var grouper = new ProcessGrouper(_ =>
         {
-            release.Wait(5000);
+            release.Wait(SafetyNet);
             return BackgroundVerdict;
         });
         var list = new[] { P(1) };
@@ -72,7 +75,7 @@ public sealed class ProcessGrouperTests
         Assert.Equal(1, grouper.Pending);
 
         release.Set();
-        Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+        Assert.True(grouper.WaitForIdle(SafetyNet));
         var done = grouper.GroupOf(list[0].Key);
 
         Assert.Equal(ProcessGroup.Background, done.Data);
@@ -86,7 +89,7 @@ public sealed class ProcessGrouperTests
         using var grouper = new ProcessGrouper(_ => BackgroundVerdict);
         var list = new[] { P(1) };
         grouper.Update(list, Windows(), ValueStatus.Ok, null);
-        Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+        Assert.True(grouper.WaitForIdle(SafetyNet));
         Assert.Equal(ProcessGroup.Background, grouper.GroupOf(list[0].Key).Data);
 
         grouper.Update(list, Windows(1), ValueStatus.Ok, null);
@@ -118,9 +121,9 @@ public sealed class ProcessGrouperTests
             grouper.Update(list, Windows(), ValueStatus.Ok, null);
         }
 
-        Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(10)));
+        Assert.True(grouper.WaitForIdle(SafetyNet));
         grouper.Update(list, Windows(), ValueStatus.Ok, null);
-        Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(10)));
+        Assert.True(grouper.WaitForIdle(SafetyNet));
 
         Assert.Equal(40, calls);
         Assert.Equal(1, peak);
@@ -132,7 +135,7 @@ public sealed class ProcessGrouperTests
         using var grouper = new ProcessGrouper(_ => WindowsVerdict);
         var both = new[] { P(1), P(2) };
         grouper.Update(both, Windows(), ValueStatus.Ok, null);
-        Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+        Assert.True(grouper.WaitForIdle(SafetyNet));
         Assert.Equal(2, grouper.EntryCount);
 
         grouper.Update([both[0]], Windows(), ValueStatus.Ok, null);
@@ -150,7 +153,7 @@ public sealed class ProcessGrouperTests
         var list = new[] { P(1) };
 
         grouper.Update(list, null, ValueStatus.Timeout, "window enumeration: timed out");
-        Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+        Assert.True(grouper.WaitForIdle(SafetyNet));
         var value = grouper.GroupOf(list[0].Key);
 
         Assert.Equal(ValueStatus.Timeout, value.Status);
@@ -167,7 +170,7 @@ public sealed class ProcessGrouperTests
         for (var tick = 0; tick < 4; tick++)
         {
             grouper.Update(list, Windows(), ValueStatus.Ok, null);
-            Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+            Assert.True(grouper.WaitForIdle(SafetyNet));
         }
 
         Assert.Equal(3, calls);
@@ -188,7 +191,7 @@ public sealed class ProcessGrouperTests
         for (var tick = 0; tick < 6; tick++)
         {
             grouper.Update(list, Windows(), ValueStatus.Ok, null);
-            Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+            Assert.True(grouper.WaitForIdle(SafetyNet));
         }
 
         Assert.Equal(ProcessGrouper.MaxAttempts, calls);
@@ -206,7 +209,7 @@ public sealed class ProcessGrouperTests
         for (var tick = 0; tick < 4; tick++)
         {
             grouper.Update(list, Windows(), ValueStatus.Ok, null);
-            Assert.True(grouper.WaitForIdle(TimeSpan.FromSeconds(5)));
+            Assert.True(grouper.WaitForIdle(SafetyNet));
         }
 
         Assert.Equal(ProcessGroup.Windows, grouper.GroupOf(list[1].Key).Data);

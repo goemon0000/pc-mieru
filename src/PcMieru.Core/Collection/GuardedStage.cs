@@ -11,8 +11,15 @@ internal sealed class GuardedStage<T>
     /// <summary>For a stage that was skipped because the previous call is still running.</summary>
     public const string StillRunning = "the previous call has not returned yet";
 
+    private readonly Func<Task, TimeSpan, bool> _wait;
     private Task<T>? _task;
     private bool _skipped;
+
+    /// <param name="wait">The join itself: true when the task finished within the limit. Tests give their own to decide when a join gives up; null keeps <c>task.Wait(limit)</c>.</param>
+    public GuardedStage(Func<Task, TimeSpan, bool>? wait = null)
+    {
+        _wait = wait ?? static (task, limit) => task.Wait(limit);
+    }
 
     /// <summary>True while a call that was started earlier has not returned (it timed out on a previous tick).</summary>
     public bool IsBusy => _task is { IsCompleted: false };
@@ -59,7 +66,7 @@ internal sealed class GuardedStage<T>
 
         try
         {
-            if (!task.Wait(timeout))
+            if (!_wait(task, timeout))
             {
                 failure = $"did not answer within {timeout.TotalSeconds:0.#} s";
                 failureStatus = ValueStatus.Timeout;

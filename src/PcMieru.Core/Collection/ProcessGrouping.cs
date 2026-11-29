@@ -208,7 +208,8 @@ internal sealed class ProcessGrouper : IProcessGroupSource, IDisposable
 
         if (start)
         {
-            _ = Task.Run(Work);
+            // The worker blocks on file hashing and signature checks, so it gets its own thread: a starved pool must not delay it.
+            _ = Task.Factory.StartNew(Work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
     }
 
