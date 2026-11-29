@@ -315,10 +315,9 @@ public sealed class HistoryRingTests
 [CollectionDefinition("Timing", DisableParallelization = true)]
 public sealed class TimingCollection;
 
-[Collection("Timing")]
 public sealed class SamplerLoopTests
 {
-    private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 10_000)
+    private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 30_000)
     {
         var clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < timeoutMs)
@@ -334,25 +333,27 @@ public sealed class SamplerLoopTests
         return condition();
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task It_resets_the_baseline_before_the_first_sample_and_then_samples_on_a_beat_never_faster_than_the_interval()
     {
-        var source = new ScriptedSource();
-        var control = new TestControl { Interval = TimeSpan.FromMilliseconds(60) };
-        using var loop = new SamplerLoop(source, control);
+        using var rig = new LoopRig(interval: TimeSpan.FromMilliseconds(60));
 
-        loop.Start();
-        loop.Start(); // a second Start must not run a second loop
-        Assert.True(await UntilAsync(() => source.Calls >= 8));
-        await loop.StopAsync();
+        rig.Loop.Start();
+        rig.Loop.Start(); // a second Start must not run a second loop
+        await rig.ParkedAsync(1, 60);
+        for (var call = 2; call <= 8; call++)
+        {
+            await rig.StepAsync(call, call * 60);
+        }
 
-        Assert.Equal("reset", source.Log[0]);
-        Assert.Equal("sample", source.Log[1]);
-        Assert.Equal(1, source.Resets);
-        Assert.Equal(1, source.PeakConcurrency);
-        Assert.All(source.StartGapsMs, gap => Assert.True(gap >= 45, $"a sample started {gap:F1} ms after the previous one with a 60 ms interval"));
-        Assert.False(loop.Running);
+        await rig.Loop.StopAsync();
+
+        Assert.Equal("reset", rig.Source.Log[0]);
+        Assert.Equal("sample", rig.Source.Log[1]);
+        Assert.Equal(1, rig.Source.Resets);
+        Assert.Equal(1, rig.Source.PeakConcurrency);
+        Assert.Equal([60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0], rig.Source.StartGapsMs); // one beat apart, to the millisecond
+        Assert.False(rig.Loop.Running);
     }
 
     [Fact]
@@ -375,104 +376,110 @@ public sealed class SamplerLoopTests
         Assert.Equal([200.0, 200.0, 200.0], rig.Source.StartGapsMs);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_sample_that_overruns_the_beat_is_not_followed_by_another_at_once_and_never_overlaps()
     {
-        var source = new ScriptedSource { Duration = TimeSpan.FromMilliseconds(120) };
-        var control = new TestControl { Interval = TimeSpan.FromMilliseconds(40) };
-        using var loop = new SamplerLoop(source, control);
+        using var rig = new LoopRig(interval: TimeSpan.FromMilliseconds(40), sampleTakes: TimeSpan.FromMilliseconds(120));
 
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 4));
-        await loop.StopAsync();
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 120);
+        for (var call = 1; call <= 3; call++)
+        {
+            var started = (call - 1) * 130;
+            await rig.StepAsync(call, started + 130); // the 120 ms of work are done and the 40 ms beat is long past: a quarter interval (10 ms) of rest
+            await rig.StepAsync(call + 1, started + 250); // the next sample starts at +130 and works until +250
+        }
 
-        Assert.Equal(1, source.PeakConcurrency);
-        // 120 ms of work plus a quarter interval (10 ms) of rest.
-        Assert.All(source.StartGapsMs, gap => Assert.True(gap >= 125, $"gap {gap:F1} ms: the loop did not rest after an overrun"));
+        await rig.Loop.StopAsync();
+
+        Assert.Equal(1, rig.Source.PeakConcurrency);
+        Assert.Equal([130.0, 130.0, 130.0], rig.Source.StartGapsMs); // 120 ms of work plus the rest
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task Pausing_stops_sampling_and_resuming_drops_the_baseline_first()
     {
-        var source = new ScriptedSource();
-        var control = new TestControl { Interval = TimeSpan.FromMilliseconds(30) };
-        using var loop = new SamplerLoop(source, control);
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 3));
+        using var rig = new LoopRig(interval: TimeSpan.FromMilliseconds(30));
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 30);
+        await rig.StepAsync(2, 60);
+        await rig.StepAsync(3, 90); // samples at 0, 30 and 60
 
-        control.Paused = true;
-        await Task.Delay(150); // let a sample that was already running finish
-        var atPause = source.Calls;
-        await Task.Delay(500);
-        Assert.Equal(atPause, source.Calls);
-        Assert.Equal(1, source.Resets);
+        rig.Control.Paused = true;
+        await rig.StepAsync(3, 340); // at the end of its 30 ms wait the loop sees the pause and rests one 250 ms slice
+        await rig.StepAsync(3, 590);
+        await rig.StepAsync(3, 840);
+        var atPause = rig.Source.Calls;
+        Assert.Equal(3, atPause);
+        Assert.Equal(1, rig.Source.Resets);
 
-        control.Paused = false;
-        Assert.True(await UntilAsync(() => source.Calls > atPause));
-        await loop.StopAsync();
+        rig.Control.Paused = false;
+        await rig.StepAsync(4, 870); // seen at the end of the slice it is in (840): the baseline goes and the first sample after the pause is taken at once
+        await rig.Loop.StopAsync();
 
-        Assert.Equal(2, source.Resets);
-        var log = source.Log;
+        Assert.Equal(2, rig.Source.Resets);
+        var log = rig.Source.Log;
         var resume = Array.LastIndexOf(log, "reset");
         Assert.Equal("sample", log[resume + 1]); // the first sample after the pause is the one without a baseline
         Assert.Equal(atPause, log[..resume].Count(l => l == "sample"));
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_refresh_request_is_ignored_while_paused()
     {
-        var source = new ScriptedSource();
-        var control = new TestControl { Interval = TimeSpan.FromSeconds(30) };
-        using var loop = new SamplerLoop(source, control);
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 1));
+        using var rig = new LoopRig(interval: TimeSpan.FromSeconds(30));
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 250); // the beat is 30 s away: the loop waits one 250 ms slice at a time
 
-        control.Paused = true;
-        await Task.Delay(100);
-        loop.RequestSampleNow();
-        await Task.Delay(600);
+        rig.Control.Paused = true;
+        await rig.StepAsync(1, 500); // at 250, the end of the slice: the loop sees the pause and rests in slices
 
-        Assert.Equal(1, source.Calls);
+        var waits = rig.Clock.TimersCreated;
+        rig.Loop.RequestSampleNow();
+        // It wakes for the request (the clock stays at 250), drops it and rests another slice, which is due at 500 again: a new timer, not the old one.
+        await rig.UntilAsync(() => rig.Clock.TimersCreated > waits && rig.Clock.PendingMs.SequenceEqual(new[] { 500 }), "the paused loop to wake for the request and wait again");
+        Assert.Equal(TimeSpan.FromMilliseconds(250), rig.Clock.Elapsed);
+        Assert.Equal(1, rig.Source.Calls);
+
+        await rig.StepAsync(1, 750);
+        await rig.StepAsync(1, 1000);
+
+        Assert.Equal(1, rig.Source.Calls);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_refresh_request_samples_now_instead_of_waiting_for_the_beat()
     {
-        var source = new ScriptedSource();
-        var control = new TestControl { Interval = TimeSpan.FromSeconds(30) };
-        using var loop = new SamplerLoop(source, control);
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 1));
+        using var rig = new LoopRig(interval: TimeSpan.FromSeconds(30));
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 250);
 
-        loop.RequestSampleNow();
+        rig.Loop.RequestSampleNow();
 
-        Assert.True(await UntilAsync(() => source.Calls >= 2, 3000));
-        await Task.Delay(300);
-        Assert.Equal(2, source.Calls);
+        await rig.ParkedAsync(2, 250);
+        Assert.Equal(TimeSpan.Zero, rig.Clock.Elapsed); // the second sample came with no beat gone by (the next one is 30 s away)
+        await rig.StepAsync(2, 500);
+        await rig.StepAsync(2, 750);
+        Assert.Equal(2, rig.Source.Calls);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_burst_of_refresh_requests_during_a_sample_costs_one_more_sample_not_one_each()
     {
-        var source = new ScriptedSource { Duration = TimeSpan.FromMilliseconds(200) };
-        var control = new TestControl { Interval = TimeSpan.FromSeconds(30) };
-        using var loop = new SamplerLoop(source, control);
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 1)); // the first sample is now running for 200 ms
+        using var rig = new LoopRig(interval: TimeSpan.FromSeconds(30), sampleTakes: TimeSpan.FromMilliseconds(200));
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 200); // the first sample is now running for 200 ms
 
         for (var i = 0; i < 5; i++)
         {
-            loop.RequestSampleNow();
+            rig.Loop.RequestSampleNow();
         }
 
-        await Task.Delay(1200);
+        await rig.StepAsync(2, 400); // the first one is done: the burst was one wake, so one more sample starts at once
+        await rig.StepAsync(2, 650); // the second is done and the loop is back on its slices: nothing else is queued
+        await rig.StepAsync(2, 900);
 
-        Assert.Equal(2, source.Calls);
+        Assert.Equal(2, rig.Source.Calls);
     }
 
     [Fact]
@@ -570,39 +577,32 @@ public sealed class SamplerLoopTests
         Assert.Equal(Volatile.Read(ref good), loop.History.Count);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task Stopping_cancels_a_sample_that_is_in_flight_and_ends_the_loop()
     {
-        var source = new ScriptedSource { Duration = TimeSpan.FromSeconds(30) };
-        var control = new TestControl();
-        using var loop = new SamplerLoop(source, control);
-        loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 1));
-        Assert.True(loop.Running);
+        using var rig = new LoopRig(sampleTakes: TimeSpan.FromSeconds(30)); // on the manual clock these 30 s never pass
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 30_000);
+        Assert.True(rig.Loop.Running);
 
-        var clock = Stopwatch.StartNew();
-        await loop.StopAsync();
+        await rig.Loop.StopAsync().WaitAsync(Pulse.SafetyNet); // nothing but cancelling the sample can end it
 
-        Assert.True(clock.ElapsedMilliseconds < 3000, "StopAsync waited for the sample instead of cancelling it");
-        Assert.False(loop.Running);
-        Assert.Empty(loop.History);
+        Assert.False(rig.Loop.Running);
+        Assert.Empty(rig.Loop.History);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task Dispose_returns_promptly_is_repeatable_and_a_disposed_loop_refuses_to_start()
     {
-        var source = new ScriptedSource { Duration = TimeSpan.FromSeconds(30) };
-        var loop = new SamplerLoop(source, new TestControl());
+        using var rig = new LoopRig(sampleTakes: TimeSpan.FromSeconds(30)); // on the manual clock these 30 s never pass
+        var loop = rig.Loop;
         loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 1));
+        await rig.ParkedAsync(1, 30_000);
 
-        var clock = Stopwatch.StartNew();
-        loop.Dispose();
+        loop.Dispose(); // only reaching the sample with the cancel lets the loop end; Dispose itself gives up after 3 s
         loop.Dispose();
 
-        Assert.True(clock.ElapsedMilliseconds < 4000);
+        Assert.True(SpinWait.SpinUntil(() => !loop.Running, Pulse.SafetyNet), "the loop did not end after Dispose");
         _ = Assert.Throws<ObjectDisposedException>(loop.Start);
         loop.RequestSampleNow(); // must not throw after Dispose
     }

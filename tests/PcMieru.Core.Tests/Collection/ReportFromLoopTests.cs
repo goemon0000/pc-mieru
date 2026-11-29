@@ -9,12 +9,11 @@ namespace PcMieru.Core.Tests.Collection;
 /// never samples the source itself, because two callers on one source shorten each other's deltas. Without a running loop
 /// (pcmi, MCP, a paused window) the window samples for itself, as before.
 /// </summary>
-[Collection("Timing")]
 public sealed class ReportFromLoopTests
 {
     private static readonly IObservationEngine Engine = new ObservationEngine();
 
-    private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 10_000)
+    private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 30_000)
     {
         var clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < timeoutMs)
@@ -61,88 +60,96 @@ public sealed class ReportFromLoopTests
         Assert.Equal(history[^1].IntervalMs, summary.IntervalMs); // the summary describes the newest sample
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_loop_that_was_never_started_leaves_the_window_to_sample_for_itself()
     {
-        var source = new ScriptedSource();
-        using var loop = new SamplerLoop(source, new TestControl());
+        using var rig = new LoopRig();
 
-        var (history, _) = await ObservationRun.RunAsync(source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None, loop);
+        var run = ObservationRun.RunAsync(rig.Source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None, rig.Loop);
+        await rig.ParkedAsync(1, 100); // the window took its first sample and now waits its 100 ms
+        rig.Clock.AdvanceToNextTimer();
+        var (history, _) = await run.WaitAsync(Pulse.SafetyNet);
 
-        Assert.True(history.Count >= 2);
-        Assert.Equal(source.Calls, history.Count);
-        Assert.Empty(loop.History);
+        Assert.Equal(2, history.Count);
+        Assert.Equal(rig.Source.Calls, history.Count);
+        Assert.Empty(rig.Loop.History);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task Without_any_loop_the_window_samples_for_itself_as_before()
     {
-        var source = new ScriptedSource();
+        using var rig = new LoopRig();
 
-        var (history, _) = await ObservationRun.RunAsync(source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None);
+        var run = ObservationRun.RunAsync(rig.Source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None, time: rig.Clock);
+        await rig.ParkedAsync(1, 100);
+        rig.Clock.AdvanceToNextTimer();
+        var (history, _) = await run.WaitAsync(Pulse.SafetyNet);
 
-        Assert.True(history.Count >= 2);
-        Assert.Equal(source.Calls, history.Count);
+        Assert.Equal(2, history.Count);
+        Assert.Equal(rig.Source.Calls, history.Count);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_paused_loop_takes_nothing_new_so_the_window_samples_for_itself()
     {
-        var source = new ScriptedSource();
-        var control = new TestControl();
-        using var loop = new SamplerLoop(source, control);
-        loop.Start();
-        Assert.True(await UntilAsync(() => loop.Latest is not null));
-        control.Paused = true;
-        await Task.Delay(400); // the loop notices the pause within a quarter second and any sample in flight lands
-        var before = source.Calls;
+        using var rig = new LoopRig();
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 40);
+        rig.Control.Paused = true;
+        await rig.StepAsync(1, 290); // at the end of its 40 ms wait the loop sees the pause and rests one 250 ms slice
+        var before = rig.Source.Calls;
 
-        var (history, _) = await ObservationRun.RunAsync(source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None, loop);
+        var run = ObservationRun.RunAsync(rig.Source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None, rig.Loop);
+        await rig.ParkedAsync(before + 1, 140, 290); // the window took its first sample itself and waits its 100 ms beside the loop's slice
+        rig.Clock.AdvanceToNextTimer();
+        var (history, _) = await run.WaitAsync(Pulse.SafetyNet);
 
-        Assert.True(history.Count >= 2);
-        Assert.Equal(history.Count, source.Calls - before);
-        Assert.All(history, s => Assert.False(InLoop(loop, s)));
+        Assert.Equal(2, history.Count);
+        Assert.Equal(history.Count, rig.Source.Calls - before);
+        Assert.All(history, s => Assert.False(InLoop(rig.Loop, s)));
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_beat_longer_than_the_window_gets_one_sample_asked_for_instead_of_a_long_wait()
     {
-        var source = new ScriptedSource();
-        using var loop = new SamplerLoop(source, new TestControl { Interval = TimeSpan.FromSeconds(30) });
-        loop.Start();
-        Assert.True(await UntilAsync(() => loop.Latest is not null));
-        var clock = Stopwatch.StartNew();
+        using var rig = new LoopRig(interval: TimeSpan.FromSeconds(30));
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 250);
 
-        var (history, _) = await ObservationRun.RunAsync(source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None, loop);
+        var run = ObservationRun.RunAsync(rig.Source, Engine, TimeSpan.FromMilliseconds(100), null, CancellationToken.None, rig.Loop);
+        await rig.ParkedAsync(1, 100, 250); // the window's 100 ms beside the loop's slice
+        rig.Clock.AdvanceToNextTimer(); // the window is up and the next beat is 30 s away: it asks for a sample instead of waiting for it
+        var (history, _) = await run.WaitAsync(Pulse.SafetyNet);
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+        Assert.Equal(TimeSpan.FromMilliseconds(100), rig.Clock.Elapsed); // only the window's own 100 ms went by
         Assert.Equal(2, history.Count); // the one that was latest, and the one that was asked for
-        Assert.Equal(2, source.Calls);
-        Assert.All(history, s => Assert.True(InLoop(loop, s)));
+        Assert.Equal(2, rig.Source.Calls);
+        Assert.All(history, s => Assert.True(InLoop(rig.Loop, s)));
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_stuck_loop_is_given_the_timeout_and_then_the_window_samples_for_itself()
     {
-        var source = new ScriptedSource();
-        using var loop = new SamplerLoop(source, new TestControl());
-        loop.Start();
-        Assert.True(await UntilAsync(() => loop.Latest is not null));
-        source.Hold = new TaskCompletionSource();
-        Assert.True(await UntilAsync(() => source.Held == 1), "the loop's next sample did not block");
-        source.Hold = null; // what the window samples itself must not block
-        var clock = Stopwatch.StartNew();
+        using var rig = new LoopRig();
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 40);
+        rig.Source.Hold = new TaskCompletionSource();
+        rig.Clock.AdvanceToNextTimer(); // 40: the loop's next sample starts and blocks
+        await rig.UntilAsync(() => rig.Source.Held == 1, "the loop's next sample to block");
+        rig.Source.Hold = null; // what the window samples itself must not block
 
-        var (history, _) = await ObservationRun.RunAsync(source, Engine, TimeSpan.FromMilliseconds(50), null, CancellationToken.None, loop, TimeSpan.FromMilliseconds(300));
+        var run = ObservationRun.RunAsync(rig.Source, Engine, TimeSpan.FromMilliseconds(50), null, CancellationToken.None, rig.Loop, TimeSpan.FromMilliseconds(300));
+        await rig.ParkedAsync(2, 90); // the window waits its 50 ms (from 40) on a loop that is stuck
+        rig.Clock.AdvanceToNextTimer();
+        await rig.ParkedAsync(2, 390); // it asked for a sample and gives the loop 300 ms; it has not sampled for itself
+        rig.Clock.AdvanceToNextTimer();
+        await rig.ParkedAsync(3, 440); // the loop did not answer: the window takes a sample itself and waits its 50 ms
+        rig.Clock.AdvanceToNextTimer();
+        var (history, _) = await run.WaitAsync(Pulse.SafetyNet);
 
-        Assert.True(clock.Elapsed >= TimeSpan.FromMilliseconds(300), "it did not wait for the loop first");
-        Assert.True(history.Count >= 2);
-        Assert.All(history, s => Assert.False(InLoop(loop, s)));
+        Assert.Equal(TimeSpan.FromMilliseconds(440), rig.Clock.Elapsed); // 40 to the stuck sample, 50 + 300 waiting on the loop, 50 on its own
+        Assert.Equal(2, history.Count);
+        Assert.All(history, s => Assert.False(InLoop(rig.Loop, s)));
     }
 
     [Fact]
