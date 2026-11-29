@@ -76,6 +76,7 @@ public sealed class VersionInfoReaderTests(ITestOutputHelper output)
     }
 }
 
+[Collection("Timing")]
 public sealed class ServiceMapTests(ITestOutputHelper output)
 {
     [Trait("Category", "RealMachine")]
@@ -101,6 +102,7 @@ public sealed class ServiceMapTests(ITestOutputHelper output)
         Assert.Empty(new ServiceMap().NamesOf(0));
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public void The_table_is_reused_until_it_is_old_then_reloaded()
     {

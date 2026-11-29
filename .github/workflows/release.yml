@@ -39,14 +39,23 @@ jobs:
           "value=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "version $v"
 
+      - name: Build
+        run: dotnet build PcMieru.slnx -c Release --nologo
+
       # Same gate as CI: RealMachine tests need a real workstation (live hardware, real processes, the host registry)
       # and cannot run on a headless runner, so the release is gated on the environment-independent tests.
-      # The WARP (software D3D11) tests use every CPU and starve the timing tests beside them, so they run after the rest, alone.
+      # The WARP and Timing tests starve beside other tests (WARP uses every CPU; Timing asserts on the wall clock), so they are not here: they run after, each alone.
+      # --no-build: the Build step above compiles once, so no compilation runs beside a test.
       - name: Test
-        run: dotnet test PcMieru.slnx -c Release --nologo --filter "Category!=RealMachine&Category!=Warp"
+        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category!=RealMachine&Category!=Warp&Category!=Timing"
 
+      # WARP (software D3D11) tests use every CPU of the runner, so nothing else runs beside them.
       - name: Test (WARP, alone)
-        run: dotnet test PcMieru.slnx -c Release --nologo --filter "Category=Warp"
+        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category=Warp"
+
+      # Tests that assert on the wall clock (samples in a window, elapsed time) run last, one at a time, with nothing beside them.
+      - name: Test (timing, alone)
+        run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category=Timing"
 
       - name: Publish and run the folder
         shell: pwsh

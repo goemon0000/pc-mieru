@@ -10,6 +10,7 @@ namespace PcMieru.Core.Tests.Collection;
 /// parts (kind from what Windows says, the volume fold, the drive-number match) run everywhere; the refresher runs on a fake reader and a fake
 /// clock so its schedule, its "unknown rather than guessed" failures and its Dispose are exact.
 /// </summary>
+[Collection("Timing")]
 public sealed class StorageTopologyTests
 {
     // ---- the kind of a drive ----
@@ -1149,6 +1150,7 @@ public sealed class StorageTopologyTests
 
     // ---- wired into the source ----
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task The_source_publishes_the_topology_and_Dispose_stops_its_refresher()
     {

@@ -9,6 +9,7 @@ namespace PcMieru.Core.Tests.Collection;
 /// never samples the source itself, because two callers on one source shorten each other's deltas. Without a running loop
 /// (pcmi, MCP, a paused window) the window samples for itself, as before.
 /// </summary>
+[Collection("Timing")]
 public sealed class ReportFromLoopTests
 {
     private static readonly IObservationEngine Engine = new ObservationEngine();
@@ -31,6 +32,7 @@ public sealed class ReportFromLoopTests
 
     private static bool InLoop(SamplerLoop loop, Snapshot snapshot) => loop.History.Any(h => ReferenceEquals(h, snapshot));
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_running_loop_supplies_the_window_and_nobody_else_samples_the_source()
     {
@@ -52,6 +54,7 @@ public sealed class ReportFromLoopTests
         Assert.Equal(history[^1].IntervalMs, summary.IntervalMs); // the summary describes the newest sample
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_loop_that_was_never_started_leaves_the_window_to_sample_for_itself()
     {
@@ -65,6 +68,7 @@ public sealed class ReportFromLoopTests
         Assert.Empty(loop.History);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task Without_any_loop_the_window_samples_for_itself_as_before()
     {
@@ -76,6 +80,7 @@ public sealed class ReportFromLoopTests
         Assert.Equal(source.Calls, history.Count);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_paused_loop_takes_nothing_new_so_the_window_samples_for_itself()
     {
@@ -95,6 +100,7 @@ public sealed class ReportFromLoopTests
         Assert.All(history, s => Assert.False(InLoop(loop, s)));
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_beat_longer_than_the_window_gets_one_sample_asked_for_instead_of_a_long_wait()
     {
@@ -112,6 +118,7 @@ public sealed class ReportFromLoopTests
         Assert.All(history, s => Assert.True(InLoop(loop, s)));
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_stuck_loop_is_given_the_timeout_and_then_the_window_samples_for_itself()
     {

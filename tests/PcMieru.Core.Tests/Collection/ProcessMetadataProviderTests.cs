@@ -4,6 +4,7 @@ using Xunit.Abstractions;
 
 namespace PcMieru.Core.Tests.Collection;
 
+[Collection("Timing")]
 public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
 {
     private static readonly SignatureInfo Signed = new(SignatureState.SignedEmbedded, "Test Signer");
@@ -291,6 +292,7 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
         Assert.All(peeked, Assert.Null);
     }
 
+    [Trait("Category", "Timing")]
     [Fact]
     public async Task Peeking_an_unknown_process_gives_null_at_once_and_starts_the_read_so_a_later_peek_finds_it()
     {
