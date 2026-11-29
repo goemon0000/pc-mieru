@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Reflection;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
@@ -10,7 +12,6 @@ namespace PcMieru.Core.Tests.Collection;
 /// parts (kind from what Windows says, the volume fold, the drive-number match) run everywhere; the refresher runs on a fake reader and a fake
 /// clock so its schedule, its "unknown rather than guessed" failures and its Dispose are exact.
 /// </summary>
-[Collection("Timing")]
 public sealed class StorageTopologyTests
 {
     // ---- the kind of a drive ----
@@ -672,7 +673,7 @@ public sealed class StorageTopologyTests
         await WaitFor(() => refresher.Current is not null);
 
         refresher.Dispose();
-        await refresher.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+        await refresher.Completion.WaitAsync(Pulse.SafetyNet);
         Assert.True(refresher.Completion.IsCompleted);
 
         var reads = reader.DriveReads;
@@ -1137,9 +1138,10 @@ public sealed class StorageTopologyTests
         Assert.Null(refresher.Settled);
     }
 
+    // The wait is a hang guard: a test that waits this long has failed, it is never what a test measures.
     private static async Task WaitFor(Func<bool> condition)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
+        var deadline = DateTime.UtcNow + Pulse.SafetyNet;
         while (!condition() && DateTime.UtcNow < deadline)
         {
             await Task.Delay(10);
@@ -1150,18 +1152,22 @@ public sealed class StorageTopologyTests
 
     // ---- wired into the source ----
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task The_source_publishes_the_topology_and_Dispose_stops_its_refresher()
     {
-        var reader = new FakeReader();
+        using var gate = new ManualResetEventSlim(false);
+        var reader = new FakeReader { DuringDriveRead = () => { _ = gate.Wait(Pulse.SafetyNet); } };
         var source = new AggregateSnapshotSource(static () => DateTime.UtcNow, null, static () => new NoPdh(), new NoGpu(), static () => 0L, null, reader);
 
-        // The first sample starts the loop; the topology shows up on a later one (never waited for on the sampling thread).
-        _ = await source.SampleAsync();
-        await WaitFor(() => reader.DriveReads > 0);
-        Snapshot last = await source.SampleAsync();
-        for (var i = 0; i < 200 && last.System.Storage is null; i++)
+        // The first sample starts the loop and never waits for it: with the first read held, the sample comes back without a topology.
+        var first = await source.SampleAsync();
+        Assert.Null(first.System.Storage);
+        gate.Set();
+
+        // The topology shows up on a later sample.
+        var last = first;
+        var waited = Stopwatch.StartNew();
+        while (last.System.Storage is null && waited.Elapsed < Pulse.SafetyNet) // a hang guard, not a measurement
         {
             await Task.Delay(10);
             last = await source.SampleAsync();
@@ -1169,10 +1175,17 @@ public sealed class StorageTopologyTests
 
         Assert.Equal(DiskKind.Nvme, Assert.Single(last.System.Storage!.Drives).Kind);
 
+        // The source keeps its refresher to itself. Disposing the source must dispose it, and a disposed refresher's loop ends at once: waiting for
+        // its Completion replaces sleeping past the poll interval to see that no read comes. (A renamed field fails here, loudly.)
+        var field = typeof(AggregateSnapshotSource).GetField("_storage", BindingFlags.Instance | BindingFlags.NonPublic);
+        var refresher = Assert.IsType<StorageTopologyRefresher>(field?.GetValue(source));
         source.Dispose();
-        await Task.Delay(50);
+        await refresher.Completion.WaitAsync(Pulse.SafetyNet);
+
+        Assert.True(refresher.Completion.IsCompleted);
+        Assert.Null(refresher.Current);
         var reads = reader.DriveReads;
-        await Task.Delay(1_200);
+        refresher.Step();
         Assert.Equal(reads, reader.DriveReads);
     }
 

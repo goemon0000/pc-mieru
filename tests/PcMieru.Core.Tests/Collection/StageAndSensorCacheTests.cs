@@ -4,10 +4,10 @@ using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Core.Tests.Collection;
 
-[Collection("Timing")]
 public sealed class GuardedStageTests
 {
-    private static async Task<bool> WaitUntil(Func<bool> condition, int milliseconds = 5000)
+    // Real-time waits here are hang guards: a test that waits that long has failed, it is never what a test measures.
+    private static async Task<bool> WaitUntil(Func<bool> condition, int milliseconds = 30_000)
     {
         var deadline = Stopwatch.StartNew();
         while (!condition())
@@ -60,32 +60,37 @@ public sealed class GuardedStageTests
         Assert.Equal(ValueStatus.Error, status);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task A_stuck_call_times_out_and_blocks_a_second_call_until_it_finishes()
     {
         using var release = new ManualResetEventSlim(false);
+        using var entered = new ManualResetEventSlim(false);
         var stage = new GuardedStage<string>();
         var started = 0;
         Assert.True(stage.Start(() =>
         {
             Interlocked.Increment(ref started);
+            entered.Set();
             release.Wait();
             return "late";
         }));
+        Assert.True(entered.Wait(Pulse.SafetyNet), "the call never started"); // the wait below is then on a call that is surely stuck
 
-        var waited = Stopwatch.StartNew();
-        Assert.False(stage.TryJoin(TimeSpan.FromMilliseconds(80), out _, out var failure, out var status));
-        Assert.InRange(waited.ElapsedMilliseconds, 60, 3000);
+        Assert.False(stage.TryJoin(TimeSpan.FromMilliseconds(80), out _, out var failure, out var status)); // nothing but release lets the call return
         Assert.Equal(ValueStatus.Timeout, status);
         Assert.Contains("did not answer", failure);
         Assert.True(stage.IsBusy);
 
         // The next tick must not start a second call into the same sampler, and must not wait on the stuck one either.
         Assert.False(stage.Start(static () => "second"));
-        var quick = Stopwatch.StartNew();
-        Assert.False(stage.TryJoin(TimeSpan.FromSeconds(30), out _, out var again, out var againStatus));
-        Assert.True(quick.ElapsedMilliseconds < 1000, "a skipped stage must fail at once");
+        // A skipped stage fails at once: with a day to wait, the only way back before the hang guard is not to wait at all.
+        var skipped = Task.Run(() =>
+        {
+            var ok = stage.TryJoin(TimeSpan.FromDays(1), out _, out var why, out var how);
+            return (ok, why, how);
+        });
+        var (joined, again, againStatus) = await skipped.WaitAsync(Pulse.SafetyNet);
+        Assert.False(joined);
         Assert.Equal(GuardedStage<string>.StillRunning, again);
         Assert.Equal(ValueStatus.Timeout, againStatus);
         Assert.Equal(1, Volatile.Read(ref started));
@@ -140,7 +145,6 @@ public sealed class GuardedStageTests
     }
 }
 
-[Collection("Timing")]
 public sealed class GpuSensorCacheTests
 {
     private sealed class FakeSensors(Func<CancellationToken, Task<Value<IReadOnlyList<GpuSensorReading>>>> read) : ISensorClient
@@ -176,7 +180,7 @@ public sealed class GpuSensorCacheTests
         while (true)
         {
             var now = cache.Current();
-            if (now.Status != ValueStatus.NotCollected || deadline.ElapsedMilliseconds > 5000)
+            if (now.Status != ValueStatus.NotCollected || deadline.ElapsedMilliseconds > 30_000) // a hang guard, not a measurement
             {
                 return now;
             }
@@ -185,18 +189,33 @@ public sealed class GpuSensorCacheTests
         }
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
-    public void The_first_call_never_waits_and_says_nothing_was_read_yet()
+    public async Task The_first_call_never_waits_and_says_nothing_was_read_yet()
     {
         using var client = new FakeSensors(static _ => new TaskCompletionSource<Value<IReadOnlyList<GpuSensorReading>>>().Task);
         var cache = new GpuSensorCache(() => client);
 
-        var waited = Stopwatch.StartNew();
-        var first = cache.Current();
+        // The client never answers, so the only way this call comes back before the hang guard is by not waiting for it.
+        var first = await Task.Run(cache.Current).WaitAsync(Pulse.SafetyNet);
 
-        Assert.True(waited.ElapsedMilliseconds < 1000, "a stuck sensor client must never hold up a tick");
         Assert.Equal(ValueStatus.NotCollected, first.Status);
+        Assert.True(await WaitUntilCalled(client), "the refresh never reached the stuck client"); // it was really asked, and is still stuck
+    }
+
+    private static async Task<bool> WaitUntilCalled(FakeSensors client)
+    {
+        var deadline = Stopwatch.StartNew();
+        while (Volatile.Read(ref client.Calls) == 0)
+        {
+            if (deadline.ElapsedMilliseconds > 30_000)
+            {
+                return false;
+            }
+
+            await Task.Delay(10);
+        }
+
+        return true;
     }
 
     [Fact]
@@ -216,7 +235,7 @@ public sealed class GpuSensorCacheTests
     public async Task Calls_inside_the_refresh_interval_do_not_start_more_reads()
     {
         using var client = new FakeSensors(static _ => Ok());
-        var cache = new GpuSensorCache(() => client);
+        var cache = new GpuSensorCache(() => client, static () => 1_000_000); // a clock that stands still: no time ever passes inside the interval
         _ = await Settled(cache);
 
         for (var i = 0; i < 20; i++)

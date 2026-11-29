@@ -76,7 +76,6 @@ public sealed class VersionInfoReaderTests(ITestOutputHelper output)
     }
 }
 
-[Collection("Timing")]
 public sealed class ServiceMapTests(ITestOutputHelper output)
 {
     [Trait("Category", "RealMachine")]
@@ -102,22 +101,26 @@ public sealed class ServiceMapTests(ITestOutputHelper output)
         Assert.Empty(new ServiceMap().NamesOf(0));
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public void The_table_is_reused_until_it_is_old_then_reloaded()
     {
+        var clock = new ManualClock();
         var loads = 0;
         var map = new ServiceMap(() =>
         {
             loads++;
             return new Dictionary<uint, string[]> { [10] = ["Alpha", "Beta"] };
-        }, TimeSpan.FromMilliseconds(200));
+        }, TimeSpan.FromMilliseconds(200), clock);
 
         Assert.Equal(["Alpha", "Beta"], map.NamesOf(10));
         Assert.Empty(map.NamesOf(11));
         Assert.Equal(1, loads);
 
-        Thread.Sleep(300);
+        clock.Advance(TimeSpan.FromMilliseconds(200)); // exactly as old as the limit: still reused
+        _ = map.NamesOf(10);
+        Assert.Equal(1, loads);
+
+        clock.Advance(TimeSpan.FromMilliseconds(1)); // one tick older than the limit
         _ = map.NamesOf(10);
 
         Assert.Equal(2, loads);
@@ -126,14 +129,16 @@ public sealed class ServiceMapTests(ITestOutputHelper output)
     [Fact]
     public void A_failed_refresh_keeps_the_previous_table()
     {
+        var clock = new ManualClock();
         var fail = false;
-        var map = new ServiceMap(() => fail ? null : new Dictionary<uint, string[]> { [10] = ["Alpha"] }, TimeSpan.FromMilliseconds(50));
+        var map = new ServiceMap(() => fail ? null : new Dictionary<uint, string[]> { [10] = ["Alpha"] }, TimeSpan.FromMilliseconds(50), clock);
         Assert.Equal(["Alpha"], map.NamesOf(10));
 
         fail = true;
-        Thread.Sleep(120);
+        clock.Advance(TimeSpan.FromMilliseconds(120));
 
         Assert.Equal(["Alpha"], map.NamesOf(10));
+        Assert.Equal(2, map.Loads); // it did try again, and kept what it had
     }
 }
 
