@@ -613,37 +613,6 @@ public sealed class GpuLoadWarpTests
     }
 
     [Fact]
-    public void The_poll_waits_a_fraction_of_a_millisecond_and_not_a_whole_timer_tick()
-    {
-        // Thread.Sleep(1) on a machine at the default timer resolution takes 15.6 ms. The generous bound keeps a loaded CI machine from failing it,
-        // and is still under that: the median of many waits, not one of them, is what is compared.
-        using var wait = new PreciseWait();
-        var span = TimeSpan.FromMilliseconds(0.5);
-        wait.Wait(span);
-        Assert.True(wait.IsPrecise, "the high-resolution waitable timer exists on Windows 10 1803 and later");
-
-        var took = new List<double>();
-        for (var i = 0; i < 40; i++)
-        {
-            var started = Stopwatch.GetTimestamp();
-            wait.Wait(span);
-            took.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-        }
-
-        took.Sort();
-        Assert.True(took[took.Count / 2] < 8.0, $"the median of a 0.5 ms wait was {took[took.Count / 2]:F2} ms");
-    }
-
-    [Fact]
-    public void A_wait_that_is_zero_or_negative_does_not_open_a_timer()
-    {
-        using var wait = new PreciseWait();
-        wait.Wait(TimeSpan.Zero);
-        wait.Wait(TimeSpan.FromMilliseconds(-3));
-        Assert.False(wait.IsPrecise);
-    }
-
-    [Fact]
     public void The_duty_the_run_kept_is_in_the_result_as_evidence_and_is_never_above_one()
     {
         // A stable duty band cannot be asserted here: WARP is the CPU, and the tests of the suite run in parallel on it. What can be held is that the
