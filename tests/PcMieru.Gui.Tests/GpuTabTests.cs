@@ -256,7 +256,7 @@ public sealed class GpuTabTests
 
             runner.Reporter!.Report(new CheckProgress(runner.RunId, CheckStage.Loading, 12, 120, 1.84, "Giter/s"));
             ui.Pump();
-            Assert.Equal("Rate 1.8 Giter/s (billion iterations/s)", rig.Load.RateLabel.Text);
+            Assert.Equal("Rate 1.8 Giter/s (1 Giter/s = one billion iterations per second)", rig.Load.RateLabel.Text);
 
             // Kind, card and length are locked while it runs.
             Assert.False(rig.Load.CpuButton.Enabled);
@@ -466,7 +466,7 @@ public sealed class GpuTabTests
             var grid = rig.Load.Grid;
 
             // Item 1: the safety row says what the limit is and the status line says it is not a verdict on the card (the verdict word stays the shared one).
-            Assert.Contains("Stopped at the temperature limit (83 °C)", grid.TextAt(RowOf(grid, "gpu.safety"), 3), StringComparison.Ordinal);
+            Assert.Contains($"Stopped at the temperature limit (83{CheckStrings.Celsius})", grid.TextAt(RowOf(grid, "gpu.safety"), 3), StringComparison.Ordinal);
             Assert.StartsWith("Stopped", rig.Load.StateLabel.Text, StringComparison.Ordinal);
             Assert.Contains("This does not necessarily mean the GPU is faulty. Check its cooling and try again once it has cooled down.", rig.Load.StateLabel.Text, StringComparison.Ordinal);
 
@@ -526,7 +526,7 @@ public sealed class GpuTabTests
             Assert.Equal("Not started", rig.Load.StateLabel.Text);
             var grid = rig.Load.Grid;
             Assert.Equal(
-                "The GPU was at 78 °C or more before the start, so no load was applied. Try again once it has cooled down.",
+                $"The GPU was at 78{CheckStrings.Celsius} or more before the start, so no load was applied. Try again once it has cooled down.",
                 grid.TextAt(RowOf(grid, "gpu.safety"), 3));
         });
 
@@ -571,13 +571,43 @@ public sealed class GpuTabTests
         Ui.Run(ui =>
         {
             using var rig = new Rig(Open(() => new ScriptedRunner(), new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)));
-            const string limits = "It does not start at 78 °C or above, and stops if the GPU reaches 83 °C.";
+            var limits = $"It does not start at 78{CheckStrings.Celsius} or above, and stops if the GPU reaches 83{CheckStrings.Celsius}.";
             Assert.DoesNotContain(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);
             PickGpu(ui, rig);
             Assert.EndsWith(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);
             rig.Load.PressKind(CheckKind.Cpu);
             Assert.DoesNotContain(limits, rig.Load.IntroLabel.Text, StringComparison.Ordinal);
         });
+    }
+
+    [Fact]
+    public void The_gpu_intro_puts_the_limits_on_a_line_of_their_own_that_fits_the_narrowest_window()
+    {
+        // GDI breaks a Label's text between "°" and "C" and nothing in the text can stop it (see CheckStrings.Celsius), so the sentence with the temperatures
+        // must never need a wrap: it is a line of its own, and each line is shorter than the room of the narrowest window (MainForm.MinimumSize is 760 wide).
+        foreach (var language in new[] { Language.Ja, Language.En })
+        {
+            Ui.Run(ui =>
+            {
+                using var rig = new Rig(Open(() => new ScriptedRunner(), new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)), language);
+                PickGpu(ui, rig);
+                var label = rig.Load.IntroLabel;
+                var lines = label.Text.Split('\n');
+                Assert.Equal(2, lines.Length);
+                var limits = language == Language.Ja
+                    ? $"開始時に 78{CheckStrings.Celsius} 以上なら始めず、実行中に 83{CheckStrings.Celsius} に達したら止めます。"
+                    : $"It does not start at 78{CheckStrings.Celsius} or above, and stops if the GPU reaches 83{CheckStrings.Celsius}.";
+                // The whole sentence as it is written: no space is hidden before "止めます" (the gap there in the picture is the glyph's own side space).
+                Assert.Equal(limits, lines[1]);
+
+                var room = (760 - 16 - (2 * 12)) * label.DeviceDpi / 96; // the window less its frame, and the 12 px padding of the label on each side
+                foreach (var line in lines)
+                {
+                    var width = TextRenderer.MeasureText(line, label.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                    Assert.True(width <= room, $"{language}: \"{line}\" is {width} px wide, the narrowest window leaves {room} px.");
+                }
+            });
+        }
     }
 
     [Fact]

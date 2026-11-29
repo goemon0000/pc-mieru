@@ -220,4 +220,71 @@ public class CheckStringsTests
         Assert.Equal("測れず", CheckFormat.VerdictWord(CheckVerdict.Unavailable));
         Assert.Equal("参考", CheckFormat.VerdictWord(ItemVerdict.Info));
     }
+
+    [Fact]
+    public void A_temperature_keeps_its_number_and_its_unit_together_in_both_languages()
+    {
+        // A Label breaks a line at a plain space, so every degree sign of the table follows its number after a no-break space and is followed by "C"
+        // (CheckStrings.Celsius), or is the one-character "℃" after a no-break space. GDI cannot be told to keep "°" with "C" (see the constant), and it draws
+        // the joiners it does not know as boxes, so none of them may sit in a string either.
+        const char noBreakSpace = '\u00A0';
+        char[] joiners = ['\u2060', '\uFEFF', '\u200D', '\u034F', '\u200B'];
+        var seen = 0;
+        var loose = new List<string>();
+        foreach (var entry in CheckStrings.All)
+        {
+            foreach (var (language, text) in new[] { (Language.Ja, entry.Ja), (Language.En, entry.En) })
+            {
+                Assert.True(text.IndexOfAny(joiners) < 0, $"{entry.Key} ({language}) holds an invisible joiner that GDI draws as a box.");
+                for (var i = 0; i < text.Length; i++)
+                {
+                    if (text[i] is not ('\u00B0' or '\u2103'))
+                    {
+                        continue;
+                    }
+
+                    seen++;
+                    var numberFirst = i >= 2 && text[i - 1] == noBreakSpace && (char.IsDigit(text[i - 2]) || text[i - 2] == '}');
+                    var unitWhole = text[i] == '\u2103' || (i + 1 < text.Length && text[i + 1] == 'C');
+                    if (!numberFirst || !unitWhole)
+                    {
+                        loose.Add($"{entry.Key} ({language}): {text}");
+                    }
+                }
+            }
+        }
+
+        // The scan must really see the temperatures: the intro (2 limits x 2 languages), the refused start, the thermal stop and the unit template.
+        Assert.True(seen >= 10, $"Only {seen} degree signs were looked at.");
+        Assert.Empty(loose);
+        Assert.Equal("\u00A0\u00B0C", CheckStrings.Celsius);
+    }
+
+    [Fact]
+    public void The_gpu_rate_line_says_what_a_giter_per_second_is_in_the_words_of_the_results_legend()
+    {
+        // "795 Giter/s (billion iterations/s)" read as if the speed itself were "billion iterations/s". The bracket now defines the unit,
+        // with the legend of the results table (gui.chk.evf.giters); the Japanese bracket is the legend without its last words, to keep the line short.
+        var progress = new CheckProgress(Guid.NewGuid(), CheckStage.Loading, 3, 30, 795.2, "Giter/s");
+        using var locale = Harness.Locale(Language.Ja);
+        Assert.Equal("計算の速さ 795 Giter/秒（1 Giter/秒 = 1 秒に 10 億回）", CheckFormat.RateText(progress));
+        var ja = Between(CheckFormat.RateText(progress), '（', '）');
+        Assert.StartsWith(ja, Strings.Get("gui.chk.evf.giters", Language.Ja), StringComparison.Ordinal);
+
+        Strings.Current = Language.En;
+        Assert.Equal("Rate 795 Giter/s (1 Giter/s = one billion iterations per second)", CheckFormat.RateText(progress));
+        var en = Between(CheckFormat.RateText(progress), '(', ')');
+        Assert.Equal(Strings.Get("gui.chk.evf.giters", Language.En), en);
+
+        // The other units keep their line.
+        Assert.Equal("Current rate: 5,300 MiB/s", CheckFormat.RateText(new CheckProgress(Guid.NewGuid(), CheckStage.Loading, 5, 30, 5300, "MiB/s")));
+    }
+
+    private static string Between(string text, char open, char close)
+    {
+        var start = text.IndexOf(open);
+        var end = text.LastIndexOf(close);
+        Assert.True(start >= 0 && end > start, text);
+        return text.Substring(start + 1, end - start - 1);
+    }
 }
