@@ -26,23 +26,26 @@ public sealed class TxInUseTests
     }
 
     /// <summary>
-    /// A recovery that runs after the test let go of a file it held. Something outside the test (a virus scanner, the indexer) can still have a file that was closed a moment ago for a few milliseconds, and that is
-    /// "busy" by design (the journal stays and the same recovery runs again), so a busy result is asked again, up to two seconds. A recovery that is still busy then (nothing in this process holds anything) is returned
-    /// as it is, and the test fails with the detail of the result. How many Busy answers it took is written to the test output, so a machine whose scanner is slow shows it (and a test that began to need more
-    /// than a few is seen before it fails).
+    /// A recovery that runs after the test let go of every handle it opened, so it is asked once. It used to be asked again for up to two seconds, as if a scanner could still hold a file that was just closed; the
+    /// Busy answers it waited out were the test's own handles (a launcher called on each of the three attempts opened one each time and closed only the last, and the other two stayed open until the garbage
+    /// collector finalized them: run 46302360318). A recovery that is still busy names who holds each install file (Restart Manager, which only reads), so a holder in this process is told apart from another program.
     /// </summary>
     private TxResult RecoverWhenLetGo(Rig rig, bool automatic = false)
     {
         var result = rig.Recover(automatic: automatic);
-        var busy = 0;
-        for (var again = 0; again < 20 && result.Outcome == TxOutcome.Busy; again++)
+        if (result.Outcome == TxOutcome.Busy)
         {
-            busy++;
-            Thread.Sleep(100);
-            result = rig.Recover(automatic: automatic);
+            foreach (var file in Directory.GetFiles(rig.Install))
+            {
+                var holders = RestartManager.ReadHolders(file);
+                if (holders is null || holders.Count > 0)
+                {
+                    var who = holders is null ? "unknown" : string.Join(", ", holders.Select(h => h.Pid == Environment.ProcessId ? $"this test process ({h.Pid})" : $"{h.Name} ({h.Pid})"));
+                    _output.WriteLine($"RecoverWhenLetGo: busy; {Path.GetFileName(file)} is held by {who}");
+                }
+            }
         }
 
-        _output.WriteLine($"RecoverWhenLetGo: {busy} Busy answer(s) before it was let go (limit 20, 100 ms apart); the result: {result.Outcome}");
         return result;
     }
 
@@ -198,8 +201,8 @@ public sealed class TxInUseTests
         FileStream? holder = null;
         var launcher = new FakeLauncher(LaunchVerdict.Failed)
         {
-            // The new version has started and something keeps its new core open, so that it cannot be renamed, replaced or deleted.
-            OnCall = _ => holder = new FileStream(Path.Combine(rig.Install, "PcMieru.Core.dll"), FileMode.Open, FileAccess.Read, FileShare.Read),
+            // The new version has started and something keeps its new core open, so that it cannot be renamed, replaced or deleted. The launcher is called on each of the three attempts: the file is opened once.
+            OnCall = _ => holder ??= new FileStream(Path.Combine(rig.Install, "PcMieru.Core.dll"), FileMode.Open, FileAccess.Read, FileShare.Read),
         };
         TxResult result;
         try
@@ -207,6 +210,7 @@ public sealed class TxInUseTests
             result = rig.Swap(Rig.Seams(launcher: launcher));
 
             Assert.Equal((TxOutcome.Busy, TxReason.FilesInUse), (result.Outcome, result.Reason));
+            Assert.Equal(TxLimits.MaxLaunchAttempts, launcher.Calls.Count);
             Assert.False(result.InstallUsable);
             Assert.True(File.Exists(rig.Paths.Journal), "the journal stays: it is what the next recovery goes on from");
             Assert.Equal(TxPhase.Rollback, ReadJournal(rig).Phase);
