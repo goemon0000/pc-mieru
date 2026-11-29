@@ -94,7 +94,7 @@ public partial class WorkflowPolicyTests
         // 2026-11-22: the Update tests used the whole 20 minutes of the job and the log said nothing about where. A hung test is now stopped after the blame time and named.
         var yaml = Read(".github", "workflows", "ci.yml");
         var tests = Steps(yaml).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
-        Assert.Equal(3, tests.Length); // the rest, then the WARP tests alone, then the timing tests alone (Ci_and_release_run_the_warp_and_timing_tests_after_the_rest_each_in_a_step_of_their_own)
+        Assert.Equal(2, tests.Length); // the rest, then the WARP tests alone (Ci_and_release_run_the_warp_tests_after_the_rest_in_a_step_of_their_own)
 
         // The hang timeout of every step must come before the job's own limit, or it can never be the one that speaks.
         var limit = int.Parse(Regex.Match(yaml, @"^  test:\s*\r?\n(?:    .*\r?\n)*?    timeout-minutes:\s*(?<n>\d+)", RegexOptions.Multiline).Groups["n"].Value);
@@ -112,20 +112,20 @@ public partial class WorkflowPolicyTests
     }
 
     [Fact]
-    public void Ci_and_release_run_the_warp_and_timing_tests_after_the_rest_each_in_a_step_of_their_own()
+    public void Ci_and_release_run_the_warp_tests_after_the_rest_in_a_step_of_their_own()
     {
         // 2026-11-29: the v0.7.0 Release failed again and again, each time on a timing assert. The tests that create a WARP (software D3D11) device use every CPU
         // of a small runner, and the tests that assert on the wall clock (samples in a window, elapsed time) starve beside any other test project. So the rest runs
         // without both, then the WARP tests run in one step, alone, then the timing tests in one step, alone.
+        // 2026-11-30: the timing tests now run on a hand-moved clock or on signals, so they are back with the rest and their step is gone (No_test_asserts_on_the_wall_clock_in_a_step_of_its_own).
         foreach (var name in new[] { "ci.yml", "release.yml" })
         {
             var tests = Steps(Read(".github", "workflows", name)).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
-            Assert.True(tests.Length == 3, $"{name}: expected the test step, the WARP step and the timing step, found {tests.Length} dotnet test steps");
+            Assert.True(tests.Length == 2, $"{name}: expected the test step and the WARP step, found {tests.Length} dotnet test steps");
 
             // RealMachine stays out of the first (nothing of the rest is taken away), the others run only their own category, on the same solution, in this order.
-            Assert.Contains("--filter \"Category!=RealMachine&Category!=Warp&Category!=Timing\"", CodeOf(tests[0]), StringComparison.Ordinal);
+            Assert.Contains("--filter \"Category!=RealMachine&Category!=Warp\"", CodeOf(tests[0]), StringComparison.Ordinal);
             Assert.Contains("--filter \"Category=Warp\"", CodeOf(tests[1]), StringComparison.Ordinal);
-            Assert.Contains("--filter \"Category=Timing\"", CodeOf(tests[2]), StringComparison.Ordinal);
 
             // The rest runs one test project at a time: seven test hosts at once on the runner starved waits of 5 s (CI 46251082268).
             Assert.Matches(@"\s-m:1\s", CodeOf(tests[0]));
@@ -134,6 +134,20 @@ public partial class WorkflowPolicyTests
                 Assert.Contains("PcMieru.slnx", CodeOf(test), StringComparison.Ordinal);
             }
         }
+    }
+
+    [Fact]
+    public void No_test_asserts_on_the_wall_clock_in_a_step_of_its_own()
+    {
+        // 2026-11-30: 21 tests that asserted on the wall clock failed on a slow runner and were set apart in a step of their own (11-29); they were then
+        // rewritten on a hand-moved clock (TimeProvider) or on signals. A test that needs the real clock is a test to rewrite, not one to set apart again.
+        var marked = Directory.EnumerateFiles(Path.Combine(RepoRoot(), "tests"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                     && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            .Where(f => File.ReadAllText(f).Contains("\"Category\", \"Timing\"", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(RepoRoot(), f))
+            .ToArray();
+        Assert.Empty(marked);
     }
 
     [Fact]

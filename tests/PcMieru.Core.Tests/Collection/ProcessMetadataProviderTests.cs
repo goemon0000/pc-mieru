@@ -4,7 +4,6 @@ using Xunit.Abstractions;
 
 namespace PcMieru.Core.Tests.Collection;
 
-[Collection("Timing")]
 public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
 {
     private static readonly SignatureInfo Signed = new(SignatureState.SignedEmbedded, "Test Signer");
@@ -322,23 +321,23 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
         Assert.All(peeked, Assert.Null);
     }
 
-    [Trait("Category", "Timing")]
     [Fact]
     public async Task Peeking_an_unknown_process_gives_null_at_once_and_starts_the_read_so_a_later_peek_finds_it()
     {
+        // The read is held until the test lets it go, so a PeekMany that waited for it could only come back after the 30 s guard, with the facts and not null.
+        var entered = new ManualResetEventSlim(false);
         var release = new ManualResetEventSlim(false);
-        var reader = new FakeReader { Stable = key => { release.Wait(5000); return Facts($@"C:\Test\peek{key.Pid}.exe"); } };
+        var reader = new FakeReader { Stable = key => { entered.Set(); release.Wait(TimeSpan.FromSeconds(30)); return Facts($@"C:\Test\peek{key.Pid}.exe"); } };
         var provider = Make(reader);
 
-        var clock = Stopwatch.StartNew();
         var first = provider.PeekMany([Key(300)]);
-        Assert.True(clock.ElapsedMilliseconds < 1000, "PeekMany waited for the read");
         Assert.Null(Assert.Single(first));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(30)), "the peek did not start the read");
 
         release.Set();
         ProcessDetails? found = null;
         var deadline = Stopwatch.StartNew();
-        while (found is null && deadline.Elapsed < TimeSpan.FromSeconds(5))
+        while (found is null && deadline.Elapsed < TimeSpan.FromSeconds(30))
         {
             found = provider.PeekMany([Key(300)])[0];
             await Task.Delay(20);
