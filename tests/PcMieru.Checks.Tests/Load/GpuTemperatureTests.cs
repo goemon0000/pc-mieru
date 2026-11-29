@@ -331,7 +331,7 @@ public sealed class GpuTemperatureTests
     private static void WaitUntil(Func<bool> condition)
     {
         var sw = Stopwatch.StartNew();
-        while (!condition() && sw.Elapsed < TimeSpan.FromSeconds(5))
+        while (!condition() && sw.Elapsed < TimeSpan.FromSeconds(30))
         {
             Thread.Sleep(5);
         }
@@ -346,21 +346,21 @@ public sealed class GpuTemperatureTests
         using var reader = new GpuTemperatureReader(source);
         try
         {
-            var sw = Stopwatch.StartNew();
+            // That the read was not awaited is shown by where the source is, not by a stopwatch: it answered TimedOut while the source is still inside
+            // its read, held shut until the finally below. (A bound on the time it took measured the machine: a CI VM once took 7 s for the 80 ms.)
             var first = reader.Read(TimeSpan.FromMilliseconds(80), CancellationToken.None);
-            var took = sw.Elapsed;
 
             Assert.Equal(GpuTemperatureReadStatus.TimedOut, first.Status);
-            Assert.True(took < TimeSpan.FromSeconds(2), $"the read waited {took}");
+            Assert.False(source.Gate.IsSet);
             Assert.Equal(1, reader.AbandonedReads);
             Assert.True(reader.Busy);
             Assert.True(reader.HungRead, "a read that missed its deadline and is still inside the source is a hung read");
 
-            // While the read is inside the source no second request is made: one thread in the library at most.
-            sw.Restart();
+            // While the read is inside the source no second request is made: one thread in the library at most. Busy is answered before any wait
+            // (a read that waited would have ended TimedOut, or with the late 99).
             var second = reader.Read(TimeSpan.FromSeconds(10), CancellationToken.None);
             Assert.Equal(GpuTemperatureReadStatus.Busy, second.Status);
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2));
+            Assert.False(source.Gate.IsSet);
             Assert.Equal(1, source.Calls);
         }
         finally
@@ -387,12 +387,12 @@ public sealed class GpuTemperatureTests
         try
         {
             cts.CancelAfter(TimeSpan.FromMilliseconds(50));
-            var sw = Stopwatch.StartNew();
 
             var read = reader.Read(TimeSpan.FromSeconds(30), cts.Token);
 
+            // The source is still shut and the deadline is 30 s: only the cancel can have ended the wait.
             Assert.Equal(GpuTemperatureReadStatus.Cancelled, read.Status);
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5));
+            Assert.False(source.Gate.IsSet);
             Assert.Equal(1, reader.AbandonedReads);
             Assert.True(reader.Busy);
             Assert.False(reader.HungRead, "a read cut short by a stop is not a read that missed its deadline");
