@@ -18,7 +18,7 @@ internal sealed class GuardedStage<T>
     /// <param name="wait">The join itself: true when the task finished within the limit. Tests give their own to decide when a join gives up; null keeps <c>task.Wait(limit)</c>.</param>
     public GuardedStage(Func<Task, TimeSpan, bool>? wait = null)
     {
-        _wait = wait ?? static (task, limit) => task.Wait(limit);
+        _wait = wait ?? (static (task, limit) => task.Wait(limit));
     }
 
     /// <summary>True while a call that was started earlier has not returned (it timed out on a previous tick).</summary>
