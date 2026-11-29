@@ -224,26 +224,28 @@ public class CheckStringsTests
     [Fact]
     public void A_temperature_keeps_its_number_and_its_unit_together_in_both_languages()
     {
-        // A Label may break a line at a plain space, and between "°" and "C" (the GPU intro wrapped as "83 °" / "C."): every unit of a temperature in
-        // the table is "no-break space + degree + word joiner + C" (CheckStrings.Celsius), or the one-character "no-break space + ℃".
-        const char noBreakSpace = ' ';
-        const char wordJoiner = '⁠';
+        // A Label breaks a line at a plain space, so every degree sign of the table follows its number after a no-break space and is followed by "C"
+        // (CheckStrings.Celsius), or is the one-character "℃" after a no-break space. GDI cannot be told to keep "°" with "C" (see the constant), and it draws
+        // the joiners it does not know as boxes, so none of them may sit in a string either.
+        const char noBreakSpace = '\u00A0';
+        char[] joiners = ['\u2060', '\uFEFF', '\u200D', '\u034F', '\u200B'];
         var seen = 0;
         var loose = new List<string>();
         foreach (var entry in CheckStrings.All)
         {
             foreach (var (language, text) in new[] { (Language.Ja, entry.Ja), (Language.En, entry.En) })
             {
+                Assert.True(text.IndexOfAny(joiners) < 0, $"{entry.Key} ({language}) holds an invisible joiner that GDI draws as a box.");
                 for (var i = 0; i < text.Length; i++)
                 {
-                    if (text[i] is not ('°' or '℃'))
+                    if (text[i] is not ('\u00B0' or '\u2103'))
                     {
                         continue;
                     }
 
                     seen++;
                     var numberFirst = i >= 2 && text[i - 1] == noBreakSpace && (char.IsDigit(text[i - 2]) || text[i - 2] == '}');
-                    var unitWhole = text[i] == '℃' || (i + 2 < text.Length && text[i + 1] == wordJoiner && text[i + 2] == 'C');
+                    var unitWhole = text[i] == '\u2103' || (i + 1 < text.Length && text[i + 1] == 'C');
                     if (!numberFirst || !unitWhole)
                     {
                         loose.Add($"{entry.Key} ({language}): {text}");
@@ -255,7 +257,7 @@ public class CheckStringsTests
         // The scan must really see the temperatures: the intro (2 limits x 2 languages), the refused start, the thermal stop and the unit template.
         Assert.True(seen >= 10, $"Only {seen} degree signs were looked at.");
         Assert.Empty(loose);
-        Assert.Equal(" °⁠C", CheckStrings.Celsius);
+        Assert.Equal("\u00A0\u00B0C", CheckStrings.Celsius);
     }
 
     [Fact]

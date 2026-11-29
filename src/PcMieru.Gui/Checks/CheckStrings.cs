@@ -12,11 +12,13 @@ internal static class CheckStrings
     public const string ItemPrefix = "gui.chk.item.";
 
     /// <summary>
-    /// The unit of a temperature written inside a sentence: no-break space, degree sign, word joiner, "C". The no-break space keeps the number with its
-    /// unit. The word joiner is there because the text a Label draws (GDI) may break a line between "°" and "C" ("83 °" at the end of a line, "C." at
-    /// the start of the next). Every "n °C" of this table is written with it, so a temperature is never split.
+    /// The unit of a temperature written inside a sentence: no-break space, degree sign, "C". The no-break space keeps the number with its unit
+    /// (a Label draws with GDI, which breaks at a plain space: "83" at the end of a line, "°C" at the start of the next). Nothing in the text can keep
+    /// "°" with "C": GDI breaks between them (the GPU intro wrapped as "83 °" / "C.") and ignores every joiner tried (the word joiner U+2060 is drawn
+    /// as a box; U+FEFF, U+200D and U+034F change nothing; ℃ is broken off its number as well). So a sentence with a temperature is kept off the
+    /// wrap instead: the GPU intro puts the limits on a line of their own (gui.chk.load.intro.join), and a test checks that line against the narrowest window.
     /// </summary>
-    internal const string Celsius = " °⁠C";
+    internal const string Celsius = "\u00A0\u00B0C";
 
     private static StringEntry Item(string id, string ja, string en) => new(ItemPrefix + id, ja, en);
 
@@ -68,7 +70,8 @@ internal static class CheckStrings
         new("gui.chk.gpu.choose", "試験する GPU を選ぶと、負荷をかけられます。", "Choose a GPU to enable Start load."),
         // The temperatures are the engine's (GpuTemperaturePolicy: refused at 78 C, stopped at 83 C); the Checks library gives no text, so they are written here.
         new("gui.chk.load.intro.gpu.limits", $"開始時に 78{Celsius} 以上なら始めず、実行中に 83{Celsius} に達したら止めます。", $"It does not start at 78{Celsius} or above, and stops if the GPU reaches 83{Celsius}."),
-        new("gui.chk.load.intro.join", "{first}{second}", "{first} {second}"),
+        // The limits are a line of their own: one run-on paragraph wrapped anywhere, and at the default window it broke between "°" and "C".
+        new("gui.chk.load.intro.join", "{first}\n{second}", "{first}\n{second}"),
         new("gui.chk.gpu.stopnote", "GPU の故障とは限りません。冷え方を確かめ、温度が下がってから試し直してください。", "This does not necessarily mean the GPU is faulty. Check its cooling and try again once it has cooled down."),
         new("gui.chk.state.notstarted", "開始しませんでした", "Not started"),
         // A GPU row that was cut short by a stop but still shows a number: the number is kept, and the cell says what it is not (a count, or a score that was not judged).

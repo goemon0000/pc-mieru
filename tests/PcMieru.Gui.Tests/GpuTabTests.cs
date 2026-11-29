@@ -581,6 +581,36 @@ public sealed class GpuTabTests
     }
 
     [Fact]
+    public void The_gpu_intro_puts_the_limits_on_a_line_of_their_own_that_fits_the_narrowest_window()
+    {
+        // GDI breaks a Label's text between "°" and "C" and nothing in the text can stop it (see CheckStrings.Celsius), so the sentence with the temperatures
+        // must never need a wrap: it is a line of its own, and each line is shorter than the room of the narrowest window (MainForm.MinimumSize is 760 wide).
+        foreach (var language in new[] { Language.Ja, Language.En })
+        {
+            Ui.Run(ui =>
+            {
+                using var rig = new Rig(Open(() => new ScriptedRunner(), new InMemoryCheckHistory([]), new FakeGpuDeviceSource(2)), language);
+                PickGpu(ui, rig);
+                var label = rig.Load.IntroLabel;
+                var lines = label.Text.Split('\n');
+                Assert.Equal(2, lines.Length);
+                var limits = language == Language.Ja
+                    ? $"開始時に 78{CheckStrings.Celsius} 以上なら始めず、実行中に 83{CheckStrings.Celsius} に達したら止めます。"
+                    : $"It does not start at 78{CheckStrings.Celsius} or above, and stops if the GPU reaches 83{CheckStrings.Celsius}.";
+                // The whole sentence as it is written: no space is hidden before "止めます" (the gap there in the picture is the glyph's own side space).
+                Assert.Equal(limits, lines[1]);
+
+                var room = (760 - 16 - (2 * 12)) * label.DeviceDpi / 96; // the window less its frame, and the 12 px padding of the label on each side
+                foreach (var line in lines)
+                {
+                    var width = TextRenderer.MeasureText(line, label.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                    Assert.True(width <= room, $"{language}: \"{line}\" is {width} px wide, the narrowest window leaves {room} px.");
+                }
+            });
+        }
+    }
+
+    [Fact]
     public void The_cpu_and_memory_results_are_shown_as_before()
     {
         // The count and the score of a stopped CPU run keep their plain text (the "checked only until the stop" words are the GPU's), and the memory rate its line.
