@@ -441,12 +441,13 @@ public sealed class CpuCheckProcedureTests
     {
         using var release = new ManualResetEventSlim();
         var session = new FakeCpuSession(Cpus.Uniform(2));
-        using var rig = new RunRig(cpuSessionFactory: () => session);
-        var log = new ProgressLog { OnReport = _ => release.Wait(TimeSpan.FromSeconds(20)) };
+        using var rig = new RunRig(cpuSessionFactory: () => session, progressPatience: CheckRunner.ProgressPatience); // the product's patience is under test
+        var log = new ProgressLog { OnReport = _ => release.Wait(TimeSpan.FromSeconds(60)) };
 
         try
         {
-            var run = await rig.RunAsync(Default, log).WaitAsync(TimeSpan.FromSeconds(10));
+            // No upper bound on how long the run takes: a run that waited for the handler would still be waiting when this safety net ends it.
+            var run = await rig.RunAsync(Default, log).WaitAsync(TimeSpan.FromSeconds(30));
 
             Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
             Assert.True(run.IsSaved);
@@ -465,12 +466,12 @@ public sealed class CpuCheckProcedureTests
         using var release = new ManualResetEventSlim();
         using var cts = new CancellationTokenSource();
         var session = new FakeCpuSession(Cpus.Uniform(2)) { OnWait = n => { if (n == 4) { cts.Cancel(); } } };
-        using var rig = new RunRig(cpuSessionFactory: () => session);
-        var log = new ProgressLog { OnReport = _ => release.Wait(TimeSpan.FromSeconds(20)) };
+        using var rig = new RunRig(cpuSessionFactory: () => session, progressPatience: CheckRunner.ProgressPatience); // the product's patience is under test
+        var log = new ProgressLog { OnReport = _ => release.Wait(TimeSpan.FromSeconds(60)) };
 
         try
         {
-            var run = await rig.RunAsync(Default, log, cts.Token).WaitAsync(TimeSpan.FromSeconds(10));
+            var run = await rig.RunAsync(Default, log, cts.Token).WaitAsync(TimeSpan.FromSeconds(30));
 
             Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
             Assert.True(run.IsSaved);

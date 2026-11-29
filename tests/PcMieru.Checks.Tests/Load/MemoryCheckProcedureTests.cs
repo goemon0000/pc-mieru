@@ -636,12 +636,13 @@ public sealed class MemoryCheckProcedureTests
     {
         using var release = new ManualResetEventSlim();
         var session = FakeMemorySession.Planned(4);
-        using var rig = new RunRig(memorySessionFactory: () => session);
-        var log = new ProgressLog { OnReport = _ => release.Wait(TimeSpan.FromSeconds(20)) };
+        using var rig = new RunRig(memorySessionFactory: () => session, progressPatience: CheckRunner.ProgressPatience); // the product's patience is under test
+        var log = new ProgressLog { OnReport = _ => release.Wait(TimeSpan.FromSeconds(60)) };
 
         try
         {
-            var run = await rig.RunAsync(Default, log).WaitAsync(TimeSpan.FromSeconds(10));
+            // No upper bound on how long the run takes: a run that waited for the handler would still be waiting when this safety net ends it.
+            var run = await rig.RunAsync(Default, log).WaitAsync(TimeSpan.FromSeconds(30));
 
             Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
             Assert.True(run.IsSaved);
