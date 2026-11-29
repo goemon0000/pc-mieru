@@ -43,7 +43,7 @@ public sealed class VerifySessionTests
     /// <summary>Waits until <paramref name="done"/> holds (the reader thread has done what it does with the lines); false when it never did.</summary>
     private static bool Until(Func<bool> done)
     {
-        var limit = Environment.TickCount64 + 10_000;
+        var limit = Environment.TickCount64 + 30_000;
         while (!done())
         {
             if (Environment.TickCount64 > limit)

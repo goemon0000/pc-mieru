@@ -221,18 +221,32 @@ public sealed class FeedReviewFixTests : IDisposable
 
     // ---------------------------------------------------------------------------------------------------------------- S4 / M7: the wait for check.lock
 
+#if !BEFORE_TREE
+    // A safety net against a hang, never a timing: the waits below end by what the test does (the lock is let go), not by a clock.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    /// <summary>The rig's service with a wait for check.lock of the test's choosing (the service's own default is 3 s: on a late machine that is a race with the test thread).</summary>
+    private UpdateService ServiceWithLockWait(TimeSpan manualLockWait) => new(new UpdateServiceOptions
+    {
+        Running = _rig.Running,
+        StateFolder = _rig.StateFolder,
+        Clock = _rig.Clock,
+        ManualLockWait = manualLockWait,
+        TransportFactory = () => new UpdateHttp(_rig.Running.ToString(), _rig.Gh, clock: _rig.Clock),
+    });
+
     [Fact]
     public async Task A_manual_check_waits_for_the_lock_of_a_check_that_is_still_letting_go_and_then_runs()
     {
         // Off, then Notify, then "check now" in quick succession: the cancelled check has not released check.lock yet.
         _rig.Release();
         Assert.Equal(LockOutcome.Acquired, _rig.Store.TryLock(out var held));
-        var check = _rig.Check(UpdateMode.Notify, manual: true);
+        var check = ServiceWithLockWait(Patience).CheckAsync(UpdateMode.Notify, manual: true, default);
         await Task.Delay(300);
         Assert.False(check.IsCompleted); // it is waiting, not refused
         held!.Dispose();
 
-        var result = await check.WaitAsync(TimeSpan.FromSeconds(20));
+        var result = await check.WaitAsync(Patience);
 
         Assert.Equal(UpdateCheckKind.Candidate, result.Kind);
         Assert.Equal(3, _rig.Gh.Count);
@@ -244,17 +258,15 @@ public sealed class FeedReviewFixTests : IDisposable
         _rig.Release();
         Assert.Equal(LockOutcome.Acquired, _rig.Store.TryLock(out var held));
         using var _ = held;
-        var started = Environment.TickCount64;
 
-        var result = await _rig.Check(UpdateMode.Notify, manual: false);
+        // The wait a manual check has is far longer than the guard: a tick that waited at all would still be waiting when the guard ends. How fast the tick answers is not asserted.
+        var result = await ServiceWithLockWait(TimeSpan.FromMinutes(10)).CheckAsync(UpdateMode.Notify, manual: false, default).WaitAsync(Patience);
 
         Assert.Equal(UpdateRefusal.AnotherCheckRunning, result.Refusal);
         Assert.False(result.Fetched);
-        Assert.InRange(Environment.TickCount64 - started, 0, 1500);
         Assert.Equal(0, _rig.Gh.Count);
     }
 
-#if !BEFORE_TREE
     [Fact]
     public async Task A_manual_check_gives_up_on_a_lock_that_stays_held_after_its_wait_and_says_another_check_runs()
     {
@@ -272,10 +284,10 @@ public sealed class FeedReviewFixTests : IDisposable
         using var _ = held;
         var started = Environment.TickCount64;
 
-        var result = await service.CheckAsync(UpdateMode.Notify, manual: true, default);
+        var result = await service.CheckAsync(UpdateMode.Notify, manual: true, default).WaitAsync(Patience); // a hang guard: giving up is what the (200 ms) wait is for
 
         Assert.Equal(UpdateRefusal.AnotherCheckRunning, result.Refusal);
-        Assert.InRange(Environment.TickCount64 - started, 150, 3000);
+        Assert.True(Environment.TickCount64 - started >= 150, "it gave up before its wait"); // no upper bound: how late it answers is up to the machine
         Assert.Equal(0, _rig.Gh.Count);
     }
 

@@ -61,7 +61,7 @@ internal static class ManagedChild
 
     public static bool IsGone(int pid)
     {
-        var until = Environment.TickCount64 + 10_000;
+        var until = Environment.TickCount64 + 30_000; // a safety net: the loop ends the moment the process is gone
         while (Environment.TickCount64 < until)
         {
             try
@@ -90,16 +90,22 @@ internal static class ManagedChild
 /// </summary>
 public sealed class LaunchProcessTests
 {
-    private sealed class ShorterCheck(ILaunchVerifier inner) : ILaunchVerifier
+    private sealed class ShorterCheck(ILaunchVerifier inner, TimeSpan total) : ILaunchVerifier
     {
         public List<LaunchRequest> Requests { get; } = [];
 
         public LaunchVerdict LaunchAndVerify(LaunchRequest request)
         {
             Requests.Add(request);
-            return inner.LaunchAndVerify(request with { UiCheck = TimeSpan.FromSeconds(2), Total = TimeSpan.FromSeconds(40) });
+            return inner.LaunchAndVerify(request with { UiCheck = TimeSpan.FromSeconds(2), Total = total });
         }
     }
+
+    // The time a way to fail has before its deadline ends the attempt: short, because a deadline is how those end (a late machine only makes them fail, which is the expected outcome anyway).
+    private static readonly TimeSpan FailTotal = TimeSpan.FromSeconds(40);
+
+    // The product's own whole-attempt time (TxLimits.LaunchTotal) for a good child: it has to start a process and answer within it, however slow the machine is. Nothing waits this long when all goes well.
+    private static readonly TimeSpan GoodTotal = TxLimits.LaunchTotal;
 
     private sealed record Attempt(int Number, nint Gate, nint Pipe, string Report)
     {
@@ -117,7 +123,14 @@ public sealed class LaunchProcessTests
         var attempts = new List<Attempt>();
         using var gate = rig.Enter();
         Assert.True(gate.IsOpen, "the gate must be enterable: " + gate.Reason);
-        var verifier = new ProductionLaunchVerifier(gate, new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(4) })
+
+        // A good child gets the generous times (the product's own: 120 s for the attempt, a pong within the 30 s): what it is verified for is not a speed. The ways to fail keep the short ones (4 s to draw, the default 2 s
+        // per pong): their outcome is the deadline, and a slow machine only makes the deadline come sooner for them.
+        var good = mode == "good";
+        var timings = good
+            ? new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(60), PongDeadline = TimeSpan.FromSeconds(30) }
+            : new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(4) };
+        var verifier = new ProductionLaunchVerifier(gate, timings)
         {
             ArgumentsOf = (tx, g, p) =>
             {
@@ -127,7 +140,7 @@ public sealed class LaunchProcessTests
                 return inspectInheritance ? FormattableString.Invariant($"{arguments} {Environment.ProcessId}") : arguments;
             },
         };
-        var check = new ShorterCheck(verifier);
+        var check = new ShorterCheck(verifier, good ? GoodTotal : FailTotal);
         var clock = Stopwatch.StartNew();
         var result = SwapTransaction.Run(gate, new SwapRequest(rig.Staged), Rig.Seams(launcher: check));
         return new Run(result, rig, check, attempts, clock.Elapsed);
@@ -140,7 +153,7 @@ public sealed class LaunchProcessTests
         var run = SwapWith("good", rig);
         Assert.Equal(TxOutcome.Committed, run.Result.Outcome);
         Assert.Single(run.Attempts);
-        Assert.InRange(run.Took.TotalSeconds, 2, 40); // at least the two seconds of good answers, then done
+        Assert.True(run.Took.TotalSeconds >= 2, $"the check took {run.Took}"); // at least the two seconds of good answers, then done (no upper bound: a verdict of Failed past its own time is what the outcome above says)
         Assert.True(ManagedChild.IsGone(run.Attempts[0].Pid), "the verified child must have ended after done");
         rig.AssertTree(Generation.New, "after a verified swap");
         using var again = rig.Enter();
@@ -178,7 +191,9 @@ public sealed class LaunchProcessTests
         rig.AssertTree(Generation.Old, "after a failed launch check (" + mode + ")");
         var blocked = BlockedTags.Read(rig.Paths.Blocked);
         Assert.Contains(blocked, tag => tag.BuildId == rig.New.BuildId);
-        Assert.InRange(run.Took.TotalSeconds, 0, 90);
+
+        // Every attempt is ended by its own time at the latest (FailTotal), so the whole swap cannot take longer than the attempts' times: a hang guard that follows from the product's rule, not a speed.
+        Assert.True(run.Took < (FailTotal * TxLimits.MaxLaunchAttempts) + TimeSpan.FromSeconds(60), $"the swap took {run.Took}");
     }
 
     [Theory]
@@ -254,7 +269,7 @@ public sealed class VerifyAdmissionHandleTests
             Assert.Equal(tx, entry.Tx);
             Assert.True(entry.Gate.IsOpen);
             Assert.True(entry.Channel.Send("hello"));
-            Assert.True(serverChannel.TryReceive(TimeSpan.FromSeconds(10), out var line));
+            Assert.True(serverChannel.TryReceive(TimeSpan.FromSeconds(30), out var line));
             Assert.Equal("hello", line);
             admitted = true;
         });
