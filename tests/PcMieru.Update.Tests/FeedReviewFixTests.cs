@@ -221,10 +221,13 @@ public sealed class FeedReviewFixTests : IDisposable
 
     // ---------------------------------------------------------------------------------------------------------------- S4 / M7: the wait for check.lock
 
-#if !BEFORE_TREE
     // A safety net against a hang, never a timing: the waits below end by what the test does (the lock is let go), not by a clock.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
+#if BEFORE_TREE
+    /// <summary>The earlier code has no option for the wait: the rig's own service (so the first two tests below still build there).</summary>
+    private UpdateService ServiceWithLockWait(TimeSpan manualLockWait) => _rig.Service();
+#else
     /// <summary>The rig's service with a wait for check.lock of the test's choosing (the service's own default is 3 s: on a late machine that is a race with the test thread).</summary>
     private UpdateService ServiceWithLockWait(TimeSpan manualLockWait) => new(new UpdateServiceOptions
     {
@@ -234,6 +237,7 @@ public sealed class FeedReviewFixTests : IDisposable
         ManualLockWait = manualLockWait,
         TransportFactory = () => new UpdateHttp(_rig.Running.ToString(), _rig.Gh, clock: _rig.Clock),
     });
+#endif
 
     [Fact]
     public async Task A_manual_check_waits_for_the_lock_of_a_check_that_is_still_letting_go_and_then_runs()
@@ -267,6 +271,7 @@ public sealed class FeedReviewFixTests : IDisposable
         Assert.Equal(0, _rig.Gh.Count);
     }
 
+#if !BEFORE_TREE
     [Fact]
     public async Task A_manual_check_gives_up_on_a_lock_that_stays_held_after_its_wait_and_says_another_check_runs()
     {

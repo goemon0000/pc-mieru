@@ -90,22 +90,17 @@ internal static class ManagedChild
 /// </summary>
 public sealed class LaunchProcessTests
 {
-    private sealed class ShorterCheck(ILaunchVerifier inner, TimeSpan total) : ILaunchVerifier
+    // Only the ping phase is shortened. The attempt's own Total stays the product's (TxLimits.LaunchTotal, 120 s): no mode below can reach it, so what ends a failing attempt is a short deadline and never that time.
+    private sealed class ShorterCheck(ILaunchVerifier inner) : ILaunchVerifier
     {
         public List<LaunchRequest> Requests { get; } = [];
 
         public LaunchVerdict LaunchAndVerify(LaunchRequest request)
         {
             Requests.Add(request);
-            return inner.LaunchAndVerify(request with { UiCheck = TimeSpan.FromSeconds(2), Total = total });
+            return inner.LaunchAndVerify(request with { UiCheck = TimeSpan.FromSeconds(2) });
         }
     }
-
-    // The time a way to fail has before its deadline ends the attempt: short, because a deadline is how those end (a late machine only makes them fail, which is the expected outcome anyway).
-    private static readonly TimeSpan FailTotal = TimeSpan.FromSeconds(40);
-
-    // The product's own whole-attempt time (TxLimits.LaunchTotal) for a good child: it has to start a process and answer within it, however slow the machine is. Nothing waits this long when all goes well.
-    private static readonly TimeSpan GoodTotal = TxLimits.LaunchTotal;
 
     private sealed record Attempt(int Number, nint Gate, nint Pipe, string Report)
     {
@@ -124,8 +119,8 @@ public sealed class LaunchProcessTests
         using var gate = rig.Enter();
         Assert.True(gate.IsOpen, "the gate must be enterable: " + gate.Reason);
 
-        // A good child gets the generous times (the product's own: 120 s for the attempt, a pong within the 30 s): what it is verified for is not a speed. The ways to fail keep the short ones (4 s to draw, the default 2 s
-        // per pong): their outcome is the deadline, and a slow machine only makes the deadline come sooner for them.
+        // A good child gets generous times (the attempt's 120 s is the product's TxLimits.LaunchTotal; 60 s to draw and 30 s per pong are the test's own), so a slow runner cannot fail it: what it is verified for is not a
+        // speed. The ways to fail keep the short ones (4 s to draw, the product's 2 s per pong): their outcome is the deadline, and a slow machine only makes the deadline come sooner for them.
         var good = mode == "good";
         var timings = good
             ? new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(60), PongDeadline = TimeSpan.FromSeconds(30) }
@@ -140,7 +135,7 @@ public sealed class LaunchProcessTests
                 return inspectInheritance ? FormattableString.Invariant($"{arguments} {Environment.ProcessId}") : arguments;
             },
         };
-        var check = new ShorterCheck(verifier, good ? GoodTotal : FailTotal);
+        var check = new ShorterCheck(verifier);
         var clock = Stopwatch.StartNew();
         var result = SwapTransaction.Run(gate, new SwapRequest(rig.Staged), Rig.Seams(launcher: check));
         return new Run(result, rig, check, attempts, clock.Elapsed);
@@ -192,8 +187,9 @@ public sealed class LaunchProcessTests
         var blocked = BlockedTags.Read(rig.Paths.Blocked);
         Assert.Contains(blocked, tag => tag.BuildId == rig.New.BuildId);
 
-        // Every attempt is ended by its own time at the latest (FailTotal), so the whole swap cannot take longer than the attempts' times: a hang guard that follows from the product's rule, not a speed.
-        Assert.True(run.Took < (FailTotal * TxLimits.MaxLaunchAttempts) + TimeSpan.FromSeconds(60), $"the swap took {run.Took}");
+        // Each attempt ends by its short deadline (4 s to draw, 2 s per pong), so all of them together end before one whole-attempt time (120 s) could have run out. If a short deadline stopped firing, every attempt
+        // would run to that 120 s and this would fail on any machine: the bound is a proof of the deadlines, not a speed.
+        Assert.True(run.Took < TxLimits.LaunchTotal, $"the swap took {run.Took}");
     }
 
     [Theory]

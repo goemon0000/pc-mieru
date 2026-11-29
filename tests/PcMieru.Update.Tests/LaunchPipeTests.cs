@@ -157,11 +157,19 @@ public sealed class LaunchPipeTests : IDisposable
     }
 
     [Fact]
-    public void A_timeout_is_a_false_and_not_a_close()
+    public async Task A_timeout_is_a_false_and_not_a_close()
     {
         var (server, _) = Pair();
         var before = Environment.TickCount64;
-        Assert.False(server.TryReceive(TimeSpan.FromMilliseconds(300), out var line));
+
+        // The guard is 100 times the timeout: it cannot fire because a machine is slow, but a receive that ignores its timeout fails here instead of hanging the run.
+        var (received, line) = await Task.Run(() =>
+        {
+            var ok = server.TryReceive(TimeSpan.FromMilliseconds(300), out var text);
+            return (ok, text);
+        }).WaitAsync(Wait);
+
+        Assert.False(received);
         Assert.Equal(string.Empty, line);
         Assert.True(Environment.TickCount64 - before >= 250, "the receive gave up before its time"); // no upper bound: how late it returns is up to the machine
         Assert.False(server.IsClosed);
