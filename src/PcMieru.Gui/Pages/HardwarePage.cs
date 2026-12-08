@@ -23,8 +23,8 @@ internal sealed class HardwarePage : PageBase
     private readonly TreeView _tree = new() { Name = "partsTree" };
     private readonly GridView _grid = new() { Name = "partsGrid" };
     private readonly Button _reload = new() { Name = "partsReload", AutoSize = true };
-    private readonly Button _copyText = new() { Name = "partsCopyText", AutoSize = true };
-    private readonly Button _copyJson = new() { Name = "partsCopyJson", AutoSize = true };
+    private readonly Button _copyText = new() { Name = "partsCopyText", AutoSize = true, Enabled = false };
+    private readonly Button _copyJson = new() { Name = "partsCopyJson", AutoSize = true, Enabled = false };
     private readonly Button _share = new() { Name = "partsShare", AutoSize = true };
     private readonly Button _buildCode = new() { Name = "partsBuildCode", AutoSize = true };
     private readonly CheckBox _redact = new() { Name = "partsRedact", AutoSize = true, Checked = true };
@@ -134,6 +134,7 @@ internal sealed class HardwarePage : PageBase
         Controls.Add(shareBar);
         Controls.Add(PageLayout.Bar("partsBar", pad, [_reload], [_redact, _copyText, _copyJson]));
         ApplyLanguage();
+        Context.HardwareInvalidated += OnHardwareInvalidated;
     }
 
     internal TreeView Tree => _tree;
@@ -274,6 +275,7 @@ internal sealed class HardwarePage : PageBase
 
         if (disposing)
         {
+            Context.HardwareInvalidated -= OnHardwareInvalidated;
             _active = false;
             _loadCancel?.Cancel();
             CancelDetailWaits();
@@ -291,6 +293,7 @@ internal sealed class HardwarePage : PageBase
         _loadCancel = cancel;
         _stamp.Text = Strings.Get("gui.common.loading");
         _reload.Enabled = false;
+        UpdateCopyButtons();
         try
         {
             if (Context.HardwareRefreshPending)
@@ -326,6 +329,7 @@ internal sealed class HardwarePage : PageBase
             {
                 _reload.Enabled = true;
                 UpdateStamp();
+                UpdateCopyButtons();
                 if (_active && Context.HardwareRefreshPending)
                 {
                     Run(LoadAsync);
@@ -347,9 +351,10 @@ internal sealed class HardwarePage : PageBase
         _loaded = true;
         _reloadNeeded = false;
         UpdateStamp();
+        UpdateCopyButtons();
     }
 
-    internal void OnHardwareInvalidated()
+    private void OnHardwareInvalidated()
     {
         InvalidateStaticDetails();
         if (_loadCancel is { } load)
@@ -365,6 +370,7 @@ internal sealed class HardwarePage : PageBase
     private void InvalidateStaticDetails()
     {
         _reloadNeeded = true;
+        UpdateCopyButtons();
         _staticGeneration++;
         _staticSession = null;
         _staticDetails.Clear();
@@ -401,9 +407,9 @@ internal sealed class HardwarePage : PageBase
     }
 
     private StaticPartsSession CreateStaticSession() =>
-        Context.Services.Options.ForceFakes || Context.Services.Hardware is FakeHardwareProvider
+        Context.StaticPartsSessionFactory?.Invoke() ?? (Context.Services.Options.ForceFakes || Context.Services.Hardware is FakeHardwareProvider
             ? FakeStaticParts.CreateSession()
-            : Context.Services.Hardware is RealHardwareProvider real ? real.CreateStaticPartsSession() : new StaticPartsSession();
+            : Context.Services.Hardware is RealHardwareProvider real ? real.CreateStaticPartsSession() : new StaticPartsSession());
 
     private async void LoadSelectedDetails()
     {
@@ -740,14 +746,19 @@ internal sealed class HardwarePage : PageBase
 
     private void Copy(bool json)
     {
-        if (_root is null)
+        if (!CanCopy)
         {
+            Context.Report(Strings.Get("gui.common.loading"));
             return;
         }
 
         var redact = _redact.Checked && Context.Services.Redactor.Enabled;
         Context.CopyText(BuildCopy(json, redact), redact ? "gui.hw.copied.redacted" : "gui.hw.copied.plain");
     }
+
+    private bool CanCopy => IsReady && _root is not null && _loadCancel is null && !Context.HardwareRefreshPending;
+
+    private void UpdateCopyButtons() => _copyText.Enabled = _copyJson.Enabled = CanCopy;
 
     /// <summary>
     /// "型番だけコピー（サイト用）": collects the model-numbers document and shows it in a dialog. Nothing is copied or sent until the person

@@ -267,7 +267,7 @@ internal static class PartsModel
             if (size is not null)
             {
                 var row = StaticRow(size) with { Label = slot.DisplayTitle };
-                rows.Add(occupied?.Value.Data is false
+                rows.Add(occupied?.Value.Data?.Boolean is false
                     ? row with { Text = Strings.Get("gui.hw.static.emptySlot") }
                     : row);
             }
@@ -286,14 +286,14 @@ internal static class PartsModel
         var value = field.Value;
         var text = value.Data switch
         {
-            bool flag when key == "memoryOccupied" => Strings.Get(flag ? "gui.hw.static.occupiedSlot" : "gui.hw.static.emptySlot"),
-            bool flag => Strings.Get(flag ? "gui.hw.yes" : "gui.hw.no"),
-            int n when key.EndsWith("Mhz", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " MHz",
-            int n when key.EndsWith("Millivolts", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " mV",
-            int n when key.StartsWith("cacheLineBytes", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " B",
-            int n => Number(key, n),
-            long n => Number(key.Split(' ', 2)[0], n),
-            string s => s,
+            { Boolean: { } flag } when key == "memoryOccupied" => Strings.Get(flag ? "gui.hw.static.occupiedSlot" : "gui.hw.static.emptySlot"),
+            { Boolean: { } flag } => Strings.Get(flag ? "gui.hw.yes" : "gui.hw.no"),
+            { Int32: { } n } when key.EndsWith("Mhz", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " MHz",
+            { Int32: { } n } when key.EndsWith("Millivolts", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " mV",
+            { Int32: { } n } when key.StartsWith("cacheLineBytes", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " B",
+            { Int32: { } n } => Number(key, n),
+            { Int64: { } n } => Number(key.Split(' ', 2)[0], n),
+            { Text: { } s } => s,
             _ => Fmt.Dash,
         };
         return new PartsRow(key, label, text, value.Status, value.Source, StaticHardwareStrings.Reason(value.Detail), false);

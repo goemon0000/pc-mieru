@@ -22,10 +22,10 @@ public class PartsShareUiTests
         var json = Assert.IsType<JsonObject>(PcMieruJson.ToNode(info));
         var memory = Assert.Single(PartsModel.Build(json), n => n.Id == "memory");
         PartsModel.ApplyStaticDetails(memory, new StaticPartDetails(
-            [new("installedMemoryDevices", Value.Ok<object>(1, "smbios:type17"))],
+            [StaticPartField.From("installedMemoryDevices", Value.Ok(1, "smbios:type17"))],
             [new("unknown", "DIMM A",
-                [new("memoryOccupied", Value.Ok<object>(true, "smbios:type17")),
-                 new("capacityBytes", Value.Unsupported<object>("smbios:type17", "SMBIOS does not report memory capacity"))], false)]));
+                [StaticPartField.From("memoryOccupied", Value.Ok(true, "smbios:type17")),
+                 StaticPartField.From("capacityBytes", Value.Unsupported<long>("smbios:type17", "SMBIOS does not report memory capacity"))], false)]));
 
         var rows = PartsModel.Rows(memory);
         var legacy = Assert.Single(rows, r => r.Key == "slotsUsed");
@@ -52,7 +52,7 @@ public class PartsShareUiTests
         var index = previousRows.FindIndex(r => r.Key == "socket");
         Assert.Equal(legacySocket, previousRows[index].Text);
         PartsModel.ApplyStaticDetails(cpu, new StaticPartDetails(
-            [new("socket", Value.Unsupported<object>(source, reason))], []));
+            [StaticPartField.From("socket", Value.Unsupported<string>(source, reason))], []));
 
         var rows = PartsModel.Rows(cpu);
         var row = Assert.Single(rows, r => r.Key == "socket");

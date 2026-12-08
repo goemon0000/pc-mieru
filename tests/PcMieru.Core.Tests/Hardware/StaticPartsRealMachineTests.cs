@@ -47,7 +47,8 @@ public class StaticPartsRealMachineTests(ITestOutputHelper output)
             foreach (var row in rows)
             {
                 var value = row.Value;
-                var data = Convert.ToString(value.Data, CultureInfo.InvariantCulture);
+                var data = value.Data?.Text ?? value.Data?.Int32?.ToString(CultureInfo.InvariantCulture)
+                    ?? value.Data?.Int64?.ToString(CultureInfo.InvariantCulture) ?? value.Data?.Boolean?.ToString();
                 output.WriteLine(redactor.RedactText($"{path}/{row.Key} = {data} [{value.Status}; {value.Source}] {value.Detail}"));
             }
         }

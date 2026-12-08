@@ -724,7 +724,7 @@ internal sealed class MainForm : Form
                 _context.Services.Hardware.Invalidate();
             }
 
-            (PageById("hardware") as HardwarePage)?.OnHardwareInvalidated();
+            _context.NotifyHardwareInvalidated();
         }
         if (HandleSiblingMessage((uint)m.Msg))
         {

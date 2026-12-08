@@ -28,29 +28,29 @@ public class FirmwareStaticDetailsTests
         ddr5[0x1B] = 2;
 
         var result = FirmwareStaticDetails.Memory(Raw(3, 8, Array(4), empty, unknown, ddr4, ddr5));
-        Assert.Equal(4, Field(result.Fields, "declaredMemoryDevices").Data);
-        Assert.Equal(3, Field(result.Fields, "installedMemoryDevices").Data);
-        Assert.Equal(false, Field(result.Sections[0].Fields, "memoryOccupied").Data);
-        Assert.Equal(0L, Field(result.Sections[0].Fields, "capacityBytes").Data);
-        Assert.Equal(true, Field(result.Sections[1].Fields, "memoryOccupied").Data);
+        Assert.Equal(4, Field(result.Fields, "declaredMemoryDevices").Data?.Int32);
+        Assert.Equal(3, Field(result.Fields, "installedMemoryDevices").Data?.Int32);
+        Assert.Equal(false, Field(result.Sections[0].Fields, "memoryOccupied").Data?.Boolean);
+        Assert.Equal(0L, Field(result.Sections[0].Fields, "capacityBytes").Data?.Int64);
+        Assert.Equal(true, Field(result.Sections[1].Fields, "memoryOccupied").Data?.Boolean);
         Assert.Equal(ValueStatus.Unsupported, Field(result.Sections[1].Fields, "capacityBytes").Status);
         Assert.Null(Field(result.Sections[1].Fields, "capacityBytes").Data);
         var four = result.Sections[2].Fields;
-        Assert.Equal("DDR4", Field(four, "type").Data);
-        Assert.Equal(3200, Field(four, "ratedSpeedMtPerSec").Data);
+        Assert.Equal("DDR4", Field(four, "type").Data?.Text);
+        Assert.Equal(3200, Field(four, "ratedSpeedMtPerSec").Data?.Int32);
         Assert.Equal(ValueStatus.Unsupported, Field(four, "setSpeedMtPerSec").Status);
-        Assert.Equal(1200, Field(four, "minStaticMillivolts").Data);
+        Assert.Equal(1200, Field(four, "minStaticMillivolts").Data?.Int32);
         Assert.Equal(ValueStatus.Unsupported, Field(four, "configuredStaticMillivolts").Status);
         var five = result.Sections[3].Fields;
-        Assert.Equal("DDR5", Field(five, "type").Data);
-        Assert.Equal("Die", Field(five, "formFactor").Data);
-        Assert.Equal(2, Field(five, "ranks").Data);
-        Assert.Equal(64L * 1024 * 1024 * 1024, Field(five, "capacityBytes").Data);
-        Assert.Equal(70000, Field(five, "ratedSpeedMtPerSec").Data);
-        Assert.Equal(68000, Field(five, "setSpeedMtPerSec").Data);
+        Assert.Equal("DDR5", Field(five, "type").Data?.Text);
+        Assert.Equal("Die", Field(five, "formFactor").Data?.Text);
+        Assert.Equal(2, Field(five, "ranks").Data?.Int32);
+        Assert.Equal(64L * 1024 * 1024 * 1024, Field(five, "capacityBytes").Data?.Int64);
+        Assert.Equal(70000, Field(five, "ratedSpeedMtPerSec").Data?.Int32);
+        Assert.Equal(68000, Field(five, "setSpeedMtPerSec").Data?.Int32);
         Assert.Equal(ValueStatus.Unsupported, Field(five, "minStaticMillivolts").Status);
-        Assert.Equal(1350, Field(five, "maxStaticMillivolts").Data);
-        Assert.Equal(1100, Field(five, "configuredStaticMillivolts").Data);
+        Assert.Equal(1350, Field(five, "maxStaticMillivolts").Data?.Int32);
+        Assert.Equal(1100, Field(five, "configuredStaticMillivolts").Data?.Int32);
         Assert.All(result.Fields.Skip(2), f =>
         {
             Assert.Equal(ValueStatus.Unsupported, f.Value.Status);
@@ -68,14 +68,14 @@ public class FirmwareStaticDetailsTests
         var populated = Slot(0x28, 2, 8192, 0x1A);
         var empty = Slot(0x28, 3, 0, 0);
         var incomplete = FirmwareStaticDetails.Memory(Raw(3, 8, arrayA, arrayB, populated, empty));
-        Assert.Equal(2, Field(incomplete.Fields, "declaredMemoryDevices").Data);
+        Assert.Equal(2, Field(incomplete.Fields, "declaredMemoryDevices").Data?.Int32);
         var installed = Field(incomplete.Fields, "installedMemoryDevices");
         Assert.Equal(ValueStatus.Unsupported, installed.Status);
         Assert.NotEmpty(installed.Detail!);
 
         empty[4] = 32;
         var complete = FirmwareStaticDetails.Memory(Raw(3, 8, arrayA, arrayB, populated, empty));
-        Assert.Equal(1, Field(complete.Fields, "installedMemoryDevices").Data);
+        Assert.Equal(1, Field(complete.Fields, "installedMemoryDevices").Data?.Int32);
     }
 
     [Fact]
@@ -92,10 +92,10 @@ public class FirmwareStaticDetailsTests
         Assert.Equal(ValueStatus.Unsupported, Field(v30, "setSpeedMtPerSec").Status);
         var v32 = SlotFields(Raw(3, 2, Array(1), longSlot));
         Assert.Equal(ValueStatus.Unsupported, Field(v32, "ratedSpeedMtPerSec").Status);
-        Assert.Equal(4800, Field(v32, "setSpeedMtPerSec").Data);
-        Assert.Equal(1200, Field(v32, "minStaticMillivolts").Data);
+        Assert.Equal(4800, Field(v32, "setSpeedMtPerSec").Data?.Int32);
+        Assert.Equal(1200, Field(v32, "minStaticMillivolts").Data?.Int32);
         Assert.Equal(ValueStatus.Unsupported, Field(v32, "capacityBytes").Status);
-        Assert.Equal(4800, Field(SlotFields(Raw(3, 8, Array(1), longSlot)), "setSpeedMtPerSec").Data);
+        Assert.Equal(4800, Field(SlotFields(Raw(3, 8, Array(1), longSlot)), "setSpeedMtPerSec").Data?.Int32);
 
         var shortSlot = Header(17, 2, 0x08);
         var insufficient = FirmwareStaticDetails.Memory(Raw(3, 8, Array(2), shortSlot));
@@ -124,11 +124,11 @@ public class FirmwareStaticDetailsTests
             Data(system, "SERIAL-SYSTEM-007"),
             Data(memory, "DIMM A", "Module maker", "SERIAL-MEMORY-018", "ASSET-MEMORY-019", "P-32"));
         var boardDetails = FirmwareStaticDetails.Board(fw);
-        Assert.Equal("ASUS", Field(boardDetails.Fields, "manufacturer").Data);
+        Assert.Equal("ASUS", Field(boardDetails.Fields, "manufacturer").Data?.Text);
         Assert.Equal(ValueStatus.Unsupported, Field(boardDetails.Fields, "biosVendor").Status);
         Assert.Equal(ValueStatus.Unsupported, Field(boardDetails.Fields, "revision").Status);
-        Assert.Equal("F23", Field(boardDetails.Fields, "biosVersion").Data);
-        Assert.Equal("P-32", Field(SlotFields(fw), "partNumber").Data);
+        Assert.Equal("F23", Field(boardDetails.Fields, "biosVersion").Data?.Text);
+        Assert.Equal("P-32", Field(SlotFields(fw), "partNumber").Data?.Text);
         var values = string.Join(" ", boardDetails.Fields.Concat(SlotFields(fw)).Select(f => f.Value.Data));
         Assert.DoesNotContain("SERIAL-", values, StringComparison.Ordinal);
         Assert.DoesNotContain("ASSET-", values, StringComparison.Ordinal);
@@ -197,7 +197,7 @@ public class FirmwareStaticDetailsTests
     private static IReadOnlyList<StaticPartField> SlotFields(Value<SmbiosTable> fw) =>
         Assert.Single(FirmwareStaticDetails.Memory(fw).Sections).Fields;
 
-    internal static Value<object> Field(IReadOnlyList<StaticPartField> fields, string key) => Assert.Single(fields, f => f.Key == key).Value;
+    internal static Value<StaticPartData> Field(IReadOnlyList<StaticPartField> fields, string key) => Assert.Single(fields, f => f.Key == key).Value;
 
     private static Value<SmbiosTable> Raw(byte major, byte minor, params byte[][] structures)
     {

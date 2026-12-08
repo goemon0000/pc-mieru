@@ -17,13 +17,13 @@ public class CpuStaticDetailsTests
     {
         var cpuid = Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 0x16);
         var details = Build(cpuid);
-        Assert.Equal("Alder Lake / Intel Core 12th Gen", Field(details.Fields, "cpuGeneration").Data);
-        Assert.Equal("Golden Cove / Gracemont", Field(details.Fields, "microarchitecture").Data);
-        Assert.Equal(6, Field(details.Fields, "family").Data);
-        Assert.Equal(0x97, Field(details.Fields, "model").Data);
-        Assert.Equal(3200, Field(details.Fields, "cpuidBaseMhz").Data);
-        Assert.Equal(5200, Field(details.Fields, "cpuidMaxMhz").Data);
-        Assert.Equal(100, Field(details.Fields, "cpuidReferenceMhz").Data);
+        Assert.Equal("Alder Lake / Intel Core 12th Gen", Field(details.Fields, "cpuGeneration").Data?.Text);
+        Assert.Equal("Golden Cove / Gracemont", Field(details.Fields, "microarchitecture").Data?.Text);
+        Assert.Equal(6, Field(details.Fields, "family").Data?.Int32);
+        Assert.Equal(0x97, Field(details.Fields, "model").Data?.Int32);
+        Assert.Equal(3200, Field(details.Fields, "cpuidBaseMhz").Data?.Int32);
+        Assert.Equal(5200, Field(details.Fields, "cpuidMaxMhz").Data?.Int32);
+        Assert.Equal(100, Field(details.Fields, "cpuidReferenceMhz").Data?.Int32);
         Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "smbiosExternalMhz").Status);
     }
 
@@ -31,15 +31,15 @@ public class CpuStaticDetailsTests
     public void Raphael_uses_AMD_signature_and_a_documented_product()
     {
         var details = Build(Fixture("AuthenticAMD", 0xA60F12, "AMD Ryzen 9 7950X 16-Core Processor", 0x16));
-        Assert.Equal("Raphael / Ryzen 7000", Field(details.Fields, "cpuGeneration").Data);
-        Assert.Equal("Zen 4", Field(details.Fields, "microarchitecture").Data);
-        Assert.Equal(0x19, Field(details.Fields, "family").Data);
-        Assert.Equal(0x61, Field(details.Fields, "model").Data);
+        Assert.Equal("Raphael / Ryzen 7000", Field(details.Fields, "cpuGeneration").Data?.Text);
+        Assert.Equal("Zen 4", Field(details.Fields, "microarchitecture").Data?.Text);
+        Assert.Equal(0x19, Field(details.Fields, "family").Data?.Int32);
+        Assert.Equal(0x61, Field(details.Fields, "model").Data?.Int32);
         Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "cpuidReferenceMhz").Status);
 
         var other = Build(Fixture("AuthenticAMD", 0xA60F12, "AMD Ryzen 9 7945HX", 7));
         Assert.Equal(ValueStatus.Unsupported, Field(other.Fields, "cpuGeneration").Status);
-        Assert.Equal("Zen 4", Field(other.Fields, "microarchitecture").Data);
+        Assert.Equal("Zen 4", Field(other.Fields, "microarchitecture").Data?.Text);
     }
 
     [Fact]
@@ -49,6 +49,7 @@ public class CpuStaticDetailsTests
         {
             (0, 0) => new CpuIdRegisters(1, 0x756E6547, 0x6C65746E, 0x49656E69),
             (1, 0) => new CpuIdRegisters(0x90672, Ecx: 1u << 31),
+            (0x40000000, 0) => null,
             (0x80000000, 0) => new CpuIdRegisters(0x80000000),
             _ => throw new InvalidOperationException($"unadvertised leaf {leaf:X}:{subleaf} was queried"),
         });
@@ -57,7 +58,7 @@ public class CpuStaticDetailsTests
         Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "cpuGeneration").Status);
         Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaCpu", "AVX2").Status);
         Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaOs", "AVX2").Status);
-        Assert.Equal(false, Instruction(details, "isaOs", "AVX").Data);
+        Assert.Equal(false, Instruction(details, "isaOs", "AVX").Data?.Boolean);
     }
 
     [Fact]
@@ -71,9 +72,43 @@ public class CpuStaticDetailsTests
             Assert.Equal("virtual CPU reports cannot be verified", field.Detail);
         }
 
-        Assert.Equal(6, Field(details.Fields, "family").Data);
-        Assert.Equal(0x97, Field(details.Fields, "model").Data);
-        Assert.Equal(2, Field(details.Fields, "stepping").Data);
+        Assert.Equal(6, Field(details.Fields, "family").Data?.Int32);
+        Assert.Equal(0x97, Field(details.Fields, "model").Data?.Int32);
+        Assert.Equal(2, Field(details.Fields, "stepping").Data?.Int32);
+    }
+
+    [Theory]
+    [InlineData(0x40000005u, 1u, "Microsoft Hv", true)]
+    [InlineData(0x40000005u, 2u, "Microsoft Hv", false)]
+    [InlineData(0x40000002u, 1u, "Microsoft Hv", false)]
+    [InlineData(0x40000005u, 1u, "VMwareVMware", false)]
+    public void Hyper_V_only_trusts_a_partition_with_CreatePartitions(uint maximum, uint privileges, string vendor, bool root)
+    {
+        var vendorBytes = Encoding.ASCII.GetBytes(vendor);
+        var details = Build(Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 7, hypervisor: true,
+            hypervisorLeaf: leaf => leaf switch
+            {
+                0x40000000 => new CpuIdRegisters(maximum, BitConverter.ToUInt32(vendorBytes, 0),
+                    BitConverter.ToUInt32(vendorBytes, 4), BitConverter.ToUInt32(vendorBytes, 8)),
+                0x40000003 when maximum >= leaf && vendor == "Microsoft Hv" => new CpuIdRegisters(0, Ebx: privileges),
+                _ => throw new InvalidOperationException($"unexpected hypervisor leaf {leaf:X}"),
+            }));
+        var generation = Field(details.Fields, "cpuGeneration");
+        var architecture = Field(details.Fields, "microarchitecture");
+        if (root)
+        {
+            Assert.Equal(ValueStatus.Ok, generation.Status);
+            Assert.Equal(ValueStatus.Ok, architecture.Status);
+            Assert.Equal("Alder Lake / Intel Core 12th Gen", generation.Data?.Text);
+            Assert.Equal("Golden Cove / Gracemont", architecture.Data?.Text);
+        }
+        else
+        {
+            Assert.Equal(ValueStatus.Unsupported, generation.Status);
+            Assert.Equal(ValueStatus.Unsupported, architecture.Status);
+            Assert.Equal("virtual CPU reports cannot be verified", generation.Detail);
+            Assert.Equal(generation.Detail, architecture.Detail);
+        }
     }
 
     [Fact]
@@ -102,16 +137,16 @@ public class CpuStaticDetailsTests
         Assert.False(X86Base.IsSupported);
         var details = CpuStaticDetails.Read(Value.Unsupported<SmbiosTable>("test", "fixture"));
         Assert.Equal(ValueStatus.Ok, Field(details.Fields, "vendor").Status);
-        Assert.Equal(true, Instruction(details, "isaCpu", "SSE2").Data);
-        Assert.Equal(true, Instruction(details, "isaOs", "SSE2").Data);
-        Assert.Equal(false, Instruction(details, "isaProcess", "SSE2").Data);
+        Assert.Equal(true, Instruction(details, "isaCpu", "SSE2").Data?.Boolean);
+        Assert.Equal(true, Instruction(details, "isaOs", "SSE2").Data?.Boolean);
+        Assert.Equal(false, Instruction(details, "isaProcess", "SSE2").Data?.Boolean);
         if (Kernel32.IsProcessorFeaturePresent(40)) // PF_AVX2_INSTRUCTIONS_AVAILABLE
         {
-            Assert.Equal(true, Instruction(details, "isaCpu", "AVX2").Data);
-            Assert.Equal(true, Instruction(details, "isaOs", "AVX2").Data);
+            Assert.Equal(true, Instruction(details, "isaCpu", "AVX2").Data?.Boolean);
+            Assert.Equal(true, Instruction(details, "isaOs", "AVX2").Data?.Boolean);
         }
 
-        Assert.Equal(false, Instruction(details, "isaProcess", "AVX2").Data);
+        Assert.Equal(false, Instruction(details, "isaProcess", "AVX2").Data?.Boolean);
     }
 
     [Fact]
@@ -119,17 +154,17 @@ public class CpuStaticDetailsTests
     {
         var cpuid = Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 7);
         var details = Build(cpuid, xstate: Value.Ok(0x06UL, "test"));
-        Assert.Equal(true, Instruction(details, "isaCpu", "SSE4.2").Data);
-        Assert.Equal(false, Instruction(details, "isaOs", "SSE4.2").Data);
-        Assert.Equal(true, Instruction(details, "isaOs", "AVX2").Data);
-        Assert.Equal(false, Instruction(details, "isaProcess", "AVX2").Data);
-        Assert.Equal(true, Instruction(details, "isaCpu", "AVX-512F").Data);
-        Assert.Equal(false, Instruction(details, "isaOs", "AVX-512F").Data);
+        Assert.Equal(true, Instruction(details, "isaCpu", "SSE4.2").Data?.Boolean);
+        Assert.Equal(false, Instruction(details, "isaOs", "SSE4.2").Data?.Boolean);
+        Assert.Equal(true, Instruction(details, "isaOs", "AVX2").Data?.Boolean);
+        Assert.Equal(false, Instruction(details, "isaProcess", "AVX2").Data?.Boolean);
+        Assert.Equal(true, Instruction(details, "isaCpu", "AVX-512F").Data?.Boolean);
+        Assert.Equal(false, Instruction(details, "isaOs", "AVX-512F").Data?.Boolean);
         Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaCpu", "AVX-VNNI").Status);
         var denied = Build(cpuid, xstate: Value.Denied<ulong>("test", "access denied"));
         Assert.Equal(ValueStatus.Denied, Instruction(denied, "isaOs", "AVX2").Status);
         Assert.Null(Instruction(denied, "isaOs", "AVX2").Data);
-        Assert.Equal(true, Instruction(Build(cpuid, Value.Ok(0xE6UL, "test")), "isaOs", "AVX-512F").Data);
+        Assert.Equal(true, Instruction(Build(cpuid, Value.Ok(0xE6UL, "test")), "isaOs", "AVX-512F").Data?.Boolean);
     }
 
     [Fact]
@@ -148,9 +183,9 @@ public class CpuStaticDetailsTests
         var parsed = CpuTopology.Parse(buffer, includeAffinities: true);
         var details = Build(Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 7), topology: parsed);
         var l3 = Assert.Single(details.Sections, s => s.Id == "l3Static");
-        Assert.Equal(32L * 1024 * 1024, Field(details.Fields, "l3StaticBytes").Data);
-        Assert.Equal(64, Field(l3.Fields, "cacheLineBytes").Data);
-        Assert.Equal("0:0-1, 1:6-7", Field(l3.Fields, "cacheSharing").Data);
+        Assert.Equal(32L * 1024 * 1024, Field(details.Fields, "l3StaticBytes").Data?.Int64);
+        Assert.Equal(64, Field(l3.Fields, "cacheLineBytes").Data?.Int32);
+        Assert.Equal("0:0-1, 1:6-7", Field(l3.Fields, "cacheSharing").Data?.Text);
         Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "l1DataBytes").Status);
 
         buffer[38] = 3;
@@ -174,15 +209,15 @@ public class CpuStaticDetailsTests
         });
         var details = Build(cpuid);
         var l1d = Assert.Single(details.Sections, s => s.Id == "l1Data");
-        Assert.Equal(32768L, Field(l1d.Fields, "cacheSizeBytes").Data);
-        Assert.Equal(64, Field(l1d.Fields, "cacheLineBytes").Data);
+        Assert.Equal(32768L, Field(l1d.Fields, "cacheSizeBytes").Data?.Int64);
+        Assert.Equal(64, Field(l1d.Fields, "cacheLineBytes").Data?.Int32);
         Assert.Equal("cpuid:leaf04h", Field(l1d.Fields, "cacheLineBytes").Source);
         Assert.Equal(ValueStatus.Unsupported, Field(l1d.Fields, "cacheSharing").Status);
         Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "l1DataBytes").Status);
     }
 
-    private static Value<object> Field(IReadOnlyList<StaticPartField> fields, string key) => Assert.Single(fields, f => f.Key == key).Value;
-    private static Value<object> Instruction(StaticPartDetails details, string section, string key) =>
+    private static Value<StaticPartData> Field(IReadOnlyList<StaticPartField> fields, string key) => Assert.Single(fields, f => f.Key == key).Value;
+    private static Value<StaticPartData> Instruction(StaticPartDetails details, string section, string key) =>
         Field(Assert.Single(details.Sections, s => s.Id == section).Fields, key);
 
     private static StaticPartDetails Build(CpuIdDetails cpuid, Value<ulong>? xstate = null, CpuTopology? topology = null) =>
@@ -190,7 +225,8 @@ public class CpuStaticDetailsTests
             Value.Ok(SmbiosTable.ParseStructures([], 3, 8), "test"), _ => Value.Ok(false, "test"),
             () => xstate ?? Value.Ok(0UL, "test"), _ => false);
 
-    private static CpuIdDetails Fixture(string vendor, uint signature, string model, uint max, bool hypervisor = false)
+    private static CpuIdDetails Fixture(string vendor, uint signature, string model, uint max, bool hypervisor = false,
+        Func<uint, CpuIdRegisters?>? hypervisorLeaf = null)
     {
         var id = Encoding.ASCII.GetBytes(vendor);
         var brand = Encoding.ASCII.GetBytes(model.PadRight(48));
@@ -201,6 +237,7 @@ public class CpuStaticDetailsTests
             (4, 0) => new CpuIdRegisters(0),
             (7, 0) => new CpuIdRegisters(0, Ebx: (1u << 5) | (1u << 16)),
             (0x16, 0) when max >= 0x16 => new CpuIdRegisters(3200, 5200, 100),
+            (>= 0x40000000 and <= 0x400000FF, 0) when hypervisor => hypervisorLeaf?.Invoke(leaf),
             (0x80000000, 0) => new CpuIdRegisters(0x80000004),
             (0x80000001, 0) => new CpuIdRegisters(0),
             (>= 0x80000002 and <= 0x80000004, 0) => BrandLeaf((int)(leaf - 0x80000002) * 16),

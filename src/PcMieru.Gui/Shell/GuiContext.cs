@@ -1,4 +1,5 @@
 using PcMieru.Checks.Build;
+using PcMieru.Core.Hardware;
 using PcMieru.Update.Feed;
 
 namespace PcMieru.Gui;
@@ -148,6 +149,12 @@ internal sealed class GuiContext
 
     // An F5 queued during a read must survive releasing the hardware page.
     internal bool HardwareRefreshPending { get; set; }
+
+    internal Func<StaticPartsSession>? StaticPartsSessionFactory { get; init; }
+
+    internal event Action? HardwareInvalidated;
+
+    internal void NotifyHardwareInvalidated() => HardwareInvalidated?.Invoke();
 
     public SnapshotPump Pump { get; }
 

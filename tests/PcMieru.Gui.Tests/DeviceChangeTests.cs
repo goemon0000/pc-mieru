@@ -3,6 +3,7 @@ using PcMieru.Checks.Build;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware;
+using PcMieru.Core.Hardware.Smbios;
 
 namespace PcMieru.Gui.Tests;
 
@@ -49,7 +50,7 @@ public class DeviceChangeTests
             Assert.Equal(8L << 30, oldTotal.Data);
             Assert.NotEqual(total, Total(after));
             var slotBytes = after.Children.SelectMany(n => n.StaticFields)
-                .Where(f => f.Key == "capacityBytes").Sum(f => f.Value.Data is long bytes ? bytes : 0);
+                .Where(f => f.Key == "capacityBytes").Sum(f => f.Value.Data?.Int64 ?? 0);
             Assert.Equal(fresh.Memory.Data!.TotalBytes.Data, slotBytes);
         });
 
@@ -78,17 +79,118 @@ public class DeviceChangeTests
                 Assert.Equal(2, hardware.Calls);
                 Assert.False(page.IsReady);
                 Assert.Empty(page.Nodes);
+                var copyText = Assert.IsType<Button>(Assert.Single(page.Controls.Find("partsCopyText", true)));
+                var copyJson = Assert.IsType<Button>(Assert.Single(page.Controls.Find("partsCopyJson", true)));
+                Assert.False(copyText.Enabled);
+                Assert.False(copyJson.Enabled);
                 hardware.HeldRead.SetResult(FakeHardwareData.Create(HardwareRefresh.InitialTime.AddSeconds(2)));
                 Assert.True(Ui.PumpUntil(() => page.IsReady));
+                Assert.True(copyText.Enabled);
+                Assert.True(copyJson.Enabled);
                 Assert.NotSame(previous, page.Nodes[0].StaticFields);
                 Assert.NotEmpty(page.Nodes[0].StaticFields);
             }
             finally
             {
+                hardware.HeldRead.TrySetCanceled();
                 code.Read.TrySetException(new InvalidOperationException("fixture finished"));
                 Assert.True(Ui.PumpUntil(() => !page.HasPendingWork));
             }
         });
+    }
+
+    [Fact]
+    public void Performance_F5_during_the_first_parts_read_refreshes_both_memory_generations()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale(Language.En);
+            var hardware = new HeldFirstMemoryRead();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, r => r.Set<IHardwareProvider>(hardware));
+            using var pump = new SnapshotPump(services, 5000);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                HardwareView = new("memory", null, [], 0, 0),
+                StaticPartsSessionFactory = hardware.CreateSession,
+            };
+            using var form = new MainForm(context);
+            form.Show();
+            try
+            {
+                Assert.True(form.ShowPage("hardware"));
+                var page = Assert.IsType<HardwarePage>(form.CurrentPage);
+                Assert.False(page.IsReady);
+                Assert.Equal(8, hardware.FirstFirmwareGiB);
+                Assert.True(form.ShowPage("performance"));
+                form.CurrentPage.RefreshNow(); // MainForm's F5 handler calls this.
+                Assert.Equal(1, hardware.Invalidations);
+                Assert.True(form.ShowPage("hardware"));
+                Assert.Same(page, form.CurrentPage);
+                Assert.False(page.IsReady);
+
+                hardware.Release();
+                Assert.True(Ui.PumpUntil(() => page.IsReady && !page.HasPendingWork));
+                var memory = Assert.Single(page.Nodes, n => n.Id == "memory");
+                var total = Assert.Single(PartsModel.Rows(memory), r => r.Key == "totalBytes");
+                Assert.Equal(Fmt.Bytes(16L << 30), total.Text);
+                var capacity = Assert.Single(memory.Children.SelectMany(n => n.StaticFields), f => f.Key == "capacityBytes");
+                Assert.Equal(16L << 30, capacity.Value.Data?.Int64);
+            }
+            finally
+            {
+                hardware.Release();
+            }
+        });
+    }
+
+    private sealed class HeldFirstMemoryRead : IHardwareProvider
+    {
+        private readonly TaskCompletionSource<HardwareInfo> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _capacityGiB = 8;
+        private bool _started;
+        public int FirstFirmwareGiB { get; private set; }
+        public int Invalidations { get; private set; }
+
+        public StaticPartsSession CreateSession()
+        {
+            var capacity = _capacityGiB;
+            FirstFirmwareGiB = FirstFirmwareGiB == 0 ? capacity : FirstFirmwareGiB;
+            var device = new byte[0x1D];
+            device[0] = 17;
+            device[1] = 0x1B;
+            device[0x0D] = (byte)(capacity * 4); // The two-byte capacity in MiB.
+            var firmware = Value.Ok(SmbiosTable.ParseStructures(device, 3, 5), "fixture");
+            return new StaticPartsSession(() => firmware);
+        }
+
+        public Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
+        {
+            if (category == HardwareCategory.All && !_started)
+            {
+                _started = true;
+                return _first.Task;
+            }
+
+            return Task.FromResult(Read(_capacityGiB));
+        }
+
+        public void Release() => _first.TrySetResult(Read(8));
+
+        public void Invalidate()
+        {
+            Invalidations++;
+            _capacityGiB = 16;
+        }
+
+        private static HardwareInfo Read(int capacity)
+        {
+            var info = FakeHardwareData.Create(HardwareRefresh.InitialTime);
+            return info with { Memory = info.Memory with
+                {
+                    Data = info.Memory.Data! with { TotalBytes = Value.Ok((long)capacity << 30, "fixture") },
+                } };
+        }
     }
 
     private static void SendNotification(MainForm form, int message, int wParam) =>

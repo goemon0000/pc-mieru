@@ -103,18 +103,28 @@ internal sealed class CpuIdDetails(Func<uint, uint, CpuIdRegisters?> read)
         fields.Add(From("model", ValueOrMissing(signature?.Model, Cpuid)));
         fields.Add(From("stepping", ValueOrMissing(signature?.Stepping, Cpuid)));
 
-        var hypervisor = Leaf(1) is { } leaf1 && Bit(leaf1.Ecx, 31);
-        var entry = singlePackage && !hypervisor && signature is { } s
+        var virtualCpu = Leaf(1) is { } leaf1 && Bit(leaf1.Ecx, 31) && !IsHyperVRootPartition();
+        var entry = singlePackage && !virtualCpu && signature is { } s
             ? Generations.FirstOrDefault(e => e.Vendor == vendor && e.Family == s.Family && e.Model == s.Model
                 && (e.Stepping is null || e.Stepping == s.Stepping))
             : null;
         var generation = entry is not null && (entry.Product is null || HasProduct(brand, entry.Product)) ? entry.Generation : null;
-        var unresolved = hypervisor ? "virtual CPU reports cannot be verified" : "CPUID does not uniquely identify a documented CPU generation";
+        var unresolved = virtualCpu ? "virtual CPU reports cannot be verified" : "CPUID does not uniquely identify a documented CPU generation";
         fields.Add(From("cpuGeneration", Probe.Text("cpuid + published CPU identification", generation, unresolved)));
         fields.Add(From("microarchitecture", Probe.Text("cpuid + published CPU identification", entry?.Architecture, unresolved)));
 
         static bool HasProduct(string? brand, string product) =>
             brand?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(product, StringComparer.OrdinalIgnoreCase) == true;
+    }
+
+    private bool IsHyperVRootPartition()
+    {
+        const uint vendorLeaf = 0x40000000;
+        const uint featuresLeaf = 0x40000003;
+        // TLFS: vendor words are EBX, ECX, EDX. CreatePartitions is privilege 32 (EBX bit 0).
+        return Read(vendorLeaf, 0) is { Eax: >= featuresLeaf and <= 0x400000FF } vendor
+            && DecodeText(vendor.Ebx, vendor.Ecx, vendor.Edx) == "Microsoft Hv"
+            && Read(featuresLeaf, 0) is { } features && Bit(features.Ebx, 0);
     }
 
     private sealed record GenerationEntry(string Vendor, int Family, int Model, int? Stepping, string? Product, string Generation, string Architecture);

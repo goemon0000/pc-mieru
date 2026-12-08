@@ -6,6 +6,8 @@ namespace PcMieru.Core;
 // Owner C (Hardware + SensorHost). Register here: hardware roots and the T of every Value<T> in the hardware model.
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(HardwareInfo))]
+[JsonSerializable(typeof(StaticPartDetails))]
+[JsonSerializable(typeof(StaticPartData))]
 [JsonSerializable(typeof(StorageHealthReport))]
 [JsonSerializable(typeof(SensorFrame))]
 [JsonSerializable(typeof(CpuHardware))]
