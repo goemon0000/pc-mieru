@@ -19,6 +19,7 @@
      network meter started with no arguments (it must start and refuse with exit code 2; it opens nothing).
      The REAL bundle validator (tools/BundleCheck, the code the client will use) judges the folder before and after that run,
      so running the folder must not leave a stray file in it.
+     With -SmokeFakes -SmokeFakesShots, the fake GUI captures and JSON report go beside the bundle, in a separate folder.
   6. Zips the folder entry by entry (names with '/', ordinal order; never CreateFromDirectory, which names the entries with
      backslashes under Windows PowerShell 5.1), writes the outer manifest PCMieru-X.Y.Z-win-x64.manifest.json (every file
      including the inner manifest) and SHA256.txt (two lines: the zip and the outer manifest) next to it.
@@ -46,7 +47,8 @@ param(
     [switch]$SmokeFakes,
     [int]$HelperMaxKB = 8192,
     [int]$NetMeterMaxKB = 8192,
-    [int]$SwapMaxKB = 8192
+    [int]$SwapMaxKB = 8192,
+    [switch]$SmokeFakesShots
 )
 
 Set-StrictMode -Version Latest
@@ -60,6 +62,7 @@ $Output = [IO.Path]::GetFullPath($Output)
 # bundle the client would refuse is not worth building.
 if ($Version -notmatch '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\z') { throw "Version must look like 1.2.3 (each part 0 to 999999), with no suffix and no leading zero (got '$Version')" }
 if ($Runtime -ne 'win-x64') { throw "pcm-bundle/1 is win-x64 only (got '$Runtime')" }
+if ($SmokeFakesShots -and (-not $Verify -or -not $SmokeFakes)) { throw '-SmokeFakesShots requires -Verify and -SmokeFakes' }
 
 # The floor the validator is asked for, always spelled out (BundleCheck has no default): the full one, for CI and for a release.
 $floorName = 'full'
@@ -616,8 +619,14 @@ function Invoke-VerifyRun([string]$Folder) {
     # -SmokeFakes walks every page on sample data: a headless CI runner has no interactive desktop (no windowed app,
     # no program icons, no real GPU), so the real-data smoke's desktop checks only hold on a real workstation. The
     # published exe still has to start, initialize WinForms and render every page/language/theme, which this proves.
+    if ($SmokeFakesShots) {
+        $shots = Join-Path $Output "$name-smoke-fakes-$buildId"
+        $smoke = Join-Path $shots 'smoke-verify.json'
+        New-Item -ItemType Directory -Force -Path $shots | Out-Null
+    }
     $smokeArgs = @('--smoke', ('"' + $smoke + '"'))
     if ($SmokeFakes) { $smokeArgs += '--fakes' }
+    if ($SmokeFakesShots) { $smokeArgs += @('--shots', ('"' + $shots + '"')) }
     $process = Start-Process -FilePath $gui -ArgumentList $smokeArgs -PassThru -Wait
     # On a CI runner the report file is gone with the runner, so the failing checks are printed before throwing.
     $report = $null
@@ -631,7 +640,7 @@ function Invoke-VerifyRun([string]$Folder) {
     if ($null -eq $report) { throw "PCMieru.exe --smoke wrote no report at $smoke" }
     if (-not $report.ok) { throw "PCMieru.exe --smoke reported failures; see $smoke" }
     Write-Host ('PCMieru smoke  : ok, {0} checks, {1} dpi' -f @($report.checks).Count, $report.dpi)
-    Remove-Item -LiteralPath $smoke -Force
+    if (-not $SmokeFakesShots) { Remove-Item -LiteralPath $smoke -Force }
 
     # Parts Life: --smoke passes the start gate of this folder, takes the per-user resident mutex, shows the empty window for a moment, closes it, writes "party smoke ok" on stdout and ends with 0.
     # It is a GUI-subsystem exe, so its output is read from files. A Parts Life that is running on this PC right now holds the mutex and makes this run end with 2: close it and run again.
