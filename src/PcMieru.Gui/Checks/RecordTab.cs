@@ -105,6 +105,7 @@ internal sealed class RecordTab : CheckTab
     {
         _context = context;
         _hub = context.Recording;
+        RecordingHub.RegisterStrings();
         var pad = Px(12);
 
         _start.MinimumSize = new Size(Px(88), Px(30));

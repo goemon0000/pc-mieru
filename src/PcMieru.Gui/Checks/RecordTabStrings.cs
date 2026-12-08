@@ -3,8 +3,7 @@ namespace PcMieru.Gui;
 /// <summary>
 /// The words of the recording tab (stage B step 8): the buttons, the state line, the list, the summary and the status-bar indicator, ja and en
 /// side by side, under <c>gui.rtab.*</c>. The words of what the recorder and the summary say themselves (how a run ended, a mark, a limit
-/// reason, a failure to start or to delete) are <see cref="PcMieru.Checks.RecordStrings"/> (<c>gui.rec.*</c>), registered with the rest in
-/// <see cref="GuiStrings"/>. The tab's title is <c>gui.chk.tab.record</c> in <see cref="CheckStrings"/>, next to the other tabs'.
+/// reason, a failure to start or to delete) are <see cref="PcMieru.Checks.RecordStrings"/> (<c>gui.rec.*</c>), registered when the recording UI or backend is first used. The tab's title is <c>gui.chk.tab.record</c> in <see cref="CheckStrings"/>, next to the other tabs'.
 /// Plain words for an ordinary PC owner: "recording", "mark", "not measured"; no "lease", no "frame".
 /// </summary>
 internal static class RecordTabStrings

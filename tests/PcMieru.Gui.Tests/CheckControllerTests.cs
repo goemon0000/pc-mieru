@@ -14,6 +14,31 @@ public class CheckControllerTests
         new(kind, seconds is { } s ? TimeSpan.FromSeconds(s) : null);
 
     [Fact]
+    public void The_overview_leaves_checks_uninitialized_and_the_first_check_page_reuses_one_owner()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            using var form = new MainForm(context);
+            form.Show();
+
+            Assert.IsType<OverviewPage>(form.CurrentPage);
+            Assert.Null(context.ExistingChecks);
+            Assert.True(form.ShowPage("checks"));
+            var checks = Assert.IsType<CheckController>(context.ExistingChecks);
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(form.ShowPage("checks"));
+            Assert.Same(checks, context.ExistingChecks);
+            Assert.DoesNotContain(AppDomain.CurrentDomain.GetAssemblies(),
+                a => a.GetName().Name is "PresentationCore" or "PresentationFramework" or "System.Windows.Controls.Ribbon");
+        });
+    }
+
+    [Fact]
     public void A_new_controller_has_no_run_and_makes_no_runner_until_a_check_starts()
     {
         var queue = new RunnerQueue(new ScriptedRunner());
@@ -557,7 +582,7 @@ public class CheckControllerTests
 
         var source = File.ReadAllText(Path.Combine(Harness.GuiSource, "Program.cs"));
         var run = source.IndexOf("Application.Run(form);", StringComparison.Ordinal);
-        var wait = source.IndexOf("Checks.WaitUntilIdle(CheckController.ExitWait);", StringComparison.Ordinal);
+        var wait = source.IndexOf("ExistingChecks?.WaitUntilIdle(CheckController.ExitWait);", StringComparison.Ordinal);
         Assert.True(run > 0, "Application.Run(form) was not found in Program.cs");
         Assert.True(wait > run, "WaitUntilIdle(ExitWait) must come after Application.Run(form)");
         Assert.Equal(source.IndexOf("WaitUntilIdle", StringComparison.Ordinal), source.LastIndexOf("WaitUntilIdle", StringComparison.Ordinal));

@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
     private readonly Panel _controls = new() { Dock = DockStyle.Right, Name = "statusControls" };
     private readonly ToolTip _tips = new();
     private readonly PageBase?[] _pages = new PageBase?[PageCatalog.All.Count];
-    private readonly CheckCloseGuard _closeGuard;
+    private CheckCloseGuard? _closeGuard;
     private int _current = -1;
     private bool _rebuildingNav;
     private bool _updatesStarted;
@@ -52,18 +52,6 @@ internal sealed class MainForm : Form
     {
         _context = context;
         Enabled = !context.Verifying;
-        _closeGuard = new CheckCloseGuard(
-            context.Checks,
-            () => Dialogs.Confirm(
-                this,
-                _context.Theme,
-                Strings.Get("gui.chk.close.title"),
-                Strings.Get("gui.chk.close.message"),
-                [],
-                Strings.Get("gui.chk.close.yes"),
-                destructive: false),
-            Close,
-            () => _context.ReportKey("gui.chk.close.stopping"));
         ApplyFont();
         AutoScaleMode = AutoScaleMode.Dpi;
         Name = "MainForm";
@@ -514,7 +502,7 @@ internal sealed class MainForm : Form
         var updates = _context.Updates;
         var handOff = new UpdateHandOff(
             () => !IsDisposed && !Disposing && updates.Allowed ? (updates.Mode, updates.Status().Staged) : (UpdateMode.Off, null),
-            () => UpdateHandOff.ReadFacts(this, HasOpenMenu(this), _context.Checks.IsBusy || updates.Checking
+            () => UpdateHandOff.ReadFacts(this, HasOpenMenu(this), _context.ExistingChecks?.IsBusy == true || updates.Checking
                 || PageById("diagnose") is DiagnosePage { IsRunning: true },
                 // The window's recording (DESIGN-B §8): starting, recording and stopping all hold the hand-off back.
                 UpdateHandOff.ActivityOf(_context.Recording.Phase), _context.PendingUac, ProcessElevation.IsElevated()),
@@ -581,7 +569,7 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>The stop-and-close that "yes" started (null before). A test awaits it; the window never does.</summary>
-    internal Task? ClosePending => _closeGuard.Pending;
+    internal Task? ClosePending => _closeGuard?.Pending;
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
@@ -593,7 +581,8 @@ internal sealed class MainForm : Form
 
         // A check is running (DESIGN-A §7): the first request is cancelled and asked about; on yes the stop and its save are awaited and the window is
         // closed again, and nothing below runs until then. Windows ending the session cannot be asked: the stop is requested and the close goes on.
-        if (!_closeGuard.OnCloseRequested(e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing))
+        if (_context.ExistingChecks is { } checks &&
+            !(_closeGuard ??= CreateCloseGuard(checks)).OnCloseRequested(e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing))
         {
             e.Cancel = true;
             return;
@@ -629,13 +618,26 @@ internal sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    private CheckCloseGuard CreateCloseGuard(CheckController checks) =>
+        new(checks,
+            () => Dialogs.Confirm(
+                this,
+                _context.Theme,
+                Strings.Get("gui.chk.close.title"),
+                Strings.Get("gui.chk.close.message"),
+                [],
+                Strings.Get("gui.chk.close.yes"),
+                destructive: false),
+            Close,
+            () => _context.ReportKey("gui.chk.close.stopping"));
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _context.Updates.Changed -= _syncHandOffTimer;
         _handOffTimer?.Dispose();
         _context.Pump.Stop();
         _context.Updates.Dispose();
-        _context.Checks.Dispose();
+        _context.ExistingChecks?.Dispose();
         _context.Recording.Dispose();
         base.OnFormClosed(e);
     }

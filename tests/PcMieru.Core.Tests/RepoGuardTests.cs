@@ -171,4 +171,34 @@ public class RepoGuardTests
         var targets = File.ReadAllText(Path.Combine(Root, "build", "SensorHostNextToApp.targets"));
         Assert.Contains("PCMieru.SensorHost", targets, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Product_and_measurement_sources_do_not_bind_working_set_trimming_APIs()
+    {
+        var banned = new Regex(@"(?:EmptyWorkingSet|SetProcessWorkingSetSize(?:Ex)?)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var bindings = new List<string>();
+        foreach (var folder in new[] { "src", "tools" })
+        {
+            foreach (var path in Directory.EnumerateFiles(Path.Combine(Root, folder), "*.*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(Root, path).Replace('\', '/');
+                if (Path.GetExtension(path) is not (".cs" or ".ps1") ||
+                    relative.Contains("/obj/", StringComparison.Ordinal) || relative.Contains("/bin/", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // Imports can use a managed method name or an EntryPoint. Export lookups use literal strings,
+                // including constant strings joined with +.
+                var source = Regex.Replace(File.ReadAllText(path), "\"\\s*\\+\\s*\"", string.Empty);
+                if (banned.IsMatch(source))
+                {
+                    bindings.Add(relative);
+                }
+            }
+        }
+
+        Assert.Empty(bindings);
+    }
 }
