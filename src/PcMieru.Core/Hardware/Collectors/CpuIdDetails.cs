@@ -121,10 +121,14 @@ internal sealed class CpuIdDetails(Func<uint, uint, CpuIdRegisters?> read)
     {
         const uint vendorLeaf = 0x40000000;
         const uint featuresLeaf = 0x40000003;
+        const uint recommendationsLeaf = 0x40000004;
         // TLFS: vendor words are EBX, ECX, EDX. CreatePartitions is privilege 32 (EBX bit 0).
-        return Read(vendorLeaf, 0) is { Eax: >= featuresLeaf and <= 0x400000FF } vendor
+        // TLFS Implementation Recommendations: 0x40000004:EAX[12] indicates nesting within a Hyper-V partition.
+        // https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/tlfs/feature-discovery#implementation-recommendations---0x40000004
+        return Read(vendorLeaf, 0) is { Eax: >= recommendationsLeaf and <= 0x400000FF } vendor
             && DecodeText(vendor.Ebx, vendor.Ecx, vendor.Edx) == "Microsoft Hv"
-            && Read(featuresLeaf, 0) is { } features && Bit(features.Ebx, 0);
+            && Read(featuresLeaf, 0) is { } features && Bit(features.Ebx, 0)
+            && Read(recommendationsLeaf, 0) is { } recommendations && !Bit(recommendations.Eax, 12);
     }
 
     private sealed record GenerationEntry(string Vendor, int Family, int Model, int? Stepping, string? Product, string Generation, string Architecture);

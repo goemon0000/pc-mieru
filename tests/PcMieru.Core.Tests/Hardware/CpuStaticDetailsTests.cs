@@ -91,6 +91,7 @@ public class CpuStaticDetailsTests
                 0x40000000 => new CpuIdRegisters(maximum, BitConverter.ToUInt32(vendorBytes, 0),
                     BitConverter.ToUInt32(vendorBytes, 4), BitConverter.ToUInt32(vendorBytes, 8)),
                 0x40000003 when maximum >= leaf && vendor == "Microsoft Hv" => new CpuIdRegisters(0, Ebx: privileges),
+                0x40000004 when maximum >= leaf && vendor == "Microsoft Hv" => new CpuIdRegisters(0),
                 _ => throw new InvalidOperationException($"unexpected hypervisor leaf {leaf:X}"),
             }));
         var generation = Field(details.Fields, "cpuGeneration");
@@ -108,6 +109,29 @@ public class CpuStaticDetailsTests
             Assert.Equal(ValueStatus.Unsupported, architecture.Status);
             Assert.Equal("virtual CPU reports cannot be verified", generation.Detail);
             Assert.Equal(generation.Detail, architecture.Detail);
+        }
+    }
+
+    [Theory]
+    [InlineData(0x40000005u, 1u << 12)]
+    [InlineData(0x40000003u, null)]
+    [InlineData(0x40000005u, null)]
+    public void Hyper_V_CreatePartitions_requires_a_reported_non_nested_hypervisor(uint maximum, uint? recommendations)
+    {
+        var details = Build(Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 7, hypervisor: true,
+            hypervisorLeaf: leaf => leaf switch
+            {
+                0x40000000 => new CpuIdRegisters(maximum, 0x7263694D, 0x666F736F, 0x76482074),
+                0x40000003 => new CpuIdRegisters(0, Ebx: 1),
+                0x40000004 when maximum >= leaf => recommendations is { } eax ? new CpuIdRegisters(eax) : null,
+                _ => throw new InvalidOperationException($"unexpected hypervisor leaf {leaf:X}"),
+            }));
+
+        foreach (var key in new[] { "cpuGeneration", "microarchitecture" })
+        {
+            var field = Field(details.Fields, key);
+            Assert.Equal(ValueStatus.Unsupported, field.Status);
+            Assert.Equal("virtual CPU reports cannot be verified", field.Detail);
         }
     }
 

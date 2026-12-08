@@ -57,6 +57,46 @@ public class DeviceChangeTests
         static string Total(PartsNode memory) => Assert.Single(PartsModel.Rows(memory), r => r.Key == "totalBytes").Text;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void F5_failure_or_cancellation_restores_both_copies_of_the_displayed_parts(bool canceled)
+    {
+        var copies = new List<string>();
+        WithHardwarePage((_, page, hardware) =>
+        {
+            var previous = page.Nodes[0];
+            var copyText = Assert.IsType<Button>(Assert.Single(page.Controls.Find("partsCopyText", true)));
+            var copyJson = Assert.IsType<Button>(Assert.Single(page.Controls.Find("partsCopyJson", true)));
+            Assert.True(copyText.Enabled);
+            Assert.True(copyJson.Enabled);
+            copyText.PerformClick();
+            copyJson.PerformClick();
+            Assert.Equal(2, copies.Count);
+
+            page.RefreshNow(); // MainForm's F5 handler calls this.
+            Assert.Equal(2, hardware.Calls);
+            Assert.False(copyText.Enabled);
+            Assert.False(copyJson.Enabled);
+            if (canceled)
+            {
+                hardware.HeldRead.SetCanceled();
+            }
+            else
+            {
+                hardware.HeldRead.SetException(new InvalidOperationException("fixture refresh failed"));
+            }
+
+            Assert.True(Ui.PumpUntil(() => !page.HasPendingWork));
+            Assert.Same(previous, page.Nodes[0]);
+            Assert.True(copyText.Enabled);
+            Assert.True(copyJson.Enabled);
+            copyText.PerformClick();
+            copyJson.PerformClick();
+            Assert.Equal(new[] { copies[0], copies[1], copies[0], copies[1] }, copies);
+        }, copies.Add);
+    }
+
     [Fact]
     public void Resume_while_the_parts_page_is_hidden_and_retained_refreshes_it_on_return()
     {
@@ -197,7 +237,7 @@ public class DeviceChangeTests
         typeof(MainForm).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(form, [Device(message, wParam)]);
 
-    private static void WithHardwarePage(Action<MainForm, HardwarePage, HardwareRefresh> test)
+    private static void WithHardwarePage(Action<MainForm, HardwarePage, HardwareRefresh> test, Action<string>? clipboard = null)
     {
         Ui.Run(_ =>
         {
@@ -211,7 +251,12 @@ public class DeviceChangeTests
             using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, r => r.Set<IHardwareProvider>(hardware));
             using var pump = new SnapshotPump(services, 5000);
             using var theme = new ThemeService(ThemeMode.Light);
-            using var form = new MainForm(new GuiContext(services, pump, theme, new GuiSettings()));
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            if (clipboard is not null)
+            {
+                context.ClipboardWriter = clipboard;
+            }
+            using var form = new MainForm(context);
             form.Show();
             Assert.True(form.ShowPage("hardware"));
             var page = Assert.IsType<HardwarePage>(form.CurrentPage);

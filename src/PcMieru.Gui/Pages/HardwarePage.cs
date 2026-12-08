@@ -756,7 +756,7 @@ internal sealed class HardwarePage : PageBase
         Context.CopyText(BuildCopy(json, redact), redact ? "gui.hw.copied.redacted" : "gui.hw.copied.plain");
     }
 
-    private bool CanCopy => IsReady && _root is not null && _loadCancel is null && !Context.HardwareRefreshPending;
+    private bool CanCopy => _root is not null && _loadCancel is null && !Context.HardwareRefreshPending;
 
     private void UpdateCopyButtons() => _copyText.Enabled = _copyJson.Enabled = CanCopy;
 
