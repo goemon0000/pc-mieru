@@ -207,6 +207,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'gc-heap-limit-guard.ps1')
 
 # ---- constants (a trial or a test may change the first two) ----
 $script:FirstWindowSeconds = 30
@@ -2274,7 +2275,9 @@ function New-AppStartInfo([string]$MarkFile, $RecordPlan = $null) {
 }
 
 function Start-App([string]$MarkFile, $RecordPlan = $null) {
-    $proc = [System.Diagnostics.Process]::Start((New-AppStartInfo $MarkFile $RecordPlan))
+    $psi = New-AppStartInfo $MarkFile $RecordPlan
+    Assert-NoGcHeapHardLimit -Names @($psi.EnvironmentVariables.Keys)
+    $proc = [System.Diagnostics.Process]::Start($psi)
     $script:AppErrTask = $proc.StandardError.ReadToEndAsync()
     return $proc
 }
@@ -3239,6 +3242,7 @@ function New-FormEntry([string]$Role, $Proc) {
 
 # Starts one process and registers it for cleanup at once (before anything else can throw); the series is made right after, from the creation time and one clock pair.
 function Start-FormProcess([string]$Role, $Psi, $Clock, $Registry) {
+    Assert-NoGcHeapHardLimit -Names @($Psi.EnvironmentVariables.Keys)
     $proc = [System.Diagnostics.Process]::Start($Psi)
     $entry = New-FormEntry $Role $proc
     [void]$Registry.Add($entry)
@@ -3675,6 +3679,7 @@ function Invoke-FormMain {
 }
 
 function Invoke-Main {
+    Assert-NoInheritedGcHeapHardLimit
     $oldCulture = [Threading.Thread]::CurrentThread.CurrentCulture
     [Threading.Thread]::CurrentThread.CurrentCulture = (Get-Inv)
     try {

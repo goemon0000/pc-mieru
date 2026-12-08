@@ -238,7 +238,8 @@ public class RepoGuardTests
                 foreach ($name in $names) { [pscustomobject]@{ Name = $name } }
             }
             $prefix = [IO.File]::ReadAllText('{{publish}}').Split([string[]]@('$root = Split-Path'), 2, 'None')[0]
-            $startup = [scriptblock]::Create($prefix)
+            $toolsDir = Split-Path -Parent '{{publish}}'
+            $startup = [scriptblock]::Create($prefix.Replace('$PSScriptRoot', '$toolsDir'))
             $names = @('DOTNET_GCServer')
             & $startup
             foreach ($name in @('DOTNET_GCHeapHardLimit', 'ComPlus_GCHeapHardLimitPercent', 'DOTNET_GCHeapHardLimitSOH', 'COMPlus_GCHeapHardLimitLOHPercent')) {
@@ -251,6 +252,45 @@ public class RepoGuardTests
             }
             exit 0
             """;
+        AssertPowerShellGuard(command);
+    }
+
+    [Theory]
+    [InlineData("gui", "DOTNET_GCHeapHardLimit")]
+    [InlineData("gui", "ComPlus_GCHeapHardLimitPercent")]
+    [InlineData("party", "DOTNET_GCHeapHardLimitSOH")]
+    [InlineData("legacy", "COMPlus_GCHeapHardLimitLOHPercent")]
+    public void Measure_rejects_gc_heap_limits_in_the_target_start_environment(string role, string name)
+    {
+        var toolsDir = Path.Combine(Root, "tools").Replace("'", "''", StringComparison.Ordinal);
+        // Load only the launch functions. The fake start info cannot launch a process and the environment is untouched.
+        var command = $$"""
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path '{{toolsDir}}' 'gc-heap-limit-guard.ps1')
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+                (Join-Path '{{toolsDir}}' 'measure.ps1'), [ref]$null, [ref]$null)
+            foreach ($launch in 'Start-App', 'Start-FormProcess') {
+                $definition = $ast.Find({ param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $launch
+                }, $false)
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+            $psi = [pscustomobject]@{ EnvironmentVariables = @{ '{{name}}' = 'test' } }
+            function New-AppStartInfo { $psi }
+            try {
+                if ('{{role}}' -eq 'gui') { Start-App 'unused' }
+                else { Start-FormProcess '{{role}}' $psi $null $null }
+            } catch {
+                if ($_.Exception.Message -ne 'A GC heap hard limit is inherited from {{name}}') { throw }
+                exit 0
+            }
+            throw 'Measurement accepted {{name}}'
+            """;
+        AssertPowerShellGuard(command);
+    }
+
+    private static void AssertPowerShellGuard(string command)
+    {
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
         info.ArgumentList.Add("-NoProfile");
         info.ArgumentList.Add("-NonInteractive");
