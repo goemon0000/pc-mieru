@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace PcMieru.Core.Tests;
@@ -208,12 +211,78 @@ public class RepoGuardTests
         Assert.Throws<Xunit.Sdk.FalseException>(() => AssertMemoryGuard("example.cs", source));
     }
 
+    [Theory]
+    [InlineData("limit.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;")]
+    [InlineData("limit.Basic.LimitFlags |= 0x100;")]
+    [InlineData("LimitFlags = 0x200u | 0x2000u,")]
+    [InlineData("$limit.LimitFlags = 0x2300")]
+    [InlineData("limit.LimitFlags = 512;")]
+    [InlineData("limit.LimitFlags |= 1u << 8;")]
+    [InlineData("limit.ProcessMemoryLimit = bytes;")]
+    public void Memory_guard_rejects_named_and_numeric_job_memory_limits(string source)
+    {
+        Assert.Throws<Xunit.Sdk.FalseException>(() => AssertMemoryGuard("example", source));
+    }
+
+    [Fact]
+    public void Publish_rejects_inherited_gc_heap_limit_names()
+    {
+        var publish = Path.Combine(Root, "tools", "publish.ps1").Replace("'", "''", StringComparison.Ordinal);
+        // Exercise the startup guard with synthetic names only, without modifying the real environment or publishing.
+        var command = $$"""
+            $ErrorActionPreference = 'Stop'
+            function Get-Item([string[]]$Path) {
+                if (($Path -join ',') -ne 'Env:DOTNET_GCHeapHardLimit*,Env:COMPlus_GCHeapHardLimit*') {
+                    throw 'Expected both inherited environment name patterns'
+                }
+                foreach ($name in $names) { [pscustomobject]@{ Name = $name } }
+            }
+            $prefix = [IO.File]::ReadAllText('{{publish}}').Split([string[]]@('$root = Split-Path'), 2, 'None')[0]
+            $startup = [scriptblock]::Create($prefix)
+            $names = @('DOTNET_GCServer')
+            & $startup
+            foreach ($name in @('DOTNET_GCHeapHardLimit', 'ComPlus_GCHeapHardLimitPercent', 'DOTNET_GCHeapHardLimitSOH', 'COMPlus_GCHeapHardLimitLOHPercent')) {
+                $names = @($name)
+                try { & $startup } catch {
+                    if ($_.Exception.Message -ne "A GC heap hard limit is inherited from $name") { throw }
+                    continue
+                }
+                throw "Publish accepted $name"
+            }
+            exit 0
+            """;
+        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
+        info.ArgumentList.Add("-NoProfile");
+        info.ArgumentList.Add("-NonInteractive");
+        info.ArgumentList.Add("-EncodedCommand");
+        info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
+        var result = BoundedProcess.Run(info);
+        Assert.True(result.ExitCode == 0, result.Output);
+    }
+
     private static void AssertMemoryGuard(string path, string source)
     {
         // Imports can use a managed name or EntryPoint. Lookups can join constant strings.
         source = Regex.Replace(source, "\"\\s*\\+\\s*\"", string.Empty);
-        var banned = Regex.Match(source, @"\b(?:EmptyWorkingSet|SetProcessWorkingSetSize(?:Ex)?|(?:DOTNET|COMPlus)_GCHeapHardLimit\w*|JOB_OBJECT_LIMIT_(?:PROCESS|JOB)_MEMORY|JobObjectLimit(?:Process|Job)Memory)\b",
+        var banned = Regex.Match(source, @"\b(?:EmptyWorkingSet|SetProcessWorkingSetSize(?:Ex)?|(?:DOTNET|COMPlus)_GCHeapHardLimit\w*|JOB_OBJECT_LIMIT_(?:PROCESS|JOB)_MEMORY|JobObjectLimit(?:Process|Job)Memory)\b|\b(?:Process|Job)MemoryLimit\s*=",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         Assert.False(banned.Success, $"{path} uses {banned.Value}");
+
+        // Check job flag assignments and named job flag constants, so unrelated uses of 0x100/0x200 are allowed.
+        const uint jobMemoryLimits = 0x100 | 0x200;
+        foreach (Match flags in Regex.Matches(source, @"\b(?:LimitFlags|JobObjectLimit\w+)\s*(?:\|)?=(?!=)\s*([^;,\r\n}]+)", RegexOptions.IgnoreCase))
+        {
+            var expression = flags.Groups[1].Value.Replace("_", "", StringComparison.Ordinal);
+            foreach (Match literal in Regex.Matches(expression, @"\b(0x[0-9a-f]+|0b[01]+|[0-9]+)[ul]*\b", RegexOptions.IgnoreCase))
+            {
+                var number = literal.Groups[1].Value;
+                var bits = number.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? Convert.ToUInt64(number[2..], 16)
+                    : number.StartsWith("0b", StringComparison.OrdinalIgnoreCase) ? Convert.ToUInt64(number[2..], 2)
+                    : ulong.Parse(number, CultureInfo.InvariantCulture);
+                Assert.False((bits & jobMemoryLimits) != 0, $"{path} uses job memory limit flags in {flags.Value}");
+            }
+
+            Assert.False(Regex.IsMatch(expression, @"<<\s*(?:8|9)\b"), $"{path} uses job memory limit flags in {flags.Value}");
+        }
     }
 }
