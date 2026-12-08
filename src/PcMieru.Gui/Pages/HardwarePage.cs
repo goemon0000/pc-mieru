@@ -459,11 +459,15 @@ internal sealed class HardwarePage : PageBase
         }
 
         _nodes = _root is null ? [] : PartsModel.Build(_root);
-        foreach (var node in _nodes)
+        if (_root is not null)
         {
-            if (_staticDetails.TryGetValue(DetailCategory(node.Id), out var details))
+            var strings = _staticStrings ??= new StaticHardwareStrings();
+            foreach (var node in _nodes)
             {
-                PartsModel.ApplyStaticDetails(node, details, _staticStrings ??= new StaticHardwareStrings());
+                if (_staticDetails.TryGetValue(DetailCategory(node.Id), out var details))
+                {
+                    PartsModel.ApplyStaticDetails(node, details, strings);
+                }
             }
         }
 
@@ -583,7 +587,7 @@ internal sealed class HardwarePage : PageBase
         _lines.Clear();
         if (node is not null)
         {
-            var rows = PartsModel.Rows(node);
+            var rows = PartsModel.Rows(node, _staticStrings);
             var expert = new List<PartsRow>();
             foreach (var row in rows)
             {
@@ -746,17 +750,19 @@ internal sealed class HardwarePage : PageBase
             return tree.ToJsonString(PcMieruJson.Indented);
         }
 
-        var copyNodes = PartsModel.Build(tree);
-        var displayedCpu = PartsModel.Find(_nodes, "cpu");
-        if (displayedCpu?.StaticFields.FirstOrDefault(field => field.Key == "socket") is { } socket)
+        if (!redact)
         {
-            // A failed refresh can clear the detail cache while the previous rows are still on screen.
-            var copyCpu = copyNodes.Single(node => node.Id == "cpu");
-            copyCpu.StaticFields = [socket];
-            copyCpu.StaticStrings = displayedCpu.StaticStrings;
+            return PartsModel.ToText(_nodes, _staticStrings);
         }
 
-        var text = PartsModel.ToText(copyNodes);
+        var copyNodes = PartsModel.Build(tree);
+        // A failed refresh can clear the detail cache while the previous rows are still on screen.
+        for (var i = 0; i < copyNodes.Count; i++)
+        {
+            PartsModel.CopyStaticDetails(_nodes[i], copyNodes[i]);
+        }
+
+        var text = PartsModel.ToText(copyNodes, _staticStrings);
         return redactor.RedactText(text, redact);
     }
 

@@ -75,6 +75,95 @@ public class DeviceChangeTests
     }
 
     [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    public void Parts_text_copy_matches_grid_labels_after_language_change_and_page_release(Language language)
+    {
+        string? copied = null;
+        WithHardwarePage((form, page, hardware) =>
+        {
+            CheckCopy(page, language);
+            var switched = language == Language.Ja ? Language.En : Language.Ja;
+            Strings.Current = switched;
+            page.ApplyLanguage();
+            CheckCopy(page, switched);
+
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(page.IsDisposed);
+            hardware.HeldRead.SetResult(hardware.Info);
+            Assert.True(form.ShowPage("hardware"));
+            var reopened = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => reopened.IsReady));
+            CheckCopy(reopened, switched);
+        }, text => copied = text, hardware =>
+        {
+            var cpu = hardware.Info.Cpu.Data!;
+            var memory = hardware.Info.Memory.Data!;
+            var dimms = memory.Modules.ToArray();
+            dimms[0] = dimms[0] with
+            {
+                Details = new(Value.Ok("BANK 0", "fake"), default, default, default, default, default, default),
+            };
+            hardware.Info = hardware.Info with
+            {
+                Cpu = Value.Ok(cpu with
+                {
+                    Details = new(default, default, default, default, Value.Ok(1, "fake"), default, default, []),
+                }, "fake"),
+                Memory = Value.Ok(memory with { Modules = dimms }, "fake"),
+            };
+            return FakeStaticParts.CreateSession;
+        }, language, expertOpen: true);
+
+        void CheckCopy(HardwarePage page, Language current)
+        {
+            foreach (var id in new[] { "cpu", "memory", "board" })
+            {
+                page.Tree.SelectedNode = page.Tree.Nodes.Cast<TreeNode>().Single(n => ((PartsNode)n.Tag!).Id == id);
+                Assert.True(Ui.PumpUntil(() => PartsModel.Find(page.Nodes, id)!.StaticFields.Count > 0));
+            }
+
+            var copy = Assert.IsType<Button>(Assert.Single(page.Controls.Find("partsCopyText", true)));
+            Assert.True(page.RedactBox.Checked);
+            copied = null;
+            copy.PerformClick();
+            var output = Assert.IsType<string>(copied);
+            var lines = output.Split('\n');
+            var groups = current == Language.Ja ? "プロセッサグループ数" : "Processor groups";
+            var bank = current == Language.Ja ? "バンク位置" : "Bank locator";
+            Assert.Contains(lines, line => line.StartsWith($"- {groups}: ", StringComparison.Ordinal));
+            Assert.Contains(lines, line => line.StartsWith($"- {bank}: ", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines, line => line.StartsWith("- Processor Groups: ", StringComparison.Ordinal)
+                || line.StartsWith("- Bank Locator: ", StringComparison.Ordinal));
+
+            var displayed = CollectLabels(page.Tree.Nodes).ToArray();
+            var exported = output.Split("\n#").Skip(1).Select(section => section.Split('\n').Skip(1)
+                .Where(line => line.StartsWith("- ", StringComparison.Ordinal))
+                .Select(line => line[2..line.IndexOf(": ", StringComparison.Ordinal)]).Order().ToArray()).ToArray();
+            Assert.Equal(displayed.Length, exported.Length);
+            for (var i = 0; i < displayed.Length; i++)
+            {
+                Assert.Equal(displayed[i], exported[i]);
+            }
+
+            IEnumerable<string[]> CollectLabels(TreeNodeCollection nodes)
+            {
+                foreach (TreeNode node in nodes)
+                {
+                    node.EnsureVisible();
+                    page.Tree.SelectedNode = node;
+                    yield return Enumerable.Range(0, page.LineCount).Select(page.RowAt)
+                        .OfType<PartsRow>().Select(row => row.Label).Order().ToArray();
+                    foreach (var child in CollectLabels(node.Nodes))
+                    {
+                        yield return child;
+                    }
+                }
+            }
+        }
+    }
+
+    [Theory]
     [InlineData(0x0218, 0x0012)] // WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC
     [InlineData(0x0219, 0x0018)] // WM_DEVICECHANGE, DBT_CONFIGCHANGED
     [InlineData(0x0219, 0x0007)] // WM_DEVICECHANGE, DBT_DEVNODES_CHANGED
@@ -371,11 +460,11 @@ public class DeviceChangeTests
             .Invoke(form, [Device(message, wParam)]);
 
     private static void WithHardwarePage(Action<MainForm, HardwarePage, HardwareRefresh> test, Action<string>? clipboard = null,
-        Func<HardwareRefresh, Func<StaticPartsSession>>? configure = null)
+        Func<HardwareRefresh, Func<StaticPartsSession>>? configure = null, Language language = Language.En, bool expertOpen = false)
     {
         Ui.Run(_ =>
         {
-            using var locale = Harness.Locale(Language.En);
+            using var locale = Harness.Locale(language);
             var hardware = new HardwareRefresh();
             var memory = hardware.Info.Memory;
             hardware.Info = hardware.Info with { Memory = memory with
@@ -385,7 +474,9 @@ public class DeviceChangeTests
             using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, r => r.Set<IHardwareProvider>(hardware));
             using var pump = new SnapshotPump(services, 5000);
             using var theme = new ThemeService(ThemeMode.Light);
-            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            var settings = new GuiSettings();
+            settings.SetBool("hw.expert", expertOpen);
+            var context = new GuiContext(services, pump, theme, settings)
             {
                 StaticPartsSessionFactory = configure?.Invoke(hardware),
             };
