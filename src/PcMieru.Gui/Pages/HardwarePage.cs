@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using PcMieru.Checks.Build;
+using PcMieru.Core.Hardware;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Share;
 
@@ -22,8 +23,8 @@ internal sealed class HardwarePage : PageBase
     private readonly TreeView _tree = new() { Name = "partsTree" };
     private readonly GridView _grid = new() { Name = "partsGrid" };
     private readonly Button _reload = new() { Name = "partsReload", AutoSize = true };
-    private readonly Button _copyText = new() { Name = "partsCopyText", AutoSize = true };
-    private readonly Button _copyJson = new() { Name = "partsCopyJson", AutoSize = true };
+    private readonly Button _copyText = new() { Name = "partsCopyText", AutoSize = true, Enabled = false };
+    private readonly Button _copyJson = new() { Name = "partsCopyJson", AutoSize = true, Enabled = false };
     private readonly Button _share = new() { Name = "partsShare", AutoSize = true };
     private readonly Button _buildCode = new() { Name = "partsBuildCode", AutoSize = true };
     private readonly CheckBox _redact = new() { Name = "partsRedact", AutoSize = true, Checked = true };
@@ -43,6 +44,11 @@ internal sealed class HardwarePage : PageBase
     private bool _loaded;
     private bool _reloadNeeded;
     private CancellationTokenSource? _loadCancel;
+    private CancellationTokenSource? _detailsCancel;
+    private StaticPartsSession? _staticSession;
+    private StaticHardwareStrings? _staticStrings;
+    private readonly Dictionary<HardwareCategory, StaticPartDetails> _staticDetails = new();
+    private int _staticGeneration;
     private bool _active;
     private bool _building;
 
@@ -65,6 +71,10 @@ internal sealed class HardwarePage : PageBase
             {
                 _selectedId = node.Id;
                 ShowNode(node);
+                if (_active && IsReady && _loadCancel is null)
+                {
+                    LoadSelectedDetails();
+                }
             }
         };
 
@@ -125,6 +135,7 @@ internal sealed class HardwarePage : PageBase
         Controls.Add(shareBar);
         Controls.Add(PageLayout.Bar("partsBar", pad, [_reload], [_redact, _copyText, _copyJson]));
         ApplyLanguage();
+        Context.HardwareInvalidated += OnHardwareInvalidated;
     }
 
     internal TreeView Tree => _tree;
@@ -150,16 +161,31 @@ internal sealed class HardwarePage : PageBase
 
     public override void OnActivated()
     {
+        if (_reloadNeeded && _loaded)
+        {
+            _restore = RememberNavigation();
+            _root = null;
+            _loaded = false;
+            _nodes = [];
+            RebuildTree();
+        }
+
         _active = true;
         if (!IsReady && _loadCancel is null)
         {
             Run(LoadAsync);
+        }
+        else if (_loaded && _loadCancel is null && StaticPartsSession.Supports(DetailCategory(_selectedId))
+            && !_staticDetails.ContainsKey(DetailCategory(_selectedId)))
+        {
+            LoadSelectedDetails();
         }
     }
 
     public override void OnDeactivated()
     {
         _active = false;
+        CancelDetailWaits();
         if (_loadCancel is { } load)
         {
             _reloadNeeded = true;
@@ -200,9 +226,9 @@ internal sealed class HardwarePage : PageBase
         _hint.SetTone(CellTone.Dim);
         UpdateHint();
         UpdateStamp();
-        if (_loaded)
+        if (IsReady)
         {
-            RebuildTree();
+            RenderTree(rememberNavigation: true);
         }
 
         _grid.Invalidate();
@@ -213,14 +239,9 @@ internal sealed class HardwarePage : PageBase
     public override void SaveState()
     {
         Context.Settings.SetBool("hw.expert", _expertOpen);
-        if (_loaded)
+        if (_loaded || _restore is not null)
         {
-            Context.HardwareView = new NavigationState(
-                (_tree.SelectedNode?.Tag as PartsNode)?.Id ?? _selectedId,
-                (_tree.TopNode?.Tag as PartsNode)?.Id,
-                TreeNodes(_tree.Nodes).Where(n => n.IsExpanded).Select(n => ((PartsNode)n.Tag!).Id).ToArray(),
-                _grid.SelectedRow,
-                _grid.TopRow);
+            Context.HardwareView = _restore ?? RememberNavigation();
         }
     }
 
@@ -251,12 +272,17 @@ internal sealed class HardwarePage : PageBase
             // A configuration code that is still being read is not wanted any more (the read gives up; no dialog opens on a page that is gone).
             _codeCancel.Cancel();
             _codeCancel.Dispose();
-        }
-
-        if (disposing)
-        {
+            Context.HardwareInvalidated -= OnHardwareInvalidated;
             _active = false;
             _loadCancel?.Cancel();
+            CancelDetailWaits();
+            _staticSession = null;
+            _staticStrings = null;
+            _staticDetails.Clear();
+            _root = null;
+            _nodes = [];
+            _lines.Clear();
+            _tree.Nodes.Clear();
             _tips.Dispose();
         }
 
@@ -269,15 +295,33 @@ internal sealed class HardwarePage : PageBase
         _loadCancel = cancel;
         _stamp.Text = Strings.Get("gui.common.loading");
         _reload.Enabled = false;
+        UpdateCopyButtons();
         try
         {
             if (Context.HardwareRefreshPending)
             {
                 Context.HardwareRefreshPending = false;
                 Context.Services.Hardware.Invalidate();
+                InvalidateStaticDetails();
+            }
+
+            if (StaticPartsSession.Supports(DetailCategory(_selectedId)))
+            {
+                _staticSession ??= CreateStaticSession();
             }
 
             var info = await Context.Services.Hardware.GetAsync(HardwareCategory.All, cancel.Token).ConfigureAwait(true);
+            cancel.Token.ThrowIfCancellationRequested();
+            int generation;
+            HardwareCategory requested;
+            do
+            {
+                generation = _staticGeneration;
+                requested = DetailCategory(_selectedId);
+                await ReadDetailsAsync(_selectedId, cancel.Token).ConfigureAwait(true);
+            }
+            while ((generation != _staticGeneration || requested != DetailCategory(_selectedId)) && !cancel.IsCancellationRequested);
+
             cancel.Token.ThrowIfCancellationRequested();
             if (!IsDisposed && !Disposing)
             {
@@ -291,6 +335,7 @@ internal sealed class HardwarePage : PageBase
             {
                 _reload.Enabled = true;
                 UpdateStamp();
+                UpdateCopyButtons();
                 if (_active && Context.HardwareRefreshPending)
                 {
                     Run(LoadAsync);
@@ -308,9 +353,124 @@ internal sealed class HardwarePage : PageBase
     {
         _root = PcMieruJson.ToNode(info) as JsonObject;
         _collected = info.CollectedAtUtc;
-        _nodes = _root is null ? [] : PartsModel.Build(_root);
+        RenderTree(rememberNavigation: _loaded);
         _loaded = true;
         _reloadNeeded = false;
+        UpdateStamp();
+        UpdateCopyButtons();
+    }
+
+    private void OnHardwareInvalidated()
+    {
+        InvalidateStaticDetails();
+        if (_loadCancel is { } load)
+        {
+            load.Cancel();
+        }
+        else if (_active)
+        {
+            Run(LoadAsync);
+        }
+    }
+
+    private void InvalidateStaticDetails()
+    {
+        _reloadNeeded = true;
+        UpdateCopyButtons();
+        _staticGeneration++;
+        _staticSession = null;
+        _staticDetails.Clear();
+        CancelDetailWaits();
+    }
+
+    private void CancelDetailWaits()
+    {
+        _detailsCancel?.Cancel();
+        _detailsCancel?.Dispose();
+        _detailsCancel = null;
+    }
+
+    private static HardwareCategory DetailCategory(string nodeId) => nodeId.Split('.', 2)[0] switch
+    {
+        "cpu" => HardwareCategory.Cpu,
+        "memory" => HardwareCategory.Memory,
+        "board" => HardwareCategory.Board,
+        _ => HardwareCategory.All,
+    };
+
+    private async Task<bool> ReadDetailsAsync(string nodeId, CancellationToken ct)
+    {
+        var category = DetailCategory(nodeId);
+        if (!StaticPartsSession.Supports(category) || _staticDetails.ContainsKey(category))
+        {
+            return false;
+        }
+
+        var generation = _staticGeneration;
+        _staticSession ??= CreateStaticSession();
+        var details = await _staticSession.GetAsync(category, ct).ConfigureAwait(true);
+        return _active && !ct.IsCancellationRequested && generation == _staticGeneration && _staticDetails.TryAdd(category, details);
+    }
+
+    private StaticPartsSession CreateStaticSession() =>
+        Context.StaticPartsSessionFactory?.Invoke() ?? (Context.Services.Options.ForceFakes || Context.Services.Hardware is FakeHardwareProvider
+            ? FakeStaticParts.CreateSession()
+            : Context.Services.Hardware is RealHardwareProvider real ? real.CreateStaticPartsSession() : new StaticPartsSession());
+
+    private async void LoadSelectedDetails()
+    {
+        if (!StaticPartsSession.Supports(DetailCategory(_selectedId)) || _staticDetails.ContainsKey(DetailCategory(_selectedId)))
+        {
+            return;
+        }
+
+        var ct = (_detailsCancel ??= new CancellationTokenSource()).Token;
+        try
+        {
+            if (await ReadDetailsAsync(_selectedId, ct).ConfigureAwait(true) && _loadCancel is null)
+            {
+                RenderTree(rememberNavigation: true);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (_active && !ct.IsCancellationRequested)
+            {
+                Context.Report(Strings.Format("gui.status.failed", Fmt.Dict(("error", ex.GetType().Name))));
+            }
+        }
+    }
+
+    private NavigationState RememberNavigation() => new(
+        (_tree.SelectedNode?.Tag as PartsNode)?.Id ?? _selectedId,
+        (_tree.TopNode?.Tag as PartsNode)?.Id,
+        TreeNodes(_tree.Nodes).Where(n => n.IsExpanded).Select(n => ((PartsNode)n.Tag!).Id).ToArray(),
+        _grid.SelectedRow,
+        _grid.TopRow);
+
+    private void RenderTree(bool rememberNavigation)
+    {
+        if (rememberNavigation)
+        {
+            _restore = RememberNavigation();
+        }
+
+        _nodes = _root is null ? [] : PartsModel.Build(_root);
+        if (_root is not null)
+        {
+            var strings = _staticStrings ??= new StaticHardwareStrings();
+            foreach (var node in _nodes)
+            {
+                if (_staticDetails.TryGetValue(DetailCategory(node.Id), out var details))
+                {
+                    PartsModel.ApplyStaticDetails(node, details, strings);
+                }
+            }
+        }
+
         RebuildTree();
         if (_restore is { } saved)
         {
@@ -322,7 +482,6 @@ internal sealed class HardwarePage : PageBase
             }
         }
 
-        UpdateStamp();
     }
 
     private void RebuildTree()
@@ -337,9 +496,13 @@ internal sealed class HardwarePage : PageBase
             {
                 var item = Add(_tree.Nodes, node);
                 select ??= item;
-                if (node.Id == _selectedId)
+                if (node.Id == _selectedId || _selectedId.StartsWith(node.Id + ".", StringComparison.Ordinal))
                 {
                     select = item;
+                    if (node.StaticFields.Count > 0)
+                    {
+                        item.Expand();
+                    }
                 }
 
                 if (FindTreeNode(item, _selectedId) is { } inner)
@@ -384,7 +547,9 @@ internal sealed class HardwarePage : PageBase
             _building = false;
         }
 
-        ShowNode(_tree.SelectedNode?.Tag as PartsNode);
+        var selected = _tree.SelectedNode?.Tag as PartsNode;
+        _selectedId = selected?.Id ?? _selectedId;
+        ShowNode(selected);
     }
 
     private static TreeNode Add(TreeNodeCollection into, PartsNode node)
@@ -422,7 +587,7 @@ internal sealed class HardwarePage : PageBase
         _lines.Clear();
         if (node is not null)
         {
-            var rows = PartsModel.Rows(node);
+            var rows = PartsModel.Rows(node, _staticStrings);
             var expert = new List<PartsRow>();
             foreach (var row in rows)
             {
@@ -585,20 +750,37 @@ internal sealed class HardwarePage : PageBase
             return tree.ToJsonString(PcMieruJson.Indented);
         }
 
-        var text = PartsModel.ToText(PartsModel.Build(tree));
+        if (!redact)
+        {
+            return PartsModel.ToText(_nodes, _staticStrings);
+        }
+
+        var copyNodes = PartsModel.Build(tree);
+        // A failed refresh can clear the detail cache while the previous rows are still on screen.
+        for (var i = 0; i < copyNodes.Count; i++)
+        {
+            PartsModel.CopyStaticDetails(_nodes[i], copyNodes[i]);
+        }
+
+        var text = PartsModel.ToText(copyNodes, _staticStrings);
         return redactor.RedactText(text, redact);
     }
 
     private void Copy(bool json)
     {
-        if (_root is null)
+        if (!CanCopy)
         {
+            Context.Report(Strings.Get("gui.common.loading"));
             return;
         }
 
         var redact = _redact.Checked && Context.Services.Redactor.Enabled;
         Context.CopyText(BuildCopy(json, redact), redact ? "gui.hw.copied.redacted" : "gui.hw.copied.plain");
     }
+
+    private bool CanCopy => _root is not null && _loadCancel is null && !Context.HardwareRefreshPending;
+
+    private void UpdateCopyButtons() => _copyText.Enabled = _copyJson.Enabled = CanCopy;
 
     /// <summary>
     /// "型番だけコピー（サイト用）": collects the model-numbers document and shows it in a dialog. Nothing is copied or sent until the person

@@ -347,6 +347,43 @@ internal static partial class SmokeRun
                     var scale = dpiPercent > 0 ? "@" + dpiPercent : string.Empty;
                     _shots.Add(await Capture(shotsDirectory, $"{language.ToString().ToLowerInvariant()}-{theme.ToString().ToLowerInvariant()}-{id}{scale}.png"));
                 }
+
+                if (page is HardwarePage parts && context.Services.Options.ForceFakes)
+                {
+                    await StaticParts(parts, language, theme, label).ConfigureAwait(true);
+                }
+            }
+        }
+
+        private async Task StaticParts(HardwarePage parts, Language language, ThemeMode theme, string label)
+        {
+            var initial = parts.Tree.SelectedNode;
+            parts.Tree.SelectedNode = parts.Tree.Nodes[1]; // Memory.
+            await Until(() => parts.Nodes[1].StaticFields.Count > 0, 4000).ConfigureAwait(true);
+            var row = Enumerable.Range(0, parts.LineCount).FirstOrDefault(i => parts.RowAt(i)?.Key == "xmpProfiles", -1);
+            var tip = row >= 0 ? parts.Grid.CellTip?.Invoke(row, 1) ?? "" : "";
+            var spd = StaticHardwareStrings.CreateEntries().Single(e => e.Key == "gui.hw.static.reason.spd");
+            Check($"parts: the missing XMP row explains SPD ({label})", row >= 0 && tip.Contains(language == Language.Ja ? spd.Ja : spd.En, StringComparison.Ordinal), tip);
+            var filled = parts.Tree.SelectedNode?.Nodes.Cast<TreeNode>()
+                .FirstOrDefault(n => n.Tag is PartsNode { Title: "DIMM_A2" });
+            Check($"parts: a populated slot is reachable ({label})", filled is not null);
+            if (filled is not null)
+            {
+                parts.Tree.SelectedNode = filled;
+                Check($"parts: speed and configured voltage carry their units ({label})",
+                    Enumerable.Range(0, parts.LineCount).Any(i => parts.RowAt(i) is { Key: "ratedSpeedMtPerSec", Text: "5600 MT/s" })
+                    && Enumerable.Range(0, parts.LineCount).Any(i => parts.RowAt(i) is { Key: "configuredStaticMillivolts", Text: "1100 mV" }));
+                if (shotsDirectory is not null)
+                {
+                    var scale = dpiPercent > 0 ? "@" + dpiPercent : string.Empty;
+                    _shots.Add(await Capture(shotsDirectory, $"{language.ToString().ToLowerInvariant()}-{theme.ToString().ToLowerInvariant()}-hardware-memory-slot{scale}.png"));
+                }
+            }
+
+            if (initial?.Tag is PartsNode original)
+            {
+                parts.Tree.SelectedNode = parts.Tree.Nodes.Cast<TreeNode>().FirstOrDefault(n => n.Tag is PartsNode node && node.Id == original.Id)
+                    ?? parts.Tree.Nodes[0];
             }
         }
 

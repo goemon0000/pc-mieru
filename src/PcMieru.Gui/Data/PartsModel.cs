@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Gui;
 
@@ -38,7 +39,11 @@ internal sealed class PartsNode
 
     public List<PartsNode> Children { get; } = [];
 
-    public string DisplayTitle => TitleKey is null ? Title : Strings.Get(TitleKey);
+    public IReadOnlyList<StaticPartField> StaticFields { get; set; } = [];
+
+    public StaticHardwareStrings? StaticStrings { get; set; }
+
+    public string DisplayTitle => TitleKey is null ? Title : StaticStrings?.Get(TitleKey) ?? Strings.Get(TitleKey);
 
     public override string ToString() => DisplayTitle;
 }
@@ -147,11 +152,71 @@ internal static class PartsModel
         return null;
     }
 
+    public static void ApplyStaticDetails(PartsNode node, StaticPartDetails details, StaticHardwareStrings strings)
+    {
+        node.StaticFields = details.Fields;
+        node.StaticStrings = strings;
+        if (node.CategoryKey == "memory")
+        {
+            var original = node.Children.ToArray();
+            node.Children.Clear();
+            foreach (var section in details.Sections)
+            {
+                var slot = original.FirstOrDefault(n => n.Title == section.Title && n.StaticFields.Count == 0)
+                    ?? StaticChild(node, section, strings);
+                slot.StaticFields = section.Fields;
+                slot.StaticStrings = strings;
+                node.Children.Add(slot);
+            }
+
+            node.Children.AddRange(original.Where(n => n.StaticFields.Count == 0));
+            return;
+        }
+
+        node.Children.AddRange(details.Sections.Select(section => StaticChild(node, section, strings)));
+    }
+
+    private static PartsNode StaticChild(PartsNode parent, StaticPartSection section, StaticHardwareStrings strings) =>
+        new(parent.Id + ".static." + section.Id,
+            section.LocalizeTitle ? "gui.hw.static." + section.Title : null, section.Title,
+            parent.CategoryKey, parent.Whole, null) { StaticFields = section.Fields, StaticStrings = strings };
+
+    /// <summary>Restores the displayed static details and child order on a tree built from redacted JSON.</summary>
+    public static void CopyStaticDetails(PartsNode displayed, PartsNode target)
+    {
+        if (displayed.StaticStrings is null)
+        {
+            return;
+        }
+
+        target.StaticFields = displayed.StaticFields;
+        target.StaticStrings = displayed.StaticStrings;
+        var children = target.Children.ToDictionary(child => child.Id, StringComparer.Ordinal);
+        target.Children.Clear();
+        foreach (var child in displayed.Children)
+        {
+            if (!children.TryGetValue(child.Id, out var copy))
+            {
+                copy = new PartsNode(child.Id, child.TitleKey, child.Title, child.CategoryKey, target.Whole, null);
+            }
+
+            CopyStaticDetails(child, copy);
+            target.Children.Add(copy);
+        }
+    }
+
     /// <summary>The rows of one node, in the model's order. Expert rows are marked, not removed: the page decides whether to fold them.</summary>
-    public static List<PartsRow> Rows(PartsNode node)
+    public static List<PartsRow> Rows(PartsNode node, StaticHardwareStrings? labels = null)
     {
         var rows = new List<PartsRow>();
         var source = SourceOf(node.Whole);
+        if (node.Props is null && node.StaticStrings is { } arrayStrings && node.StaticFields.Count > 0)
+        {
+            rows.AddRange(node.StaticFields.Select(field => StaticRow(field, arrayStrings)));
+            AddSlotRows(node, rows, arrayStrings);
+            return rows;
+        }
+
         if (node.Props is null)
         {
             if (node.Whole is null || StatusOf(node.Whole) != ValueStatus.Ok)
@@ -183,17 +248,96 @@ internal static class PartsModel
 
         foreach (var (key, value) in node.Props)
         {
-            AddRow(rows, node.CategoryKey, key, value, source, nested: false);
+            AddRow(rows, node.CategoryKey, key, value, source, labels ?? node.StaticStrings, nested: false);
         }
 
+        if (node.StaticStrings is not { } strings)
+        {
+            return rows;
+        }
+
+        foreach (var field in node.StaticFields)
+        {
+            var row = StaticRow(field, strings);
+            var legacyKey = field.Key switch
+            {
+                "ratedSpeedMtPerSec" => "speedMtPerSec",
+                "setSpeedMtPerSec" => "configuredSpeedMtPerSec",
+                "minStaticMillivolts" => "minVoltageMillivolts",
+                "maxStaticMillivolts" => "maxVoltageMillivolts",
+                "configuredStaticMillivolts" => "configuredVoltageMillivolts",
+                "l2StaticBytes" => "l2CacheBytes",
+                "l3StaticBytes" => "l3CacheBytes",
+                _ => field.Key,
+            };
+            var index = rows.FindIndex(r => r.Key == legacyKey);
+            if (index < 0)
+            {
+                rows.Add(row);
+            }
+            else if (node.CategoryKey != "cpu" || field.Key == "socket"
+                || row.Status == ValueStatus.Ok || rows[index].Status != ValueStatus.Ok)
+            {
+                rows[index] = row;
+            }
+        }
+
+        AddSlotRows(node, rows, strings);
         return rows;
+    }
+
+    private static void AddSlotRows(PartsNode node, List<PartsRow> rows, StaticHardwareStrings strings)
+    {
+        if (node.Id != "memory" || node.StaticFields.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var slot in node.Children)
+        {
+            var size = slot.StaticFields.FirstOrDefault(f => f.Key == "capacityBytes");
+            var occupied = slot.StaticFields.FirstOrDefault(f => f.Key == "memoryOccupied");
+            if (size is not null)
+            {
+                var row = StaticRow(size, strings) with { Label = slot.DisplayTitle };
+                rows.Add(occupied?.Value.Data?.Boolean is false
+                    ? row with { Text = strings.Get("gui.hw.static.emptySlot") }
+                    : row);
+            }
+            else if (slot.StaticFields.FirstOrDefault(f => f.Key == "slot") is { } missing)
+            {
+                rows.Add(StaticRow(missing, strings));
+            }
+        }
+    }
+
+    private static PartsRow StaticRow(StaticPartField field, StaticHardwareStrings strings)
+    {
+        var key = field.Key;
+        var marker = key.IndexOf(" #", StringComparison.Ordinal);
+        var label = marker < 0 ? strings.Label(key) : strings.Label(key[..marker]) + key[marker..];
+        var value = field.Value;
+        var text = value.Data switch
+        {
+            { Boolean: { } flag } when key == "memoryOccupied" => strings.Get(flag ? "gui.hw.static.occupiedSlot" : "gui.hw.static.emptySlot"),
+            { Boolean: { } flag } => Strings.Get(flag ? "gui.hw.yes" : "gui.hw.no"),
+            { Int32: { } n } when key.EndsWith("Mhz", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " MHz",
+            { Int32: { } n } when key.EndsWith("Millivolts", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " mV",
+            { Int32: { } n } when key.StartsWith("cacheLineBytes", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " B",
+            { Int32: { } n } => Number(key, n),
+            { Int64: { } n } => Number(key.Split(' ', 2)[0], n),
+            { Text: { } s } => s,
+            _ => Fmt.Dash,
+        };
+        return new PartsRow(key, label, text, value.Status, value.Source, strings.Reason(value.Detail), false);
     }
 
     /// <summary>
     /// A value becomes one row. A record without a status of its own (the model's "details") is opened: its members become
     /// rows of the same part, marked as details so they fold away. Lists of parts are the tree's children, not rows.
     /// </summary>
-    private static void AddRow(List<PartsRow> rows, string category, string key, JsonNode? value, string source, bool nested)
+    private static void AddRow(List<PartsRow> rows, string category, string key, JsonNode? value, string source,
+        StaticHardwareStrings? labels, bool nested)
     {
         if (value is JsonArray array && array.Any(e => e is JsonObject))
         {
@@ -204,7 +348,7 @@ internal static class PartsModel
         {
             foreach (var (innerKey, innerValue) in record)
             {
-                AddRow(rows, category, innerKey, innerValue, source, nested: true);
+                AddRow(rows, category, innerKey, innerValue, source, labels, nested: true);
             }
 
             return;
@@ -218,24 +362,28 @@ internal static class PartsModel
             return;
         }
 
-        var row = Row(category, key, value, source);
+        var row = Row(category, key, value, source, labels?.Label(key) ?? Label(key));
         rows.Add(nested && !row.Expert ? row with { Expert = true } : row);
     }
 
     /// <summary>The whole tree as plain text for pasting. Missing values say why; nothing is left blank.</summary>
-    public static string ToText(IReadOnlyList<PartsNode> nodes)
+    public static string ToText(IReadOnlyList<PartsNode> nodes, StaticHardwareStrings? labels = null)
     {
         var sb = new StringBuilder();
         foreach (var node in nodes)
         {
-            AppendNode(sb, node, 2);
+            AppendNode(sb, node, 2, labels);
         }
 
         return sb.ToString().TrimEnd() + "\n";
     }
 
     public static string Label(string key) =>
-        LabelKeys.Contains(key) ? Strings.Get("gui.hw.f." + key) : Humanize(key);
+        LabelKeys.Contains(key) ? Strings.Get("gui.hw.f." + key)
+            : IsInstruction(key) ? key : Humanize(key);
+
+    private static bool IsInstruction(string key) =>
+        key.Length > 0 && char.IsAsciiLetterUpper(key[0]) && key.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c) || c is '.' or '-');
 
     public static string StatusText(ValueStatus status) => Strings.Status(status);
 
@@ -283,17 +431,17 @@ internal static class PartsModel
         }
     }
 
-    private static PartsRow Row(string category, string key, JsonNode? value, string wholeSource)
+    private static PartsRow Row(string category, string key, JsonNode? value, string wholeSource, string label)
     {
         var expert = ExpertKeys.Contains(key) || (category == "cpu" && key == "model");
         if (value is JsonObject wrapper && wrapper.ContainsKey("status"))
         {
             var status = StatusOf(wrapper);
             var text = status == ValueStatus.Ok ? Format(key, wrapper["value"]) : Fmt.Dash;
-            return new PartsRow(key, Label(key), text, status, SourceOf(wrapper), wrapper["detail"]?.GetValue<string>(), expert);
+            return new PartsRow(key, label, text, status, SourceOf(wrapper), wrapper["detail"]?.GetValue<string>(), expert);
         }
 
-        return new PartsRow(key, Label(key), Format(key, value), ValueStatus.Ok, wholeSource, null, expert);
+        return new PartsRow(key, label, Format(key, value), ValueStatus.Ok, wholeSource, null, expert);
     }
 
     private static void AddChildren(PartsNode parent, JsonObject obj, JsonObject whole)
@@ -341,32 +489,29 @@ internal static class PartsModel
         return "#" + (index + 1).ToString(CultureInfo.CurrentCulture);
     }
 
-    private static void AppendNode(StringBuilder sb, PartsNode node, int depth)
+    private static void AppendNode(StringBuilder sb, PartsNode node, int depth, StaticHardwareStrings? labels)
     {
         sb.Append('\n').Append('#', Math.Min(depth, 6)).Append(' ').Append(node.DisplayTitle).Append('\n');
-        if (node.Props is not null || node.Children.Count == 0)
+        foreach (var row in Rows(node, labels))
         {
-            foreach (var row in Rows(node))
+            sb.Append("- ").Append(row.Label).Append(": ").Append(row.Text);
+            if (row.Status != ValueStatus.Ok)
             {
-                sb.Append("- ").Append(row.Label).Append(": ").Append(row.Text);
-                if (row.Status != ValueStatus.Ok)
+                sb.Append(" (").Append(StatusText(row.Status));
+                if (!string.IsNullOrWhiteSpace(row.Detail))
                 {
-                    sb.Append(" (").Append(StatusText(row.Status));
-                    if (!string.IsNullOrWhiteSpace(row.Detail))
-                    {
-                        sb.Append(": ").Append(row.Detail);
-                    }
-
-                    sb.Append(')');
+                    sb.Append(": ").Append(row.Detail);
                 }
 
-                sb.Append('\n');
+                sb.Append(')');
             }
+
+            sb.Append('\n');
         }
 
         foreach (var child in node.Children)
         {
-            AppendNode(sb, child, depth + 1);
+            AppendNode(sb, child, depth + 1, labels);
         }
     }
 

@@ -172,6 +172,7 @@ internal sealed class PerformancePage : PageBase
     public override void RefreshNow()
     {
         Context.Services.Hardware.Invalidate();
+        Context.NotifyHardwareInvalidated();
         _factsRequested = true;
         Run(LoadFactsAsync);
         base.RefreshNow();

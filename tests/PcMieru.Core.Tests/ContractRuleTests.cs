@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Wire;
@@ -43,6 +44,7 @@ public class ContractRuleTests
             .Distinct()
             .ToArray();
         Assert.NotEmpty(types);
+        Assert.DoesNotContain(typeof(object), types);
 
         var missing = new List<string>();
         foreach (var t in types)
@@ -58,6 +60,50 @@ public class ContractRuleTests
         }
 
         Assert.True(missing.Count == 0, "register in your area JSON context: " + string.Join(", ", missing));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Static_part_field_value_round_trips_through_the_json_chain(bool indented)
+    {
+        StaticPartField[] fields =
+        [
+            StaticPartField.From("family", Value.Ok(1, "cpuid")),
+            StaticPartField.From("capacityBytes", Value.Ok(16L << 30, "smbios")),
+            StaticPartField.From("name", Value.Ok("CPU", "cpuid")),
+            StaticPartField.From("AVX", Value.Ok(false, "cpuid")),
+            StaticPartField.From("name", Value.Unsupported<string>("cpuid", "not reported")),
+        ];
+        foreach (var field in fields)
+        {
+            RoundTrip(field.Value);
+            RoundTrip(field);
+        }
+
+        void RoundTrip<T>(T value)
+        {
+            var json = PcMieruJson.Serialize(value, indented);
+            var options = indented ? PcMieruJson.Indented : PcMieruJson.Compact;
+            Assert.Equal(value, JsonSerializer.Deserialize<T>(json, options));
+        }
+    }
+
+    [Fact]
+    public void Static_part_field_payload_can_be_deserialized_as_its_declared_type()
+    {
+        var value = StaticPartField.From("family", Value.Ok(1, "cpuid")).Value;
+        var argument = Assert.Single(ValueArguments(value.GetType()));
+        Assert.Equal(new StaticPartData(Int32: 1), JsonSerializer.Deserialize("""{"int32":1}""", argument, PcMieruJson.Compact));
+    }
+
+    [Fact]
+    public void Hardware_snapshot_json_context_does_not_resolve_static_parts_metadata()
+    {
+        Assert.Null(HardwareJsonContext.Default.GetTypeInfo(typeof(StaticPartDetails)));
+        Assert.Null(HardwareJsonContext.Default.GetTypeInfo(typeof(StaticPartData)));
+        Assert.NotNull(PcMieruJson.Info<StaticPartDetails>());
+        Assert.NotNull(PcMieruJson.Info<StaticPartData>());
     }
 
     [Fact]

@@ -12,6 +12,12 @@ internal static class DeviceChange
     private const long DevNodesChanged = 0x0007;
     private const long DeviceArrival = 0x8000;
     private const long DeviceRemoveComplete = 0x8004;
+    private const long ConfigChanged = 0x0018;
+    private const int WmPowerBroadcast = 0x0218;
+    private const long ResumeAutomatic = 0x0012;
+
+    internal static bool AffectsStaticDetails(int message, nint wParam) =>
+        (message, (long)wParam) is (WmDeviceChange, ConfigChanged) or (WmPowerBroadcast, ResumeAutomatic);
 
     /// <summary>True for the three notifications that mean "the set of devices is different now" (not a query, not a config change).</summary>
     public static bool IsListChange(int message, nint wParam) =>

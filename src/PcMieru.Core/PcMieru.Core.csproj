@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PcMieru.Core.Tests" />
+    <InternalsVisibleTo Include="PcMieru.Gui.Tests" />
     <InternalsVisibleTo Include="PcMieru.Cli.Tests" />
     <InternalsVisibleTo Include="PcMieru.Checks.Tests" />
     <!-- The real-machine trial of the GPU load (tests/PcMieru.GpuTrial.Tests, outside the solution) reads the one NVML binding, DESIGN-D 6. -->

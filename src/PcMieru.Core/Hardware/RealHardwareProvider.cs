@@ -17,12 +17,24 @@ namespace PcMieru.Core.Hardware;
 public sealed class RealHardwareProvider(Func<DateTime>? clock = null, ISensorClient? sensors = null) : IHardwareProvider
 {
     private readonly Func<DateTime> _clock = clock ?? (static () => DateTime.UtcNow);
-    private readonly ConcurrentDictionary<HardwareCategory, object> _cache = new();
-    private readonly ConcurrentDictionary<HardwareCategory, (DateTime At, object Value)> _live = new();
-    private readonly object _smbiosGate = new();
-    private readonly object _guardGate = new();
-    private (SmbiosTable? Table, string? Error)? _smbios;
-    private (DeviceGuardState? State, int HResult)? _deviceGuard;
+    private sealed class ReadGeneration
+    {
+        internal readonly ConcurrentDictionary<HardwareCategory, object> Static = new();
+        internal readonly ConcurrentDictionary<HardwareCategory, (DateTime At, object Value)> Live = new();
+        internal readonly Lazy<(Value<SmbiosTable> Legacy, Value<SmbiosTable> Strict)> Firmware = new(SmbiosReader.ReadFirmware);
+        private readonly object _guardGate = new();
+        private (DeviceGuardState? State, int HResult)? _deviceGuard;
+
+        internal (DeviceGuardState? State, int HResult) DeviceGuard()
+        {
+            lock (_guardGate)
+            {
+                return _deviceGuard ??= OsCollector.ReadDeviceGuard();
+            }
+        }
+    }
+
+    private ReadGeneration _generation = new();
 
     private static readonly TimeSpan LiveLifetime = TimeSpan.FromSeconds(5);
 
@@ -32,23 +44,25 @@ public sealed class RealHardwareProvider(Func<DateTime>? clock = null, ISensorCl
     public async Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        var generation = Volatile.Read(ref _generation);
 
         bool Want(HardwareCategory c) => category is HardwareCategory.All || category == c;
 
         Task<Value<T>> Run<T>(HardwareCategory c, Func<Value<T>> collect) =>
             Want(c)
-                ? Task.Run(() => (Value<T>)_cache.GetOrAdd(c, _ => collect()), ct)
+                ? Task.Run(() => (Value<T>)generation.Static.GetOrAdd(c, _ => collect()), ct)
                 : Task.FromResult(Value.NotCollected<T>("hardware", "not requested"));
 
         // Charge level and uptime move all the time, so these two are re-read after a few seconds instead of being kept until Invalidate.
         Task<Value<T>> RunLive<T>(HardwareCategory c, Func<Value<T>> collect) =>
             Want(c)
-                ? Task.Run(() => Live(c, collect), ct)
+                ? Task.Run(() => Live(generation.Live, c, collect), ct)
                 : Task.FromResult(Value.NotCollected<T>("hardware", "not requested"));
 
-        var cpu = Run(HardwareCategory.Cpu, () => CpuCollector.Collect(Smbios().Table));
-        var memory = Run(HardwareCategory.Memory, () => MemoryCollector.Collect(Smbios().Table, Smbios().Error));
-        var board = Run(HardwareCategory.Board, () => BoardCollector.Collect(Smbios().Table, Smbios().Error));
+        Value<SmbiosTable> Firmware() => generation.Firmware.Value.Legacy;
+        var cpu = Run(HardwareCategory.Cpu, () => CpuCollector.Collect(Firmware().Data));
+        var memory = Run(HardwareCategory.Memory, () => MemoryCollector.Collect(Firmware().Data, Firmware().Detail));
+        var board = Run(HardwareCategory.Board, () => BoardCollector.Collect(Firmware().Data, Firmware().Detail));
         var collectedGpus = Run(HardwareCategory.Gpu, GpuCollector.Collect);
         var gpus = Want(HardwareCategory.Gpu) && sensors is not null ? WithSensors(collectedGpus, sensors, ct) : collectedGpus;
         var storage = Run(HardwareCategory.Storage, StorageCollector.Collect);
@@ -57,7 +71,7 @@ public sealed class RealHardwareProvider(Func<DateTime>? clock = null, ISensorCl
         var audio = Run(HardwareCategory.Audio, AudioCollector.Collect);
         var usb = Run(HardwareCategory.Usb, UsbCollector.Collect);
         var battery = RunLive(HardwareCategory.Battery, BatteryCollector.Collect);
-        var os = RunLive(HardwareCategory.Os, () => OsCollector.Collect(DeviceGuard, _clock()));
+        var os = RunLive(HardwareCategory.Os, () => OsCollector.Collect(generation.DeviceGuard, _clock()));
 
         await Task.WhenAll(cpu, memory, board, gpus, storage, network, displays, audio, usb, battery, os).ConfigureAwait(false);
         return new HardwareInfo(
@@ -76,19 +90,13 @@ public sealed class RealHardwareProvider(Func<DateTime>? clock = null, ISensorCl
             os.Result);
     }
 
-    public void Invalidate()
-    {
-        _cache.Clear();
-        _live.Clear();
-        lock (_smbiosGate)
-        {
-            _smbios = null;
-        }
+    public void Invalidate() => Volatile.Write(ref _generation, new ReadGeneration());
 
-        lock (_guardGate)
-        {
-            _deviceGuard = null;
-        }
+    /// <summary>Shares the firmware snapshot with hardware reads started in the current cache generation.</summary>
+    public StaticPartsSession CreateStaticPartsSession()
+    {
+        var firmware = Volatile.Read(ref _generation).Firmware;
+        return new StaticPartsSession(() => firmware.Value.Strict);
     }
 
     private static async Task<Value<IReadOnlyList<GpuHardware>>> WithSensors(Task<Value<IReadOnlyList<GpuHardware>>> collected, ISensorClient sensors, CancellationToken ct)
@@ -118,39 +126,17 @@ public sealed class RealHardwareProvider(Func<DateTime>? clock = null, ISensorCl
         return GpuSensorMerge.Apply(gpus, readings);
     }
 
-    private Value<T> Live<T>(HardwareCategory category, Func<Value<T>> collect)
+    private Value<T> Live<T>(ConcurrentDictionary<HardwareCategory, (DateTime At, object Value)> cache,
+        HardwareCategory category, Func<Value<T>> collect)
     {
         var now = _clock();
-        if (_live.TryGetValue(category, out var entry) && now - entry.At < LiveLifetime && entry.Value is Value<T> cached)
+        if (cache.TryGetValue(category, out var entry) && now - entry.At < LiveLifetime && entry.Value is Value<T> cached)
         {
             return cached;
         }
 
         var fresh = collect();
-        _live[category] = (now, fresh);
+        cache[category] = (now, fresh);
         return fresh;
-    }
-
-    /// <summary>The Win32_DeviceGuard answer, read once until <see cref="Invalidate"/>.</summary>
-    private (DeviceGuardState? State, int HResult) DeviceGuard()
-    {
-        lock (_guardGate)
-        {
-            return _deviceGuard ??= OsCollector.ReadDeviceGuard();
-        }
-    }
-
-    private (SmbiosTable? Table, string? Error) Smbios()
-    {
-        lock (_smbiosGate)
-        {
-            if (_smbios is null)
-            {
-                var table = SmbiosReader.Read(out var error);
-                _smbios = (table, error);
-            }
-
-            return _smbios.Value;
-        }
     }
 }

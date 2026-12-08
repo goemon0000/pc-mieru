@@ -10,35 +10,51 @@ namespace PcMieru.Core.Hardware.Collectors;
 /// <summary>Reads the raw SMBIOS table once (GetSystemFirmwareTable 'RSMB'). No administrator rights needed.</summary>
 internal static class SmbiosReader
 {
-    public static SmbiosTable? Read(out string? error)
+    // Both views use the same bytes. Legacy collectors also accept a partial table.
+    internal static (Value<SmbiosTable> Legacy, Value<SmbiosTable> Strict) ReadFirmware()
     {
+        const string source = "winapi:GetSystemFirmwareTable(RSMB)";
         try
         {
             var size = Kernel32.GetSystemFirmwareTable(SmbiosTable.RsmbSignature, 0, null, 0);
             if (size == 0)
             {
-                error = $"GetSystemFirmwareTable(RSMB): Win32 error {Marshal.GetLastWin32Error()}";
-                return null;
+                return Win32Failure();
             }
 
             var buffer = new byte[size];
             var written = Kernel32.GetSystemFirmwareTable(SmbiosTable.RsmbSignature, 0, buffer, size);
             if (written == 0 || written > size)
             {
-                error = $"GetSystemFirmwareTable(RSMB): Win32 error {Marshal.GetLastWin32Error()}";
-                return null;
+                return Win32Failure();
             }
 
-            var table = SmbiosTable.ParseRaw(buffer.AsSpan(0, (int)written));
-            error = table is null ? "SMBIOS data was too short" : null;
-            return table;
+            var table = ParseHardwareTable(buffer.AsSpan(0, (int)written));
+            var shortData = Value.Failed<SmbiosTable>(source, "SMBIOS data was too short");
+            if (table is null)
+            {
+                return (shortData, shortData);
+            }
+
+            var legacy = Value.Ok(table, source);
+            return (legacy, BitConverter.ToUInt32(buffer, 4) > written - 8 ? shortData : legacy);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            error = ex.GetType().Name;
-            return null;
+            return (Value.Failed<SmbiosTable>(source, ex.GetType().Name), Probe.FromException<SmbiosTable>(ex, source));
+        }
+
+        static (Value<SmbiosTable>, Value<SmbiosTable>) Win32Failure()
+        {
+            var value = Probe.FromWin32<SmbiosTable>(Marshal.GetLastWin32Error(), source, "GetSystemFirmwareTable(RSMB)");
+            return (value, value);
         }
     }
+
+    // The shared generation keeps the structures used by the legacy CPU, board and memory
+    // collectors and their detail views. Other formatted bytes and strings need no cached copy.
+    internal static SmbiosTable? ParseHardwareTable(ReadOnlySpan<byte> raw) =>
+        SmbiosTable.ParseRaw(raw, static type => type is 0 or 1 or 2 or 3 or 4 or 16 or 17);
 }
 
 internal static class MemoryCollector
@@ -223,7 +239,7 @@ internal static class MemoryCollector
                 MemoryTechnology: Skip(() => d.U8(0x28) is { } t ? Value.Ok(Technology(t), s) : Value.Unsupported<string>(s, "not reported"))));
     }
 
-    private static Value<MemoryType> Type(SmbiosStructure d)
+    internal static Value<MemoryType> Type(SmbiosStructure d)
     {
         const string s = "smbios:type17";
         if (d.U8(0x12) is not { } t)
@@ -243,7 +259,7 @@ internal static class MemoryCollector
         };
     }
 
-    private static string FormFactor(int f) => f switch
+    internal static string FormFactor(int f) => f switch
     {
         0x03 => "SIMM",
         0x09 => "DIMM",

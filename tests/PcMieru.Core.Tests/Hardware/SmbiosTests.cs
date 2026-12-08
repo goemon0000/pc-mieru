@@ -38,6 +38,25 @@ public class SmbiosTests
     }
 
     [Fact]
+    public void The_hardware_snapshot_only_keeps_firmware_records_its_collectors_use()
+    {
+        var raw = FixtureBytes();
+        var full = Table();
+        var snapshot = Assert.IsType<SmbiosTable>(SmbiosReader.ParseHardwareTable(raw));
+        Assert.Equal(full.VersionText, snapshot.VersionText);
+        Assert.True(full.Structures.Count > snapshot.Structures.Count);
+        var expected = full.Structures.Where(s => s.Type is 0 or 1 or 2 or 3 or 4 or 16 or 17).ToArray();
+        Assert.Equal(expected.Length, snapshot.Structures.Count);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var actual = snapshot.Structures[i];
+            Assert.Equal((expected[i].Type, expected[i].Handle), (actual.Type, actual.Handle));
+            Assert.Equal(expected[i].Data, actual.Data);
+            Assert.Equal(expected[i].Strings, actual.Strings);
+        }
+    }
+
+    [Fact]
     public void BoardCollectorReadsFirmwareAndBoard()
     {
         var value = BoardCollector.Collect(Table(), null);
