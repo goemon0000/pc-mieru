@@ -13,6 +13,16 @@ public static class CpuThermalZones
     public const string Source = @"WMI:root\wmi:MSAcpi_ThermalZoneTemperature.CurrentTemperature";
 
     public static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) Read(CancellationToken cancellationToken)
+        => Read(cancellationToken, CreateLocator, Release);
+
+    private static object? CreateLocator()
+    {
+        var type = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+        return type is null ? null : Activator.CreateInstance(type);
+    }
+
+    internal static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) Read(
+        CancellationToken cancellationToken, Func<object?> createLocator, Action<object?> release)
     {
         object? locator = null;
         object? service = null;
@@ -21,28 +31,29 @@ public static class CpuThermalZones
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var type = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
-            if (type is null)
+            locator = createLocator();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (locator is null)
             {
                 return Format(Wmi.ClassNotRegistered, false, [], DateTimeOffset.UtcNow);
             }
 
-            locator = Activator.CreateInstance(type);
-            service = Invoke(locator!, "ConnectServer", BindingFlags.InvokeMethod, ".", @"root\wmi");
+            service = Invoke(cancellationToken, locator, "ConnectServer", BindingFlags.InvokeMethod, ".", @"root\wmi");
             // The synchronous query returns provider errors as HRESULTs. The semisynchronous
             // scripting enumerator can yield a null item instead, losing denial/unsupported.
-            results = Invoke(service!, "ExecQuery", BindingFlags.InvokeMethod,
+            results = Invoke(cancellationToken, service!, "ExecQuery", BindingFlags.InvokeMethod,
                 $"SELECT InstanceName, {Temperature} FROM {ClassName}", "WQL", 0);
+            cancellationToken.ThrowIfCancellationRequested();
             var values = new SortedDictionary<string, uint?>(StringComparer.OrdinalIgnoreCase);
             foreach (object item in (IEnumerable)results!)
             {
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var instance = ReadProperty(item, "InstanceName") as string;
+                    var instance = ReadProperty(cancellationToken, item, "InstanceName") as string;
                     if (!string.IsNullOrWhiteSpace(instance))
                     {
-                        var raw = ReadProperty(item, Temperature);
+                        var raw = ReadProperty(cancellationToken, item, Temperature);
                         values[instance] = raw switch
                         {
                             uint value => value,
@@ -53,8 +64,10 @@ public static class CpuThermalZones
                 }
                 finally
                 {
-                    Release(item);
+                    release(item);
                 }
+
+                cancellationToken.ThrowIfCancellationRequested();
             }
 
             var collectedUtc = DateTimeOffset.UtcNow;
@@ -64,8 +77,9 @@ public static class CpuThermalZones
             }
 
             // WBEM_FLAG_USE_AMENDED_QUALIFIERS requests the provider's descriptions as well as its units.
-            schema = Invoke(service!, "Get", BindingFlags.InvokeMethod, ClassName, 0x20000);
-            var confirmed = HasConfirmedUnits(schema!);
+            schema = Invoke(cancellationToken, service!, "Get", BindingFlags.InvokeMethod, ClassName, 0x20000);
+            var confirmed = HasConfirmedUnits(cancellationToken, schema!);
+            cancellationToken.ThrowIfCancellationRequested();
             return Format(0, confirmed, [.. values], collectedUtc);
         }
         catch (TargetInvocationException ex) when (ex.InnerException is COMException)
@@ -82,26 +96,29 @@ public static class CpuThermalZones
         }
         finally
         {
-            Release(schema);
-            Release(results);
-            Release(service);
-            Release(locator);
+            release(schema);
+            release(results);
+            release(service);
+            release(locator);
         }
     }
 
     // Invoke the scripting API through IDispatch without creating process-wide dynamic call sites.
-    private static object? Invoke(object target, string member, BindingFlags kind, params object[] args) =>
-        target.GetType().InvokeMember(member, kind | BindingFlags.OptionalParamBinding | BindingFlags.DoNotWrapExceptions,
-            binder: null, target, args);
-
-    private static object? ReadProperty(object item, string name)
+    private static object? Invoke(CancellationToken cancellationToken, object target, string member, BindingFlags kind, params object[] args)
     {
-        var properties = Invoke(item, "Properties_", BindingFlags.GetProperty);
+        cancellationToken.ThrowIfCancellationRequested();
+        return target.GetType().InvokeMember(member, kind | BindingFlags.OptionalParamBinding | BindingFlags.DoNotWrapExceptions,
+            binder: null, target, args);
+    }
+
+    private static object? ReadProperty(CancellationToken cancellationToken, object item, string name)
+    {
+        var properties = Invoke(cancellationToken, item, "Properties_", BindingFlags.GetProperty);
         object? property = null;
         try
         {
-            property = Invoke(properties!, "Item", BindingFlags.InvokeMethod | BindingFlags.GetProperty, name);
-            return Invoke(property!, "Value", BindingFlags.GetProperty);
+            property = Invoke(cancellationToken, properties!, "Item", BindingFlags.InvokeMethod | BindingFlags.GetProperty, name);
+            return Invoke(cancellationToken, property!, "Value", BindingFlags.GetProperty);
         }
         finally
         {
@@ -110,31 +127,32 @@ public static class CpuThermalZones
         }
     }
 
-    private static bool HasConfirmedUnits(object schema)
+    private static bool HasConfirmedUnits(CancellationToken cancellationToken, object schema)
     {
         object? properties = null;
         object? property = null;
         object? qualifiers = null;
         try
         {
-            properties = Invoke(schema, "Properties_", BindingFlags.GetProperty);
-            property = Invoke(properties!, "Item", BindingFlags.InvokeMethod | BindingFlags.GetProperty, Temperature);
-            if (Invoke(property!, "CIMType", BindingFlags.GetProperty) is not 19) // CIM_UINT32
+            properties = Invoke(cancellationToken, schema, "Properties_", BindingFlags.GetProperty);
+            property = Invoke(cancellationToken, properties!, "Item", BindingFlags.InvokeMethod | BindingFlags.GetProperty, Temperature);
+            if (Invoke(cancellationToken, property!, "CIMType", BindingFlags.GetProperty) is not 19) // CIM_UINT32
             {
                 return false;
             }
 
-            qualifiers = Invoke(property!, "Qualifiers_", BindingFlags.GetProperty);
+            qualifiers = Invoke(cancellationToken, property!, "Qualifiers_", BindingFlags.GetProperty);
             string? units = null;
             string? description = null;
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (object qualifier in (IEnumerable)qualifiers!)
             {
                 try
                 {
-                    switch (Invoke(qualifier, "Name", BindingFlags.GetProperty))
+                    switch (Invoke(cancellationToken, qualifier, "Name", BindingFlags.GetProperty))
                     {
-                        case "Units": units = Invoke(qualifier, "Value", BindingFlags.GetProperty) as string; break;
-                        case "Description": description = Invoke(qualifier, "Value", BindingFlags.GetProperty) as string; break;
+                        case "Units": units = Invoke(cancellationToken, qualifier, "Value", BindingFlags.GetProperty) as string; break;
+                        case "Description": description = Invoke(cancellationToken, qualifier, "Value", BindingFlags.GetProperty) as string; break;
                     }
                 }
                 finally
@@ -168,7 +186,8 @@ public static class CpuThermalZones
             {
                 0x80041003 or 0x80070005 => ValueStatus.Denied,
                 0x8004100C or 0x8004100E or 0x80041010 or 0x80041002 or 0x80040154 => ValueStatus.Unsupported,
-                0x80043001 or 0x800705B4 => ValueStatus.Timeout,
+                // WBEM_S_TIMEDOUT, WBEM_E_CALL_CANCELLED, WBEM_E_TIMED_OUT, WBEM_E_PROVIDER_TIMED_OUT
+                0x00040004 or 0x80041032 or 0x80041069 or 0x80041088 or 0x800705B4 => ValueStatus.Timeout,
                 _ => ValueStatus.Error,
             };
             var reason = status == ValueStatus.Unsupported ? "zoneClassMissing" : $"WMI 0x{hresult:X8}";

@@ -167,8 +167,14 @@ internal interface IPdhQuery : IDisposable
     uint Collect();
 }
 
+internal interface ITimedPdhQuery : IPdhQuery
+{
+    uint OpenStatus { get; }
+    uint Collect(out long utcFileTime);
+}
+
 /// <summary>A PDH query that stays open between ticks (rates need two collections).</summary>
-internal sealed class PdhQuery : IPdhQuery
+internal sealed class PdhQuery : ITimedPdhQuery
 {
     private nint _query;
 

@@ -92,6 +92,82 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         Assert.Equal(expected, CpuLiveSession.ClockReadingState(status, 0x800007D5, 0, true).Status);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Pdh_add_returning_after_stop_closes_the_query_without_collecting(int blockedAdd)
+    {
+        using var stop = new CancellationTokenSource();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var query = new BlockingPdhQuery(blockedAdd, entered, release);
+        using var session = new CpuLiveSession(() => query);
+        var read = Task.Run(() => session.Sample(stop.Token));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            stop.Cancel();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+        Assert.Equal(blockedAdd, query.Adds);
+        Assert.Equal(0, query.Collects);
+        Assert.True(query.Disposed);
+    }
+
+    [Fact]
+    public async Task Wmi_connect_returning_after_stop_releases_objects_without_querying()
+    {
+        using var stop = new CancellationTokenSource();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var service = new WmiService();
+        var locator = new BlockingWmiLocator(service, entered, release);
+        var released = new List<object>();
+        var read = Task.Run(() => CpuThermalZones.Read(stop.Token, () => locator, value =>
+        {
+            if (value is not null)
+            {
+                released.Add(value);
+            }
+        }));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            stop.Cancel();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+        Assert.Equal(0, service.Queries);
+        Assert.Equal(new object[] { service, locator }, released);
+    }
+
+    [Theory]
+    [InlineData(0x00040004u, "WBEM_S_TIMEDOUT", ValueStatus.Timeout)]
+    [InlineData(0x80041032u, "WBEM_E_CALL_CANCELLED", ValueStatus.Timeout)]
+    [InlineData(0x80041069u, "WBEM_E_TIMED_OUT", ValueStatus.Timeout)]
+    [InlineData(0x80041088u, "WBEM_E_PROVIDER_TIMED_OUT", ValueStatus.Timeout)]
+    [InlineData(0x800705B4u, "HRESULT_FROM_WIN32(ERROR_TIMEOUT)", ValueStatus.Timeout)]
+    [InlineData(0x80041003u, "WBEM_E_ACCESS_DENIED", ValueStatus.Denied)]
+    [InlineData(0x80041010u, "WBEM_E_INVALID_CLASS", ValueStatus.Unsupported)]
+    [InlineData(0x80041001u, "WBEM_E_FAILED", ValueStatus.Error)]
+    [InlineData(0x80043001u, "WBEM_E_RETRY_LATER", ValueStatus.Error)]
+    public void Wmi_hresult_is_classified_by_its_documented_meaning(uint code, string definition, ValueStatus expected)
+    {
+        var (state, zones) = CpuThermalZones.Format(unchecked((int)code), false, [], DateTimeOffset.UtcNow);
+        Assert.True(state.Measurement.Status == expected,
+            $"{definition} (0x{code:X8}): expected {expected}, got {state.Measurement.Status}");
+        Assert.Empty(zones);
+    }
+
     [Fact]
     public void Zero_backward_and_suspend_sized_intervals_do_not_supply_a_baseline()
     {
@@ -180,4 +256,60 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
 
     private static string Show(Value<double> value) => value.IsOk ? $"{value.Data:F2} ({value.Source})" : $"{value.Status}: {value.Detail}";
     private static Dictionary<string, PdhValue> Rows(params PdhValue[] rows) => CpuLiveRules.UniqueValues(rows);
+
+    private sealed class BlockingPdhQuery(int blockedAdd, ManualResetEventSlim entered, ManualResetEventSlim release) : ITimedPdhQuery
+    {
+        public bool IsOpen => true;
+        public uint OpenStatus => 0;
+        public int Adds { get; private set; }
+        public int Collects { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public nint Add(string englishPath, out uint status)
+        {
+            if (++Adds == blockedAdd)
+            {
+                entered.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            }
+
+            status = 0;
+            return Adds;
+        }
+
+        public uint Collect(out long utcFileTime)
+        {
+            utcFileTime = DateTimeOffset.UtcNow.ToFileTime();
+            return Collect();
+        }
+
+        public uint Collect()
+        {
+            Collects++;
+            return 0xC0000BB9; // Do not hand fixture handles to the native array reader.
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class BlockingWmiLocator(WmiService service, ManualResetEventSlim entered, ManualResetEventSlim release)
+    {
+        public WmiService ConnectServer(string server, string scope)
+        {
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            return service;
+        }
+    }
+
+    private sealed class WmiService
+    {
+        public int Queries { get; private set; }
+
+        public object[] ExecQuery(string query, string dialect, int flags)
+        {
+            Queries++;
+            return [];
+        }
+    }
 }

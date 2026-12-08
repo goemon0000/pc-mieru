@@ -13,7 +13,8 @@ public sealed class CpuLiveSession : ICpuLiveSession
 {
     public static TimeSpan Period { get; } = TimeSpan.FromSeconds(2);
     private readonly object _gate = new();
-    private PdhQuery? _query;
+    private readonly Func<ITimedPdhQuery> _openQuery;
+    private ITimedPdhQuery? _query;
     private PdhArrayReader? _reader;
     private nint _performance;
     private nint _energy;
@@ -21,6 +22,10 @@ public sealed class CpuLiveSession : ICpuLiveSession
     private uint _energyAddStatus;
     private long _previousFileTime;
     private bool _disposed;
+
+    public CpuLiveSession() : this(static () => new PdhQuery()) { }
+
+    internal CpuLiveSession(Func<ITimedPdhQuery> openQuery) => _openQuery = openQuery;
 
     /// <summary>One PDH point on the caller's worker thread.</summary>
     public CpuLiveSample Sample(CancellationToken cancellationToken = default)
@@ -31,9 +36,10 @@ public sealed class CpuLiveSession : ICpuLiveSession
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_query is null)
             {
-                Open();
+                Open(cancellationToken);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             long fileTime = 0;
             var status = _query!.IsOpen ? _query.Collect(out fileTime) : _query.OpenStatus;
             cancellationToken.ThrowIfCancellationRequested();
@@ -50,6 +56,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
             _previousFileTime = status == Pdh.Success ? fileTime : 0;
 
             var power = ReadPower(status, intervalMs, noBaseline);
+            cancellationToken.ThrowIfCancellationRequested();
             return new CpuLiveSample([], new("cpu:logical", utc, intervalMs, CpuLiveRules.LogicalClockState(state)),
                 new("cpu:packages", utc, intervalMs, power), [],
                 new("acpi:zones", utc, 0, Value.NotCollected<double>(CpuThermalZones.Source)))
@@ -93,14 +100,29 @@ public sealed class CpuLiveSession : ICpuLiveSession
         return elapsed <= Period.TotalMilliseconds * 2 ? elapsed : 0;
     }
 
-    private void Open()
+    private void Open(CancellationToken cancellationToken)
     {
-        _query = new PdhQuery();
-        if (_query.IsOpen)
+        var query = _openQuery();
+        try
         {
-            _reader = new PdhArrayReader();
-            _performance = _query.Add(@"\Processor Information(*)\% Processor Performance", out _clockAddStatus);
-            _energy = _query.Add(@"\Energy Meter(*)\Power", out _energyAddStatus);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (query.IsOpen)
+            {
+                _performance = query.Add(@"\Processor Information(*)\% Processor Performance", out _clockAddStatus);
+                cancellationToken.ThrowIfCancellationRequested();
+                _energy = query.Add(@"\Energy Meter(*)\Power", out _energyAddStatus);
+                cancellationToken.ThrowIfCancellationRequested();
+                _reader = new PdhArrayReader();
+            }
+
+            _query = query;
+        }
+        finally
+        {
+            if (_query is null)
+            {
+                query.Dispose();
+            }
         }
     }
 
