@@ -140,38 +140,28 @@ internal static class PerfMetrics
         _ => [new("gui.perf.g.netrate", 2, null, 100 * 1024, true, ["gui.perf.send", "gui.perf.receive"])],
     };
 
-    /// <summary>One point of one line of one graph. NaN when the number was not collected or the device is gone: the line breaks there.</summary>
-    public static double Sample(PerfPanel panel, SystemInfo system, int graph, int series)
+    // Values in graph order. Resolve the selected device once per snapshot, even for a graph with two rates.
+    public static (double Primary, double PrimaryOther, double Secondary, double SecondaryOther) GraphPoint(PerfPanel panel, SystemInfo system)
     {
+        const double missing = double.NaN;
         switch (panel.Kind)
         {
             case PerfKind.Cpu:
-                return Number(system.Cpu.TotalPercent);
+                return (Number(system.Cpu.TotalPercent), missing, missing, missing);
             case PerfKind.Memory:
-                return system.Memory.TotalPhysicalBytes > 0
+                return (system.Memory.TotalPhysicalBytes > 0
                     ? (system.Memory.TotalPhysicalBytes - system.Memory.AvailablePhysicalBytes) * 100.0 / system.Memory.TotalPhysicalBytes
-                    : double.NaN;
-            case PerfKind.Gpu:
-                var gpu = Find(system.Gpus, g => g.Id == panel.DeviceId);
-                if (gpu is null)
-                {
-                    return double.NaN;
-                }
-
-                return graph == 0
-                    ? Number(gpu.UtilizationPercent)
-                    : gpu.DedicatedUsedBytes.TryGet(out var used) && gpu.DedicatedTotalBytes.TryGet(out var total) && total > 0 ? used * 100.0 / total : double.NaN;
-            case PerfKind.Disk:
-                var disk = Find(system.Disks, d => d.Id == panel.DeviceId);
-                if (disk is null)
-                {
-                    return double.NaN;
-                }
-
-                return graph == 0 ? Number(disk.ActivePercent) : Number(series == 0 ? disk.ReadBytesPerSec : disk.WriteBytesPerSec);
+                    : missing, missing, missing, missing);
+            case PerfKind.Gpu when Find(system.Gpus, g => g.Id == panel.DeviceId) is { } gpu:
+                var memory = gpu.DedicatedUsedBytes.TryGet(out var used) && gpu.DedicatedTotalBytes.TryGet(out var total) && total > 0
+                    ? used * 100.0 / total : missing;
+                return (Number(gpu.UtilizationPercent), missing, memory, missing);
+            case PerfKind.Disk when Find(system.Disks, d => d.Id == panel.DeviceId) is { } disk:
+                return (Number(disk.ActivePercent), missing, Number(disk.ReadBytesPerSec), Number(disk.WriteBytesPerSec));
+            case PerfKind.Network when Find(system.Nics, n => n.Id == panel.DeviceId) is { } nic:
+                return (Number(nic.SendBytesPerSec), Number(nic.ReceiveBytesPerSec), missing, missing);
             default:
-                var nic = Find(system.Nics, n => n.Id == panel.DeviceId);
-                return nic is null ? double.NaN : Number(series == 0 ? nic.SendBytesPerSec : nic.ReceiveBytesPerSec);
+                return (missing, missing, missing, missing);
         }
     }
 

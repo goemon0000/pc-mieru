@@ -591,6 +591,24 @@ public class DataAndPagesTests
         Assert.False(pump.Running);
     }
 
+    [Fact]
+    public async Task Performance_graph_keeps_disk_read_write_order_and_missing_points()
+    {
+        var snapshot = await Harness.FakeSnapshotAsync();
+        var missing = Value.NotCollected<double>("test");
+        var system = snapshot.System with
+        {
+            Disks = [new DiskInfo("one", "One", Value.Ok(17.0, "test"), Value.Ok(42.0, "test"), missing, missing)],
+        };
+
+        var point = PerfMetrics.GraphPoint(new PerfPanel(PerfKind.Disk, "one", "One"), system);
+        Assert.Equal(17.0, point.Primary);
+        Assert.Equal(42.0, point.Secondary);
+        Assert.True(double.IsNaN(point.PrimaryOther));
+        Assert.True(double.IsNaN(point.SecondaryOther));
+        Assert.True(double.IsNaN(PerfMetrics.GraphPoint(new PerfPanel(PerfKind.Disk, "gone", "Gone"), system).Primary));
+    }
+
     // ---- PerfMetrics: the AMD driver's GPU power ----
 
     private static async Task<(Snapshot Snapshot, PerfPanel Panel)> SnapshotWithGpuPowerAsync(Value<double> power)

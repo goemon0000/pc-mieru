@@ -49,7 +49,7 @@ internal sealed class ProcessTableModel
     private static readonly ProcessGroup[] GroupOrder = [ProcessGroup.App, ProcessGroup.Background, ProcessGroup.Windows];
 
     private readonly HashSet<ProcessKey> _collapsed = [];
-    private ProcessInfo[] _all = [];
+    private IReadOnlyList<ProcessInfo> _all = [];
     private ProcessRow[] _rows = [];
     private Dictionary<ProcessKey, int> _previous = [];
     private Func<ProcessInfo, ProcessGroup> _classify = static _ => ProcessGroup.Background;
@@ -68,7 +68,7 @@ internal sealed class ProcessTableModel
     /// <summary>Processes (not group headers) that pass the filter.</summary>
     public int ShownProcesses { get; private set; }
 
-    public int TotalCount => _all.Length;
+    public int TotalCount => _all.Count;
 
     public ProcessViewMode Mode
     {
@@ -99,7 +99,7 @@ internal sealed class ProcessTableModel
 
     public void Update(Snapshot snapshot, Func<ProcessInfo, ProcessGroup>? classify = null)
     {
-        _all = [.. snapshot.Processes];
+        _all = snapshot.Processes;
         if (classify is not null)
         {
             _classify = classify;
@@ -225,7 +225,7 @@ internal sealed class ProcessTableModel
 
     private HashSet<ProcessKey> Matching()
     {
-        var set = new HashSet<ProcessKey>(_all.Length);
+        var set = new HashSet<ProcessKey>(_all.Count);
         foreach (var p in _all)
         {
             if (_filter.Length == 0
@@ -278,7 +278,7 @@ internal sealed class ProcessTableModel
 
     private ProcessRow[] BuildTree(HashSet<ProcessKey> matches, bool keepOrder)
     {
-        var byKey = new Dictionary<ProcessKey, ProcessInfo>(_all.Length);
+        var byKey = new Dictionary<ProcessKey, ProcessInfo>(_all.Count);
         foreach (var p in _all)
         {
             byKey[p.Key] = p;
@@ -325,7 +325,7 @@ internal sealed class ProcessTableModel
         }
 
         var comparer = Comparer(keepOrder);
-        var rows = new List<ProcessRow>(_all.Length);
+        var rows = new List<ProcessRow>(_all.Count);
         var seen = new HashSet<ProcessKey>();
 
         void Walk(ProcessInfo node, int depth)

@@ -363,24 +363,22 @@ public sealed class RecordingLeaseTests
         Assert.True(await UntilAsync(() => recorder.Count >= 3));
     }
 
-    [Fact]
-    public async Task A_slow_handler_never_holds_the_loop_and_the_oldest_waiting_samples_are_dropped()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(64)]
+    public async Task A_slow_handler_never_holds_the_loop_and_the_oldest_waiting_samples_are_dropped(int capacity)
     {
         var source = new ScriptedSource();
-        var control = new TestControl { Interval = TimeSpan.FromSeconds(30) };
-        using var loop = NewLoop(source, control, periodMs: 10, queue: 2);
+        var control = new TestControl { Interval = TimeSpan.FromMilliseconds(10) };
+        using var loop = capacity == 64 ? NewLoop(source, control, periodMs: 10) : NewLoop(source, control, periodMs: 10, queue: capacity);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
-        var seen = new List<long>();
+        var recorder = new Recorder();
         loop.RecordingSampled += sample =>
         {
-            lock (seen)
-            {
-                seen.Add(sample.Core.Frame!.Value.Sequence);
-            }
-
+            recorder.Add(sample);
             _ = entered.TrySetResult();
-            release.Wait(); // a handler that blocks
+            release.Wait();
         };
 
         using var lease = loop.AcquireRecordingLease();
@@ -389,37 +387,19 @@ public sealed class RecordingLeaseTests
             loop.Start();
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            // The handler holds the first sample. The loop must go on sampling regardless: its calls keep growing.
-            var blockedAt = source.Calls;
-            Assert.True(await UntilAsync(() => source.Calls >= blockedAt + 8), "a blocked handler stopped the sampling loop");
+            // Finish sampling with the dispatcher still blocked so the queue's last sequence is known.
+            Assert.True(await UntilAsync(() => loop.Latest?.IntervalMs >= capacity + 8));
+            await loop.StopAsync();
         }
         finally
         {
             release.Set();
         }
 
-        Assert.True(await UntilAsync(() => Count(seen) >= 4));
-        long[] sequence;
-        lock (seen)
-        {
-            sequence = [.. seen];
-        }
-
-        // At least eight samples were taken while the handler was stuck, but only the newest two could wait: the rest were dropped and the
-        // gap is visible as a jump in the sequence (not as a repeated or reordered one).
-        Assert.True(sequence[1] > sequence[0] + 1, $"expected a jump after the blocked sample, got {string.Join(",", sequence)}");
-        for (var i = 1; i < sequence.Length; i++)
-        {
-            Assert.True(sequence[i] > sequence[i - 1], $"the sequence went backwards: {string.Join(",", sequence)}");
-        }
-    }
-
-    private static int Count(List<long> list)
-    {
-        lock (list)
-        {
-            return list.Count;
-        }
+        var last = loop.Latest!.IntervalMs;
+        Assert.True(await UntilAsync(() => recorder.Count >= capacity + 1));
+        var expected = new[] { 1L }.Concat(Enumerable.Range(last - capacity + 1, capacity).Select(n => (long)n));
+        Assert.Equal(expected, recorder.Items.Select(s => s.Core.Frame!.Value.Sequence));
     }
 
     [Fact]

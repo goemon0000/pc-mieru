@@ -46,14 +46,29 @@ internal sealed class HistoryRing<T>
         }
     }
 
-    public T[] ToArray()
+    public T[] ToArray(Predicate<T>? startAt = null)
     {
         lock (_lock)
         {
-            var copy = new T[_count];
-            for (var i = 0; i < _count; i++)
+            var offset = 0;
+            if (startAt is not null)
             {
-                copy[i] = _items[(_start + i) % _items.Length];
+                while (offset < _count && !startAt(_items[(_start + offset) % _items.Length]))
+                {
+                    offset++;
+                }
+
+                // A requested start that already wrapped out of the ring leaves the whole available window.
+                if (offset == _count)
+                {
+                    offset = 0;
+                }
+            }
+
+            var copy = new T[_count - offset];
+            for (var i = 0; i < copy.Length; i++)
+            {
+                copy[i] = _items[(_start + offset + i) % _items.Length];
             }
 
             return copy;
@@ -204,6 +219,8 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
 
     /// <summary>Oldest first, at most <see cref="HistoryLength"/> entries, a copy. Includes the no-baseline snapshots after a start or a pause.</summary>
     public IReadOnlyList<Snapshot> History => _history.ToArray();
+
+    internal Snapshot[] HistorySince(Snapshot first) => _history.ToArray(snapshot => ReferenceEquals(snapshot, first));
 
     public bool Running => _task is { IsCompleted: false };
 

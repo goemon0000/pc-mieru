@@ -17,6 +17,25 @@ public class ProcessDeltaEngineTests
     }
 
     [Fact]
+    public void Sharing_unchanged_process_rows_preserves_snapshot_json_and_pid_reuse()
+    {
+        var sample = FakeSnapshots.Create(new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc), tick: 1);
+        var original = sample.Processes.First(p => p.Key.Pid != 0) with { CpuPercent = Value.Ok(0.0, "test") };
+        var repeated = original with { };
+        var reusedPid = original with { Key = new ProcessKey(original.Key.Pid, original.Key.CreateTime + 1) };
+        var signedZero = original with { CpuPercent = Value.Ok(-0.0, "test") };
+        var next = new[] { repeated, reusedPid, signedZero };
+        var before = PcMieruJson.ToNode(sample with { Processes = next })!.ToJsonString();
+
+        WindowsSnapshotSource.ReuseUnchangedProcesses([original, original, original], next);
+
+        Assert.Same(original, next[0]);
+        Assert.Same(reusedPid, next[1]);
+        Assert.Same(signedZero, next[2]);
+        Assert.Equal(before, PcMieruJson.ToNode(sample with { Processes = next })!.ToJsonString());
+    }
+
+    [Fact]
     public void The_first_sample_has_no_baseline_so_nothing_is_a_number()
     {
         var engine = new ProcessDeltaEngine();
