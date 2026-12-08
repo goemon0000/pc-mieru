@@ -218,10 +218,24 @@ public class RepoGuardTests
     [InlineData("$limit.LimitFlags = 0x2300")]
     [InlineData("limit.LimitFlags = 512;")]
     [InlineData("limit.LimitFlags |= 1u << 8;")]
+    [InlineData("limit.LimitFlags = JobObjectLimitKillOnJobClose |\r\n    0x200;")]
+    [InlineData("limit.Basic.LimitFlags |=\n    0x2000 |\n    (1u << 8);")]
     [InlineData("limit.ProcessMemoryLimit = bytes;")]
     public void Memory_guard_rejects_named_and_numeric_job_memory_limits(string source)
     {
         Assert.Throws<Xunit.Sdk.FalseException>(() => AssertMemoryGuard("example", source));
+    }
+
+    [Fact]
+    public void Memory_guard_allows_multiline_kill_on_close_and_unrelated_numeric_literals()
+    {
+        AssertMemoryGuard("example.cs", """
+            limit.Basic.LimitFlags = OtherJobFlag |
+                0x2000;
+            var unrelated = 0x200;
+            """);
+        const string launch = "src/PcMieru.Update/Launch/LaunchNative.cs";
+        AssertMemoryGuard(launch, File.ReadAllText(Path.Combine(Root, launch)));
     }
 
     [Fact]
@@ -310,7 +324,7 @@ public class RepoGuardTests
 
         // Check job flag assignments and named job flag constants, so unrelated uses of 0x100/0x200 are allowed.
         const uint jobMemoryLimits = 0x100 | 0x200;
-        foreach (Match flags in Regex.Matches(source, @"\b(?:LimitFlags|JobObjectLimit\w+)\s*(?:\|)?=(?!=)\s*([^;,\r\n}]+)", RegexOptions.IgnoreCase))
+        foreach (Match flags in Regex.Matches(source, @"\b(?:LimitFlags|JobObjectLimit\w+)\s*(?:\|)?=(?!=)\s*([^;,}]+)", RegexOptions.IgnoreCase))
         {
             var expression = flags.Groups[1].Value.Replace("_", "", StringComparison.Ordinal);
             foreach (Match literal in Regex.Matches(expression, @"\b(0x[0-9a-f]+|0b[01]+|[0-9]+)[ul]*\b", RegexOptions.IgnoreCase))
