@@ -43,6 +43,7 @@ internal sealed class HardwarePage : PageBase
     private bool _loaded;
     private bool _reloadNeeded;
     private CancellationTokenSource? _loadCancel;
+    private bool _refreshQueued;
     private bool _active;
     private bool _building;
 
@@ -260,6 +261,7 @@ internal sealed class HardwarePage : PageBase
     {
         if (_loadCancel is not null)
         {
+            _refreshQueued |= invalidate;
             return;
         }
 
@@ -288,7 +290,12 @@ internal sealed class HardwarePage : PageBase
             {
                 _reload.Enabled = true;
                 UpdateStamp();
-                if (cancel.IsCancellationRequested && _active)
+                if (_active && _refreshQueued)
+                {
+                    _refreshQueued = false;
+                    RefreshNow();
+                }
+                else if (cancel.IsCancellationRequested && _active)
                 {
                     OnActivated();
                 }

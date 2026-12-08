@@ -45,17 +45,53 @@ public class DeviceChangeTests
             Assert.Same(page, form.CurrentPage);
             Assert.Equal(2, hardware.Calls);
 
-            hardware.CanceledRead.SetCanceled(hardware.RefreshToken);
+            hardware.HeldRead.SetCanceled(hardware.RefreshToken);
             Assert.True(Ui.PumpUntil(() => hardware.Calls == 3 && page.IsReady));
             Assert.NotEqual(previous, stamp.Text);
         });
     }
 
+    [Fact]
+    public void F5_during_the_first_read_of_recreated_hardware_refreshes_once_after_it()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            var hardware = new HardwareRefresh();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, r => r.Set<IHardwareProvider>(hardware));
+            using var pump = new SnapshotPump(services, 5000);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var form = new MainForm(new GuiContext(services, pump, theme, new GuiSettings()));
+            form.Show();
+            Assert.True(form.ShowPage("hardware"));
+            var first = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => first.IsReady));
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(first.IsDisposed);
+            Assert.True(form.ShowPage("hardware"));
+            var recreated = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.NotSame(first, recreated);
+            Assert.Equal(2, hardware.Calls);
+
+            recreated.RefreshNow(); // The handler MainForm calls for F5.
+            recreated.RefreshNow();
+            Assert.Equal(2, hardware.Calls);
+            Assert.Equal(0, hardware.Invalidations);
+            hardware.HeldRead.SetResult(FakeHardwareData.Create(HardwareRefresh.InitialTime.AddSeconds(2)));
+
+            Assert.True(Ui.PumpUntil(() => !recreated.HasPendingWork));
+            Assert.True(recreated.IsReady);
+            Assert.Equal(1, hardware.Invalidations);
+            Assert.Equal(3, hardware.Calls);
+            Assert.Equal(1, hardware.InvalidationsAtLastRead);
+        });
+    }
+
     private sealed class HardwareRefresh : IHardwareProvider
     {
-        private static readonly DateTime InitialTime = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
+        public static readonly DateTime InitialTime = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
 
-        public TaskCompletionSource<HardwareInfo> CanceledRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<HardwareInfo> HeldRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationToken RefreshToken { get; private set; }
 
@@ -63,12 +99,15 @@ public class DeviceChangeTests
 
         public int Invalidations { get; private set; }
 
+        public int InvalidationsAtLastRead { get; private set; }
+
         public Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
         {
+            InvalidationsAtLastRead = Invalidations;
             if (++Calls == 2)
             {
                 RefreshToken = ct;
-                return CanceledRead.Task;
+                return HeldRead.Task;
             }
 
             return Task.FromResult(FakeHardwareData.Create(InitialTime.AddSeconds(Calls)));
