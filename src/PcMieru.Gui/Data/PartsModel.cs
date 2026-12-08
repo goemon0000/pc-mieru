@@ -242,7 +242,8 @@ internal static class PartsModel
             {
                 rows.Add(row);
             }
-            else if (node.CategoryKey != "cpu" || row.Status == ValueStatus.Ok || rows[index].Status != ValueStatus.Ok)
+            else if (node.CategoryKey != "cpu" || field.Key == "socket"
+                || row.Status == ValueStatus.Ok || rows[index].Status != ValueStatus.Ok)
             {
                 rows[index] = row;
             }

@@ -60,6 +60,25 @@ public class FirmwareStaticDetailsTests
     }
 
     [Fact]
+    public void Matching_total_does_not_hide_a_missing_memory_array()
+    {
+        var arrayA = Array(1);
+        var arrayB = Array(1);
+        arrayB[2] = 32;
+        var populated = Slot(0x28, 2, 8192, 0x1A);
+        var empty = Slot(0x28, 3, 0, 0);
+        var incomplete = FirmwareStaticDetails.Memory(Raw(3, 8, arrayA, arrayB, populated, empty));
+        Assert.Equal(2, Field(incomplete.Fields, "declaredMemoryDevices").Data);
+        var installed = Field(incomplete.Fields, "installedMemoryDevices");
+        Assert.Equal(ValueStatus.Unsupported, installed.Status);
+        Assert.NotEmpty(installed.Detail!);
+
+        empty[4] = 32;
+        var complete = FirmwareStaticDetails.Memory(Raw(3, 8, arrayA, arrayB, populated, empty));
+        Assert.Equal(1, Field(complete.Fields, "installedMemoryDevices").Data);
+    }
+
+    [Fact]
     public void Version_length_and_extended_sentinels_are_checked_independently()
     {
         var longSlot = Slot(0x5C, 2, 0x7FFF, 0x1A);

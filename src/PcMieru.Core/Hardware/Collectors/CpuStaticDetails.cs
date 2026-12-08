@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.Intrinsics.X86;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Native;
 using PcMieru.Core.Hardware.Smbios;
@@ -14,7 +13,7 @@ internal static class CpuStaticDetails
     private const string Firmware = "smbios:type4";
 
     internal static StaticPartDetails Read(Value<SmbiosTable> firmware) =>
-        Build(new CpuIdDetails((leaf, subleaf) => X86Base.IsSupported ? CpuIdRegisters.Read(leaf, subleaf) : null),
+        Build(new CpuIdDetails(CpuIdRegisters.Read),
             CpuTopology.ReadDetails(), firmware, CpuIdDetails.ReadWindowsFeature, CpuIdDetails.ReadXState, CpuIdDetails.RuntimeSupports,
             CpuCollector.BaseClock());
 

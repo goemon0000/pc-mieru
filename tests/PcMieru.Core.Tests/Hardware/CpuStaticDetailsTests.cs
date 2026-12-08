@@ -1,7 +1,11 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using System.Text;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Hardware.Native;
 using PcMieru.Core.Hardware.Smbios;
 
 namespace PcMieru.Core.Tests.Hardware;
@@ -54,6 +58,60 @@ public class CpuStaticDetailsTests
         Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaCpu", "AVX2").Status);
         Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaOs", "AVX2").Status);
         Assert.Equal(false, Instruction(details, "isaOs", "AVX").Data);
+    }
+
+    [Fact]
+    public void VM_cannot_verify_generation_even_with_a_matching_signature_and_brand()
+    {
+        var details = Build(Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 7, hypervisor: true));
+        foreach (var key in new[] { "cpuGeneration", "microarchitecture" })
+        {
+            var field = Field(details.Fields, key);
+            Assert.Equal(ValueStatus.Unsupported, field.Status);
+            Assert.Equal("virtual CPU reports cannot be verified", field.Detail);
+        }
+
+        Assert.Equal(6, Field(details.Fields, "family").Data);
+        Assert.Equal(0x97, Field(details.Fields, "model").Data);
+        Assert.Equal(2, Field(details.Fields, "stepping").Data);
+    }
+
+    [Fact]
+    public void Disabling_intrinsics_does_not_hide_CPU_or_Windows_instruction_support()
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture is not (Architecture.X86 or Architecture.X64))
+        {
+            return;
+        }
+
+        const string setting = "DOTNET_EnableHWIntrinsic";
+        if (Environment.GetEnvironmentVariable(setting) != "0")
+        {
+            var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet");
+            start.ArgumentList.Add("vstest");
+            start.ArgumentList.Add(typeof(CpuStaticDetailsTests).Assembly.Location);
+            start.ArgumentList.Add($"/TestCaseFilter:FullyQualifiedName={typeof(CpuStaticDetailsTests).FullName}.{nameof(Disabling_intrinsics_does_not_hide_CPU_or_Windows_instruction_support)}");
+            start.ArgumentList.Add("/Logger:console;verbosity=normal");
+            start.Environment[setting] = "0";
+            var child = BoundedProcess.Run(start);
+            Assert.True(child.ExitCode == 0, child.Output);
+            Assert.Contains(nameof(Disabling_intrinsics_does_not_hide_CPU_or_Windows_instruction_support), child.Output, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.False(X86Base.IsSupported);
+        var details = CpuStaticDetails.Read(Value.Unsupported<SmbiosTable>("test", "fixture"));
+        Assert.Equal(ValueStatus.Ok, Field(details.Fields, "vendor").Status);
+        Assert.Equal(true, Instruction(details, "isaCpu", "SSE2").Data);
+        Assert.Equal(true, Instruction(details, "isaOs", "SSE2").Data);
+        Assert.Equal(false, Instruction(details, "isaProcess", "SSE2").Data);
+        if (Kernel32.IsProcessorFeaturePresent(40)) // PF_AVX2_INSTRUCTIONS_AVAILABLE
+        {
+            Assert.Equal(true, Instruction(details, "isaCpu", "AVX2").Data);
+            Assert.Equal(true, Instruction(details, "isaOs", "AVX2").Data);
+        }
+
+        Assert.Equal(false, Instruction(details, "isaProcess", "AVX2").Data);
     }
 
     [Fact]
@@ -132,14 +190,14 @@ public class CpuStaticDetailsTests
             Value.Ok(SmbiosTable.ParseStructures([], 3, 8), "test"), _ => Value.Ok(false, "test"),
             () => xstate ?? Value.Ok(0UL, "test"), _ => false);
 
-    private static CpuIdDetails Fixture(string vendor, uint signature, string model, uint max)
+    private static CpuIdDetails Fixture(string vendor, uint signature, string model, uint max, bool hypervisor = false)
     {
         var id = Encoding.ASCII.GetBytes(vendor);
         var brand = Encoding.ASCII.GetBytes(model.PadRight(48));
         return new CpuIdDetails((leaf, subleaf) => (leaf, subleaf) switch
         {
             (0, 0) => new CpuIdRegisters(max, Read(id, 0), Read(id, 8), Read(id, 4)),
-            (1, 0) => new CpuIdRegisters(signature, Ecx: (1u << 20) | (1u << 27) | (1u << 28)),
+            (1, 0) => new CpuIdRegisters(signature, Ecx: (1u << 20) | (1u << 27) | (1u << 28) | (hypervisor ? 1u << 31 : 0)),
             (4, 0) => new CpuIdRegisters(0),
             (7, 0) => new CpuIdRegisters(0, Ebx: (1u << 5) | (1u << 16)),
             (0x16, 0) when max >= 0x16 => new CpuIdRegisters(3200, 5200, 100),

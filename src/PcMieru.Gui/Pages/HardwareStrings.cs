@@ -54,7 +54,7 @@ internal static class HardwareStrings
         new("gui.hw.f.instructionSets", "命令セット", "Instruction sets"),
         new("gui.hw.f.totalBytes", "容量", "Capacity"),
         new("gui.hw.f.slotsTotal", "スロット数", "Slots"),
-        new("gui.hw.f.slotsUsed", "使用中のスロット", "Slots in use"),
+        new("gui.hw.f.slotsUsed", "容量が判明している実装スロット数", "Populated slots with known capacity"),
         new("gui.hw.f.maxCapacityBytes", "増設できる最大容量", "Maximum capacity"),
         new("gui.hw.f.slot", "スロット", "Slot"),
         new("gui.hw.f.capacityBytes", "容量", "Capacity"),

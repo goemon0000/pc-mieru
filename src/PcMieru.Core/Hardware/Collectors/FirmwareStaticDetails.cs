@@ -17,16 +17,24 @@ internal static class FirmwareStaticDetails
         var arrays = table?.OfType(16).Where(a => a.U8(0x05) is null or 0x03).ToArray() ?? [];
         var otherArrays = table?.OfType(16).Where(a => a.U8(0x05) is { } use and not 0x03)
             .Select(a => a.Handle).ToHashSet() ?? [];
-        var devices = table?.OfType(17)
-            .Where(d => d.U8(0x12) != 0x1F && !otherArrays.Contains(d.U16(0x04) ?? -1))
+        var systemDevices = table?.OfType(17)
+            .Where(d => !otherArrays.Contains(d.U16(0x04) ?? -1))
             .ToArray() ?? [];
+        var devices = systemDevices.Where(d => d.U8(0x12) != 0x1F).ToArray();
         var declared = arrays.Length > 0 && arrays.All(a => a.U16(0x0D) is > 0)
             ? (int?)arrays.Sum(a => a.U16(0x0D)!.Value) : null;
+        var devicesByArray = systemDevices.ToLookup(d => d.U16(0x04) ?? -1);
+        var arrayHandles = arrays.Select(a => (int)a.Handle).ToHashSet();
+        var arraysMatch = declared is not null && arrayHandles.Count == arrays.Length
+            && devicesByArray.All(group => arrayHandles.Contains(group.Key))
+            && arrays.All(a => devicesByArray[a.Handle].Count() == a.U16(0x0D))
+            && systemDevices.Select(d => d.Handle).Distinct().Count() == systemDevices.Length;
         var sizes = devices.Select(d => d.U16(0x0C)).ToArray();
-        var installed = sizes.Length > 0 && sizes.All(s => s is not null)
-            && (declared is null || declared == sizes.Length)
+        var installed = arraysMatch && sizes.Length > 0 && sizes.All(s => s is not null)
             ? Value.Ok(sizes.Count(s => s != 0), Device)
-            : Missing<int>(firmware, Device, "SMBIOS does not enumerate the occupancy of every memory device");
+            : Missing<int>(firmware, Device, arraysMatch
+                ? "SMBIOS does not enumerate the occupancy of every memory device"
+                : "SMBIOS Type 17 records do not match the Type 16 counts by array");
         var fields = new List<StaticPartField>
         {
             From("declaredMemoryDevices", declared is { } n ? Value.Ok(n, Array)

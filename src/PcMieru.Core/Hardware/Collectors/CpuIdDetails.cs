@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
 using PcMieru.Core.Hardware.Model;
@@ -8,10 +9,16 @@ namespace PcMieru.Core.Hardware.Collectors;
 
 internal readonly record struct CpuIdRegisters(uint Eax, uint Ebx = 0, uint Ecx = 0, uint Edx = 0)
 {
-    public static CpuIdRegisters Read(uint leaf, uint subleaf)
+    public static CpuIdRegisters? Read(uint leaf, uint subleaf)
     {
+        if (RuntimeInformation.ProcessArchitecture is not (Architecture.X86 or Architecture.X64))
+        {
+            return null;
+        }
+
+        // On .NET 10 CpuId uses a native runtime call, even when the JIT disables x86 intrinsics.
         var r = X86Base.CpuId(unchecked((int)leaf), unchecked((int)subleaf));
-        return new(unchecked((uint)r.Eax), unchecked((uint)r.Ebx), unchecked((uint)r.Ecx), unchecked((uint)r.Edx));
+        return new CpuIdRegisters(unchecked((uint)r.Eax), unchecked((uint)r.Ebx), unchecked((uint)r.Ecx), unchecked((uint)r.Edx));
     }
 
     internal static (int Family, int Model, int Stepping) DecodeSignature(uint eax)
@@ -96,16 +103,13 @@ internal sealed class CpuIdDetails(Func<uint, uint, CpuIdRegisters?> read)
         fields.Add(From("model", ValueOrMissing(signature?.Model, Cpuid)));
         fields.Add(From("stepping", ValueOrMissing(signature?.Stepping, Cpuid)));
 
-        // A hypervisor can expose a real signature (including on a Windows host running VBS).
-        // A hidden/synthetic brand gives no corroboration for the generation in that case.
-        var hidden = Leaf(1) is { } leaf1 && Bit(leaf1.Ecx, 31)
-            && (brand is null || new[] { "Virtual", "QEMU", "KVM", "VMware" }.Any(s => brand.Contains(s, StringComparison.OrdinalIgnoreCase)));
-        var entry = singlePackage && !hidden && signature is { } s
+        var hypervisor = Leaf(1) is { } leaf1 && Bit(leaf1.Ecx, 31);
+        var entry = singlePackage && !hypervisor && signature is { } s
             ? Generations.FirstOrDefault(e => e.Vendor == vendor && e.Family == s.Family && e.Model == s.Model
                 && (e.Stepping is null || e.Stepping == s.Stepping))
             : null;
         var generation = entry is not null && (entry.Product is null || HasProduct(brand, entry.Product)) ? entry.Generation : null;
-        const string unresolved = "CPUID does not uniquely identify a documented CPU generation";
+        var unresolved = hypervisor ? "virtual CPU reports cannot be verified" : "CPUID does not uniquely identify a documented CPU generation";
         fields.Add(From("cpuGeneration", Probe.Text("cpuid + published CPU identification", generation, unresolved)));
         fields.Add(From("microarchitecture", Probe.Text("cpuid + published CPU identification", entry?.Architecture, unresolved)));
 

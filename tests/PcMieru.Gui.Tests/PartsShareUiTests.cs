@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using PcMieru.Core.Hardware;
+using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Share;
 
 namespace PcMieru.Gui.Tests;
@@ -10,6 +13,55 @@ namespace PcMieru.Gui.Tests;
 /// </summary>
 public class PartsShareUiTests
 {
+    [Fact]
+    public void A_populated_slot_with_unknown_capacity_is_distinct_from_an_empty_slot()
+    {
+        using var locale = Harness.Locale(Language.En);
+        var info = FakeHardwareData.Create(DateTime.UtcNow);
+        info = info with { Memory = info.Memory with { Data = info.Memory.Data! with { SlotsUsed = Value.Ok(0, "smbios:type17"), Modules = [] } } };
+        var json = Assert.IsType<JsonObject>(PcMieruJson.ToNode(info));
+        var memory = Assert.Single(PartsModel.Build(json), n => n.Id == "memory");
+        PartsModel.ApplyStaticDetails(memory, new StaticPartDetails(
+            [new("installedMemoryDevices", Value.Ok<object>(1, "smbios:type17"))],
+            [new("unknown", "DIMM A",
+                [new("memoryOccupied", Value.Ok<object>(true, "smbios:type17")),
+                 new("capacityBytes", Value.Unsupported<object>("smbios:type17", "SMBIOS does not report memory capacity"))], false)]));
+
+        var rows = PartsModel.Rows(memory);
+        var legacy = Assert.Single(rows, r => r.Key == "slotsUsed");
+        Assert.Equal("Populated slots with known capacity", legacy.Label);
+        Assert.Equal("0", legacy.Text);
+        Assert.Equal(0, json["memory"]!["value"]!["slotsUsed"]!["value"]!.GetValue<int>());
+        Assert.Equal("1", Assert.Single(rows, r => r.Key == "installedMemoryDevices").Text);
+        Assert.Equal(ValueStatus.Unsupported, Assert.Single(rows, r => r.Label == "DIMM A").Status);
+        Assert.Equal(Strings.Get("gui.hw.static.occupiedSlot"),
+            Assert.Single(PartsModel.Rows(Assert.Single(memory.Children)), r => r.Key == "memoryOccupied").Text);
+    }
+
+    [Theory]
+    [InlineData("CPU0", "no unambiguous Type 4 socket mapping")]
+    [InlineData("To Be Filled By O.E.M.", "firmware left a template string")]
+    public void The_CPU_socket_row_keeps_its_position_and_shows_the_static_reason(string legacySocket, string reason)
+    {
+        using var locale = Harness.Locale(Language.En);
+        var info = FakeHardwareData.Create(DateTime.UtcNow);
+        const string source = "smbios:type4";
+        info = info with { Cpu = info.Cpu with { Data = info.Cpu.Data! with { Socket = Value.Ok(legacySocket, source) } } };
+        var cpu = Assert.Single(PartsModel.Build(Assert.IsType<JsonObject>(PcMieruJson.ToNode(info))), n => n.Id == "cpu");
+        var previousRows = PartsModel.Rows(cpu);
+        var index = previousRows.FindIndex(r => r.Key == "socket");
+        Assert.Equal(legacySocket, previousRows[index].Text);
+        PartsModel.ApplyStaticDetails(cpu, new StaticPartDetails(
+            [new("socket", Value.Unsupported<object>(source, reason))], []));
+
+        var rows = PartsModel.Rows(cpu);
+        var row = Assert.Single(rows, r => r.Key == "socket");
+        Assert.Same(row, rows[index]);
+        Assert.Equal(ValueStatus.Unsupported, row.Status);
+        Assert.Equal(Fmt.Dash, row.Text);
+        Assert.Equal(reason, row.Detail);
+    }
+
     [Theory]
     [InlineData(Language.Ja, "XMP プロファイル", "SMBIOS では SPD を読めません")]
     [InlineData(Language.En, "XMP profiles", "SMBIOS does not expose SPD data")]
