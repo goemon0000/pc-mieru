@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Gui;
 
@@ -37,6 +38,8 @@ internal sealed class PartsNode
     public JsonObject? Props { get; }
 
     public List<PartsNode> Children { get; } = [];
+
+    public IReadOnlyList<StaticPartField> StaticFields { get; set; } = [];
 
     public string DisplayTitle => TitleKey is null ? Title : Strings.Get(TitleKey);
 
@@ -147,11 +150,45 @@ internal static class PartsModel
         return null;
     }
 
+    public static void ApplyStaticDetails(PartsNode node, StaticPartDetails details)
+    {
+        node.StaticFields = details.Fields;
+        if (node.CategoryKey == "memory")
+        {
+            var original = node.Children.ToArray();
+            node.Children.Clear();
+            foreach (var section in details.Sections)
+            {
+                var slot = original.FirstOrDefault(n => n.Title == section.Title && n.StaticFields.Count == 0)
+                    ?? StaticChild(node, section);
+                slot.StaticFields = section.Fields;
+                node.Children.Add(slot);
+            }
+
+            node.Children.AddRange(original.Where(n => n.StaticFields.Count == 0));
+            return;
+        }
+
+        node.Children.AddRange(details.Sections.Select(section => StaticChild(node, section)));
+    }
+
+    private static PartsNode StaticChild(PartsNode parent, StaticPartSection section) =>
+        new(parent.Id + ".static." + section.Id,
+            section.LocalizeTitle ? "gui.hw.static." + section.Title : null, section.Title,
+            parent.CategoryKey, parent.Whole, null) { StaticFields = section.Fields };
+
     /// <summary>The rows of one node, in the model's order. Expert rows are marked, not removed: the page decides whether to fold them.</summary>
     public static List<PartsRow> Rows(PartsNode node)
     {
         var rows = new List<PartsRow>();
         var source = SourceOf(node.Whole);
+        if (node.Props is null && node.StaticFields.Count > 0)
+        {
+            rows.AddRange(node.StaticFields.Select(StaticRow));
+            AddSlotRows(node, rows);
+            return rows;
+        }
+
         if (node.Props is null)
         {
             if (node.Whole is null || StatusOf(node.Whole) != ValueStatus.Ok)
@@ -186,7 +223,79 @@ internal static class PartsModel
             AddRow(rows, node.CategoryKey, key, value, source, nested: false);
         }
 
+        foreach (var field in node.StaticFields)
+        {
+            var row = StaticRow(field);
+            var legacyKey = field.Key switch
+            {
+                "ratedSpeedMtPerSec" => "speedMtPerSec",
+                "setSpeedMtPerSec" => "configuredSpeedMtPerSec",
+                "minStaticMillivolts" => "minVoltageMillivolts",
+                "maxStaticMillivolts" => "maxVoltageMillivolts",
+                "configuredStaticMillivolts" => "configuredVoltageMillivolts",
+                "l2StaticBytes" => "l2CacheBytes",
+                "l3StaticBytes" => "l3CacheBytes",
+                _ => field.Key,
+            };
+            var index = rows.FindIndex(r => r.Key == legacyKey);
+            if (index < 0)
+            {
+                rows.Add(row);
+            }
+            else if (node.CategoryKey != "cpu" || row.Status == ValueStatus.Ok || rows[index].Status != ValueStatus.Ok)
+            {
+                rows[index] = row;
+            }
+        }
+
+        AddSlotRows(node, rows);
         return rows;
+    }
+
+    private static void AddSlotRows(PartsNode node, List<PartsRow> rows)
+    {
+        if (node.Id != "memory" || node.StaticFields.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var slot in node.Children)
+        {
+            var size = slot.StaticFields.FirstOrDefault(f => f.Key == "capacityBytes");
+            var occupied = slot.StaticFields.FirstOrDefault(f => f.Key == "memoryOccupied");
+            if (size is not null)
+            {
+                var row = StaticRow(size) with { Label = slot.DisplayTitle };
+                rows.Add(occupied?.Value.Data is false
+                    ? row with { Text = Strings.Get("gui.hw.static.emptySlot") }
+                    : row);
+            }
+            else if (slot.StaticFields.FirstOrDefault(f => f.Key == "slot") is { } missing)
+            {
+                rows.Add(StaticRow(missing));
+            }
+        }
+    }
+
+    private static PartsRow StaticRow(StaticPartField field)
+    {
+        var key = field.Key;
+        var marker = key.IndexOf(" #", StringComparison.Ordinal);
+        var label = marker < 0 ? Label(key) : Label(key[..marker]) + key[marker..];
+        var value = field.Value;
+        var text = value.Data switch
+        {
+            bool flag when key == "memoryOccupied" => Strings.Get(flag ? "gui.hw.static.occupiedSlot" : "gui.hw.static.emptySlot"),
+            bool flag => Strings.Get(flag ? "gui.hw.yes" : "gui.hw.no"),
+            int n when key.EndsWith("Mhz", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " MHz",
+            int n when key.EndsWith("Millivolts", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " mV",
+            int n when key.StartsWith("cacheLineBytes", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " B",
+            int n => Number(key, n),
+            long n => Number(key.Split(' ', 2)[0], n),
+            string s => s,
+            _ => Fmt.Dash,
+        };
+        return new PartsRow(key, label, text, value.Status, value.Source, StaticHardwareStrings.Reason(value.Detail), false);
     }
 
     /// <summary>
@@ -235,7 +344,8 @@ internal static class PartsModel
     }
 
     public static string Label(string key) =>
-        LabelKeys.Contains(key) ? Strings.Get("gui.hw.f." + key) : Humanize(key);
+        LabelKeys.Contains(key) ? Strings.Get("gui.hw.f." + key)
+            : StaticHardwareStrings.IsInstruction(key) ? key : Humanize(key);
 
     public static string StatusText(ValueStatus status) => Strings.Status(status);
 
@@ -447,7 +557,7 @@ internal static class PartsModel
     private static string EnumText(string value) => EnumValues.Contains(value) ? Strings.Get("gui.hw.v." + value) : value;
 
     /// <summary>The keys that have a label in the string table. Any other key is shown as its own name, spaced out.</summary>
-    internal static readonly HashSet<string> LabelKeys = new(HardwareStrings.FieldKeys, StringComparer.Ordinal);
+    internal static readonly HashSet<string> LabelKeys = new(HardwareStrings.FieldKeys.Concat(StaticHardwareStrings.FieldKeys), StringComparer.Ordinal);
 
     /// <summary>"biosVersion" becomes "Bios Version". A field this version has no label for still shows up, readable.</summary>
     internal static string Humanize(string key)

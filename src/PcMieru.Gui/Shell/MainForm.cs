@@ -716,7 +716,11 @@ internal sealed class MainForm : Form
     protected override void WndProc(ref Message m)
     {
         // A plugged or removed device makes the hardware facts stale (B.md 6). Cheap: it only drops the provider's cache.
-        _ = DeviceChange.Handle(m, _context.Services.Hardware);
+        var devicesChanged = DeviceChange.Handle(m, _context.Services.Hardware);
+        if ((devicesChanged || DeviceChange.AffectsStaticDetails(m.Msg, m.WParam)) && CurrentPage is HardwarePage parts)
+        {
+            parts.InvalidateStaticDetails(reloadSelected: true);
+        }
         if (HandleSiblingMessage((uint)m.Msg))
         {
             return;

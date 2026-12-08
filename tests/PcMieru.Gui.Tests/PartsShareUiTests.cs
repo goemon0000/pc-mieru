@@ -10,6 +10,42 @@ namespace PcMieru.Gui.Tests;
 /// </summary>
 public class PartsShareUiTests
 {
+    [Theory]
+    [InlineData(Language.Ja, "XMP プロファイル", "SMBIOS では SPD を読めません")]
+    [InlineData(Language.En, "XMP profiles", "SMBIOS does not expose SPD data")]
+    public void The_parts_navigation_adds_static_fields_and_keeps_missing_rows(Language language, string label, string reason)
+    {
+        Ui.Run(_ =>
+        {
+            using var rig = new Rig(language);
+            using var page = new HardwarePage(rig.Context);
+            Assert.NotEqual(nint.Zero, page.Tree.Handle); // AfterSelect requires a native tree handle.
+            page.OnActivated();
+            Assert.True(Ui.PumpUntil(() => page.IsReady));
+            var cpu = Assert.Single(page.Nodes, n => n.Id == "cpu");
+            Assert.Contains(PartsModel.Rows(cpu), r => r.Key == "microarchitecture" && r.Text == "Zen 4");
+            Assert.Contains(cpu.Children, n => n.Id == "cpu.static.isaOs");
+            Assert.Contains(cpu.Children, n => n.Id == "cpu.static.l3Static");
+            Assert.Empty(Assert.Single(page.Nodes, n => n.Id == "memory").StaticFields);
+
+            page.Tree.SelectedNode = page.Tree.Nodes[1];
+            Assert.True(Ui.PumpUntil(() => page.Nodes[1].StaticFields.Count > 0));
+            var parts = page.Nodes[1];
+            Assert.Equal("memory", Assert.IsType<PartsNode>(page.Tree.SelectedNode?.Tag).Id);
+            var index = Enumerable.Range(0, page.LineCount).Single(i => page.RowAt(i)?.Key == "xmpProfiles");
+            var row = Assert.IsType<PartsRow>(page.RowAt(index));
+            Assert.Equal(label, row.Label);
+            Assert.Equal(ValueStatus.Unsupported, row.Status);
+            Assert.Equal(Fmt.Dash, row.Text);
+            Assert.Contains(reason, page.Grid.CellTip?.Invoke(index, 1) ?? "", StringComparison.Ordinal);
+            Assert.Contains(PartsModel.Rows(parts), r => r.Label == "DIMM_B1" && r.Text == Strings.Get("gui.hw.static.emptySlot"));
+            var dimm = Assert.Single(parts.Children, n => n.Title == "DIMM_B2");
+            Assert.Contains(PartsModel.Rows(dimm), r => r.Key == "ratedSpeedMtPerSec" && r.Text == "5600 MT/s");
+            Assert.Contains(PartsModel.Rows(dimm), r => r.Key == "configuredStaticMillivolts" && r.Text == "1100 mV");
+            Assert.DoesNotContain("xmpProfiles", page.BuildCopy(json: true, redact: true), StringComparison.Ordinal);
+        });
+    }
+
     private sealed class Rig : IDisposable
     {
         private readonly IDisposable _locale;

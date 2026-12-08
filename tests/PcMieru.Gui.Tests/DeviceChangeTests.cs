@@ -201,6 +201,14 @@ public class DeviceChangeTests
         Assert.Equal(0, hardware.Invalidations);
     }
 
+    [Theory]
+    [InlineData(0x0218, 0x0012, true)] // WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC
+    [InlineData(0x0218, 0x0004, false)] // PBT_APMSUSPEND
+    [InlineData(0x0219, 0x0018, true)] // WM_DEVICECHANGE, DBT_CONFIGCHANGED
+    [InlineData(0x0219, 0x0017, false)] // DBT_QUERYCHANGECONFIG
+    public void Static_parts_invalidate_on_resume_or_configuration_change(int message, int wParam, bool expected) =>
+        Assert.Equal(expected, DeviceChange.AffectsStaticDetails(message, (nint)wParam));
+
     [Fact]
     public void The_main_form_routes_the_message_through_it()
     {
