@@ -114,18 +114,7 @@ internal static class ObservationRun
         }
 
         // The ring may have dropped "first" on a long window at a fast beat; then everything in it is newer than "first".
-        var all = loop.History;
-        var at = -1;
-        for (var i = 0; i < all.Count; i++)
-        {
-            if (ReferenceEquals(all[i], first))
-            {
-                at = i;
-                break;
-            }
-        }
-
-        var window = at >= 0 ? all.Skip(at).ToArray() : all.ToArray();
+        var window = loop.HistorySince(first);
         return window.Length >= 2 ? window : null;
     }
 

@@ -510,8 +510,38 @@ public sealed class WindowsSnapshotSource : ISnapshotSource, IProcessGroupSource
                 _netRates[i].Receive);
         }
 
+        ReuseUnchangedProcesses(_latestProcesses, result);
         return result;
     }
+
+    // The kernel usually returns stable rows in the same order. Reuse only identical records in the matching slot.
+    internal static void ReuseUnchangedProcesses(ProcessInfo[]? previous, ProcessInfo[] current)
+    {
+        if (previous is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < Math.Min(previous.Length, current.Length); i++)
+        {
+            var old = previous[i];
+            var next = current[i];
+            if (old == next &&
+                SameNumber(old.CpuPercent, next.CpuPercent) &&
+                SameNumber(old.IoReadBytesPerSec, next.IoReadBytesPerSec) &&
+                SameNumber(old.IoWriteBytesPerSec, next.IoWriteBytesPerSec) &&
+                SameNumber(old.GpuPercent, next.GpuPercent) &&
+                SameNumber(old.NetSendBytesPerSec, next.NetSendBytesPerSec) &&
+                SameNumber(old.NetReceiveBytesPerSec, next.NetReceiveBytesPerSec))
+            {
+                current[i] = old;
+            }
+        }
+    }
+
+    // Record equality treats positive and negative zero as equal, but their JSON encodings can differ.
+    private static bool SameNumber(Value<double> left, Value<double> right) =>
+        BitConverter.DoubleToInt64Bits(left.Data) == BitConverter.DoubleToInt64Bits(right.Data);
 
     /// <summary>A parent only counts if it was already running when the child started; otherwise the PID was reused.</summary>
     private ProcessKey? ParentKeyOf(in RawProcess child)

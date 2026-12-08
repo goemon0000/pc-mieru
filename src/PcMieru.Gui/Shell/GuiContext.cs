@@ -22,15 +22,9 @@ internal sealed class GuiContext
         Verifying = verifying;
         UseLastUpdate(lastUpdate);
         NetMeter = netMeter ?? services.NetMeter;
-        if (checks is null && services.Options.ForceFakes)
-        {
-            // Only with --fakes: the smoke run may hold one fake load run still to look at it (see FakeCheckHold).
-            FakeHold = new FakeCheckHold();
-            checks = CheckComposition.Create(services, hold: FakeHold);
-        }
-
-        Checks = checks ?? CheckComposition.Create(services);
-        BuildCode = buildCode ?? CheckComposition.CreateBuildCode(services);
+        FakeHold = checks is null && services.Options.ForceFakes ? new FakeCheckHold() : null;
+        _checks = checks;
+        _buildCode = buildCode;
         if (updates is null)
         {
             var wiring = UpdateComposition.Create(
@@ -78,13 +72,19 @@ internal sealed class GuiContext
     public INetMeterControl NetMeter { get; }
 
     /// <summary>The maker of the configuration code (PCB1). The hardware page asks it only when its button is pressed.</summary>
-    public IBuildCodeProvider BuildCode { get; }
+    public IBuildCodeProvider BuildCode => _buildCode ??= CheckComposition.CreateBuildCode(Services);
+
+    private IBuildCodeProvider? _buildCode;
 
     /// <summary>With <c>--fakes</c> and no controller given: the smoke run's way to hold one fake load run still. Null otherwise.</summary>
     internal FakeCheckHold? FakeHold { get; }
 
     /// <summary>The check that is running in this window, its state and its last results. Owned here, not by a page: the pages come and go while it runs.</summary>
-    public CheckController Checks { get; }
+    public CheckController Checks => _checks ??= CheckComposition.Create(Services, hold: FakeHold);
+
+    internal CheckController? ExistingChecks => _checks;
+
+    private CheckController? _checks;
 
     /// <summary>
     /// The update check of this window: the mode, the two timers, the one check that may run. In Ask and Off it does nothing at all. Owned here, not by the
@@ -141,6 +141,13 @@ internal sealed class GuiContext
 
     /// <summary>With <c>--fakes</c> and no hub given: the in-memory recorder and store the smoke run seeds. Null otherwise.</summary>
     internal FakeRecordingKit? RecordingFake { get; }
+
+    internal ProcessesPage.NavigationState? ProcessView { get; set; }
+
+    internal HardwarePage.NavigationState? HardwareView { get; set; }
+
+    // An F5 queued during a read must survive releasing the hardware page.
+    internal bool HardwareRefreshPending { get; set; }
 
     public SnapshotPump Pump { get; }
 

@@ -62,6 +62,11 @@ internal sealed partial class ProcessesPage
     private async Task StartMeterAsync()
     {
         var result = await Context.StartNetMeterAsync().ConfigureAwait(true);
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
         ApplyMeterState();
         switch (result.Status)
         {

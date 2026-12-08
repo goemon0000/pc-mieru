@@ -109,7 +109,7 @@ internal sealed class ProcessIconCache : IDisposable
         void Done()
         {
             _pending.Remove(path);
-            if (_disposed)
+            if (_disposed || _owner.IsDisposed || _owner.Disposing)
             {
                 image?.Dispose();
                 return;
@@ -134,7 +134,14 @@ internal sealed class ProcessIconCache : IDisposable
 
         if (_owner.IsHandleCreated)
         {
-            _owner.BeginInvoke(Done);
+            try
+            {
+                _owner.BeginInvoke(Done);
+            }
+            catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
+            {
+                image?.Dispose();
+            }
         }
         else
         {

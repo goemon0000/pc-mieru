@@ -226,6 +226,14 @@ internal sealed class RecordingHub : IDisposable
     /// <summary>The store of the list. Made on first use, on the UI thread, with no read.</summary>
     public IRunStore Store => _store ??= _makeStore();
 
+    internal static void RegisterStrings() => _ = RecordingStringsRegistered.Value;
+
+    private static readonly Lazy<bool> RecordingStringsRegistered = new(() =>
+    {
+        Strings.Register(RecordStrings.All);
+        return true;
+    });
+
     /// <summary>Starts a recording. False when one is already going. A refusal (no space, no sampler, a file error) is in <see cref="ProblemKey"/>, with the phase back at idle.</summary>
     public async Task<bool> StartAsync()
     {
@@ -234,6 +242,7 @@ internal sealed class RecordingHub : IDisposable
             return false;
         }
 
+        RegisterStrings();
         _phase = RecordingPhase.Starting;
         _stopGaveUp = false;
         ClearProblem();

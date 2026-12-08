@@ -11,19 +11,21 @@ public partial class GuiStringsTests
     [GeneratedRegex("\\{([a-zA-Z0-9_]+)\\}")]
     private static partial Regex Placeholder();
 
-    private static readonly HashSet<string> Registered = GuiStrings.All.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
+    private static readonly StringEntry[] All = [.. GuiStrings.All, .. PcMieru.Checks.RecordStrings.All];
+
+    private static readonly HashSet<string> Registered = All.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
 
     [Fact]
     public void Keys_are_unique_and_owned_by_gui()
     {
-        Assert.Equal(GuiStrings.All.Length, Registered.Count);
-        Assert.All(GuiStrings.All, e => Assert.StartsWith("gui.", e.Key, StringComparison.Ordinal));
+        Assert.Equal(All.Length, Registered.Count);
+        Assert.All(All, e => Assert.StartsWith("gui.", e.Key, StringComparison.Ordinal));
     }
 
     [Fact]
     public void Both_languages_have_text_and_use_the_same_placeholders()
     {
-        foreach (var entry in GuiStrings.All)
+        foreach (var entry in All)
         {
             Assert.False(string.IsNullOrWhiteSpace(entry.Ja), entry.Key + " ja");
             Assert.False(string.IsNullOrWhiteSpace(entry.En), entry.Key + " en");
@@ -37,6 +39,20 @@ public partial class GuiStringsTests
         Strings.Register(GuiStrings.All);
         Strings.Register(GuiStrings.All);
         Assert.Equal("Processes", Strings.Get("gui.nav.processes", Language.En));
+    }
+
+    [Fact]
+    public void Recording_texts_are_registered_on_demand_in_both_languages()
+    {
+        var entries = PcMieru.Checks.RecordStrings.All;
+        Assert.DoesNotContain(GuiStrings.All, e => e.Key.StartsWith("gui.rec.", StringComparison.Ordinal));
+        RecordingHub.RegisterStrings();
+        RecordingHub.RegisterStrings();
+        Assert.All(entries, e =>
+        {
+            Assert.Equal(e.Ja, Strings.Get(e.Key, Language.Ja));
+            Assert.Equal(e.En, Strings.Get(e.Key, Language.En));
+        });
     }
 
     [Fact]

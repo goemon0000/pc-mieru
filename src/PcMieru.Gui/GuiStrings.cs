@@ -1,7 +1,7 @@
 namespace PcMieru.Gui;
 
 /// <summary>
-/// Every "gui." string, ja and en side by side, gathered from one table per area (window frame, each page). Registered
+/// The startup "gui." strings, ja and en side by side, gathered from one table per area. Registered
 /// once at start-up (Program.cs). A key may be defined in one place only; a test scans for duplicates and for keys the
 /// code uses but nobody defines.
 /// </summary>
@@ -37,7 +37,6 @@ internal static class GuiStrings
         .. BuildCodeStrings.All,
         .. DiagnoseStrings.All,
         .. CheckStrings.All,
-        .. PcMieru.Checks.RecordStrings.All,
         .. RecordTabStrings.All,
         .. SettingsStrings.All,
         .. UpdateStrings.All,

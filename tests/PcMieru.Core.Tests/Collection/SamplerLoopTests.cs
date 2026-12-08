@@ -253,6 +253,8 @@ public sealed class HistoryRingTests
 
         Assert.Equal(4, ring.Count);
         Assert.Equal([7, 8, 9, 10], ring.ToArray());
+        Assert.Equal([8, 9, 10], ring.ToArray(n => n == 8));
+        Assert.Equal([7, 8, 9, 10], ring.ToArray(n => n == 6));
     }
 
     [Fact]

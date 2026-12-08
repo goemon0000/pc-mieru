@@ -79,6 +79,11 @@ internal sealed partial class ProcessesPage
         }
 
         var plan = await Context.Services.ProcessControl.PlanTerminateTreeAsync(target.Key).ConfigureAwait(true);
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
         if (plan.Targets.Count == 0)
         {
             Dialogs.Info(FindForm(), Context.Theme, Strings.Get("gui.proc.confirm.tree.title"), Strings.Get("gui.proc.plan.empty"), Facts(target));
@@ -106,6 +111,11 @@ internal sealed partial class ProcessesPage
         }
 
         var result = await Context.Services.ProcessControl.TerminateTreeAsync(plan).ConfigureAwait(true);
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
         var details = result.Details ?? [];
         var ok = details.Count(d => d.Code == OperationCode.Ok);
         var failed = details.Count - ok;
@@ -167,8 +177,11 @@ internal sealed partial class ProcessesPage
 
         var result = await Context.Services.ProcessControl.SetEfficiencyModeAsync(target.Key, enabled).ConfigureAwait(true);
         ReportResult(target, "gui.proc.detail.efficiency", result);
-        _details.Forget(target.Key);
-        ShowSelected();
+        if (!IsDisposed && !Disposing)
+        {
+            _details.Forget(target.Key);
+            ShowSelected();
+        }
     }
 
     /// <summary>
@@ -242,6 +255,11 @@ internal sealed partial class ProcessesPage
 
     private void ReportResult(ProcessInfo target, string actionKey, OperationResult result)
     {
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
         var who = target.Name + " (" + target.Key.Pid.ToString(CultureInfo.CurrentCulture) + ")";
         if (result.Code is OperationCode.Ok or OperationCode.Gone)
         {

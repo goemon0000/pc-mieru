@@ -10,7 +10,7 @@ namespace PcMieru.Gui;
 internal sealed class PerformancePage : PageBase
 {
     private const string PerCoreSetting = "perf.percore";
-    private const int SeriesPerGraph = 3;
+    private const int SeriesPerGraph = 2;
 
     private static readonly Func<double, string> PercentAxis = v => v.ToString("0", System.Globalization.CultureInfo.CurrentCulture) + " %";
     private static readonly Func<double, string> RateAxis = v => Fmt.Bytes((long)v) + "/s";
@@ -21,7 +21,7 @@ internal sealed class PerformancePage : PageBase
     private readonly CheckBox _perCore = new() { AutoSize = true, Name = "perfPerCore" };
     private readonly TableLayoutPanel _graphHost = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Name = "perfGraphs" };
     private readonly GraphControl[] _graphs = [new() { Name = "perfGraph0" }, new() { Name = "perfGraph1" }];
-    private readonly double[][][] _data = [[new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength]], [new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength]]];
+    private readonly double[][][] _data = [[new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength]], [new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength]]];
     private readonly Panel _coreHost = new() { Dock = DockStyle.Fill, AutoScroll = true, Visible = false, Name = "perfCores" };
     private readonly List<GraphControl> _coreGraphs = [];
     private readonly List<double[]> _coreData = [];
@@ -447,19 +447,21 @@ internal sealed class PerformancePage : PageBase
                 ConfigureView(panel);
             }
 
+            for (var t = 0; t < count; t++)
+            {
+                var point = PerfMetrics.GraphPoint(panel, history[offset + t].System);
+                _data[0][0][t] = point.Primary;
+                _data[0][1][t] = point.PrimaryOther;
+                _data[1][0][t] = point.Secondary;
+                _data[1][1][t] = point.SecondaryOther;
+            }
+
             for (var g = 0; g < _specs.Length; g++)
             {
                 var spec = _specs[g];
                 for (var s = 0; s < SeriesPerGraph; s++)
                 {
-                    var values = _data[g][s];
-                    var used = s < spec.Series ? count : 0;
-                    for (var t = 0; t < used; t++)
-                    {
-                        values[t] = PerfMetrics.Sample(panel, history[offset + t].System, g, s);
-                    }
-
-                    _graphs[g].SetSeries(s, values, used);
+                    _graphs[g].SetSeries(s, _data[g][s], s < spec.Series ? count : 0);
                 }
 
                 _graphs[g].ValueText = g == 0 ? headline : GraphValue(panel, snapshot, g);

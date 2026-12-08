@@ -157,7 +157,7 @@ internal static class Program
     /// </summary>
     internal static void WaitForWork(GuiContext context)
     {
-        context.Checks.WaitUntilIdle(CheckController.ExitWait);
+        context.ExistingChecks?.WaitUntilIdle(CheckController.ExitWait);
         context.Recording.WaitUntilSaved(RecordingHub.SavedWait);
     }
 

@@ -54,7 +54,7 @@ internal sealed class DetailsCache
         void Done()
         {
             _pending.Remove(key);
-            if (details is null)
+            if (details is null || _owner.IsDisposed || _owner.Disposing)
             {
                 return;
             }
@@ -76,7 +76,14 @@ internal sealed class DetailsCache
 
         if (_owner.IsHandleCreated)
         {
-            _owner.BeginInvoke(Done);
+            try
+            {
+                _owner.BeginInvoke(Done);
+            }
+            catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
+            {
+                // The page was released before the answer could be posted.
+            }
         }
         else
         {

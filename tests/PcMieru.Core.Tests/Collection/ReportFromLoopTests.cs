@@ -32,6 +32,56 @@ public sealed class ReportFromLoopTests
     private static bool InLoop(SamplerLoop loop, Snapshot snapshot) => loop.History.Any(h => ReferenceEquals(h, snapshot));
 
     [Fact]
+    public void Observation_and_report_use_historical_rates_and_the_latest_process_identity()
+    {
+        var start = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
+        var baseline = FakeSnapshots.Create(start, tick: 0);
+        var template = FakeSnapshots.Create(start, tick: 1);
+        var oldProcess = template.Processes.First(p => p.Key.Pid != 0) with
+        {
+            Name = "old.exe",
+            CpuPercent = Value.Ok(90.0, "test"),
+            IoReadBytesPerSec = Value.Ok(99_000.0, "test"),
+        };
+        var latestProcess = oldProcess with
+        {
+            Key = new ProcessKey(oldProcess.Key.Pid, oldProcess.Key.CreateTime + 1),
+            Name = "new.exe",
+            CpuPercent = Value.Ok(40.0, "test"),
+            IoReadBytesPerSec = Value.Ok(10_000.0, "test"),
+        };
+
+        Snapshot Frame(int n, ProcessInfo process) => template with
+        {
+            TakenAtUtc = start.AddSeconds(n),
+            WindowStartUtc = start.AddSeconds(n - 1),
+            System = template.System with
+            {
+                Cpu = template.System.Cpu with
+                {
+                    TotalPercent = Value.Ok(10.0 + n, "test"),
+                    PerLogicalPercent = [Value.Ok(99.0, "test"), Value.Ok(5.0, "test")],
+                },
+                Disks = [new DiskInfo("x", "x", Value.Ok(95.0, "test"), Value.Ok(n * 100.0, "test"),
+                    Value.Ok(0.0, "test"), Value.Ok(n * 10.0, "test"))],
+            },
+            Processes = [process],
+        };
+
+        var latest = Frame(5, latestProcess);
+        var history = new[] { baseline, Frame(1, oldProcess), Frame(2, oldProcess), Frame(3, oldProcess), Frame(4, oldProcess), latest };
+        var report = ObservationRun.Summarize(latest, history, Engine, null);
+        Assert.Equal([latestProcess], report.TopProcesses);
+        var core = Assert.Single(report.Observations, o => o.Id == "cpu.singleCoreSaturated");
+        Assert.Equal([latestProcess.Key], core.Processes);
+        Assert.Contains(core.Evidence, e => e.Metric == "cpu.total" && e.Value == "13");
+        var disk = Assert.Single(report.Observations, o => o.Id == "disk.busy:x");
+        Assert.Equal("new.exe", disk.Args["top"]);
+        Assert.Contains(disk.Evidence, e => e.Metric == "disk.readBytesPerSec" && e.Value == "300");
+        Assert.Contains(disk.Evidence, e => e.Metric == "disk.responseMs" && e.Value == "30");
+    }
+
+    [Fact]
     public async Task A_running_loop_supplies_the_window_and_nobody_else_samples_the_source()
     {
         using var rig = new LoopRig(); // a 40 ms beat

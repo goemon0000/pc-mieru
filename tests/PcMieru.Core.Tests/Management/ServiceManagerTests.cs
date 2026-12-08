@@ -348,7 +348,9 @@ public class ServiceManagerTests
         Assert.True(described > ours.Count / 2, $"only {described} of {ours.Count} services have a description");
 
         var names = new[] { "Spooler", "EventLog", "RpcSs", "Dhcp", "W32Time" };
-        var script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Service | Where-Object { $_.Name -in '"
+        // BoundedProcess combines both streams. Keep module-load progress XML out of the service rows.
+        var script = "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; "
+            + "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Service | Where-Object { $_.Name -in '"
             + string.Join("','", names)
             + "' } | ForEach-Object { $_.Name + '|' + ($_.Description -replace '\\s+', ' ') }";
         var info = new ProcessStartInfo(
@@ -368,6 +370,7 @@ public class ServiceManagerTests
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var bar = line.IndexOf('|');
+            Assert.True(bar > 0, "invalid service description row: " + line);
             var name = line[..bar];
             var wmi = line[(bar + 1)..].Trim();
             if (wmi.Length == 0)

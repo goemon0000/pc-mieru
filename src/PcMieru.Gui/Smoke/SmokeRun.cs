@@ -112,9 +112,18 @@ internal static partial class SmokeRun
 
     private static double Ms(DateTime since) => Math.Round((DateTime.Now - since).TotalMilliseconds);
 
+    internal static string ReportJson(string path, JsonObject report, IEnumerable<string> screenshots)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        report["screenshots"] = new JsonArray(screenshots
+            .Select(shot => (JsonNode?)JsonValue.Create(Path.GetRelativePath(directory, Path.GetFullPath(shot))))
+            .ToArray());
+        return report.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+
     private sealed partial class Runner(MainForm form, GuiContext context, JsonArray checks, string? shotsDirectory, bool onScreen, int dpiPercent, DateTime startedAt, bool netMeter)
     {
-        private readonly JsonArray _shots = [];
+        private readonly List<string> _shots = [];
 
         public JsonObject Timing { get; } = [];
 
@@ -296,9 +305,10 @@ internal static partial class SmokeRun
             if (processes is not null && !context.Services.UsesFakeData && processes.SelectedKey is not null)
             {
                 // After the language and theme walk the page was hidden and shown again; the icon must still be there.
-                await Open("processes").ConfigureAwait(true);
-                await Until(() => processes.Pane.HasIcon, 5000).ConfigureAwait(true);
-                Check("detail pane still shows the icon after the language and theme walk", processes.Pane.HasIcon);
+                var selected = processes.SelectedKey;
+                var reopened = await Open("processes").ConfigureAwait(true) as ProcessesPage;
+                await Until(() => reopened?.Pane.HasIcon == true, 5000).ConfigureAwait(true);
+                Check("detail pane still shows the icon after the language and theme walk", reopened?.SelectedKey == selected && reopened?.Pane.HasIcon == true);
             }
 
             await Behaviour().ConfigureAwait(true);
@@ -976,9 +986,8 @@ internal static partial class SmokeRun
                 ["fakeAreas"] = new JsonArray(context.Services.FakeAreas.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
                 ["timing"] = Timing,
                 ["checks"] = checks,
-                ["screenshots"] = _shots,
             };
-            File.WriteAllText(path, report.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new System.Text.UTF8Encoding(false));
+            File.WriteAllText(path, ReportJson(path, report, _shots), new System.Text.UTF8Encoding(false));
         }
     }
 

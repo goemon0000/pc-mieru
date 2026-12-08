@@ -662,6 +662,46 @@ public class NetworkUiTests
     // ---- columns saved by an older version ----
 
     [Fact]
+    public void A_choice_matching_the_old_default_survives_recreating_the_processes_page()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            using var form = new MainForm(context);
+            form.Show();
+            Assert.True(form.ShowPage("processes"));
+            var page = Assert.IsType<ProcessesPage>(form.CurrentPage);
+            var button = Assert.IsType<Button>(Assert.Single(page.Controls.Find("processColumns", true)));
+            button.PerformClick();
+            var field = typeof(ProcessesPage).GetField("_columnMenu",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var menu = Assert.IsType<ContextMenuStrip>(field.GetValue(page));
+            foreach (var column in new[] { ProcessColumn.Disk, ProcessColumn.Network, ProcessColumn.Pid, ProcessColumn.IoRead, ProcessColumn.IoWrite })
+            {
+                menu.Items.OfType<ToolStripMenuItem>().Single(item => Equals(item.Tag, column)).PerformClick();
+            }
+
+            menu.Close();
+            ProcessColumn[] chosen =
+            [
+                ProcessColumn.Name, ProcessColumn.Pid, ProcessColumn.Cpu, ProcessColumn.Memory,
+                ProcessColumn.IoRead, ProcessColumn.IoWrite, ProcessColumn.Gpu, ProcessColumn.State,
+            ];
+            Assert.Equal(chosen, page.VisibleColumns);
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(page.IsDisposed);
+            Assert.True(form.ShowPage("processes"));
+            var recreated = Assert.IsType<ProcessesPage>(form.CurrentPage);
+            Assert.NotSame(page, recreated);
+            Assert.Equal(chosen, recreated.VisibleColumns);
+        });
+    }
+
+    [Fact]
     public void A_saved_set_of_columns_gets_the_network_column_once_and_the_marker_is_kept()
     {
         using var rig = new Rig(NetMeterStatus.Running, savedColumns: "Name,Cpu,Memory,Gpu");

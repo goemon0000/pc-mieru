@@ -12,6 +12,15 @@ public class McpServerTests
         "get_system_summary", "list_processes", "get_process", "get_hardware", "get_storage_health", "diagnose", "get_report", "get_check_history", "get_parts_life",
     ];
 
+    [Fact]
+    public async Task The_MCP_server_serves_requests_without_loading_WPF()
+    {
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Request("tools", "tools/list"));
+        Assert.NotNull(McpRun.Reply(messages, "tools")["result"]);
+        Assert.DoesNotContain(AppDomain.CurrentDomain.GetAssemblies(),
+            a => a.GetName().Name is "PresentationCore" or "PresentationFramework" or "System.Windows.Controls.Ribbon");
+    }
+
     [Theory]
     [InlineData("2025-06-18")]
     [InlineData("2025-03-26")]
