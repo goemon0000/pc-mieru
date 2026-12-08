@@ -25,7 +25,8 @@ public class PartsShareUiTests
             [StaticPartField.From("installedMemoryDevices", Value.Ok(1, "smbios:type17"))],
             [new("unknown", "DIMM A",
                 [StaticPartField.From("memoryOccupied", Value.Ok(true, "smbios:type17")),
-                 StaticPartField.From("capacityBytes", Value.Unsupported<long>("smbios:type17", "SMBIOS does not report memory capacity"))], false)]));
+                 StaticPartField.From("capacityBytes", Value.Unsupported<long>("smbios:type17", "SMBIOS does not report memory capacity"))], false)]),
+            new StaticHardwareStrings());
 
         var rows = PartsModel.Rows(memory);
         var legacy = Assert.Single(rows, r => r.Key == "slotsUsed");
@@ -34,7 +35,7 @@ public class PartsShareUiTests
         Assert.Equal(0, json["memory"]!["value"]!["slotsUsed"]!["value"]!.GetValue<int>());
         Assert.Equal("1", Assert.Single(rows, r => r.Key == "installedMemoryDevices").Text);
         Assert.Equal(ValueStatus.Unsupported, Assert.Single(rows, r => r.Label == "DIMM A").Status);
-        Assert.Equal(Strings.Get("gui.hw.static.occupiedSlot"),
+        Assert.Equal("Populated",
             Assert.Single(PartsModel.Rows(Assert.Single(memory.Children)), r => r.Key == "memoryOccupied").Text);
     }
 
@@ -52,7 +53,7 @@ public class PartsShareUiTests
         var index = previousRows.FindIndex(r => r.Key == "socket");
         Assert.Equal(legacySocket, previousRows[index].Text);
         PartsModel.ApplyStaticDetails(cpu, new StaticPartDetails(
-            [StaticPartField.From("socket", Value.Unsupported<string>(source, reason))], []));
+            [StaticPartField.From("socket", Value.Unsupported<string>(source, reason))], []), new StaticHardwareStrings());
 
         var rows = PartsModel.Rows(cpu);
         var row = Assert.Single(rows, r => r.Key == "socket");
@@ -90,7 +91,8 @@ public class PartsShareUiTests
             Assert.Equal(ValueStatus.Unsupported, row.Status);
             Assert.Equal(Fmt.Dash, row.Text);
             Assert.Contains(reason, page.Grid.CellTip?.Invoke(index, 1) ?? "", StringComparison.Ordinal);
-            Assert.Contains(PartsModel.Rows(parts), r => r.Label == "DIMM_B1" && r.Text == Strings.Get("gui.hw.static.emptySlot"));
+            var emptySlot = StaticHardwareStrings.CreateEntries().Single(e => e.Key == "gui.hw.static.emptySlot");
+            Assert.Contains(PartsModel.Rows(parts), r => r.Label == "DIMM_B1" && r.Text == (language == Language.Ja ? emptySlot.Ja : emptySlot.En));
             var dimm = Assert.Single(parts.Children, n => n.Title == "DIMM_B2");
             Assert.Contains(PartsModel.Rows(dimm), r => r.Key == "ratedSpeedMtPerSec" && r.Text == "5600 MT/s");
             Assert.Contains(PartsModel.Rows(dimm), r => r.Key == "configuredStaticMillivolts" && r.Text == "1100 mV");

@@ -46,6 +46,7 @@ internal sealed class HardwarePage : PageBase
     private CancellationTokenSource? _loadCancel;
     private CancellationTokenSource? _detailsCancel;
     private StaticPartsSession? _staticSession;
+    private StaticHardwareStrings? _staticStrings;
     private readonly Dictionary<HardwareCategory, StaticPartDetails> _staticDetails = new();
     private int _staticGeneration;
     private bool _active;
@@ -271,16 +272,17 @@ internal sealed class HardwarePage : PageBase
             // A configuration code that is still being read is not wanted any more (the read gives up; no dialog opens on a page that is gone).
             _codeCancel.Cancel();
             _codeCancel.Dispose();
-        }
-
-        if (disposing)
-        {
             Context.HardwareInvalidated -= OnHardwareInvalidated;
             _active = false;
             _loadCancel?.Cancel();
             CancelDetailWaits();
             _staticSession = null;
+            _staticStrings = null;
             _staticDetails.Clear();
+            _root = null;
+            _nodes = [];
+            _lines.Clear();
+            _tree.Nodes.Clear();
             _tips.Dispose();
         }
 
@@ -303,7 +305,11 @@ internal sealed class HardwarePage : PageBase
                 InvalidateStaticDetails();
             }
 
-            _staticSession ??= CreateStaticSession();
+            if (StaticPartsSession.Supports(DetailCategory(_selectedId)))
+            {
+                _staticSession ??= CreateStaticSession();
+            }
+
             var info = await Context.Services.Hardware.GetAsync(HardwareCategory.All, cancel.Token).ConfigureAwait(true);
             cancel.Token.ThrowIfCancellationRequested();
             int generation;
@@ -457,7 +463,7 @@ internal sealed class HardwarePage : PageBase
         {
             if (_staticDetails.TryGetValue(DetailCategory(node.Id), out var details))
             {
-                PartsModel.ApplyStaticDetails(node, details);
+                PartsModel.ApplyStaticDetails(node, details, _staticStrings ??= new StaticHardwareStrings());
             }
         }
 

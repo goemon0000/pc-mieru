@@ -104,14 +104,15 @@ internal sealed class CpuIdDetails(Func<uint, uint, CpuIdRegisters?> read)
         fields.Add(From("stepping", ValueOrMissing(signature?.Stepping, Cpuid)));
 
         var virtualCpu = Leaf(1) is { } leaf1 && Bit(leaf1.Ecx, 31) && !IsHyperVRootPartition();
-        var entry = singlePackage && !virtualCpu && signature is { } s
-            ? Generations.FirstOrDefault(e => e.Vendor == vendor && e.Family == s.Family && e.Model == s.Model
-                && (e.Stepping is null || e.Stepping == s.Stepping))
-            : null;
-        var generation = entry is not null && (entry.Product is null || HasProduct(brand, entry.Product)) ? entry.Generation : null;
+        var (product, generation, architecture) = singlePackage && !virtualCpu ? Identify(vendor, signature) : default;
+        if (product is not null && !HasProduct(brand, product))
+        {
+            generation = null;
+        }
+
         var unresolved = virtualCpu ? "virtual CPU reports cannot be verified" : "CPUID does not uniquely identify a documented CPU generation";
         fields.Add(From("cpuGeneration", Probe.Text("cpuid + published CPU identification", generation, unresolved)));
-        fields.Add(From("microarchitecture", Probe.Text("cpuid + published CPU identification", entry?.Architecture, unresolved)));
+        fields.Add(From("microarchitecture", Probe.Text("cpuid + published CPU identification", architecture, unresolved)));
 
         static bool HasProduct(string? brand, string product) =>
             brand?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(product, StringComparer.OrdinalIgnoreCase) == true;
@@ -131,18 +132,19 @@ internal sealed class CpuIdDetails(Func<uint, uint, CpuIdRegisters?> read)
             && Read(recommendationsLeaf, 0) is { } recommendations && !Bit(recommendations.Eax, 12);
     }
 
-    private sealed record GenerationEntry(string Vendor, int Family, int Model, int? Stepping, string? Product, string Generation, string Architecture);
-
-    private static readonly GenerationEntry[] Generations =
-    [
-        // Intel lists signature 90672 and both core architectures for Alder Lake S.
-        // https://www.intel.com/content/dam/develop/public/us/en/include/software-security/affected-processors-2025tab-april2025.html
-        new("GenuineIntel", 0x06, 0x97, 2, "i9-12900K", "Alder Lake / Intel Core 12th Gen", "Golden Cove / Gracemont"),
-        // LLVM identifies the family/model as Zen 4. Confirm the specific desktop generation with the product token.
-        // https://llvm.googlesource.com/llvm-project/+/02e4186d0b3508e79d78b0ec844518b13a3fe9ea/compiler-rt/lib/builtins/cpu_model/x86.c
-        // https://www.amd.com/en/products/processors/desktops/ryzen/7000-series/amd-ryzen-9-7950x.html
-        new("AuthenticAMD", 0x19, 0x61, null, "7950X", "Raphael / Ryzen 7000", "Zen 4"),
-    ];
+    private static (string? Product, string? Generation, string? Architecture) Identify(
+        string? vendor, (int Family, int Model, int Stepping)? signature) =>
+        (vendor, signature) switch
+        {
+            // Intel lists signature 90672 and both core architectures for Alder Lake S.
+            // https://www.intel.com/content/dam/develop/public/us/en/include/software-security/affected-processors-2025tab-april2025.html
+            ("GenuineIntel", (0x06, 0x97, 2)) => ("i9-12900K", "Alder Lake / Intel Core 12th Gen", "Golden Cove / Gracemont"),
+            // LLVM identifies the family/model as Zen 4. Confirm the specific desktop generation with the product token.
+            // https://llvm.googlesource.com/llvm-project/+/02e4186d0b3508e79d78b0ec844518b13a3fe9ea/compiler-rt/lib/builtins/cpu_model/x86.c
+            // https://www.amd.com/en/products/processors/desktops/ryzen/7000-series/amd-ryzen-9-7950x.html
+            ("AuthenticAMD", (0x19, 0x61, _)) => ("7950X", "Raphael / Ryzen 7000", "Zen 4"),
+            _ => default,
+        };
 
     internal void AddFrequencies(List<StaticPartField> fields, bool singlePackage)
     {
@@ -164,7 +166,34 @@ internal sealed class CpuIdDetails(Func<uint, uint, CpuIdRegisters?> read)
         var process = new List<StaticPartField>();
         Value<ulong>? state = null;
 
-        foreach (var f in Features)
+        // Intel SDM Vol. 2 CPUID and AMD APM; PF_* IDs are from IsProcessorFeaturePresent.
+        ReadOnlySpan<Feature> features =
+        [
+            new("SSE", 1, 'd', 25, 6),
+            new("SSE2", 1, 'd', 26, 10),
+            new("SSE3", 1, 'c', 0, 13),
+            new("SSSE3", 1, 'c', 9, 36),
+            new("SSE4.1", 1, 'c', 19, 37),
+            new("SSE4.2", 1, 'c', 20, 38),
+            new("POPCNT", 1, 'c', 23),
+            new("LZCNT", Extended + 1, 'c', 5),
+            new("BMI1", 7, 'b', 3),
+            new("BMI2", 7, 'b', 8),
+            new("PCLMULQDQ", 1, 'c', 1, 10),
+            new("AES-NI", 1, 'c', 25, 10),
+            new("AVX", 1, 'c', 28, Mask: AvxMask),
+            new("AVX2", 7, 'b', 5, Mask: AvxMask),
+            new("FMA3", 1, 'c', 12, Mask: AvxMask),
+            new("AVX-VNNI", 7, 'a', 4, Mask: AvxMask, Subleaf: 1),
+            new("AVX-512F", 7, 'b', 16, Mask: Avx512Mask),
+            new("AVX-512BW", 7, 'b', 30, Mask: Avx512Mask, RequiresAvx512F: true),
+            new("AVX-512CD", 7, 'b', 28, Mask: Avx512Mask, RequiresAvx512F: true),
+            new("AVX-512DQ", 7, 'b', 17, Mask: Avx512Mask, RequiresAvx512F: true),
+            new("AVX-512VL", 7, 'b', 31, Mask: Avx512Mask, RequiresAvx512F: true),
+            new("AVX-512VBMI", 7, 'c', 1, Mask: Avx512Mask, RequiresAvx512F: true),
+        ];
+
+        foreach (var f in features)
         {
             var r = Leaf(f.Leaf, f.Subleaf);
             var bits = f.Register switch { 'a' => r?.Eax, 'b' => r?.Ebx, 'c' => r?.Ecx, _ => r?.Edx };
@@ -266,35 +295,8 @@ internal sealed class CpuIdDetails(Func<uint, uint, CpuIdRegisters?> read)
         return caches;
     }
 
-    private sealed record Feature(string Name, uint Leaf, char Register, int BitIndex, uint WindowsFlag = 0,
+    private readonly record struct Feature(string Name, uint Leaf, char Register, int BitIndex, uint WindowsFlag = 0,
         ulong Mask = 0, uint Subleaf = 0, bool RequiresAvx512F = false);
-
-    // Intel SDM Vol. 2 CPUID and AMD APM; PF_* IDs are from IsProcessorFeaturePresent.
-    private static readonly Feature[] Features =
-    [
-        new("SSE", 1, 'd', 25, 6),
-        new("SSE2", 1, 'd', 26, 10),
-        new("SSE3", 1, 'c', 0, 13),
-        new("SSSE3", 1, 'c', 9, 36),
-        new("SSE4.1", 1, 'c', 19, 37),
-        new("SSE4.2", 1, 'c', 20, 38),
-        new("POPCNT", 1, 'c', 23),
-        new("LZCNT", Extended + 1, 'c', 5),
-        new("BMI1", 7, 'b', 3),
-        new("BMI2", 7, 'b', 8),
-        new("PCLMULQDQ", 1, 'c', 1, 10),
-        new("AES-NI", 1, 'c', 25, 10),
-        new("AVX", 1, 'c', 28, Mask: AvxMask),
-        new("AVX2", 7, 'b', 5, Mask: AvxMask),
-        new("FMA3", 1, 'c', 12, Mask: AvxMask),
-        new("AVX-VNNI", 7, 'a', 4, Mask: AvxMask, Subleaf: 1),
-        new("AVX-512F", 7, 'b', 16, Mask: Avx512Mask),
-        new("AVX-512BW", 7, 'b', 30, Mask: Avx512Mask, RequiresAvx512F: true),
-        new("AVX-512CD", 7, 'b', 28, Mask: Avx512Mask, RequiresAvx512F: true),
-        new("AVX-512DQ", 7, 'b', 17, Mask: Avx512Mask, RequiresAvx512F: true),
-        new("AVX-512VL", 7, 'b', 31, Mask: Avx512Mask, RequiresAvx512F: true),
-        new("AVX-512VBMI", 7, 'c', 1, Mask: Avx512Mask, RequiresAvx512F: true),
-    ];
 
     internal static bool RuntimeSupports(string name) => name switch
     {

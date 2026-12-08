@@ -21,6 +21,56 @@ public class DeviceChangeTests
 
     private static Message Device(int message, long wParam) => Message.Create(0, message, (nint)wParam, 0);
 
+    [Fact]
+    public void Overview_does_not_create_part_details_and_leaving_parts_releases_them()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale(Language.En);
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services, 5000);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var sessions = 0;
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                StaticPartsSessionFactory = () =>
+                {
+                    sessions++;
+                    return FakeStaticParts.CreateSession();
+                },
+            };
+            using var form = new MainForm(context);
+            form.Show();
+            Assert.True(form.ShowPage("overview"));
+            Assert.IsType<OverviewPage>(form.CurrentPage);
+            Assert.Equal(0, sessions);
+            var detailKeys = StaticHardwareStrings.CreateEntries().Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
+            Assert.DoesNotContain(GuiStrings.All, e => detailKeys.Contains(e.Key));
+            Assert.DoesNotContain(Strings.All, e => detailKeys.Contains(e.Key));
+
+            Assert.True(form.ShowPage("hardware"));
+            var page = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => page.IsReady && !page.HasPendingWork));
+            Assert.Equal(1, sessions);
+            Assert.NotEmpty(Assert.Single(page.Nodes, n => n.Id == "cpu").StaticFields);
+            Assert.Empty(Assert.Single(page.Nodes, n => n.Id == "memory").StaticFields);
+            Assert.Empty(Assert.Single(page.Nodes, n => n.Id == "board").StaticFields);
+
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(page.IsDisposed);
+            Assert.Empty(page.Nodes);
+            Assert.Empty(page.Tree.Nodes);
+            Assert.Equal(0, page.LineCount);
+            Assert.DoesNotContain(Strings.All, e => detailKeys.Contains(e.Key));
+
+            Assert.True(form.ShowPage("hardware"));
+            var reopened = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.NotSame(page, reopened);
+            Assert.True(Ui.PumpUntil(() => reopened.IsReady && !reopened.HasPendingWork));
+            Assert.Equal(2, sessions);
+        });
+    }
+
     [Theory]
     [InlineData(0x0218, 0x0012)] // WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC
     [InlineData(0x0219, 0x0018)] // WM_DEVICECHANGE, DBT_CONFIGCHANGED

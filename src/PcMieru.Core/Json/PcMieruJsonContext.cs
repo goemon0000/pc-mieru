@@ -52,7 +52,8 @@ public static class PcMieruJson
                 CollectionJsonContext.Default,
                 HardwareJsonContext.Default,
                 ManagementJsonContext.Default,
-                ReportingJsonContext.Default),
+                ReportingJsonContext.Default,
+                new StaticPartsJsonContext.Resolver()),
         };
         options.MakeReadOnly(populateMissingResolver: false);
         return options;

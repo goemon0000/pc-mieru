@@ -46,7 +46,15 @@ internal static class CpuStaticDetails
         sections.Add(new("topology", "cpuTopology", TopologyRows(topology)));
 
         IReadOnlyList<CpuIdDetails.ReportedCache>? cpuidCaches = null;
-        foreach (var (level, type, key) in CacheKinds)
+        ReadOnlySpan<(int Level, int? Type, string Key)> cacheKinds =
+        [
+            (1, 2, "l1Data"),
+            (1, 1, "l1Instruction"),
+            (2, null, "l2Static"),
+            (3, null, "l3Static"),
+        ];
+
+        foreach (var (level, type, key) in cacheKinds)
         {
             var instances = topo?.CacheInstances?.Where(c => c.Level == level && (type is null || c.Type == type)).ToArray() ?? [];
             var rows = new List<StaticPartField>();
@@ -85,14 +93,6 @@ internal static class CpuStaticDetails
             ? Value.Missing<T>(firmware.Status, Firmware, firmware.Detail)
             : socket is null ? Value.Unsupported<T>(Firmware, "no unambiguous Type 4 socket mapping") : present();
     }
-
-    private static readonly (int Level, int? Type, string Key)[] CacheKinds =
-    [
-        (1, 2, "l1Data"),
-        (1, 1, "l1Instruction"),
-        (2, null, "l2Static"),
-        (3, null, "l3Static"),
-    ];
 
     private static List<StaticPartField> TopologyRows(Value<CpuTopology> topology)
     {

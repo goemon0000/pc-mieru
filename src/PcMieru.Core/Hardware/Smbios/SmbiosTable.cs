@@ -56,7 +56,7 @@ internal sealed class SmbiosTable
     public SmbiosStructure? First(int type) => Structures.FirstOrDefault(s => s.Type == type);
 
     /// <summary>Parses the RawSMBIOSData layout: Used20CallingMethod, Major, Minor, DmiRevision, Length (DWORD), table.</summary>
-    public static SmbiosTable? ParseRaw(ReadOnlySpan<byte> raw)
+    public static SmbiosTable? ParseRaw(ReadOnlySpan<byte> raw, Predicate<int>? keep = null)
     {
         if (raw.Length < 8)
         {
@@ -68,10 +68,10 @@ internal sealed class SmbiosTable
         var length = BitConverter.ToUInt32(raw[4..8]);
         var available = raw.Length - 8;
         var take = (int)Math.Min(length, (uint)available);
-        return ParseStructures(raw.Slice(8, take), major, minor);
+        return ParseStructures(raw.Slice(8, take), major, minor, keep);
     }
 
-    public static SmbiosTable ParseStructures(ReadOnlySpan<byte> table, int major, int minor)
+    public static SmbiosTable ParseStructures(ReadOnlySpan<byte> table, int major, int minor, Predicate<int>? keep = null)
     {
         var list = new List<SmbiosStructure>();
         var pos = 0;
@@ -84,12 +84,11 @@ internal sealed class SmbiosTable
                 break;
             }
 
-            var handle = BitConverter.ToUInt16(table.Slice(pos + 2, 2));
-            var formatted = table.Slice(pos, length).ToArray();
+            var formatted = table.Slice(pos, length);
             pos += length;
 
             // String set: NUL-terminated strings, ended by an extra NUL. No strings = two NULs.
-            var strings = new List<string>();
+            var strings = keep is null || keep(type) ? new List<string>() : null;
             var start = pos;
             while (pos < table.Length)
             {
@@ -102,7 +101,7 @@ internal sealed class SmbiosTable
                         break;
                     }
 
-                    strings.Add(Encoding.Latin1.GetString(table.Slice(start, pos - start)));
+                    strings?.Add(Encoding.Latin1.GetString(table.Slice(start, pos - start)));
                     pos++;
                     start = pos;
                     if (pos < table.Length && table[pos] == 0)
@@ -117,7 +116,12 @@ internal sealed class SmbiosTable
                 pos++;
             }
 
-            list.Add(new SmbiosStructure(type, handle, formatted, strings));
+            if (strings is not null)
+            {
+                var handle = BitConverter.ToUInt16(formatted[2..]);
+                list.Add(new SmbiosStructure(type, handle, formatted.ToArray(), strings));
+            }
+
             if (type == 127)
             {
                 break;

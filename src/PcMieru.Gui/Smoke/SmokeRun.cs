@@ -362,7 +362,8 @@ internal static partial class SmokeRun
             await Until(() => parts.Nodes[1].StaticFields.Count > 0, 4000).ConfigureAwait(true);
             var row = Enumerable.Range(0, parts.LineCount).FirstOrDefault(i => parts.RowAt(i)?.Key == "xmpProfiles", -1);
             var tip = row >= 0 ? parts.Grid.CellTip?.Invoke(row, 1) ?? "" : "";
-            Check($"parts: the missing XMP row explains SPD ({label})", row >= 0 && tip.Contains(Strings.Get("gui.hw.static.reason.spd"), StringComparison.Ordinal), tip);
+            var spd = StaticHardwareStrings.CreateEntries().Single(e => e.Key == "gui.hw.static.reason.spd");
+            Check($"parts: the missing XMP row explains SPD ({label})", row >= 0 && tip.Contains(language == Language.Ja ? spd.Ja : spd.En, StringComparison.Ordinal), tip);
             var filled = parts.Tree.SelectedNode?.Nodes.Cast<TreeNode>()
                 .FirstOrDefault(n => n.Tag is PartsNode { Title: "DIMM_A2" });
             Check($"parts: a populated slot is reachable ({label})", filled is not null);

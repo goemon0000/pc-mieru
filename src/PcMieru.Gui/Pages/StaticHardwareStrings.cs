@@ -1,47 +1,11 @@
 namespace PcMieru.Gui;
 
-internal static class StaticHardwareStrings
+internal sealed class StaticHardwareStrings
 {
-    internal static readonly string[] FieldKeys =
-    [
-        "cpuGeneration",
-        "microarchitecture",
-        "cpuidBaseMhz",
-        "cpuidMaxMhz",
-        "cpuidReferenceMhz",
-        "smbiosMaxMhz",
-        "smbiosExternalMhz",
-        "packageCount",
-        "smtCores",
-        "processorGroups",
-        "efficiencyClasses",
-        "groupLogicalCpus",
-        "coreLogicalCpus",
-        "efficiencyClass",
-        "l1DataBytes",
-        "l1InstructionBytes",
-        "l2StaticBytes",
-        "l3StaticBytes",
-        "cacheSizeBytes",
-        "cacheLineBytes",
-        "cacheSharing",
-        "declaredMemoryDevices",
-        "installedMemoryDevices",
-        "spdTimings",
-        "xmpProfiles",
-        "expoProfiles",
-        "activeTimings",
-        "activeMemoryProfile",
-        "bankLocator",
-        "memoryOccupied",
-        "ratedSpeedMtPerSec",
-        "setSpeedMtPerSec",
-        "minStaticMillivolts",
-        "maxStaticMillivolts",
-        "configuredStaticMillivolts",
-    ];
+    private readonly Dictionary<string, StringEntry> _entries =
+        CreateEntries().ToDictionary(entry => entry.Key, StringComparer.Ordinal);
 
-    internal static readonly StringEntry[] All =
+    internal static StringEntry[] CreateEntries() =>
     [
         new("gui.hw.f.cpuGeneration", "CPU の世代", "CPU generation"),
         new("gui.hw.f.microarchitecture", "マイクロアーキテクチャ", "Microarchitecture"),
@@ -114,34 +78,39 @@ internal static class StaticHardwareStrings
         new("gui.hw.static.reason.denied", "アクセスが拒否されました", "access denied"),
     ];
 
-    internal static bool IsInstruction(string key) =>
-        key.Length > 0 && char.IsAsciiLetterUpper(key[0]) && key.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c) || c is '.' or '-');
+    internal string Get(string key) => _entries.TryGetValue(key, out var entry)
+        ? Strings.Current == Language.Ja ? entry.Ja : entry.En
+        : Strings.Get(key);
 
-    internal static string? Reason(string? detail) => detail switch
+    internal string Label(string key) => _entries.TryGetValue("gui.hw.f." + key, out var entry)
+        ? Strings.Current == Language.Ja ? entry.Ja : entry.En
+        : PartsModel.Label(key);
+
+    internal string? Reason(string? detail) => detail switch
     {
-        "not reported" => Strings.Get("gui.hw.static.reason.notReported"),
-        "empty in firmware" => Strings.Get("gui.hw.static.reason.emptyFirmware"),
-        "firmware left a template string" => Strings.Get("gui.hw.static.reason.template"),
-        "structure not present in SMBIOS" => Strings.Get("gui.hw.static.reason.noStructure"),
-        "required CPUID leaf was not exposed" => Strings.Get("gui.hw.static.reason.cpuidLeaf"),
-        "CPUID does not uniquely identify a documented CPU generation" => Strings.Get("gui.hw.static.reason.generation"),
-        "virtual CPU reports cannot be verified" => Strings.Get("gui.hw.static.reason.virtualCpu"),
-        "Windows did not report this cache" => Strings.Get("gui.hw.static.reason.cache"),
-        "no unambiguous Type 4 socket mapping" => Strings.Get("gui.hw.static.reason.socket"),
-        "no logical CPU mapping" => Strings.Get("gui.hw.static.reason.logicalCpu"),
-        "SMBIOS does not enumerate the occupancy of every memory device" => Strings.Get("gui.hw.static.reason.occupancyCount"),
-        "SMBIOS Type 17 records do not match the Type 16 counts by array" => Strings.Get("gui.hw.static.reason.arrayCount"),
-        "no memory device count in SMBIOS Type 16" => Strings.Get("gui.hw.static.reason.noDeviceCount"),
-        "no SMBIOS Type 17 memory devices" => Strings.Get("gui.hw.static.reason.noDevices"),
-        "SMBIOS does not expose SPD data" => Strings.Get("gui.hw.static.reason.spd"),
-        "SMBIOS does not expose active timings or profile selection" => Strings.Get("gui.hw.static.reason.activeMemory"),
-        "SMBIOS does not report slot occupancy" => Strings.Get("gui.hw.static.reason.occupancy"),
-        "SMBIOS does not report memory capacity" => Strings.Get("gui.hw.static.reason.capacity"),
-        "slot is empty" => Strings.Get("gui.hw.static.reason.slotEmpty"),
-        "this SMBIOS version does not define speeds in MT/s" => Strings.Get("gui.hw.static.reason.speedUnits"),
-        "extended memory speed was not reported" => Strings.Get("gui.hw.static.reason.extendedSpeed"),
-        "SMBIOS data was too short" => Strings.Get("gui.hw.static.reason.smbiosShort"),
-        "access denied" => Strings.Get("gui.hw.static.reason.denied"),
+        "not reported" => Get("gui.hw.static.reason.notReported"),
+        "empty in firmware" => Get("gui.hw.static.reason.emptyFirmware"),
+        "firmware left a template string" => Get("gui.hw.static.reason.template"),
+        "structure not present in SMBIOS" => Get("gui.hw.static.reason.noStructure"),
+        "required CPUID leaf was not exposed" => Get("gui.hw.static.reason.cpuidLeaf"),
+        "CPUID does not uniquely identify a documented CPU generation" => Get("gui.hw.static.reason.generation"),
+        "virtual CPU reports cannot be verified" => Get("gui.hw.static.reason.virtualCpu"),
+        "Windows did not report this cache" => Get("gui.hw.static.reason.cache"),
+        "no unambiguous Type 4 socket mapping" => Get("gui.hw.static.reason.socket"),
+        "no logical CPU mapping" => Get("gui.hw.static.reason.logicalCpu"),
+        "SMBIOS does not enumerate the occupancy of every memory device" => Get("gui.hw.static.reason.occupancyCount"),
+        "SMBIOS Type 17 records do not match the Type 16 counts by array" => Get("gui.hw.static.reason.arrayCount"),
+        "no memory device count in SMBIOS Type 16" => Get("gui.hw.static.reason.noDeviceCount"),
+        "no SMBIOS Type 17 memory devices" => Get("gui.hw.static.reason.noDevices"),
+        "SMBIOS does not expose SPD data" => Get("gui.hw.static.reason.spd"),
+        "SMBIOS does not expose active timings or profile selection" => Get("gui.hw.static.reason.activeMemory"),
+        "SMBIOS does not report slot occupancy" => Get("gui.hw.static.reason.occupancy"),
+        "SMBIOS does not report memory capacity" => Get("gui.hw.static.reason.capacity"),
+        "slot is empty" => Get("gui.hw.static.reason.slotEmpty"),
+        "this SMBIOS version does not define speeds in MT/s" => Get("gui.hw.static.reason.speedUnits"),
+        "extended memory speed was not reported" => Get("gui.hw.static.reason.extendedSpeed"),
+        "SMBIOS data was too short" => Get("gui.hw.static.reason.smbiosShort"),
+        "access denied" => Get("gui.hw.static.reason.denied"),
         _ => detail,
     };
 }

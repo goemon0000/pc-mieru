@@ -29,7 +29,7 @@ internal static class SmbiosReader
                 return Win32Failure();
             }
 
-            var table = SmbiosTable.ParseRaw(buffer.AsSpan(0, (int)written));
+            var table = ParseHardwareTable(buffer.AsSpan(0, (int)written));
             var shortData = Value.Failed<SmbiosTable>(source, "SMBIOS data was too short");
             if (table is null)
             {
@@ -50,6 +50,11 @@ internal static class SmbiosReader
             return (value, value);
         }
     }
+
+    // The shared generation keeps the structures used by the legacy CPU, board and memory
+    // collectors and their detail views. Other formatted bytes and strings need no cached copy.
+    internal static SmbiosTable? ParseHardwareTable(ReadOnlySpan<byte> raw) =>
+        SmbiosTable.ParseRaw(raw, static type => type is 0 or 1 or 2 or 3 or 4 or 16 or 17);
 }
 
 internal static class MemoryCollector

@@ -98,6 +98,15 @@ public class ContractRuleTests
     }
 
     [Fact]
+    public void Hardware_snapshot_json_context_does_not_resolve_static_parts_metadata()
+    {
+        Assert.Null(HardwareJsonContext.Default.GetTypeInfo(typeof(StaticPartDetails)));
+        Assert.Null(HardwareJsonContext.Default.GetTypeInfo(typeof(StaticPartData)));
+        Assert.NotNull(PcMieruJson.Info<StaticPartDetails>());
+        Assert.NotNull(PcMieruJson.Info<StaticPartData>());
+    }
+
+    [Fact]
     public void Every_public_enum_serializes_as_a_camel_case_string()
     {
         var enums = PublicCoreTypes().Concat(typeof(OperationCode).Assembly.GetExportedTypes()).Where(t => t.IsEnum && t != typeof(Language) && t != typeof(HelperOperation)).ToArray();
