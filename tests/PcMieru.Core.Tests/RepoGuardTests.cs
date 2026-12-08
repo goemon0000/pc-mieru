@@ -175,9 +175,6 @@ public class RepoGuardTests
     [Fact]
     public void Product_and_measurement_sources_do_not_bind_working_set_trimming_APIs()
     {
-        var banned = new Regex(@"(?:EmptyWorkingSet|SetProcessWorkingSetSize(?:Ex)?)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        var bindings = new List<string>();
         foreach (var folder in new[] { "src", "tools" })
         {
             foreach (var path in Directory.EnumerateFiles(Path.Combine(Root, folder), "*.*", SearchOption.AllDirectories))
@@ -189,16 +186,34 @@ public class RepoGuardTests
                     continue;
                 }
 
-                // Imports can use a managed method name or an EntryPoint. Export lookups use literal strings,
-                // including constant strings joined with +.
-                var source = Regex.Replace(File.ReadAllText(path), "\"\\s*\\+\\s*\"", string.Empty);
-                if (banned.IsMatch(source))
+                var source = File.ReadAllText(path);
+                AssertMemoryGuard(relative, source);
+                if (relative == "src/PcMieru.Gui/Shell/MeasureRecording.cs")
                 {
-                    bindings.Add(relative);
+                    // The existing diagnostic collection must stay confined to this method.
+                    source = Regex.Replace(source, @"(?s)private static void CompactingCollection\(\)\s*\{[^}]*\}", "");
                 }
+
+                Assert.DoesNotMatch(new Regex(@"\bGC\s*\.\s*Collect\s*\(|\bGC\s*\.\s*GetTotalMemory\s*\(\s*(?:forceFullCollection\s*:\s*)?true\b"), source);
             }
         }
+    }
 
-        Assert.Empty(bindings);
+    [Theory]
+    [InlineData("[DllImport(\"psapi.dll\")] static extern bool EmptyWorkingSet(nint process);")]
+    [InlineData("GetProcAddress(module, \"SetProcessWorkingSetSizeEx\");")]
+    [InlineData("NativeLibrary.GetExport(module, \"SetProcess\" + \"WorkingSetSize\");")]
+    public void Memory_guard_rejects_native_imports_and_dynamic_exports(string source)
+    {
+        Assert.Throws<Xunit.Sdk.FalseException>(() => AssertMemoryGuard("example.cs", source));
+    }
+
+    private static void AssertMemoryGuard(string path, string source)
+    {
+        // Imports can use a managed name or EntryPoint. Lookups can join constant strings.
+        source = Regex.Replace(source, "\"\\s*\\+\\s*\"", string.Empty);
+        var banned = Regex.Match(source, @"\b(?:EmptyWorkingSet|SetProcessWorkingSetSize(?:Ex)?|(?:DOTNET|COMPlus)_GCHeapHardLimit\w*|JOB_OBJECT_LIMIT_(?:PROCESS|JOB)_MEMORY|JobObjectLimit(?:Process|Job)Memory)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        Assert.False(banned.Success, $"{path} uses {banned.Value}");
     }
 }

@@ -741,6 +741,13 @@ Copy-Item -LiteralPath (Join-Path $root 'assets\PCMieru.gate.txt') -Destination 
 
 # System.Management.dll and System.CodeDom.dll are the Checks' dependencies (WMI for the hardware checks). A publish that drops
 # them would start fine and fail on the first check, so a release folder without them is not a release.
+$runtimeConfigs = @('PCMieru.runtimeconfig.json', 'pcmi.runtimeconfig.json', 'PCMieru.SensorHost.runtimeconfig.json', 'PCMieru.Party.runtimeconfig.json')
+foreach ($config in $runtimeConfigs) {
+    $contents = Get-Content -LiteralPath (Join-Path $folder $config) -Raw
+    if ($contents -match '"\s*System\.GC\.HeapHardLimit[^"]*"\s*:') {
+        throw "A GC heap hard limit is set in $config"
+    }
+}
 $expected = @('PCMieru.exe', 'pcmi.exe', 'PCMieru.SensorHost.exe', 'PCMieru.Party.exe', 'PCMieru.Party.runtimeconfig.json', 'PCMieru.Party.deps.json', 'PcMieru.Party.Core.dll', 'PCMieru.Helper.exe', 'PCMieru.NetMeter.exe', 'PCMieru.Swap.exe', 'PCMieru.Core.dll', 'PCMieru.gate.txt', 'PcMieru.Update.dll', 'System.Management.dll', 'System.CodeDom.dll')
 foreach ($file in $expected) {
     if (-not (Test-Path -LiteralPath (Join-Path $folder $file))) { throw "missing from the release folder: $file" }
