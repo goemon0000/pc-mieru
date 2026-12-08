@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using PcMieru.Core;
 using PcMieru.Core.Collection;
@@ -502,7 +505,7 @@ public class DataAndPagesTests
     }
 
     [Fact]
-    public void Cpu_details_subscribe_only_for_visible_cpu_and_start_a_new_baseline_on_every_resume()
+    public void Cpu_details_draw_a_fresh_baseline_after_pause_minimize_and_resume_on_another_page()
     {
         Ui.Run(_ =>
         {
@@ -510,13 +513,13 @@ public class DataAndPagesTests
             using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
             using var pump = new SnapshotPump(services);
             using var theme = new ThemeService(ThemeMode.Light);
-            var sessions = new List<LiveSessionFixture>();
+            var sessions = new ConcurrentQueue<LiveSessionFixture>();
             var context = new GuiContext(services, pump, theme, new GuiSettings())
             {
                 CpuLiveSessionFactory = () =>
                 {
                     var session = new LiveSessionFixture();
-                    sessions.Add(session);
+                    sessions.Enqueue(session);
                     return session;
                 },
             };
@@ -536,69 +539,271 @@ public class DataAndPagesTests
             CheckFirst(1);
             Assert.True(Ui.PumpUntil(() => performance.CpuLive?.RowsText.Contains("[estimated]", StringComparison.Ordinal) == true));
             form.WindowState = FormWindowState.Minimized;
-            Assert.True(Ui.PumpUntil(() => sessions[0].Disposed));
+            Assert.True(Ui.PumpUntil(() => sessions.First().Disposed));
             form.WindowState = FormWindowState.Normal;
             CheckFirst(2);
 
-            Broadcast(0x0004);
-            Assert.True(sessions[1].Disposed);
-            Broadcast(0x0012);
+            BroadcastCpuPower(form, 0x0004);
+            Assert.True(Ui.PumpUntil(() => sessions.Last().Disposed));
+            Assert.True(form.ShowPage("overview"));
+            BroadcastCpuPower(form, 0x0012);
+            Assert.True(form.ShowPage("performance"));
             CheckFirst(3);
+            Assert.True(Ui.PumpUntil(() => performance.CpuLive?.RowsText.Contains("[estimated]", StringComparison.Ordinal) == true));
 
             pump.SetPaused(true);
-            Assert.True(sessions[2].Disposed);
+            Assert.True(Ui.PumpUntil(() => sessions.Last().Disposed));
             pump.SetPaused(false);
             CheckFirst(4);
 
             performance.Select("memory");
-            Assert.True(sessions[3].Disposed);
+            Assert.True(Ui.PumpUntil(() => sessions.Last().Disposed));
             performance.Select("cpu");
             CheckFirst(5);
             Assert.True(form.ShowPage("overview"));
-            Assert.True(sessions[4].Disposed);
+            Assert.True(Ui.PumpUntil(() => sessions.Last().Disposed));
             Assert.True(form.ShowPage("performance"));
             CheckFirst(6);
             pump.Stop();
-            Assert.True(sessions[5].Disposed);
+            Assert.True(Ui.PumpUntil(() => sessions.Last().Disposed));
 
             void CheckFirst(int count)
             {
-                Assert.True(Ui.PumpUntil(() => sessions.Count == count && sessions[^1].Reads > 0));
                 var page = Assert.IsType<PerformancePage>(form.CurrentPage);
+                Assert.True(Ui.PumpUntil(() => sessions.Count == count && sessions.Last().Reads > 0
+                    && page.CpuLive?.RowsText.Contains("Access denied", StringComparison.Ordinal) == true));
                 var panel = Assert.IsType<CpuLivePanel>(page.CpuLive);
                 Assert.Contains("Not collected (no interval baseline)", panel.RowsText, StringComparison.Ordinal);
                 Assert.DoesNotContain("[estimated]", panel.RowsText, StringComparison.Ordinal);
             }
+        });
+    }
 
-            void Broadcast(int code)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Blocked_pdh_does_not_hold_the_ui_or_draw_after_minimize_or_leaving(bool minimize)
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var release = new ManualResetEventSlim();
+            using var entered = new ManualResetEventSlim();
+            var old = new LiveSessionFixture(_ =>
             {
-                var message = Message.Create(form.Handle, 0x0218, (nint)code, 0);
-                typeof(MainForm).GetMethod("WndProc", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                    .Invoke(form, [message]);
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(15));
+                return LivePoint(first: false, watts: 987);
+            });
+            var opens = 0;
+            var current = new LiveSessionFixture();
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                CpuLiveSessionFactory = () => Interlocked.Increment(ref opens) == 1 ? old : current,
+            };
+            using var form = new MainForm(context);
+            form.Show();
+            context.Navigate("performance", argument: "cpu");
+            var performance = Assert.IsType<PerformancePage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => entered.IsSet));
+            var panel = Assert.IsType<CpuLivePanel>(performance.CpuLive);
+            var redraws = 0;
+            Assert.Single(panel.Controls.Find("cpuLiveRows", false)).TextChanged += (_, _) => redraws++;
+            try
+            {
+                var transition = Stopwatch.StartNew();
+                if (minimize)
+                {
+                    form.WindowState = FormWindowState.Minimized;
+                }
+                else
+                {
+                    Assert.True(form.ShowPage("overview"));
+                }
+
+                Assert.True(transition.Elapsed < TimeSpan.FromSeconds(1));
+                Assert.Null(performance.CpuLive);
+                Assert.True(panel.IsDisposed);
+                Assert.False(old.Disposed);
+
+                Assert.True(Ui.PumpUntil(() => transition.Elapsed >= CpuLiveSession.Period + TimeSpan.FromMilliseconds(100)));
+                Assert.Equal(1, Volatile.Read(ref opens));
+                Assert.Equal(1, old.Reads);
+                Assert.Equal(0, redraws);
+
+                if (minimize)
+                {
+                    form.WindowState = FormWindowState.Normal;
+                }
+                else
+                {
+                    Assert.True(form.ShowPage("performance"));
+                }
+
+                Assert.True(Ui.PumpUntil(() => current.Reads > 0
+                    && performance.CpuLive?.RowsText.Contains("Access denied", StringComparison.Ordinal) == true));
+                release.Set();
+                Assert.True(Ui.PumpUntil(() => old.Disposed));
+                Assert.True(Ui.PumpUntil(() => performance.CpuLive?.RowsText.Contains("55 W", StringComparison.Ordinal) == true));
+                Assert.DoesNotContain("987 W", performance.CpuLive!.RowsText, StringComparison.Ordinal);
+                Assert.Equal(0, redraws);
+            }
+            finally
+            {
+                release.Set();
             }
         });
     }
 
-    private static CpuLiveSample LivePoint(bool first)
+    [Fact]
+    public void Thermal_deadline_leaves_pdh_running_and_reopening_caches_missing_class()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var release = new ManualResetEventSlim();
+            var samples = new ConcurrentQueue<long>();
+            var calls = 0;
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                CpuLiveSessionFactory = () => new LiveSessionFixture(read =>
+                {
+                    samples.Enqueue(Stopwatch.GetTimestamp());
+                    return LivePoint(first: read == 1, watts: 50 + read);
+                }),
+                CpuThermalReader = _ =>
+                {
+                    if (Interlocked.Increment(ref calls) == 1)
+                    {
+                        release.Wait(TimeSpan.FromSeconds(15));
+                    }
+
+                    return CpuThermalZones.Format(unchecked((int)0x8004100C), false, [], DateTimeOffset.UtcNow);
+                },
+            };
+            using var form = new MainForm(context);
+            try
+            {
+                form.Show();
+                context.Navigate("performance", argument: "cpu");
+                var performance = Assert.IsType<PerformancePage>(form.CurrentPage);
+                Assert.True(Ui.PumpUntil(() => Contains("52 W") && Contains("Timed out"), 4800));
+                Assert.True(Ui.PumpUntil(() => Contains("53 W"), 4800));
+                var points = samples.ToArray();
+                Assert.InRange(Stopwatch.GetElapsedTime(points[0], points[1]).TotalSeconds, 1.5, 3.0);
+                Assert.InRange(Stopwatch.GetElapsedTime(points[1], points[2]).TotalSeconds, 1.5, 3.0);
+                Assert.Equal(1, Volatile.Read(ref calls));
+
+                Assert.True(form.ShowPage("overview"));
+                Assert.True(form.ShowPage("performance"));
+                Assert.True(Ui.PumpUntil(() => Contains("WMI thermal zone class unavailable")));
+                Assert.True(Ui.PumpUntil(() => Contains("52 W")));
+                Assert.True(Ui.PumpUntil(() => Contains("53 W")));
+                Assert.Equal(2, Volatile.Read(ref calls));
+
+                bool Contains(string text) => performance.CpuLive?.RowsText.Contains(text, StringComparison.Ordinal) == true;
+            }
+            finally
+            {
+                release.Set();
+            }
+        });
+    }
+
+    [Fact]
+    public void Cpu_live_details_accept_tab_and_scroll_keys()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var form = new Form { ClientSize = new Size(380, 160) };
+            using var previous = new Button { TabIndex = 0, Text = "CPU" };
+            using var panel = new CpuLivePanel(new GuiContext(services, pump, theme, new GuiSettings()), 8)
+            {
+                Height = 94,
+                TabIndex = 1,
+            };
+            form.Controls.Add(previous);
+            form.Controls.Add(panel);
+            panel.ApplyLanguage();
+            form.Show();
+            Assert.True(Ui.PumpUntil(() => panel.VerticalScroll.Visible));
+            Assert.True(previous.Focus());
+            Assert.True(form.SelectNextControl(previous, true, true, true, true));
+            Assert.True(panel.Focused);
+
+            Scroll(Keys.PageDown);
+            var page = -panel.AutoScrollPosition.Y;
+            Assert.True(page > 0);
+            Scroll(Keys.Down);
+            Assert.True(-panel.AutoScrollPosition.Y > page);
+            Scroll(Keys.Up);
+            Assert.Equal(page, -panel.AutoScrollPosition.Y);
+            Scroll(Keys.PageUp);
+            Assert.Equal(0, panel.AutoScrollPosition.Y);
+
+            void Scroll(Keys key)
+            {
+                var input = typeof(CpuLivePanel).GetMethod("IsInputKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                Assert.True((bool)input.Invoke(panel, [key])!);
+                var args = new KeyEventArgs(key);
+                typeof(CpuLivePanel).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(panel, [args]);
+                Assert.True(args.Handled);
+            }
+        });
+    }
+
+    private static void BroadcastCpuPower(MainForm form, int code)
+    {
+        var message = Message.Create(form.Handle, 0x0218, (nint)code, 0);
+        typeof(MainForm).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, [message]);
+    }
+
+    private static CpuLiveSample LivePoint(bool first, double watts = 55.0)
     {
         var time = DateTimeOffset.UtcNow;
         var pending = Value.NotCollected<double>("fixture", "baseline");
         var a = new CpuLiveValue("cpu:0:0", time, first ? 0 : 2000, first ? pending : Value.Ok(4900.0, "fixture"), first ? null : "estimated");
         var b = new CpuLiveValue("cpu:0:1", time, a.IntervalMs, first ? pending : Value.Unsupported<double>("fixture", "nominal"));
         var c = new CpuLiveValue("cpu:1:0", time, a.IntervalMs, first ? pending : Value.Ok(3200.0, "fixture"), first ? null : "estimated");
-        var power = new CpuLiveValue("cpu:packages", time, a.IntervalMs, first ? pending : Value.Ok(55.0, "fixture"));
+        var power = new CpuLiveValue("cpu:packages", time, a.IntervalMs, first ? pending : Value.Ok(watts, "fixture"));
         var zones = new CpuLiveValue("acpi:zones", time, 0, Value.Denied<double>("fixture"));
         return new CpuLiveSample([new(0, 0, 0, 1, "0,0", a), new(0, 0, 1, 1, "0,1", b), new(1, 1, 0, 0, "8,0", c)], a, power, [], zones);
     }
 
-    private sealed class LiveSessionFixture : ICpuLiveSession
+    private sealed class LiveSessionFixture(Func<int, CpuLiveSample>? read = null) : ICpuLiveSession
     {
+        private readonly object _gate = new();
         private int _reads;
+        private int _disposed;
         public int Reads => Volatile.Read(ref _reads);
-        public bool Disposed { get; private set; }
+        public bool Disposed => Volatile.Read(ref _disposed) != 0;
 
-        public CpuLiveSample Sample(CancellationToken cancellationToken) => LivePoint(Interlocked.Increment(ref _reads) == 1);
-        public void Dispose() => Disposed = true;
+        public CpuLiveSample Sample(CancellationToken cancellationToken)
+        {
+            lock (_gate)
+            {
+                var count = Interlocked.Increment(ref _reads);
+                return read?.Invoke(count) ?? LivePoint(count == 1);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                Volatile.Write(ref _disposed, 1);
+            }
+        }
     }
 
     [Theory]

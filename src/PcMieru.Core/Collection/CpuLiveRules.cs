@@ -1,95 +1,54 @@
-using System.Globalization;
-using System.Runtime.InteropServices;
 using PcMieru.Core.Hardware.Collectors;
 
 namespace PcMieru.Core.Collection;
 
-internal sealed record CpuLiveProcessor(LogicalCpu Cpu, ushort? NumaNode, int? NominalMhz);
-
-internal static partial class CpuLiveRules
+internal static class CpuLiveRules
 {
     internal const string ClockSource = @"PDH:\Processor Information(*)\% Processor Performance × Processor Frequency / 100";
     internal const string PowerSource = @"PDH:\Energy Meter(*)\Power (_PKG)";
 
-    [LibraryImport("kernel32.dll")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetNumaProcessorNodeEx(in ProcessorNumber processor, out ushort node);
+    internal const string PerformanceSource = @"PDH:\Processor Information(*)\% Processor Performance";
 
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct ProcessorNumber(ushort group, byte number)
-    {
-        private readonly ushort _group = group;
-        private readonly byte _number = number;
-        private readonly byte _reserved = 0;
-    }
-
-    internal static CpuLiveProcessor[] ReadProcessors()
-    {
-        if (!CpuTopology.ReadDetails().TryGet(out var topology) || topology.GroupInfos.Count == 0)
-        {
-            return [];
-        }
-
-        var cpus = LogicalCpuMap.ReadVerified();
-        var activeCount = topology.GroupInfos.Sum(group => group.ActiveProcessors);
-        if (cpus.Count == 0 || cpus.Count != activeCount || cpus.Count != topology.LogicalProcessors
-            || cpus.Select(cpu => (cpu.Group, cpu.Number)).Distinct().Count() != cpus.Count
-            || cpus.Any(cpu => !topology.GroupInfos.Any(group => group.Group == cpu.Group && (group.ActiveMask & (1UL << cpu.Number)) != 0)))
-        {
-            return [];
-        }
-
-        // Processor Frequency's help describes MHz and warns that it need not reflect actual frequency.
-        // Compare it to Windows' nominal (~MHz) independently. A machine-wide nominal is only usable
-        // for one homogeneous socket. On other machines we have no verified per-processor nominal yet.
-        int? nominal = topology.Packages == 1 && !topology.IsHybrid && CpuCollector.BaseClock().TryGet(out var mhz) ? mhz : null;
-        return [.. cpus.Select(cpu => new CpuLiveProcessor(cpu,
-            GetNumaProcessorNodeEx(new ProcessorNumber(cpu.Group, cpu.Number), out var node) && node != ushort.MaxValue ? node : null,
-            nominal))];
-    }
+    internal static int? ReadNominalMhz() =>
+        CpuTopology.ReadDetails().TryGet(out var topology) && topology.Packages == 1 && !topology.IsHybrid
+            && CpuCollector.BaseClock().TryGet(out var mhz) ? mhz : null;
 
     internal static Dictionary<string, PdhValue> UniqueValues(IReadOnlyList<PdhValue> rows) =>
         rows.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
 
-    // Processor Information help defines (NUMA node, index within the node). Use the ordered active
-    // processor bits within each node's group, and require the entire node's name set to agree.
-    // No ordering across groups of the same node is assumed.
-    internal static Dictionary<LogicalCpu, string> MapInstances(IReadOnlyList<CpuLiveProcessor> processors, IEnumerable<string> names)
+    // The PerfLib example enumerates names but supplies no mapping from the node-local index
+    // to a PROCESSOR_NUMBER. Matching name sets cannot establish that correspondence.
+    // https://learn.microsoft.com/en-us/windows/win32/perfctrs/using-the-perflib-functions-to-consume-counter-data
+    internal static Value<double> LogicalClockState(Value<double> state) => state.IsOk
+        ? Value.Unsupported<double>(ClockSource, "mapping")
+        : state;
+
+    internal static InstanceCpuClock[] InstanceClocks(
+        int? nominalMhz, IReadOnlyDictionary<string, PdhValue> previousFrequencies,
+        IReadOnlyDictionary<string, PdhValue> frequencies, IReadOnlyDictionary<string, PdhValue> performance,
+        Value<double> state, DateTimeOffset utc, double intervalMs)
     {
-        var instances = names.Where(name => !name.EndsWith("_Total", StringComparison.OrdinalIgnoreCase))
-            .Select(name => (Name: name, Parts: name.Split(',')))
-            .Where(item => item.Parts.Length == 2
-                && ushort.TryParse(item.Parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out _)
-                && int.TryParse(item.Parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out _))
-            .ToLookup(item => ushort.Parse(item.Parts[0], CultureInfo.InvariantCulture), item => item.Name);
-        var result = new Dictionary<LogicalCpu, string>();
-        if (processors.Any(processor => processor.NumaNode is null))
+        if (frequencies.Count == 0 && performance.Count == 0)
         {
-            return result;
+            return [];
         }
 
-        foreach (var node in processors.GroupBy(processor => processor.NumaNode!.Value))
-        {
-            var cpus = node.Select(processor => processor.Cpu).OrderBy(cpu => cpu.Number).ToArray();
-            if (cpus.Any(cpu => cpu.Group != cpus[0].Group))
+        return [.. frequencies.Keys.Union(performance.Keys, StringComparer.OrdinalIgnoreCase)
+            .Where(name => !name.EndsWith("_Total", StringComparison.OrdinalIgnoreCase))
+            .Select(name =>
             {
-                continue;
-            }
-
-            var expected = cpus.Select((_, index) => FormattableString.Invariant($"{node.Key},{index}")).ToArray();
-            if (instances[node.Key].Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal)))
-            {
-                for (var i = 0; i < cpus.Length; i++)
-                {
-                    result.Add(cpus[i], expected[i]);
-                }
-            }
-        }
-
-        return result;
+                var estimate = state.IsOk ? Estimate(name, nominalMhz, previousFrequencies, frequencies, performance, intervalMs) : state;
+                var percent = intervalMs > 0 && performance.TryGetValue(name, out var row)
+                    && row.IsValid && double.IsFinite(row.Value) && row.Value >= 0
+                    ? Value.Ok(row.Value, PerformanceSource)
+                    : state.IsOk ? Value.Failed<double>(PerformanceSource, "invalidSample")
+                    : state with { Source = PerformanceSource };
+                var target = "pdh:processor:" + name;
+                return new InstanceCpuClock(name, new(target, utc, intervalMs, estimate, estimate.IsOk ? "estimated" : null),
+                    new(target, utc, intervalMs, percent));
+            })];
     }
 
     internal static Value<double> Estimate(

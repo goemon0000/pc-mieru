@@ -3,111 +3,107 @@ using PcMieru.Core.Collection;
 
 namespace PcMieru.Gui;
 
-internal sealed class CpuLivePanel : Panel
+internal sealed partial class CpuLivePanel : Panel
 {
     private readonly Func<ICpuLiveSession> _open;
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = (int)CpuLiveSession.Period.TotalMilliseconds };
+    private readonly Func<CancellationToken, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? _readThermal;
     private readonly WrapLabel _rows = new() { Name = "cpuLiveRows", UseMnemonic = false };
-    private ICpuLiveSession? _session;
-    private CancellationTokenSource? _cancel;
+    private readonly WrapLabel _notes = new() { UseMnemonic = false };
+    private SamplingRun? _run;
     private CpuLiveSample? _latest;
-    private bool _reading;
+    private (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? _thermal;
     private bool _failed;
 
     static CpuLivePanel() => Strings.Register(CpuLiveStrings.All);
 
     public CpuLivePanel(GuiContext context, int padding)
     {
-        _open = context.CpuLiveSessionFactory ?? (context.Services.Options.ForceFakes
+        var fakes = context.Services.Options.ForceFakes;
+        _open = context.CpuLiveSessionFactory ?? (fakes
             ? static () => new FakeSession() : static () => new CpuLiveSession());
+        _readThermal = context.CpuThermalReader ?? (fakes ? null : CpuThermalZones.Read);
         Name = "perfCpuLive";
         Dock = DockStyle.Bottom;
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
         AutoScroll = true;
-        Visible = false;
         Padding = new Padding(padding, 4, padding, 4);
+        Controls.Add(_notes);
         Controls.Add(_rows);
-        _timer.Tick += (_, _) => ReadPoint();
     }
 
-    internal string RowsText => _rows.Text;
+    internal string RowsText => _rows.Text + Environment.NewLine + _notes.Text;
 
     public void SetSampling(bool on)
     {
-        if (on == (_session is not null))
+        if (on == (_run is not null))
         {
             return;
         }
 
-        _latest = null;
-        _failed = false;
         if (on)
         {
-            _session = _open();
-            _cancel = new CancellationTokenSource();
-            _timer.Start();
-            ReadPoint();
+            // The worker posts via this handle, even before the panel first receives focus.
+            _ = Handle;
+            _run = new SamplingRun(this, _open, _readThermal);
         }
         else
         {
-            _timer.Stop();
-            _cancel!.Cancel();
-            _session!.Dispose();
-            _session = null;
-            _cancel.Dispose();
-            _cancel = null;
+            StopSampling();
         }
 
-        ApplyLanguage();
+        RenderPoint();
     }
 
-    private async void ReadPoint()
+    private void StopSampling()
     {
-        if (_reading || _session is not { } session)
-        {
-            return;
-        }
-
-        _reading = true;
-        var token = _cancel!.Token;
-        try
-        {
-            var point = await Task.Run(() => session.Sample(token), token).ConfigureAwait(true);
-            if (ReferenceEquals(_session, session))
-            {
-                _latest = point;
-                _failed = false;
-                ApplyLanguage();
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            if (ReferenceEquals(_session, session))
-            {
-                _latest = null;
-                _failed = true;
-                ApplyLanguage();
-            }
-        }
-        finally
-        {
-            _reading = false;
-            if (_session is not null && !ReferenceEquals(_session, session))
-            {
-                ReadPoint();
-            }
-        }
+        var run = _run;
+        _run = null;
+        _latest = null;
+        _thermal = null;
+        _failed = false;
+        run?.Stop();
     }
 
     public void ApplyLanguage()
     {
-        var text = FormatRows(_latest, _failed);
+        AccessibleName = Strings.Get("gui.perf.live.details");
+        _notes.Text = FormatNotes();
+        RenderPoint();
+    }
+
+    private void RenderPoint()
+    {
+        var text = FormatValues(_latest, _failed, _thermal);
         if (_rows.Text != text)
         {
             _rows.Text = text;
         }
     }
 
-    internal static string FormatRows(CpuLiveSample? point, bool failed = false)
+    private static bool IsScrollKey(Keys key) => key is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown;
+
+    protected override bool IsInputKey(Keys keyData) =>
+        IsScrollKey(keyData) || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!e.Handled && e.Modifiers == Keys.None && IsScrollKey(e.KeyCode))
+        {
+            var step = e.KeyCode is Keys.PageUp or Keys.PageDown ? ClientSize.Height : Font.Height;
+            var position = AutoScrollPosition;
+            AutoScrollPosition = new Point(-position.X, Math.Max(0, -position.Y
+                + (e.KeyCode is Keys.Down or Keys.PageDown ? step : -step)));
+            e.Handled = true;
+        }
+    }
+
+    internal static string FormatRows(CpuLiveSample? point) =>
+        FormatValues(point, false, null) + Environment.NewLine + FormatNotes();
+
+    private static string FormatValues(CpuLiveSample? point, bool failed,
+        (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? thermal)
     {
         const string prefix = "gui.perf.live.";
         string Get(string key) => Strings.Get(prefix + key);
@@ -133,22 +129,15 @@ internal sealed class CpuLivePanel : Panel
             };
             var detail = reason ?? value.Detail;
             return detail is "instantaneousClock" or "currentMultiplier" or "dtsUnavailable" or "mapping" or "nominal"
-                or "invalidSample" or "baseline" or "counterMissing" or "instanceMissing" or "packageMissing" or "zoneMissing" or "zoneUnits"
+                or "invalidSample" or "baseline" or "counterMissing" or "instanceMissing" or "packageMissing" or "zoneMissing" or "zoneUnits" or "zoneClassMissing"
                 ? Format("withReason", ("status", Get(status)), ("reason", Get(detail)))
                 : Get(status);
         }
 
-        var facts = new List<string>
-        {
-            Format("row", ("label", Get("instantaneous")), ("value", Display(point?.InstantaneousClockMhz.Measurement ?? CpuLiveSample.NoInstantaneousClock, "MHz"))),
-            Format("row", ("label", Get("multiplier")), ("value", Display(point?.CurrentMultiplier.Measurement ?? CpuLiveSample.NoMultiplier, "×"))),
-            Format("row", ("label", Get("packageTemp")), ("value", Display(point?.PackageTemperatureC.Measurement ?? CpuLiveSample.NoTemperature, "°C", "dtsUnavailable"))),
-            Format("row", ("label", Get("coreTemp")), ("value", Display(point?.CoreTemperatureC.Measurement ?? CpuLiveSample.NoTemperature, "°C", "dtsUnavailable"))),
-            Format("row", ("label", Get("tjMax")), ("value", Display(point?.DistanceToTjMaxC.Measurement ?? CpuLiveSample.NoTjMaxDistance, "°C"))),
-        };
-        var zones = point?.ThermalZones ?? [];
-        var zoneText = zones.Count == 0 ? Display(point?.ThermalZoneState.Measurement ?? pending, "°C")
-            : string.Join("  ", zones.Select((zone, index) => Format("zone", ("n", Number(index + 1)), ("value", Display(zone.Measurement, "°C")))));
+        var zones = thermal?.Zones ?? point?.ThermalZones ?? [];
+        var zoneText = zones.Count == 0 ? Display(thermal?.State.Measurement ?? point?.ThermalZoneState.Measurement ?? pending, "?C")
+            : string.Join("  ", zones.Select(zone => Format("zone", ("n", zone.TargetId[CpuThermalZones.TargetPrefix.Length..]),
+                ("value", Display(zone.Measurement, "?C")))));
         var rows = new List<string>
         {
             Format("row", ("label", Get("power")), ("value", Display(point?.PackagePowerWatts.Measurement ?? pending, "W"))),
@@ -178,20 +167,41 @@ internal sealed class CpuLivePanel : Panel
             }
         }
 
-        rows.Add("");
-        rows.AddRange(facts);
-        rows.Add("");
-        rows.Add(Get("pdhNote"));
-        rows.Add(Get("acpiNote"));
+        if (point?.InstanceClocks is { Count: > 0 } instances)
+        {
+            rows.Add(Get("instances"));
+            foreach (var instance in instances)
+            {
+                var estimate = Display(instance.ClockMhz.Measurement, "MHz");
+                if (instance.ClockMhz.Quality == "estimated")
+                {
+                    estimate += " " + Get("estimated");
+                }
+
+                var percent = Display(instance.PerformancePercent.Measurement, "%");
+                rows.Add(Format("row", ("label", instance.PdhInstance), ("value", $"{estimate}   {percent}")));
+            }
+        }
+
         return string.Join(Environment.NewLine, rows);
+    }
+
+    private static string FormatNotes()
+    {
+        const string prefix = "gui.perf.live.";
+        string Get(string key) => Strings.Get(prefix + key);
+        string Fact(string label, string reason) => Strings.Format(prefix + "row", Fmt.Dict(("label", Get(label)),
+            ("value", Strings.Format(prefix + "withReason", Fmt.Dict(("status", Get("unsupported")), ("reason", Get(reason)))))));
+        return string.Join(Environment.NewLine, "", Fact("instantaneous", "instantaneousClock"),
+            Fact("multiplier", "currentMultiplier"), Fact("packageTemp", "dtsUnavailable"),
+            Fact("coreTemp", "dtsUnavailable"), Fact("tjMax", "dtsUnavailable"), "", Get("pdhNote"), Get("acpiNote"));
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            SetSampling(false);
-            _timer.Dispose();
+            StopSampling();
         }
 
         base.Dispose(disposing);
@@ -218,6 +228,10 @@ internal static class CpuLiveStrings
 {
     internal static readonly StringEntry[] All =
     [
+        new("gui.perf.live.details", "CPU ?????", "CPU live details"),
+        new("gui.perf.live.instances", @"PDH \Processor Information ?????????? MHz ? % Processor Performance",
+            @"Estimated MHz and % Processor Performance by PDH \Processor Information instance"),
+        new("gui.perf.live.zoneClassMissing", "WMI ????????????????", "WMI thermal zone class unavailable"),
         new("gui.perf.live.row", "{label}　{value}", "{label}   {value}"),
         new("gui.perf.live.withReason", "{status}（{reason}）", "{status} ({reason})"),
         new("gui.perf.live.estimate", "論理 CPU の実効クロック（区間推定）", "Effective clock per logical CPU (interval estimate)"),

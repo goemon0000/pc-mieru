@@ -4,6 +4,8 @@ public sealed record CpuLiveValue(string TargetId, DateTimeOffset CollectedUtc, 
 
 public sealed record LogicalCpuClock(int Core, ushort Group, byte Number, byte EfficiencyClass, string? PdhInstance, CpuLiveValue ClockMhz);
 
+public sealed record InstanceCpuClock(string PdhInstance, CpuLiveValue ClockMhz, CpuLiveValue PerformancePercent);
+
 public sealed record CpuLiveSample(
     IReadOnlyList<LogicalCpuClock> Clocks,
     CpuLiveValue ClockState,
@@ -11,6 +13,8 @@ public sealed record CpuLiveSample(
     IReadOnlyList<CpuLiveValue> ThermalZones,
     CpuLiveValue ThermalZoneState)
 {
+    public IReadOnlyList<InstanceCpuClock> InstanceClocks { get; init; } = [];
+
     public static Value<double> NoInstantaneousClock { get; } = Value.Unsupported<double>("none", "instantaneousClock");
     public static Value<double> NoMultiplier { get; } = Value.Unsupported<double>("none", "currentMultiplier");
     public static Value<double> NoTemperature => WindowsSnapshotSource.NoCpuTemperature;

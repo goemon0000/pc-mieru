@@ -4,13 +4,14 @@ using PcMieru.Core.Hardware.Native;
 
 namespace PcMieru.Core.Collection;
 
-internal static class CpuThermalZones
+public static class CpuThermalZones
 {
     private const string ClassName = "MSAcpi_ThermalZoneTemperature";
     private const string Temperature = "CurrentTemperature";
-    internal const string Source = @"WMI:root\wmi:MSAcpi_ThermalZoneTemperature.CurrentTemperature";
+    public const string TargetPrefix = "acpi:zone:";
+    public const string Source = @"WMI:root\wmi:MSAcpi_ThermalZoneTemperature.CurrentTemperature";
 
-    internal static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) Read(CancellationToken cancellationToken)
+    public static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) Read(CancellationToken cancellationToken)
     {
         object? locator = null;
         object? service = null;
@@ -32,7 +33,7 @@ internal static class CpuThermalZones
             // The synchronous query returns provider errors as HRESULTs. The semisynchronous
             // scripting enumerator can yield a null item instead, losing denial/unsupported.
             results = svc.ExecQuery($"SELECT InstanceName, {Temperature} FROM {ClassName}", "WQL", 0);
-            var values = new SortedDictionary<string, uint?>(StringComparer.Ordinal);
+            var values = new SortedDictionary<string, uint?>(StringComparer.OrdinalIgnoreCase);
             foreach (dynamic item in (IEnumerable)results!)
             {
                 try
@@ -65,7 +66,7 @@ internal static class CpuThermalZones
             // WBEM_FLAG_USE_AMENDED_QUALIFIERS requests the provider's descriptions as well as its units.
             schema = svc.Get(ClassName, 0x20000);
             var confirmed = HasConfirmedUnits(schema);
-            return Format(0, confirmed, [.. values.Values], collectedUtc);
+            return Format(0, confirmed, [.. values], collectedUtc);
         }
         catch (COMException ex)
         {
@@ -149,7 +150,7 @@ internal static class CpuThermalZones
             || units.Trim().Equals("tenths of degrees Kelvin", StringComparison.OrdinalIgnoreCase);
 
     internal static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) Format(
-        int hresult, bool unitsConfirmed, IReadOnlyList<uint?> raw, DateTimeOffset utc)
+        int hresult, bool unitsConfirmed, IReadOnlyList<KeyValuePair<string, uint?>> raw, DateTimeOffset utc)
     {
         CpuLiveValue State(Value<double> value) => new("acpi:zones", utc, 0, value);
         if (hresult != 0)
@@ -161,23 +162,26 @@ internal static class CpuThermalZones
                 0x80043001 or 0x800705B4 => ValueStatus.Timeout,
                 _ => ValueStatus.Error,
             };
-            var reason = status == ValueStatus.Unsupported ? "zoneMissing" : $"WMI 0x{hresult:X8}";
+            var reason = status == ValueStatus.Unsupported ? "zoneClassMissing" : $"WMI 0x{hresult:X8}";
             return (State(Value.Missing<double>(status, Source, reason)), []);
         }
 
-        if (!raw.Any(value => value is > 0 and < uint.MaxValue))
-        {
-            return (State(Value.Unsupported<double>(Source, "zoneMissing")), []);
-        }
+        var zones = raw.Select(item => new CpuLiveValue(TargetPrefix + item.Key, utc, 0,
+            item.Value is not (> 0 and < uint.MaxValue) ? Value.Unsupported<double>(Source, "zoneMissing")
+            : !unitsConfirmed ? Value.Unsupported<double>(Source, "zoneUnits")
+            : Value.Ok(item.Value.Value / 10.0 - 273.15, Source))).ToArray();
+        var valid = zones.Count(zone => zone.Measurement.IsOk);
+        return (State(valid > 0 ? Value.Ok((double)valid, Source)
+            : Value.Unsupported<double>(Source, raw.Any(item => item.Value is > 0 and < uint.MaxValue) ? "zoneUnits" : "zoneMissing")), zones);
+    }
 
-        if (!unitsConfirmed)
-        {
-            return (State(Value.Unsupported<double>(Source, "zoneUnits")), []);
-        }
-
-        var zones = raw.Select((value, index) => new CpuLiveValue(FormattableString.Invariant($"acpi:zone:{index + 1}"), utc, 0,
-            value is > 0 and < uint.MaxValue ? Value.Ok(value.Value / 10.0 - 273.15, Source) : Value.Unsupported<double>(Source, "zoneMissing"))).ToArray();
-        return (State(Value.Ok((double)zones.Length, Source)), zones);
+    // Only a completed enumeration can tell us that a previously seen name disappeared.
+    public static IReadOnlyList<CpuLiveValue> WithGoneZones(
+        IReadOnlyList<CpuLiveValue> previous, IReadOnlyList<CpuLiveValue> current, DateTimeOffset utc)
+    {
+        var names = current.Select(zone => zone.TargetId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. current, .. previous.Where(zone => !names.Contains(zone.TargetId))
+            .Select(zone => new CpuLiveValue(zone.TargetId, utc, 0, Value.Gone<double>(Source)))];
     }
 
     private static void Release(object? value)

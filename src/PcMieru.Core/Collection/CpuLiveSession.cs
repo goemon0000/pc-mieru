@@ -15,7 +15,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
     private readonly object _gate = new();
     private PdhQuery? _query;
     private PdhArrayReader? _reader;
-    private CpuLiveProcessor[] _processors = [];
+    private int? _nominalMhz;
     private nint _frequency;
     private nint _performance;
     private nint _energy;
@@ -25,15 +25,8 @@ public sealed class CpuLiveSession : ICpuLiveSession
     private Dictionary<string, PdhValue> _previousFrequencies = [];
     private bool _disposed;
 
-    /// <summary>One point. PDH and WMI are read on the caller's worker thread.</summary>
+    /// <summary>One PDH point on the caller's worker thread.</summary>
     public CpuLiveSample Sample(CancellationToken cancellationToken = default)
-    {
-        var (clocks, clockState, power) = ReadPdh(cancellationToken);
-        var (thermalState, zones) = CpuThermalZones.Read(cancellationToken);
-        return new CpuLiveSample(clocks, clockState, power, zones, thermalState);
-    }
-
-    private (IReadOnlyList<LogicalCpuClock>, CpuLiveValue, CpuLiveValue) ReadPdh(CancellationToken cancellationToken)
     {
         lock (_gate)
         {
@@ -46,39 +39,58 @@ public sealed class CpuLiveSession : ICpuLiveSession
 
             long fileTime = 0;
             var status = _query!.IsOpen ? _query.Collect(out fileTime) : _query.OpenStatus;
+            cancellationToken.ThrowIfCancellationRequested();
             var utc = fileTime > 0 ? DateTimeOffset.FromFileTime(fileTime).ToUniversalTime() : DateTimeOffset.UtcNow;
             var intervalMs = status == Pdh.Success ? IntervalMs(_previousFileTime, fileTime) : 0;
-            var frequencyRows = ReadRows(_frequency, out var frequencyStatus);
-            var performanceRows = ReadRows(_performance, out var performanceStatus);
-            var names = CpuLiveRules.MapInstances(_processors, frequencyRows.Select(row => row.Name));
-            var frequencies = CpuLiveRules.UniqueValues(frequencyRows);
-            var performance = CpuLiveRules.UniqueValues(performanceRows);
-            var clockState = status != Pdh.Success ? PdhFailure(status, CpuLiveRules.ClockSource)
-                : _frequency == 0 || _performance == 0 ? PdhFailure(_clockAddStatus, CpuLiveRules.ClockSource)
-                : intervalMs == 0 ? Value.NotCollected<double>(CpuLiveRules.ClockSource, "baseline")
-                : frequencyStatus != Pdh.Success ? PdhFailure(frequencyStatus, CpuLiveRules.ClockSource)
-                : IsDenied(performanceStatus) ? PdhFailure(performanceStatus, CpuLiveRules.ClockSource)
-                : names.Count == 0 ? Value.Unsupported<double>(CpuLiveRules.ClockSource, "mapping")
-                : Value.Ok((double)names.Count, CpuLiveRules.ClockSource);
-            var clocks = _processors.Select(processor =>
-            {
-                var cpu = processor.Cpu;
-                var instance = names.GetValueOrDefault(cpu);
-                var measurement = clockState.IsOk
-                    ? CpuLiveRules.Estimate(instance, processor.NominalMhz, _previousFrequencies, frequencies, performance, intervalMs)
-                    : clockState;
-                var target = FormattableString.Invariant($"cpu:{cpu.Group}:{cpu.Number}");
-                return new LogicalCpuClock(cpu.Core, cpu.Group, cpu.Number, cpu.EfficiencyClass, instance,
-                    new CpuLiveValue(target, utc, intervalMs, measurement, measurement.IsOk ? "estimated" : null));
-            }).ToArray();
+            var noBaseline = _previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
+            uint frequencyStatus = Pdh.Success;
+            uint performanceStatus = Pdh.Success;
+            var frequencies = status == Pdh.Success ? ReadRows(_frequency, out frequencyStatus) : [];
+            cancellationToken.ThrowIfCancellationRequested();
+            var performance = status == Pdh.Success ? ReadRows(_performance, out performanceStatus) : [];
+            cancellationToken.ThrowIfCancellationRequested();
+            var state = ClockReadingState(_query.IsOpen ? _clockAddStatus : Pdh.Success,
+                status, frequencyStatus, performanceStatus, noBaseline);
+            var instances = CpuLiveRules.InstanceClocks(_nominalMhz, _previousFrequencies, frequencies,
+                performance, state, utc, intervalMs);
             _previousFileTime = status == Pdh.Success ? fileTime : 0;
             _previousFrequencies = frequencies;
 
-            // A missing Energy Meter registration or package instance is known even at the first point.
-            var power = ReadPower(status, intervalMs);
-            return (clocks, new CpuLiveValue("cpu:logical", utc, intervalMs, clockState),
-                new CpuLiveValue("cpu:packages", utc, intervalMs, power));
+            var power = ReadPower(status, intervalMs, noBaseline);
+            return new CpuLiveSample([], new("cpu:logical", utc, intervalMs, CpuLiveRules.LogicalClockState(state)),
+                new("cpu:packages", utc, intervalMs, power), [],
+                new("acpi:zones", utc, 0, Value.NotCollected<double>(CpuThermalZones.Source)))
+            {
+                InstanceClocks = instances,
+            };
         }
+    }
+
+    internal static Value<double> ClockReadingState(
+        uint addStatus, uint collectStatus, uint frequencyStatus, uint performanceStatus, bool noBaseline)
+    {
+        const string source = CpuLiveRules.ClockSource;
+        if (addStatus != Pdh.Success)
+        {
+            return CounterUnavailable(addStatus, source);
+        }
+
+        if (collectStatus != Pdh.Success)
+        {
+            return PdhFailure(collectStatus, source, noBaseline);
+        }
+
+        if (frequencyStatus != Pdh.Success)
+        {
+            return PdhFailure(frequencyStatus, source, noBaseline);
+        }
+
+        if (performanceStatus != Pdh.Success)
+        {
+            return PdhFailure(performanceStatus, source, noBaseline);
+        }
+
+        return noBaseline ? Value.NotCollected<double>(source, "baseline") : Value.Ok(0.0, source);
     }
 
     internal static double IntervalMs(long previousFileTime, long fileTime)
@@ -95,25 +107,27 @@ public sealed class CpuLiveSession : ICpuLiveSession
 
     private void Open()
     {
-        _processors = CpuLiveRules.ReadProcessors();
+        _nominalMhz = CpuLiveRules.ReadNominalMhz();
         _query = new PdhQuery();
         if (_query.IsOpen)
         {
             _reader = new PdhArrayReader();
             _frequency = _query.Add(@"\Processor Information(*)\Processor Frequency", out var frequencyStatus);
             _performance = _query.Add(@"\Processor Information(*)\% Processor Performance", out var performanceStatus);
-            _clockAddStatus = _frequency == 0 ? frequencyStatus : performanceStatus;
+            frequencyStatus = _frequency == 0 ? frequencyStatus : Pdh.Success;
+            performanceStatus = _performance == 0 ? performanceStatus : Pdh.Success;
+            _clockAddStatus = IsDenied(performanceStatus) || frequencyStatus == Pdh.Success ? performanceStatus : frequencyStatus;
             _energy = _query.Add(@"\Energy Meter(*)\Power", out _energyAddStatus);
         }
     }
 
-    private List<PdhValue> ReadRows(nint counter, out uint status)
+    private Dictionary<string, PdhValue> ReadRows(nint counter, out uint status)
     {
         var rows = new List<PdhValue>();
         status = Pdh.NoInstance;
         if (counter == 0 || _reader is null)
         {
-            return rows;
+            return [];
         }
 
         _reader.Read(counter);
@@ -126,24 +140,26 @@ public sealed class CpuLiveSession : ICpuLiveSession
             }
         }
 
-        return rows;
+        return CpuLiveRules.UniqueValues(rows);
     }
 
-    private Value<double> ReadPower(uint queryStatus, double intervalMs)
+    private Value<double> ReadPower(uint queryStatus, double intervalMs, bool noBaseline)
     {
         if (_energy == 0 || _reader is null)
         {
-            return PdhFailure(_query!.IsOpen ? _energyAddStatus : queryStatus, CpuLiveRules.PowerSource);
+            return _query!.IsOpen
+                ? CounterUnavailable(_energyAddStatus, CpuLiveRules.PowerSource)
+                : PdhFailure(queryStatus, CpuLiveRules.PowerSource, noBaseline);
         }
 
         if (queryStatus != Pdh.Success)
         {
-            return PdhFailure(queryStatus, CpuLiveRules.PowerSource);
+            return PdhFailure(queryStatus, CpuLiveRules.PowerSource, noBaseline);
         }
 
         if (!_reader.Read(_energy))
         {
-            return PdhFailure(_reader.Status, CpuLiveRules.PowerSource);
+            return PdhFailure(_reader.Status, CpuLiveRules.PowerSource, noBaseline);
         }
 
         return CpuLiveRules.PackagePower(PdhReadRule.PackagePower(_reader.Bytes, _reader.BaseAddress, _reader.Count), intervalMs);
@@ -151,12 +167,18 @@ public sealed class CpuLiveSession : ICpuLiveSession
 
     private static bool IsDenied(uint status) => status is 5 or 0x80070005 or 0xC0000BDB;
 
-    private static Value<double> PdhFailure(uint status, string source) => status switch
+    private static Value<double> CounterUnavailable(uint status, string source) =>
+        IsDenied(status) ? PdhFailure(status, source, false)
+        : Value.Unsupported<double>(source, status == Pdh.NoInstance ? "instanceMissing" : "counterMissing");
+
+    // https://learn.microsoft.com/en-us/windows/win32/perfctrs/pdh-error-codes
+    private static Value<double> PdhFailure(uint status, string source, bool noBaseline) => status switch
     {
         _ when IsDenied(status) => Value.Denied<double>(source, $"PDH 0x{status:X8}"),
+        0xC0000BFE or 1460 or 0x800705B4 => Value.Missing<double>(ValueStatus.Timeout, source, $"PDH 0x{status:X8}"),
         Pdh.NoInstance => Value.Unsupported<double>(source, "instanceMissing"),
         0xC0000BB8 or 0xC0000BB9 => Value.Unsupported<double>(source, "counterMissing"),
-        0x800007D3 or 0x800007D5 or 0xC0000BBA or 0xC0000BC6 => Value.NotCollected<double>(source, "invalidSample"),
+        0x800007D5 or 0xC0000BBA or 0xC0000BC6 when noBaseline => Value.NotCollected<double>(source, "baseline"),
         _ => Value.Failed<double>(source, $"PDH 0x{status:X8}"),
     };
 
@@ -168,7 +190,6 @@ public sealed class CpuLiveSession : ICpuLiveSession
             _query?.Dispose();
             _query = null;
             _reader = null;
-            _processors = [];
             _previousFrequencies.Clear();
         }
     }

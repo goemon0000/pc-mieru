@@ -46,7 +46,6 @@ internal sealed class PerformancePage : PageBase
     private int _scaleMs;
     private string? _wanted;
     private bool _active;
-    private bool _suspended;
 
     public PerformancePage(GuiContext context)
         : base(context, "performance", "gui.nav.performance")
@@ -184,28 +183,23 @@ internal sealed class PerformancePage : PageBase
         UpdateCpuLive();
     }
 
-    internal void OnPowerBroadcast(long notification)
+    internal void OnCpuPowerChanged()
     {
-        switch (notification)
-        {
-            case 0x0004: // PBT_APMSUSPEND
-                _suspended = true;
-                break;
-            case 0x0012: // PBT_APMRESUMEAUTOMATIC
-                _cpuLive?.SetSampling(false);
-                _suspended = false;
-                break;
-            default:
-                return;
-        }
-
+        _cpuLive?.SetSampling(false);
         UpdateCpuLive();
     }
 
     private void UpdateCpuLive()
     {
-        var selected = _active && _current is { Kind: PerfKind.Cpu };
-        if (selected && _cpuLive is null)
+        var selected = _active && _current is { Kind: PerfKind.Cpu } && !Context.Pump.SlowMode;
+        if (!selected)
+        {
+            _cpuLive?.Dispose();
+            _cpuLive = null;
+            return;
+        }
+
+        if (_cpuLive is null)
         {
             _cpuLive = new CpuLivePanel(Context, Px(16));
             _right.Controls.Add(_cpuLive);
@@ -215,11 +209,7 @@ internal sealed class PerformancePage : PageBase
             FitCpuLive();
         }
 
-        if (_cpuLive is { } live)
-        {
-            live.Visible = selected;
-            live.SetSampling(selected && !_suspended && Context.Pump.Running && !Context.Pump.SlowMode);
-        }
+        _cpuLive.SetSampling(!Context.CpuLiveSuspended && Context.Pump.Running);
     }
 
     private void FitCpuLive()

@@ -1,5 +1,4 @@
 using PcMieru.Core.Collection;
-using PcMieru.Core.Hardware.Collectors;
 using Xunit.Abstractions;
 
 namespace PcMieru.Core.Tests.Collection;
@@ -38,42 +37,41 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         Assert.Equal(ValueStatus.Ok, CpuLiveRules.Estimate("0,0", 3200, bases, bases, Rows(new PdhValue("0,0", 0, 1)), 2000).Status);
     }
 
-    [Fact]
-    public void Numa_node_and_index_are_joined_to_os_groups_and_core_classes_above_64_logical_cpus()
+    [Theory]
+    [InlineData("12,0", "12,1")]
+    [InlineData("3,63", "8,0")]
+    public void Reversed_node_assignment_cannot_identify_logical_cpus(string instanceForSecondCpu, string instanceForFirstCpu)
     {
-        var processors = Enumerable.Range(0, 70).Select(i =>
-            new CpuLiveProcessor(new LogicalCpu(i, (ushort)(i / 64), (byte)(i % 64), i < 64 ? i / 2 : i - 32, (byte)(i < 64 ? 1 : 0)),
-                (ushort)(i < 64 ? 3 : 8), i < 64 ? 4000 : 3000)).ToArray();
-        var names = Enumerable.Range(0, 70).Select(i => i < 64 ? $"3,{i}" : $"8,{i - 64}").Reverse().Append("_Total").Append("3,_Total").ToArray();
+        var frequency = new PdhValue[] { new(instanceForSecondCpu, 3000, 0), new(instanceForFirstCpu, 3000, 0) };
+        var performance = new PdhValue[] { new(instanceForFirstCpu, 105, 0), new(instanceForSecondCpu, 70, 0), new("_Total", 88, 0) };
+        var state = CpuLiveSession.ClockReadingState(0, 0, 0, 0, false);
+        var instances = CpuLiveRules.InstanceClocks(3000, Rows(frequency), Rows(frequency), Rows(performance), state, DateTimeOffset.UtcNow, 2000);
 
-        var map = CpuLiveRules.MapInstances(processors, names);
-        Assert.Equal(70, map.Count);
-        Assert.Equal("3,63", map[processors[63].Cpu]);
-        Assert.Equal("8,0", map[processors[64].Cpu]);
-        Assert.Equal(((ushort)1, (byte)0, (byte)0), (processors[64].Cpu.Group, processors[64].Cpu.Number, processors[64].Cpu.EfficiencyClass));
-        Assert.Equal(processors[0].Cpu.Core, processors[1].Cpu.Core);
-        Assert.NotEqual(processors[1].Cpu.EfficiencyClass, processors[64].Cpu.EfficiencyClass);
-
-        var incomplete = CpuLiveRules.MapInstances(processors, names.Where(name => name != "8,0"));
-        Assert.Equal(64, incomplete.Count);
-        Assert.DoesNotContain(processors[64].Cpu, incomplete.Keys);
-        Assert.Empty(CpuLiveRules.MapInstances(processors.Select(p => p with { NumaNode = 3 }).ToArray(), names));
-        Assert.Empty(CpuLiveRules.MapInstances(processors.Select(p => p with { NumaNode = null }).ToArray(), names));
-        Assert.Equal(64, CpuLiveRules.MapInstances(processors, names.Append("8,0")).Count);
+        var logical = CpuLiveRules.LogicalClockState(state);
+        Assert.Equal(ValueStatus.Unsupported, logical.Status);
+        Assert.Equal("mapping", logical.Detail);
+        Assert.Equal(2, instances.Length);
+        Assert.Equal(2100, instances.Single(row => row.PdhInstance == instanceForSecondCpu).ClockMhz.Measurement.Data);
+        var first = instances.Single(row => row.PdhInstance == instanceForFirstCpu);
+        Assert.Equal(3150, first.ClockMhz.Measurement.Data);
+        Assert.Equal("estimated", first.ClockMhz.Quality);
+        Assert.Equal($"pdh:processor:{instanceForFirstCpu}", first.ClockMhz.TargetId);
+        Assert.Equal(105, first.PerformancePercent.Measurement.Data);
+        Assert.Equal(CpuLiveRules.PerformanceSource, first.PerformancePercent.Measurement.Source);
     }
 
-    [Fact]
-    public void A_node_can_start_at_a_nonzero_processor_number()
+    [Theory]
+    [InlineData(0xC0000BB9u, 0x800007D5u, 0u, true, ValueStatus.Unsupported)]
+    [InlineData(0xC0000BDBu, 0x800007D5u, 0u, true, ValueStatus.Denied)]
+    [InlineData(0u, 0u, 0xC0000BFEu, false, ValueStatus.Timeout)]
+    [InlineData(0u, 0xC0000BFEu, 0u, true, ValueStatus.Timeout)]
+    [InlineData(0u, 0u, 0x800007D5u, true, ValueStatus.NotCollected)]
+    [InlineData(0u, 0u, 0x800007D5u, false, ValueStatus.Error)]
+    [InlineData(0u, 0x800007D5u, 0u, false, ValueStatus.Error)]
+    public void Pdh_reports_add_failure_denial_timeout_and_missing_baseline_separately(
+        uint add, uint collect, uint performance, bool noBaseline, ValueStatus expected)
     {
-        CpuLiveProcessor[] cpus =
-        [
-            new(new LogicalCpu(0, 7, 4, 1, 0), 12, 3000),
-            new(new LogicalCpu(1, 7, 6, 2, 0), 12, 3000),
-        ];
-        var map = CpuLiveRules.MapInstances(cpus, ["12,1", "12,0"]);
-        Assert.Equal("12,0", map[cpus[0].Cpu]);
-        Assert.Equal("12,1", map[cpus[1].Cpu]);
-        Assert.Empty(CpuLiveRules.MapInstances(cpus, ["7,4", "7,6"]));
+        Assert.Equal(expected, CpuLiveSession.ClockReadingState(add, collect, 0, performance, noBaseline).Status);
     }
 
     [Fact]
@@ -106,18 +104,34 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         var now = DateTimeOffset.UtcNow;
         Assert.Equal(ValueStatus.Denied, CpuThermalZones.Format(unchecked((int)0x80041003), false, [], now).State.Measurement.Status);
         Assert.Equal(ValueStatus.Unsupported, CpuThermalZones.Format(unchecked((int)0x80041010), false, [], now).State.Measurement.Status);
-        Assert.Equal("zoneMissing", CpuThermalZones.Format(0, true, [null, 0], now).State.Measurement.Detail);
-        Assert.Equal("zoneUnits", CpuThermalZones.Format(0, false, [3000], now).State.Measurement.Detail);
+        Assert.Equal("zoneMissing", CpuThermalZones.Format(0, true, [new("TZ00", null), new("TZ01", 0)], now).State.Measurement.Detail);
+        Assert.Equal("zoneUnits", CpuThermalZones.Format(0, false, [new("TZ00", 3000)], now).State.Measurement.Detail);
         Assert.True(CpuThermalZones.ConfirmsTenthsKelvin("0.1 K", null));
         Assert.True(CpuThermalZones.ConfirmsTenthsKelvin(null, "Temperature at thermal zone in tenths of degrees Kelvin"));
         Assert.False(CpuThermalZones.ConfirmsTenthsKelvin("Celsius", "tenths of degrees Kelvin"));
         Assert.False(CpuThermalZones.ConfirmsTenthsKelvin(null, null));
-        var zones = CpuThermalZones.Format(0, true, [3000, null], now).Zones;
+        var zones = CpuThermalZones.Format(0, true, [new("TZ00", 3000), new("TZ01", null)], now).Zones;
         Assert.Equal(26.85, zones[0].Measurement.Data, 6);
-        Assert.Equal("acpi:zone:1", zones[0].TargetId);
+        Assert.Equal("acpi:zone:TZ00", zones[0].TargetId);
         Assert.Equal(now, zones[0].CollectedUtc);
         Assert.Equal(ValueStatus.Unsupported, zones[1].Measurement.Status);
         Assert.Equal(ValueStatus.Unsupported, CpuLiveSample.NoTemperature.Status);
+    }
+
+    [Fact]
+    public void Acpi_zone_names_survive_reordering_and_disappearance()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var first = CpuThermalZones.Format(0, true, [new("TZ00", 3000), new("TZ01", 3200)], now);
+        var next = CpuThermalZones.Format(0, true, [new("TZ02", 3100), new("TZ01", 3200)], now.AddSeconds(2));
+        var zones = CpuThermalZones.WithGoneZones(first.Zones, next.Zones, next.State.CollectedUtc);
+
+        Assert.Equal("acpi:zone:TZ02", zones[0].TargetId);
+        Assert.Equal(first.Zones[1].TargetId, zones[1].TargetId);
+        Assert.Equal(first.Zones[1].Measurement, zones[1].Measurement);
+        Assert.Equal(first.Zones[0].TargetId, zones[2].TargetId);
+        Assert.Equal(ValueStatus.Gone, zones[2].Measurement.Status);
+        Assert.Equal(next.State.CollectedUtc, zones[2].CollectedUtc);
     }
 
     [Fact]
@@ -127,6 +141,7 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         var utilization = new SystemCpuSampler();
         var first = await Task.Run(() => session.Sample());
         Assert.DoesNotContain(first.Clocks, clock => clock.ClockMhz.Measurement.IsOk);
+        Assert.DoesNotContain(first.InstanceClocks, clock => clock.ClockMhz.Measurement.IsOk);
         Assert.False(first.PackagePowerWatts.Measurement.IsOk);
         Assert.Equal(ValueStatus.Unsupported, first.PackageTemperatureC.Measurement.Status);
         Assert.Equal(first.ClockState.CollectedUtc, first.PackageTemperatureC.CollectedUtc);
@@ -134,15 +149,15 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         await Task.Delay(CpuLiveSession.Period);
         var next = await Task.Run(() => session.Sample());
         output.WriteLine($"CPU utilization: {Show(utilization.Sample().Total)} %");
-        var mapped = next.Clocks.Count(clock => clock.PdhInstance is not null);
-        var estimates = next.Clocks.Count(clock => clock.ClockMhz.Measurement.IsOk);
-        output.WriteLine($"PDH mapped {mapped}/{next.Clocks.Count} logical CPUs, {estimates} estimates, interval {next.ClockState.IntervalMs:F0} ms");
-        foreach (var clock in next.Clocks.Take(4))
+        Assert.Empty(next.Clocks);
+        var estimates = next.InstanceClocks.Count(clock => clock.ClockMhz.Measurement.IsOk);
+        output.WriteLine($"Logical MHz: {Show(next.ClockState.Measurement)}; PDH names: {next.InstanceClocks.Count}, {estimates} estimates, interval {next.ClockState.IntervalMs:F0} ms");
+        foreach (var clock in next.InstanceClocks.Take(4))
         {
-            output.WriteLine($"{clock.PdhInstance} -> {clock.ClockMhz.TargetId}: {Show(clock.ClockMhz.Measurement)}");
+            output.WriteLine($"{clock.PdhInstance} ({clock.ClockMhz.TargetId}): {Show(clock.ClockMhz.Measurement)}");
         }
 
-        output.WriteLine($"ACPI {Show(next.ThermalZoneState.Measurement)}; package power {Show(next.PackagePowerWatts.Measurement)}");
+        output.WriteLine($"Package power {Show(next.PackagePowerWatts.Measurement)}");
     }
 
     private static string Show(Value<double> value) => value.IsOk ? $"{value.Data:F2} ({value.Source})" : $"{value.Status}: {value.Detail}";
