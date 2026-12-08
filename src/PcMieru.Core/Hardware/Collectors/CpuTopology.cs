@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Native;
 
@@ -10,6 +11,9 @@ internal readonly record struct GroupAffinity(int Group, ulong Mask);
 
 /// <summary>One PROCESSOR_GROUP_INFO of the RelationGroup record: how many processors the group has active and which bits they are.</summary>
 internal readonly record struct ProcessorGroupInfo(int Group, int ActiveProcessors, ulong ActiveMask);
+
+internal sealed record CpuCacheInstance(int Level, int Type, long SizeBytes, int LineBytes, IReadOnlyList<GroupAffinity> Affinities);
+internal sealed record CpuCoreAffinity(int EfficiencyClass, IReadOnlyList<GroupAffinity> Affinities);
 
 internal sealed record CpuTopology(
     int PhysicalCores,
@@ -29,6 +33,10 @@ internal sealed record CpuTopology(
 
     /// <summary>The per-group entries of the RelationGroup record (group number, active processor count, active mask); empty when Windows gave none.</summary>
     public IReadOnlyList<ProcessorGroupInfo> GroupInfos { get; init; } = [];
+
+    public IReadOnlyList<CpuCacheInstance>? CacheInstances { get; init; }
+
+    public IReadOnlyList<CpuCoreAffinity>? CoreAffinities { get; init; }
 
     public int ThreadsPerCore => PhysicalCores == 0 ? 0 : (int)Math.Round((double)LogicalProcessors / PhysicalCores);
 
@@ -55,8 +63,32 @@ internal sealed record CpuTopology(
         return Kernel32.GetLogicalProcessorInformationEx(0xFFFF, buffer, ref length) ? Parse(buffer.AsSpan(0, (int)length)) : null;
     }
 
+    internal const string Source = "winapi:GetLogicalProcessorInformationEx";
+
+    internal static Value<CpuTopology> ReadDetails()
+    {
+        try
+        {
+            uint length = 0;
+            Kernel32.GetLogicalProcessorInformationEx(0xFFFF, null, ref length);
+            if (length == 0)
+            {
+                return Probe.FromWin32<CpuTopology>(Marshal.GetLastWin32Error(), Source, "processor topology");
+            }
+
+            var buffer = new byte[length];
+            return Kernel32.GetLogicalProcessorInformationEx(0xFFFF, buffer, ref length)
+                ? Value.Ok(Parse(buffer.AsSpan(0, (int)length), includeAffinities: true), Source)
+                : Probe.FromWin32<CpuTopology>(Marshal.GetLastWin32Error(), Source, "processor topology");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return Probe.FromException<CpuTopology>(ex, Source);
+        }
+    }
+
     /// <summary>Pure parser over the SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX array.</summary>
-    public static CpuTopology Parse(ReadOnlySpan<byte> data)
+    public static CpuTopology Parse(ReadOnlySpan<byte> data, bool includeAffinities = false)
     {
         var cores = 0;
         var logical = 0;
@@ -68,13 +100,15 @@ internal sealed record CpuTopology(
         var cacheRecords = new Dictionary<(int Level, int Type, long Size, int Assoc, int Line), int>();
         var packageAffinities = new List<IReadOnlyList<GroupAffinity>>();
         var groupInfos = new List<ProcessorGroupInfo>();
+        var cacheInstances = includeAffinities ? new List<CpuCacheInstance>() : null;
+        var coreAffinities = includeAffinities ? new List<CpuCoreAffinity>() : null;
 
         var pos = 0;
         while (pos + 8 <= data.Length)
         {
             var relationship = BinaryPrimitives.ReadInt32LittleEndian(data[pos..]);
             var size = BinaryPrimitives.ReadInt32LittleEndian(data[(pos + 4)..]);
-            if (size < 8 || pos + size > data.Length)
+            if (size < 8 || size > data.Length - pos)
             {
                 break;
             }
@@ -95,6 +129,7 @@ internal sealed record CpuTopology(
 
                         classes[efficiency] = classes.GetValueOrDefault(efficiency) + 1;
                         int groupCount = BinaryPrimitives.ReadUInt16LittleEndian(record[30..]);
+                        coreAffinities?.Add(new CpuCoreAffinity(efficiency, ReadCompleteAffinities(record, 32, groupCount)));
                         for (var g = 0; g < groupCount && 32 + (g * 16) + 8 <= record.Length; g++)
                         {
                             logical += BitOperations.PopCount(BinaryPrimitives.ReadUInt64LittleEndian(record[(32 + (g * 16))..]));
@@ -115,6 +150,7 @@ internal sealed record CpuTopology(
                         var type = BinaryPrimitives.ReadInt32LittleEndian(record[16..]);
                         var key = (Level: (int)level, Type: type, Size: cacheSize, Assoc: (int)assoc, Line: line);
                         cacheRecords[key] = cacheRecords.GetValueOrDefault(key) + 1;
+                        cacheInstances?.Add(new CpuCacheInstance(level, type, cacheSize, line, ReadCacheAffinities(record)));
                     }
 
                     break;
@@ -150,7 +186,44 @@ internal sealed record CpuTopology(
         {
             PackageAffinities = packageAffinities,
             GroupInfos = groupInfos,
+            CacheInstances = cacheInstances,
+            CoreAffinities = coreAffinities,
         };
+    }
+
+    private static GroupAffinity[] ReadCacheAffinities(ReadOnlySpan<byte> record)
+    {
+        // Before GroupCount was defined, the count bytes were reserved and the record contained one GroupMask.
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(record[38..]);
+        if (count == 0 && record.Length == 56)
+        {
+            count = 1;
+        }
+
+        return ReadCompleteAffinities(record, 40, count);
+    }
+
+    private static GroupAffinity[] ReadCompleteAffinities(ReadOnlySpan<byte> record, int offset, int count)
+    {
+        if (count == 0 || offset + (count * 16) > record.Length)
+        {
+            return [];
+        }
+
+        var result = new GroupAffinity[count];
+        for (var i = 0; i < count; i++)
+        {
+            var entry = record[(offset + (i * 16))..];
+            var mask = BinaryPrimitives.ReadUInt64LittleEndian(entry);
+            if (mask == 0)
+            {
+                return [];
+            }
+
+            result[i] = new GroupAffinity(BinaryPrimitives.ReadUInt16LittleEndian(entry[8..]), mask);
+        }
+
+        return result;
     }
 
     /// <summary>

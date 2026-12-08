@@ -24,6 +24,10 @@ internal static partial class Kernel32
     public static extern bool IsProcessorFeaturePresent(uint feature);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll")]
+    public static extern ulong GetEnabledXStateFeatures();
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern SafeFileHandle CreateFileW(
         string fileName,

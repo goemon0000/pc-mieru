@@ -111,14 +111,7 @@ internal static class CpuCollector
         var leaf0 = X86Base.CpuId(0, 0);
         var vendor = Encoding.ASCII.GetString([.. BitConverter.GetBytes(leaf0.Ebx), .. BitConverter.GetBytes(leaf0.Edx), .. BitConverter.GetBytes(leaf0.Ecx)]);
         var leaf1 = X86Base.CpuId(1, 0);
-        var eax = (uint)leaf1.Eax;
-        var stepping = (int)(eax & 0xF);
-        var model = (int)((eax >> 4) & 0xF);
-        var family = (int)((eax >> 8) & 0xF);
-        var extModel = (int)((eax >> 16) & 0xF);
-        var extFamily = (int)((eax >> 20) & 0xFF);
-        var displayFamily = family == 0xF ? family + extFamily : family;
-        var displayModel = family is 0x6 or 0xF ? (extModel << 4) + model : model;
+        var (displayFamily, displayModel, stepping) = CpuIdRegisters.DecodeSignature((uint)leaf1.Eax);
         var hypervisor = ((uint)leaf1.Ecx & (1u << 31)) != 0;
         return new CpuIdentity(vendor, displayFamily, displayModel, stepping, hypervisor);
     }
@@ -193,7 +186,7 @@ internal static class CpuCollector
     }
 
     /// <summary>Windows' own nominal frequency (~MHz). Not a measurement of the current clock.</summary>
-    private static Value<int> BaseClock()
+    internal static Value<int> BaseClock()
     {
         const string source = "registry:CentralProcessor\\0\\~MHz (nominal)";
         try
@@ -236,8 +229,7 @@ internal static class CpuCollector
     }
 
     /// <summary>
-    /// .NET's IsSupported flags check CPUID and the OS-enabled state (XGETBV), so "AVX" here means "usable on this Windows",
-    /// not only "the silicon has it".
+    /// Legacy field for the existing hardware contract. It uses the process's .NET support flags.
     /// </summary>
     private static Value<IReadOnlyList<string>> InstructionSets()
     {

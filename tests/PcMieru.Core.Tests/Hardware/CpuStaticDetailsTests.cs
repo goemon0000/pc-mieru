@@ -1,0 +1,156 @@
+using System.Buffers.Binary;
+using System.Text;
+using PcMieru.Core.Hardware.Collectors;
+using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Hardware.Smbios;
+
+namespace PcMieru.Core.Tests.Hardware;
+
+public class CpuStaticDetailsTests
+{
+    [Fact]
+    public void Alder_Lake_signature_and_nominal_clocks_are_read_from_their_own_leaf()
+    {
+        var cpuid = Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 0x16);
+        var details = Build(cpuid);
+        Assert.Equal("Alder Lake / Intel Core 12th Gen", Field(details.Fields, "cpuGeneration").Data);
+        Assert.Equal("Golden Cove / Gracemont", Field(details.Fields, "microarchitecture").Data);
+        Assert.Equal(6, Field(details.Fields, "family").Data);
+        Assert.Equal(0x97, Field(details.Fields, "model").Data);
+        Assert.Equal(3200, Field(details.Fields, "cpuidBaseMhz").Data);
+        Assert.Equal(5200, Field(details.Fields, "cpuidMaxMhz").Data);
+        Assert.Equal(100, Field(details.Fields, "cpuidReferenceMhz").Data);
+        Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "smbiosExternalMhz").Status);
+    }
+
+    [Fact]
+    public void Raphael_uses_AMD_signature_and_a_documented_product()
+    {
+        var details = Build(Fixture("AuthenticAMD", 0xA60F12, "AMD Ryzen 9 7950X 16-Core Processor", 0x16));
+        Assert.Equal("Raphael / Ryzen 7000", Field(details.Fields, "cpuGeneration").Data);
+        Assert.Equal("Zen 4", Field(details.Fields, "microarchitecture").Data);
+        Assert.Equal(0x19, Field(details.Fields, "family").Data);
+        Assert.Equal(0x61, Field(details.Fields, "model").Data);
+        Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "cpuidReferenceMhz").Status);
+
+        var other = Build(Fixture("AuthenticAMD", 0xA60F12, "AMD Ryzen 9 7945HX", 7));
+        Assert.Equal(ValueStatus.Unsupported, Field(other.Fields, "cpuGeneration").Status);
+        Assert.Equal("Zen 4", Field(other.Fields, "microarchitecture").Data);
+    }
+
+    [Fact]
+    public void VM_with_hidden_leaves_never_reads_beyond_either_maximum()
+    {
+        var cpuid = new CpuIdDetails((leaf, subleaf) => (leaf, subleaf) switch
+        {
+            (0, 0) => new CpuIdRegisters(1, 0x756E6547, 0x6C65746E, 0x49656E69),
+            (1, 0) => new CpuIdRegisters(0x90672, Ecx: 1u << 31),
+            (0x80000000, 0) => new CpuIdRegisters(0x80000000),
+            _ => throw new InvalidOperationException($"unadvertised leaf {leaf:X}:{subleaf} was queried"),
+        });
+        var details = Build(cpuid);
+        Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "name").Status);
+        Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "cpuGeneration").Status);
+        Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaCpu", "AVX2").Status);
+        Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaOs", "AVX2").Status);
+        Assert.Equal(false, Instruction(details, "isaOs", "AVX").Data);
+    }
+
+    [Fact]
+    public void CPUID_Windows_and_process_flags_are_independent()
+    {
+        var cpuid = Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 7);
+        var details = Build(cpuid, xstate: Value.Ok(0x06UL, "test"));
+        Assert.Equal(true, Instruction(details, "isaCpu", "SSE4.2").Data);
+        Assert.Equal(false, Instruction(details, "isaOs", "SSE4.2").Data);
+        Assert.Equal(true, Instruction(details, "isaOs", "AVX2").Data);
+        Assert.Equal(false, Instruction(details, "isaProcess", "AVX2").Data);
+        Assert.Equal(true, Instruction(details, "isaCpu", "AVX-512F").Data);
+        Assert.Equal(false, Instruction(details, "isaOs", "AVX-512F").Data);
+        Assert.Equal(ValueStatus.Unsupported, Instruction(details, "isaCpu", "AVX-VNNI").Status);
+        var denied = Build(cpuid, xstate: Value.Denied<ulong>("test", "access denied"));
+        Assert.Equal(ValueStatus.Denied, Instruction(denied, "isaOs", "AVX2").Status);
+        Assert.Null(Instruction(denied, "isaOs", "AVX2").Data);
+        Assert.Equal(true, Instruction(Build(cpuid, Value.Ok(0xE6UL, "test")), "isaOs", "AVX-512F").Data);
+    }
+
+    [Fact]
+    public void Cache_instances_are_counted_once_and_preserve_group_and_processor_numbers()
+    {
+        var buffer = new byte[72];
+        Write(0, 2); // RelationCache
+        Write(4, buffer.Length);
+        buffer[8] = 3;
+        buffer[10] = 64;
+        Write(12, 32 * 1024 * 1024);
+        buffer[38] = 2;
+        Write(40, 0x0003);
+        Write(56, 0x00C0);
+        buffer[64] = 1;
+        var parsed = CpuTopology.Parse(buffer, includeAffinities: true);
+        var details = Build(Fixture("GenuineIntel", 0x90672, "Intel Core i9-12900K", 7), topology: parsed);
+        var l3 = Assert.Single(details.Sections, s => s.Id == "l3Static");
+        Assert.Equal(32L * 1024 * 1024, Field(details.Fields, "l3StaticBytes").Data);
+        Assert.Equal(64, Field(l3.Fields, "cacheLineBytes").Data);
+        Assert.Equal("0:0-1, 1:6-7", Field(l3.Fields, "cacheSharing").Data);
+        Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "l1DataBytes").Status);
+
+        buffer[38] = 3;
+        var truncated = CpuTopology.Parse(buffer, includeAffinities: true);
+        Assert.Empty(Assert.Single(truncated.CacheInstances!).Affinities);
+
+        void Write(int offset, int value) => BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset), value);
+    }
+
+    [Fact]
+    public void Deterministic_cache_fallback_gives_geometry_without_inventing_sharing_or_a_system_total()
+    {
+        var cpuid = new CpuIdDetails((leaf, subleaf) => (leaf, subleaf) switch
+        {
+            (0, 0) => new CpuIdRegisters(4, 0x756E6547, 0x6C65746E, 0x49656E69),
+            (1, 0) => new CpuIdRegisters(0x90672),
+            (4, 0) => new CpuIdRegisters(0x21, (7u << 22) | 63, 63), // 8 ways, 64 B, 64 sets
+            (4, 1) => new CpuIdRegisters(0),
+            (0x80000000, 0) => new CpuIdRegisters(0x80000000),
+            _ => throw new InvalidOperationException($"unadvertised leaf {leaf:X}:{subleaf} was queried"),
+        });
+        var details = Build(cpuid);
+        var l1d = Assert.Single(details.Sections, s => s.Id == "l1Data");
+        Assert.Equal(32768L, Field(l1d.Fields, "cacheSizeBytes").Data);
+        Assert.Equal(64, Field(l1d.Fields, "cacheLineBytes").Data);
+        Assert.Equal("cpuid:leaf04h", Field(l1d.Fields, "cacheLineBytes").Source);
+        Assert.Equal(ValueStatus.Unsupported, Field(l1d.Fields, "cacheSharing").Status);
+        Assert.Equal(ValueStatus.Unsupported, Field(details.Fields, "l1DataBytes").Status);
+    }
+
+    private static Value<object> Field(IReadOnlyList<StaticPartField> fields, string key) => Assert.Single(fields, f => f.Key == key).Value;
+    private static Value<object> Instruction(StaticPartDetails details, string section, string key) =>
+        Field(Assert.Single(details.Sections, s => s.Id == section).Fields, key);
+
+    private static StaticPartDetails Build(CpuIdDetails cpuid, Value<ulong>? xstate = null, CpuTopology? topology = null) =>
+        CpuStaticDetails.Build(cpuid, Value.Ok(topology ?? new CpuTopology(8, 16, 1, 1, 1, 8, new Dictionary<int, int>(), []), "test"),
+            Value.Ok(SmbiosTable.ParseStructures([], 3, 8), "test"), _ => Value.Ok(false, "test"),
+            () => xstate ?? Value.Ok(0UL, "test"), _ => false);
+
+    private static CpuIdDetails Fixture(string vendor, uint signature, string model, uint max)
+    {
+        var id = Encoding.ASCII.GetBytes(vendor);
+        var brand = Encoding.ASCII.GetBytes(model.PadRight(48));
+        return new CpuIdDetails((leaf, subleaf) => (leaf, subleaf) switch
+        {
+            (0, 0) => new CpuIdRegisters(max, Read(id, 0), Read(id, 8), Read(id, 4)),
+            (1, 0) => new CpuIdRegisters(signature, Ecx: (1u << 20) | (1u << 27) | (1u << 28)),
+            (4, 0) => new CpuIdRegisters(0),
+            (7, 0) => new CpuIdRegisters(0, Ebx: (1u << 5) | (1u << 16)),
+            (0x16, 0) when max >= 0x16 => new CpuIdRegisters(3200, 5200, 100),
+            (0x80000000, 0) => new CpuIdRegisters(0x80000004),
+            (0x80000001, 0) => new CpuIdRegisters(0),
+            (>= 0x80000002 and <= 0x80000004, 0) => BrandLeaf((int)(leaf - 0x80000002) * 16),
+            _ => throw new InvalidOperationException($"unadvertised leaf {leaf:X}:{subleaf} was queried"),
+        });
+
+        CpuIdRegisters BrandLeaf(int offset) =>
+            new(Read(brand, offset), Read(brand, offset + 4), Read(brand, offset + 8), Read(brand, offset + 12));
+        static uint Read(byte[] bytes, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset));
+    }
+}
