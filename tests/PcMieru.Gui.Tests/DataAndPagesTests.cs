@@ -806,7 +806,67 @@ public class DataAndPagesTests
     }
 
     [Fact]
-    public void Five_cpu_overview_round_trips_keep_one_blocked_call_per_source_and_stop_the_timer()
+    public void Open_cpu_panel_expires_the_last_pdh_and_wmi_values_when_the_next_reads_stall()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var release = new ManualResetEventSlim();
+            var thermalCalls = 0;
+            var session = new LiveSessionFixture(read =>
+            {
+                if (read > 1)
+                {
+                    release.Wait(TimeSpan.FromSeconds(10));
+                }
+
+                var sample = LivePoint(first: false);
+                var performance = sample.ClockState with { Measurement = Value.Ok(130.0, "PDH") };
+                return sample with { InstanceClocks = [new("12,0", sample.ClockState, performance)] };
+            });
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                CpuLiveSessionFactory = () => session,
+                CpuThermalReader = _ =>
+                {
+                    if (Interlocked.Increment(ref thermalCalls) > 1)
+                    {
+                        release.Wait(TimeSpan.FromSeconds(10));
+                    }
+
+                    return CpuThermalZones.Format(0, true, [new("TZ00", 3000)], DateTimeOffset.UtcNow);
+                },
+            };
+            using var form = new MainForm(context);
+            try
+            {
+                form.Show();
+                context.Navigate("performance", argument: "cpu");
+                var page = Assert.IsType<PerformancePage>(form.CurrentPage);
+                var readings = new[] { "55 W", "4900 MHz", "130 %", "26.9 °C" };
+                string Rows() => page.CpuLive?.RowsText ?? "";
+                // A completed sample is still usable for the two-second sampling period in §3.1.
+                Assert.True(Ui.PumpUntil(() => readings.All(value => Rows().Contains(value, StringComparison.Ordinal))));
+                Assert.DoesNotContain("Timed out", Rows(), StringComparison.Ordinal);
+                Assert.True(Ui.PumpUntil(() => session.Reads == 2 && Volatile.Read(ref thermalCalls) == 2
+                    && Rows().Split(Environment.NewLine).Count(row => row.Contains("Timed out", StringComparison.Ordinal)) == 3,
+                    5000), Rows());
+                Assert.All(readings, value => Assert.DoesNotContain(value, Rows(), StringComparison.Ordinal));
+            }
+            finally
+            {
+                release.Set();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Five_cpu_overview_round_trips_keep_one_blocked_call_per_source_and_stop_the_timer(bool waitForDeadline)
     {
         Ui.Run(_ =>
         {
@@ -853,9 +913,18 @@ public class DataAndPagesTests
                     Assert.True(form.ShowPage("performance"));
                     Assert.Equal(1, CpuLivePanel.ActiveSamplingTimers);
                     var panel = Assert.IsType<CpuLivePanel>(page.CpuLive);
-                    Assert.Equal(3, panel.RowsText.Split(Environment.NewLine).Count(row =>
-                        row.Contains("Timed out", StringComparison.Ordinal)));
+                    Assert.Equal(3, CountRows(panel, "Not collected"));
+                    Assert.Equal(0, CountRows(panel, "Timed out"));
                     Assert.False(Assert.Single(sessions).Disposed);
+                    Assert.Equal(1, Volatile.Read(ref thermalCalls));
+                }
+
+                var current = Assert.IsType<CpuLivePanel>(page.CpuLive);
+                if (waitForDeadline)
+                {
+                    Assert.True(Ui.PumpUntil(() => CountRows(current, "Timed out") == 3, 5000));
+                    Assert.Equal(0, CountRows(current, "Not collected"));
+                    Assert.Single(sessions);
                     Assert.Equal(1, Volatile.Read(ref thermalCalls));
                 }
 
@@ -871,6 +940,9 @@ public class DataAndPagesTests
                 release.Set();
             }
         });
+
+        static int CountRows(CpuLivePanel panel, string status) => panel.RowsText.Split(Environment.NewLine)
+            .Count(row => row.Contains(status, StringComparison.Ordinal));
     }
 
     [Fact]

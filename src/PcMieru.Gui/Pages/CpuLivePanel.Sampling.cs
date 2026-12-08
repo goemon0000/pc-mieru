@@ -11,25 +11,28 @@ internal sealed partial class CpuLivePanel
     private sealed class SamplingRun(
         CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, ThermalPoint>? readThermal)
     {
-        private static int _pdhInUse;
-        private static int _thermalInUse;
+        // Each slot retains its original deadline until the worker releases it, including after navigation.
+        private static long _pdhDeadline;
+        private static long _thermalDeadline;
+        private static readonly int PeriodMs = (int)CpuLiveSession.Period.TotalMilliseconds;
+        private const int RetryMs = 100;
         internal static int TimerCount;
         private readonly WeakReference<CpuLivePanel> _panel = new(panel);
         private readonly CancellationTokenSource _stop = new();
-        private readonly System.Windows.Forms.Timer _timer = new() { Interval = (int)CpuLiveSession.Period.TotalMilliseconds };
+        private readonly System.Windows.Forms.Timer _timer = new();
 
         private ICpuLiveSession? _session;
         private Task<CpuLiveSample>? _pdhRead;
         private bool _ownsPdh;
         private bool _readingThermal;
-        private bool _thermalTimedOut;
+        private long _nextPdh;
+        private long _nextThermal;
         private bool _thermalUnavailable;
         private IReadOnlyList<CpuLiveValue> _previousZones = [];
 
         public void Start()
         {
             _timer.Tick += Tick;
-            _timer.Start();
             Interlocked.Increment(ref TimerCount);
             Tick(null, EventArgs.Empty);
         }
@@ -61,37 +64,118 @@ internal sealed partial class CpuLivePanel
 
         private void Tick(object? sender, EventArgs e)
         {
-            if (_pdhRead is null)
-            {
-                if (_ownsPdh || Interlocked.CompareExchange(ref _pdhInUse, 1, 0) == 0)
-                {
-                    _ownsPdh = true;
-                    _ = CollectPdh(_stop.Token);
-                }
-                else if (CurrentPanel() is { } current)
-                {
-                    current.SetPdhTimeout();
-                }
-            }
-
-            if (readThermal is null || _thermalUnavailable)
+            if (CurrentPanel() is not { } current)
             {
                 return;
             }
 
-            if (!_readingThermal && Interlocked.CompareExchange(ref _thermalInUse, 1, 0) == 0)
+            var now = Environment.TickCount64;
+            var deadline = now + PeriodMs;
+            if (_pdhRead is null && now >= _nextPdh)
             {
-                _ = CollectThermal(readThermal, _stop.Token);
+                if (_ownsPdh || Interlocked.CompareExchange(ref _pdhDeadline, deadline, 0) == 0)
+                {
+                    _ownsPdh = true;
+                    Volatile.Write(ref _pdhDeadline, deadline);
+                    _nextPdh = deadline;
+                    _ = CollectPdh(deadline, _stop.Token);
+                }
+                else
+                {
+                    _nextPdh = now + RetryMs;
+                }
             }
-            else
+
+            if (readThermal is not null && !_thermalUnavailable && !_readingThermal && now >= _nextThermal)
             {
-                _thermalTimedOut = true;
-                AcceptThermal((new("acpi:zones", DateTimeOffset.UtcNow, 0,
+                if (Interlocked.CompareExchange(ref _thermalDeadline, deadline, 0) == 0)
+                {
+                    _nextThermal = deadline;
+                    _ = CollectThermal(readThermal, deadline, _stop.Token);
+                }
+                else
+                {
+                    _nextThermal = now + RetryMs;
+                }
+            }
+
+            Schedule(current);
+        }
+
+        private void Schedule(CpuLivePanel current)
+        {
+            var now = Environment.TickCount64;
+            var utc = DateTimeOffset.UtcNow;
+            var next = long.MaxValue;
+
+            void Watch(long deadline, Action expire)
+            {
+                if (deadline == 0)
+                {
+                    return;
+                }
+
+                if (now >= deadline)
+                {
+                    expire();
+                }
+                else
+                {
+                    next = Math.Min(next, deadline);
+                }
+            }
+
+            if (_pdhRead is not null || !_ownsPdh)
+            {
+                Watch(Volatile.Read(ref _pdhDeadline), current.SetPdhTimeout);
+            }
+
+            if (current._latest is { } last)
+            {
+                Watch(now + RemainingMs(last.ClockState.CollectedUtc, utc), current.SetPdhTimeout);
+            }
+
+            if (_pdhRead is null)
+            {
+                next = Math.Min(next, _nextPdh);
+            }
+
+            // If a result is late, keep waiting on the same worker without showing its old values.
+            if (readThermal is not null && !_thermalUnavailable)
+            {
+                Watch(Volatile.Read(ref _thermalDeadline), SetThermalTimeout);
+                if (!_readingThermal)
+                {
+                    next = Math.Min(next, _nextThermal);
+                }
+            }
+
+            if (current._thermal is { } thermal && thermal.State.Measurement.IsOk)
+            {
+                Watch(now + RemainingMs(thermal.State.CollectedUtc, utc), SetThermalTimeout);
+            }
+
+            _timer.Stop();
+            if (next != long.MaxValue)
+            {
+                _timer.Interval = (int)Math.Clamp(next - Environment.TickCount64, 1, PeriodMs);
+                _timer.Start();
+            }
+        }
+
+        private static long RemainingMs(DateTimeOffset collected, DateTimeOffset now) =>
+            (long)Math.Ceiling((collected.Add(CpuLiveSession.Period) - now).TotalMilliseconds);
+
+        private void SetThermalTimeout()
+        {
+            if (CurrentPanel() is { } current && current._thermal?.State.Measurement.Status != ValueStatus.Timeout)
+            {
+                current.SetThermalPoint((new("acpi:zones", DateTimeOffset.UtcNow, 0,
                     Value.Missing<double>(ValueStatus.Timeout, CpuThermalZones.Source)), []));
             }
         }
 
-        private async Task CollectPdh(CancellationToken token)
+        private async Task CollectPdh(long deadline, CancellationToken token)
         {
             var read = Task.Run(() =>
             {
@@ -102,18 +186,35 @@ internal sealed partial class CpuLivePanel
             try
             {
                 var point = await read.WaitAsync(token);
-                CurrentPanel()?.SetPdhPoint(point, ValueStatus.NotCollected);
+                if (CurrentPanel() is { } current)
+                {
+                    if (Environment.TickCount64 >= deadline || RemainingMs(point.ClockState.CollectedUtc, DateTimeOffset.UtcNow) <= 0)
+                    {
+                        current.SetPdhTimeout();
+                    }
+                    else
+                    {
+                        current.SetPdhPoint(point, ValueStatus.NotCollected);
+                    }
+                }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                CurrentPanel()?.SetPdhPoint(null, ValueStatus.Error);
+                if (CurrentPanel() is { } current)
+                {
+                    current.SetPdhPoint(null, Environment.TickCount64 >= deadline ? ValueStatus.Timeout : ValueStatus.Error);
+                }
             }
             finally
             {
                 _pdhRead = null;
+                if (CurrentPanel() is { } current)
+                {
+                    Schedule(current);
+                }
             }
         }
 
@@ -139,24 +240,28 @@ internal sealed partial class CpuLivePanel
                 finally
                 {
                     _session = null;
-                    Volatile.Write(ref _pdhInUse, 0);
+                    Volatile.Write(ref _pdhDeadline, 0);
                 }
             }
         }
 
-        private async Task CollectThermal(Func<CancellationToken, ThermalPoint> read, CancellationToken token)
+        private async Task CollectThermal(Func<CancellationToken, ThermalPoint> read, long deadline, CancellationToken token)
         {
             _readingThermal = true;
-            _thermalTimedOut = false;
             try
             {
                 // The detached worker captures only the reader and token. It keeps the
                 // process-wide slot even if the current panel stops waiting for it.
                 var point = await Task.Run(() => ReadThermal(read, token)).WaitAsync(token);
                 _thermalUnavailable = point.State.Measurement.Detail == "zoneClassMissing";
-                if (!_thermalTimedOut || _thermalUnavailable)
+                if (_thermalUnavailable || (Environment.TickCount64 < deadline
+                    && RemainingMs(point.State.CollectedUtc, DateTimeOffset.UtcNow) > 0))
                 {
                     AcceptThermal(point);
+                }
+                else
+                {
+                    SetThermalTimeout();
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -164,12 +269,23 @@ internal sealed partial class CpuLivePanel
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                AcceptThermal((new("acpi:zones", DateTimeOffset.UtcNow, 0,
-                    Value.Failed<double>(CpuThermalZones.Source)), []));
+                if (Environment.TickCount64 >= deadline)
+                {
+                    SetThermalTimeout();
+                }
+                else
+                {
+                    AcceptThermal((new("acpi:zones", DateTimeOffset.UtcNow, 0,
+                        Value.Failed<double>(CpuThermalZones.Source)), []));
+                }
             }
             finally
             {
                 _readingThermal = false;
+                if (CurrentPanel() is { } current)
+                {
+                    Schedule(current);
+                }
             }
         }
 
@@ -182,7 +298,7 @@ internal sealed partial class CpuLivePanel
             }
             finally
             {
-                Volatile.Write(ref _thermalInUse, 0);
+                Volatile.Write(ref _thermalDeadline, 0);
             }
         }
 
