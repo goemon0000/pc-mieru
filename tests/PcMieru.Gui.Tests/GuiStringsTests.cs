@@ -11,7 +11,7 @@ public partial class GuiStringsTests
     [GeneratedRegex("\\{([a-zA-Z0-9_]+)\\}")]
     private static partial Regex Placeholder();
 
-    private static readonly StringEntry[] All = [.. GuiStrings.All, .. StaticHardwareStrings.CreateEntries(), .. PcMieru.Checks.RecordStrings.All];
+    private static readonly StringEntry[] All = [.. GuiStrings.All, .. StaticHardwareStrings.CreateEntries(), .. CpuLiveStrings.All, .. PcMieru.Checks.RecordStrings.All];
 
     private static readonly HashSet<string> Registered = All.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
 

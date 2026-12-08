@@ -715,6 +715,11 @@ internal sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x0218 && CurrentPage is PerformancePage performance) // WM_POWERBROADCAST
+        {
+            performance.OnPowerBroadcast((long)m.WParam);
+        }
+
         // A device change or resume makes both parts views stale, even when the parts page is hidden.
         var devicesChanged = DeviceChange.Handle(m, _context.Services.Hardware);
         if (devicesChanged || DeviceChange.AffectsStaticDetails(m.Msg, m.WParam))

@@ -7,6 +7,8 @@ namespace PcMieru.Gui;
 /// <summary>Everything a page may use. Pages take this in their constructor and never reach for a global.</summary>
 internal sealed class GuiContext
 {
+    internal Func<PcMieru.Core.Collection.ICpuLiveSession>? CpuLiveSessionFactory { get; set; }
+
     /// <param name="netMeter">The network meter the pages control. Null: the one in <paramref name="services"/>. A test passes its own.</param>
     /// <param name="checks">The window's one check run. Null: the real one, or the fake one with <c>--fakes</c> (made without reading or creating anything, see <see cref="CheckComposition"/>). A test passes its own.</param>
     /// <param name="buildCode">The maker of the configuration code (PCB1). Null: the Windows one, or the sample one with <c>--fakes</c> (making either reads nothing). A test passes its own.</param>

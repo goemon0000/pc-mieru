@@ -32,6 +32,8 @@ internal sealed class PerformancePage : PageBase
     private readonly ToneLabel[] _values = new ToneLabel[PerfMetrics.MaxStats];
     private readonly string?[] _tipText = new string?[PerfMetrics.MaxStats];
     private readonly ToolTip _tips = new() { ShowAlways = true };
+    private readonly Panel _right;
+    private CpuLivePanel? _cpuLive;
 
     private List<PerfPanel> _panels = [];
     private PerfPanel? _current;
@@ -43,6 +45,8 @@ internal sealed class PerformancePage : PageBase
     private bool _layingOut;
     private int _scaleMs;
     private string? _wanted;
+    private bool _active;
+    private bool _suspended;
 
     public PerformancePage(GuiContext context)
         : base(context, "performance", "gui.nav.performance")
@@ -113,15 +117,16 @@ internal sealed class PerformancePage : PageBase
         }
 
         var bar = PageLayout.Bar("perfHead", pad, [_heading, _detail], [_perCore]);
-        var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, pad), Name = "perfRight" };
-        right.Controls.Add(_graphHost);
-        right.Controls.Add(_coreHost);
-        right.Controls.Add(_listNote);
-        right.Controls.Add(_note);
-        right.Controls.Add(_stats);
-        right.Controls.Add(bar);
+        _right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, pad), Name = "perfRight" };
+        _right.Controls.Add(_graphHost);
+        _right.Controls.Add(_coreHost);
+        _right.Controls.Add(_listNote);
+        _right.Controls.Add(_note);
+        _right.Controls.Add(_stats);
+        _right.Controls.Add(bar);
+        _right.SizeChanged += (_, _) => FitCpuLive();
 
-        Controls.Add(right);
+        Controls.Add(_right);
         Controls.Add(_list);
         _list.TabIndex = 0;
         _perCore.TabIndex = 1;
@@ -141,12 +146,21 @@ internal sealed class PerformancePage : PageBase
 
     internal GraphControl[] Graphs => _graphs;
 
+    internal CpuLivePanel? CpuLive => _cpuLive;
+
     internal IReadOnlyList<string> ShownStats => _values.Where(v => v.Visible).Select(v => _captions[Array.IndexOf(_values, v)].Text + ": " + v.Text).ToList();
 
     public override void OnActivated()
     {
         Context.Pump.Sampled -= OnSampled;
         Context.Pump.Sampled += OnSampled;
+        Context.Pump.StateChanged -= UpdateCpuLive;
+        Context.Pump.StateChanged += UpdateCpuLive;
+        if (Context.NavigationArgument is { Length: > 0 } argument)
+        {
+            Select(argument);
+        }
+
         if (!_factsRequested)
         {
             _factsRequested = true;
@@ -157,9 +171,64 @@ internal sealed class PerformancePage : PageBase
         {
             OnSampled(latest);
         }
+
+        _active = true;
+        UpdateCpuLive();
     }
 
-    public override void OnDeactivated() => Context.Pump.Sampled -= OnSampled;
+    public override void OnDeactivated()
+    {
+        _active = false;
+        Context.Pump.Sampled -= OnSampled;
+        Context.Pump.StateChanged -= UpdateCpuLive;
+        UpdateCpuLive();
+    }
+
+    internal void OnPowerBroadcast(long notification)
+    {
+        switch (notification)
+        {
+            case 0x0004: // PBT_APMSUSPEND
+                _suspended = true;
+                break;
+            case 0x0012: // PBT_APMRESUMEAUTOMATIC
+                _cpuLive?.SetSampling(false);
+                _suspended = false;
+                break;
+            default:
+                return;
+        }
+
+        UpdateCpuLive();
+    }
+
+    private void UpdateCpuLive()
+    {
+        var selected = _active && _current is { Kind: PerfKind.Cpu };
+        if (selected && _cpuLive is null)
+        {
+            _cpuLive = new CpuLivePanel(Context, Px(16));
+            _right.Controls.Add(_cpuLive);
+            _right.Controls.SetChildIndex(_cpuLive, 2);
+            Context.Theme.Apply(_cpuLive);
+            _cpuLive.ApplyLanguage();
+            FitCpuLive();
+        }
+
+        if (_cpuLive is { } live)
+        {
+            live.Visible = selected;
+            live.SetSampling(selected && !_suspended && Context.Pump.Running && !Context.Pump.SlowMode);
+        }
+    }
+
+    private void FitCpuLive()
+    {
+        if (_cpuLive is { } live)
+        {
+            live.Height = Math.Min(Px(230), _right.ClientSize.Height * 2 / 5);
+        }
+    }
 
     public override void OnNavigatedTo(ProcessKey? process)
     {
@@ -180,6 +249,7 @@ internal sealed class PerformancePage : PageBase
 
     public override void ApplyLanguage()
     {
+        _cpuLive?.ApplyLanguage();
         _perCore.Text = Strings.Get("gui.perf.percore");
         _list.AccessibleName = Strings.Get("gui.nav.performance");
         UpdateTimeScale(force: true);
@@ -204,7 +274,7 @@ internal sealed class PerformancePage : PageBase
     {
         if (disposing)
         {
-            Context.Pump.Sampled -= OnSampled;
+            OnDeactivated();
             Context.NetworkUnitChanged -= OnNetworkUnitChanged;
             _tips.Dispose();
         }
@@ -322,6 +392,7 @@ internal sealed class PerformancePage : PageBase
     {
         var index = _list.SelectedIndex;
         _current = index >= 0 && index < _panels.Count ? _panels[index] : null;
+        UpdateCpuLive();
         if (_current is null)
         {
             return;
