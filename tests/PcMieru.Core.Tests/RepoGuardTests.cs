@@ -182,7 +182,7 @@ public class RepoGuardTests
         {
             foreach (var path in Directory.EnumerateFiles(Path.Combine(Root, folder), "*.*", SearchOption.AllDirectories))
             {
-                var relative = Path.GetRelativePath(Root, path).Replace('\', '/');
+                var relative = Path.GetRelativePath(Root, path).Replace('\\', '/');
                 if (Path.GetExtension(path) is not (".cs" or ".ps1") ||
                     relative.Contains("/obj/", StringComparison.Ordinal) || relative.Contains("/bin/", StringComparison.Ordinal))
                 {
