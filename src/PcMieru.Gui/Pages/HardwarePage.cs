@@ -41,6 +41,7 @@ internal sealed class HardwarePage : PageBase
     private string _selectedId = "cpu";
     private bool _expertOpen;
     private bool _loaded;
+    private bool _reloadNeeded;
     private CancellationTokenSource? _loadCancel;
     private bool _active;
     private bool _building;
@@ -143,14 +144,14 @@ internal sealed class HardwarePage : PageBase
 
     internal PartsRow? RowAt(int index) => index >= 0 && index < _lines.Count ? _lines[index].Row : null;
 
-    public override bool IsReady => _loaded;
+    public override bool IsReady => _loaded && !_reloadNeeded;
 
     internal bool Loaded => _loaded;
 
     public override void OnActivated()
     {
         _active = true;
-        if (!_loaded && _loadCancel is null)
+        if (!IsReady && _loadCancel is null)
         {
             Run(() => LoadAsync(invalidate: false));
         }
@@ -159,7 +160,11 @@ internal sealed class HardwarePage : PageBase
     public override void OnDeactivated()
     {
         _active = false;
-        _loadCancel?.Cancel();
+        if (_loadCancel is { } load)
+        {
+            _reloadNeeded = true;
+            load.Cancel();
+        }
     }
 
     public override void RefreshNow() => Run(() => LoadAsync(invalidate: true));
@@ -283,7 +288,7 @@ internal sealed class HardwarePage : PageBase
             {
                 _reload.Enabled = true;
                 UpdateStamp();
-                if (cancel.IsCancellationRequested && _active && !_loaded)
+                if (cancel.IsCancellationRequested && _active)
                 {
                     OnActivated();
                 }
@@ -298,6 +303,7 @@ internal sealed class HardwarePage : PageBase
         _collected = info.CollectedAtUtc;
         _nodes = _root is null ? [] : PartsModel.Build(_root);
         _loaded = true;
+        _reloadNeeded = false;
         RebuildTree();
         if (_restore is { } saved)
         {
