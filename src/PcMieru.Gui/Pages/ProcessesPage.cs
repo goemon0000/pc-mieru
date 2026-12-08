@@ -633,9 +633,8 @@ internal sealed partial class ProcessesPage : PageBase
             }
         }
 
-        // A saved set that is exactly the old factory default (PID and both I/O columns, no Disk) was never a choice:
-        // it moves to the new default. Anything the user changed is kept as it is.
-        if (_shown.Count == LegacyDefault.Length && LegacyDefault.All(_shown.Contains))
+        // Migrate the old factory default on the first load. A recreated page reads the columns saved by the user in this window.
+        if (Context.ProcessView is null && _shown.Count == LegacyDefault.Length && LegacyDefault.All(_shown.Contains))
         {
             _shown.Clear();
         }
