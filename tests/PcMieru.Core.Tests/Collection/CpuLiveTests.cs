@@ -152,7 +152,7 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
 
     [Theory]
     [InlineData(0x00040004u, "WBEM_S_TIMEDOUT", ValueStatus.Timeout)]
-    [InlineData(0x80041032u, "WBEM_E_CALL_CANCELLED", ValueStatus.Timeout)]
+    [InlineData(0x80041032u, "WBEM_E_CALL_CANCELLED", ValueStatus.Error)]
     [InlineData(0x80041069u, "WBEM_E_TIMED_OUT", ValueStatus.Timeout)]
     [InlineData(0x80041088u, "WBEM_E_PROVIDER_TIMED_OUT", ValueStatus.Timeout)]
     [InlineData(0x800705B4u, "HRESULT_FROM_WIN32(ERROR_TIMEOUT)", ValueStatus.Timeout)]

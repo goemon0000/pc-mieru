@@ -6,7 +6,9 @@ namespace PcMieru.Gui;
 internal sealed partial class CpuLivePanel : Panel
 {
     private readonly Func<ICpuLiveSession> _open;
-    private readonly Func<CancellationToken, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? _readThermal;
+    private readonly Func<long> _now;
+    private readonly bool _manualSampling;
+    private readonly Func<CancellationToken, CpuLiveRead, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? _readThermal;
     private readonly WrapLabel _rows = new() { Name = "cpuLiveRows", UseMnemonic = false };
     private readonly WrapLabel _notes = new() { UseMnemonic = false };
     private SamplingRun? _run;
@@ -14,12 +16,19 @@ internal sealed partial class CpuLivePanel : Panel
     private (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? _thermal;
     private ValueStatus _pdhStatus = ValueStatus.NotCollected;
 
-    public CpuLivePanel(GuiContext context, int padding)
+    public CpuLivePanel(GuiContext context, int padding,
+        Func<CancellationToken, CpuLiveRead, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? readThermal = null,
+        bool manualSampling = false)
     {
+        var clock = context.CpuLiveClock;
+        _now = clock ?? (static () => Environment.TickCount64);
+        _manualSampling = manualSampling;
         var fakes = context.Services.Options.ForceFakes;
         _open = context.CpuLiveSessionFactory ?? (fakes
             ? static () => new FakeSession() : static () => new CpuLiveSession());
-        _readThermal = context.CpuThermalReader ?? (fakes ? null : CpuThermalZones.Read);
+        _readThermal = readThermal ?? (context.CpuThermalReader is { } fixture
+            ? (token, read) => CpuLiveRead.Call(read, token, () => fixture(token))
+            : fakes ? null : CpuThermalZones.Read);
         Name = "perfCpuLive";
         Dock = DockStyle.Bottom;
         SetStyle(ControlStyles.Selectable, true);
@@ -31,6 +40,8 @@ internal sealed partial class CpuLivePanel : Panel
     }
 
     internal string RowsText => _rows.Text + Environment.NewLine + _notes.Text;
+
+    internal void RefreshSampling() => _run?.Refresh();
 
     public void SetSampling(bool on)
     {

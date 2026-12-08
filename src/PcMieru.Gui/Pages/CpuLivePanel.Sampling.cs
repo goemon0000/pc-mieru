@@ -6,27 +6,29 @@ namespace PcMieru.Gui;
 internal sealed partial class CpuLivePanel
 {
     internal static int ActiveSamplingTimers => Volatile.Read(ref SamplingRun.TimerCount);
+    internal static bool SamplingWorkersIdle => SamplingRun.WorkersIdle;
 
     // The UI owns the timer and the displayed values. Native calls run on workers.
     private sealed class SamplingRun(
-        CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, ThermalPoint>? readThermal)
+        CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, CpuLiveRead, ThermalPoint>? readThermal)
     {
-        // Each slot retains its original deadline until the worker releases it, including after navigation.
-        private static long _pdhDeadline;
-        private static long _thermalDeadline;
         private static readonly int PeriodMs = (int)CpuLiveSession.Period.TotalMilliseconds;
         private const int RetryMs = 100;
+        private static CpuLiveRead? _pdhSlot;
+        private static CpuLiveRead? _thermalSlot;
         internal static int TimerCount;
+        internal static bool WorkersIdle => Volatile.Read(ref _pdhSlot) is null && Volatile.Read(ref _thermalSlot) is null;
         private readonly WeakReference<CpuLivePanel> _panel = new(panel);
+        private readonly Func<long> _now = panel._now;
         private readonly CancellationTokenSource _stop = new();
         private readonly System.Windows.Forms.Timer _timer = new();
+        private readonly SourceWait _pdh = new(panel._now);
+        private readonly SourceWait _thermal = new(panel._now);
 
         private ICpuLiveSession? _session;
         private Task<CpuLiveSample>? _pdhRead;
         private bool _ownsPdh;
         private bool _readingThermal;
-        private long _nextPdh;
-        private long _nextThermal;
         private bool _thermalUnavailable;
         private IReadOnlyList<CpuLiveValue> _previousZones = [];
 
@@ -34,8 +36,10 @@ internal sealed partial class CpuLivePanel
         {
             _timer.Tick += Tick;
             Interlocked.Increment(ref TimerCount);
-            Tick(null, EventArgs.Empty);
+            Refresh();
         }
+
+        internal void Refresh() => Tick(null, EventArgs.Empty);
 
         public void Stop()
         {
@@ -69,34 +73,17 @@ internal sealed partial class CpuLivePanel
                 return;
             }
 
-            var now = Environment.TickCount64;
-            var deadline = now + PeriodMs;
-            if (_pdhRead is null && now >= _nextPdh)
+            var now = _now();
+            if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, _ownsPdh))
             {
-                if (_ownsPdh || Interlocked.CompareExchange(ref _pdhDeadline, deadline, 0) == 0)
-                {
-                    _ownsPdh = true;
-                    Volatile.Write(ref _pdhDeadline, deadline);
-                    _nextPdh = deadline;
-                    _ = CollectPdh(deadline, _stop.Token);
-                }
-                else
-                {
-                    _nextPdh = now + RetryMs;
-                }
+                _ownsPdh = true;
+                _ = CollectPdh(_stop.Token);
             }
 
-            if (readThermal is not null && !_thermalUnavailable && !_readingThermal && now >= _nextThermal)
+            if (readThermal is not null && !_thermalUnavailable && !_readingThermal
+                && _thermal.TryStart(ref _thermalSlot, now))
             {
-                if (Interlocked.CompareExchange(ref _thermalDeadline, deadline, 0) == 0)
-                {
-                    _nextThermal = deadline;
-                    _ = CollectThermal(readThermal, deadline, _stop.Token);
-                }
-                else
-                {
-                    _nextThermal = now + RetryMs;
-                }
+                _ = CollectThermal(readThermal, _stop.Token);
             }
 
             Schedule(current);
@@ -104,17 +91,66 @@ internal sealed partial class CpuLivePanel
 
         private void Schedule(CpuLivePanel current)
         {
-            var now = Environment.TickCount64;
-            var utc = DateTimeOffset.UtcNow;
-            var next = long.MaxValue;
-
-            void Watch(long deadline, Action expire)
+            var now = _now();
+            var next = _pdh.Check(now, _pdhRead is not null, Volatile.Read(ref _pdhSlot), current.SetPdhTimeout);
+            if (readThermal is not null && !_thermalUnavailable)
             {
-                if (deadline == 0)
+                next = Math.Min(next, _thermal.Check(now, _readingThermal, Volatile.Read(ref _thermalSlot), SetThermalTimeout));
+            }
+
+            _timer.Stop();
+            if (!current._manualSampling && next != long.MaxValue)
+            {
+                _timer.Interval = (int)Math.Clamp(next - _now(), 1, PeriodMs);
+                _timer.Start();
+            }
+        }
+
+        // Waiting for the slot and waiting for a native call have independent lifetimes.
+        // In particular a worker keeps its slot through cleanup after the last call ends.
+        private sealed class SourceWait(Func<long> now)
+        {
+            public CpuLiveRead Read { get; } = new(now);
+            private long _next;
+            private long? _waitDeadline;
+
+            public bool TryStart(ref CpuLiveRead? slot, long now, bool ownsSlot = false)
+            {
+                if (now < _next)
                 {
-                    return;
+                    return false;
                 }
 
+                if (!ownsSlot && Interlocked.CompareExchange(ref slot, Read, null) is not null)
+                {
+                    _waitDeadline ??= now + PeriodMs;
+                    _next = now + RetryMs;
+                    return false;
+                }
+
+                _waitDeadline = null;
+                _next = now + PeriodMs;
+                Read.Reset();
+                return true;
+            }
+
+            public long Check(long now, bool running, CpuLiveRead? slot, Action expire)
+            {
+                var next = running ? now + RetryMs : _next;
+                if (running && Read.Expired)
+                {
+                    // The call can return late between timer ticks and still have cleanup to do.
+                    expire();
+                    return long.MaxValue;
+                }
+
+                var waiting = running ? Read : _waitDeadline.HasValue ? slot : null;
+                if (waiting?.ActiveDeadline is not long deadline)
+                {
+                    return next;
+                }
+
+                deadline = Math.Max(deadline, _waitDeadline ?? deadline);
                 if (now >= deadline)
                 {
                     expire();
@@ -123,48 +159,10 @@ internal sealed partial class CpuLivePanel
                 {
                     next = Math.Min(next, deadline);
                 }
-            }
 
-            if (_pdhRead is not null || !_ownsPdh)
-            {
-                Watch(Volatile.Read(ref _pdhDeadline), current.SetPdhTimeout);
-            }
-
-            if (current._latest is { } last)
-            {
-                Watch(now + RemainingMs(last.ClockState.CollectedUtc, utc), current.SetPdhTimeout);
-            }
-
-            if (_pdhRead is null)
-            {
-                next = Math.Min(next, _nextPdh);
-            }
-
-            // If a result is late, keep waiting on the same worker without showing its old values.
-            if (readThermal is not null && !_thermalUnavailable)
-            {
-                Watch(Volatile.Read(ref _thermalDeadline), SetThermalTimeout);
-                if (!_readingThermal)
-                {
-                    next = Math.Min(next, _nextThermal);
-                }
-            }
-
-            if (current._thermal is { } thermal && thermal.State.Measurement.IsOk)
-            {
-                Watch(now + RemainingMs(thermal.State.CollectedUtc, utc), SetThermalTimeout);
-            }
-
-            _timer.Stop();
-            if (next != long.MaxValue)
-            {
-                _timer.Interval = (int)Math.Clamp(next - Environment.TickCount64, 1, PeriodMs);
-                _timer.Start();
+                return next;
             }
         }
-
-        private static long RemainingMs(DateTimeOffset collected, DateTimeOffset now) =>
-            (long)Math.Ceiling((collected.Add(CpuLiveSession.Period) - now).TotalMilliseconds);
 
         private void SetThermalTimeout()
         {
@@ -175,12 +173,16 @@ internal sealed partial class CpuLivePanel
             }
         }
 
-        private async Task CollectPdh(long deadline, CancellationToken token)
+        private async Task CollectPdh(CancellationToken token)
         {
+            var calls = _pdh.Read;
             var read = Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                return (_session ??= open()).Sample(token);
+                _session ??= open();
+                return _session is CpuLiveSession session
+                    ? session.Sample(token, calls)
+                    : CpuLiveRead.Call(calls, token, () => _session.Sample(token));
             }, token);
             _pdhRead = read;
             try
@@ -188,7 +190,7 @@ internal sealed partial class CpuLivePanel
                 var point = await read.WaitAsync(token);
                 if (CurrentPanel() is { } current)
                 {
-                    if (Environment.TickCount64 >= deadline || RemainingMs(point.ClockState.CollectedUtc, DateTimeOffset.UtcNow) <= 0)
+                    if (calls.Expired)
                     {
                         current.SetPdhTimeout();
                     }
@@ -203,10 +205,7 @@ internal sealed partial class CpuLivePanel
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (CurrentPanel() is { } current)
-                {
-                    current.SetPdhPoint(null, Environment.TickCount64 >= deadline ? ValueStatus.Timeout : ValueStatus.Error);
-                }
+                CurrentPanel()?.SetPdhPoint(null, calls.Expired ? ValueStatus.Timeout : ValueStatus.Error);
             }
             finally
             {
@@ -240,28 +239,26 @@ internal sealed partial class CpuLivePanel
                 finally
                 {
                     _session = null;
-                    Volatile.Write(ref _pdhDeadline, 0);
+                    Volatile.Write(ref _pdhSlot, null);
                 }
             }
         }
 
-        private async Task CollectThermal(Func<CancellationToken, ThermalPoint> read, long deadline, CancellationToken token)
+        private async Task CollectThermal(Func<CancellationToken, CpuLiveRead, ThermalPoint> read, CancellationToken token)
         {
             _readingThermal = true;
+            var calls = _thermal.Read;
             try
             {
-                // The detached worker captures only the reader and token. It keeps the
-                // process-wide slot even if the current panel stops waiting for it.
-                var point = await Task.Run(() => ReadThermal(read, token)).WaitAsync(token);
-                _thermalUnavailable = point.State.Measurement.Detail == "zoneClassMissing";
-                if (_thermalUnavailable || (Environment.TickCount64 < deadline
-                    && RemainingMs(point.State.CollectedUtc, DateTimeOffset.UtcNow) > 0))
+                var point = await Task.Run(() => ReadThermal(read, calls, token)).WaitAsync(token);
+                if (calls.Expired)
                 {
-                    AcceptThermal(point);
+                    SetThermalTimeout();
                 }
                 else
                 {
-                    SetThermalTimeout();
+                    _thermalUnavailable = point.State.Measurement.Detail == "zoneClassMissing";
+                    AcceptThermal(point);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -269,7 +266,7 @@ internal sealed partial class CpuLivePanel
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (Environment.TickCount64 >= deadline)
+                if (calls.Expired)
                 {
                     SetThermalTimeout();
                 }
@@ -289,16 +286,17 @@ internal sealed partial class CpuLivePanel
             }
         }
 
-        private static ThermalPoint ReadThermal(Func<CancellationToken, ThermalPoint> read, CancellationToken token)
+        private static ThermalPoint ReadThermal(Func<CancellationToken, CpuLiveRead, ThermalPoint> read,
+            CpuLiveRead calls, CancellationToken token)
         {
             try
             {
                 token.ThrowIfCancellationRequested();
-                return read(token);
+                return read(token, calls);
             }
             finally
             {
-                Volatile.Write(ref _thermalDeadline, 0);
+                Volatile.Write(ref _thermalSlot, null);
             }
         }
 

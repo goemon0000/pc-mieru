@@ -14,6 +14,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
     public static TimeSpan Period { get; } = TimeSpan.FromSeconds(2);
     private readonly object _gate = new();
     private readonly Func<ITimedPdhQuery> _openQuery;
+    private readonly PdhArrayReader.ReadArray? _readArray;
     private ITimedPdhQuery? _query;
     private PdhArrayReader? _reader;
     private nint _performance;
@@ -25,10 +26,16 @@ public sealed class CpuLiveSession : ICpuLiveSession
 
     public CpuLiveSession() : this(static () => new PdhQuery()) { }
 
-    internal CpuLiveSession(Func<ITimedPdhQuery> openQuery) => _openQuery = openQuery;
+    internal CpuLiveSession(Func<ITimedPdhQuery> openQuery, PdhArrayReader.ReadArray? readArray = null)
+    {
+        _openQuery = openQuery;
+        _readArray = readArray;
+    }
 
     /// <summary>One PDH point on the caller's worker thread.</summary>
-    public CpuLiveSample Sample(CancellationToken cancellationToken = default)
+    public CpuLiveSample Sample(CancellationToken cancellationToken = default) => Sample(cancellationToken, null);
+
+    internal CpuLiveSample Sample(CancellationToken cancellationToken, CpuLiveRead? read)
     {
         lock (_gate)
         {
@@ -36,26 +43,36 @@ public sealed class CpuLiveSession : ICpuLiveSession
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_query is null)
             {
-                Open(cancellationToken);
+                Open(cancellationToken, read);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
             long fileTime = 0;
-            var status = _query!.IsOpen ? _query.Collect(out fileTime) : _query.OpenStatus;
+            uint status;
+            if (_query!.IsOpen)
+            {
+                using var operation = CpuLiveRead.Begin(read, cancellationToken);
+                status = _query.Collect(out fileTime);
+            }
+            else
+            {
+                status = _query.OpenStatus;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             var utc = fileTime > 0 ? DateTimeOffset.FromFileTime(fileTime).ToUniversalTime() : DateTimeOffset.UtcNow;
             var intervalMs = status == Pdh.Success ? IntervalMs(_previousFileTime, fileTime) : 0;
             var noBaseline = _previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
             uint performanceStatus = Pdh.Success;
             var performance = status == Pdh.Success && _performance != 0
-                ? ReadRows(_performance, out performanceStatus) : [];
+                ? ReadRows(_performance, cancellationToken, read, out performanceStatus) : [];
             cancellationToken.ThrowIfCancellationRequested();
             var state = ClockReadingState(_query.IsOpen ? _clockAddStatus : Pdh.Success,
                 status, performanceStatus, noBaseline);
             var instances = CpuLiveRules.InstanceClocks(performance, state, utc, intervalMs);
             _previousFileTime = status == Pdh.Success ? fileTime : 0;
 
-            var power = ReadPower(status, intervalMs, noBaseline);
+            var power = ReadPower(status, intervalMs, noBaseline, cancellationToken, read);
             cancellationToken.ThrowIfCancellationRequested();
             return new CpuLiveSample([], new("cpu:logical", utc, intervalMs, CpuLiveRules.LogicalClockState(state)),
                 new("cpu:packages", utc, intervalMs, power), [],
@@ -100,19 +117,30 @@ public sealed class CpuLiveSession : ICpuLiveSession
         return elapsed <= Period.TotalMilliseconds * 2 ? elapsed : 0;
     }
 
-    private void Open(CancellationToken cancellationToken)
+    private void Open(CancellationToken cancellationToken, CpuLiveRead? read)
     {
-        var query = _openQuery();
+        ITimedPdhQuery query;
+        using (CpuLiveRead.Begin(read, cancellationToken))
+        {
+            query = _openQuery();
+        }
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (query.IsOpen)
             {
-                _performance = query.Add(@"\Processor Information(*)\% Processor Performance", out _clockAddStatus);
+                using (CpuLiveRead.Begin(read, cancellationToken))
+                {
+                    _performance = query.Add(@"\Processor Information(*)\% Processor Performance", out _clockAddStatus);
+                }
+
+                using (CpuLiveRead.Begin(read, cancellationToken))
+                {
+                    _energy = query.Add(@"\Energy Meter(*)\Power", out _energyAddStatus);
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
-                _energy = query.Add(@"\Energy Meter(*)\Power", out _energyAddStatus);
-                cancellationToken.ThrowIfCancellationRequested();
-                _reader = new PdhArrayReader();
+                _reader = new PdhArrayReader(_readArray);
             }
 
             _query = query;
@@ -126,7 +154,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
         }
     }
 
-    private Dictionary<string, PdhValue> ReadRows(nint counter, out uint status)
+    private Dictionary<string, PdhValue> ReadRows(nint counter, CancellationToken token, CpuLiveRead? read, out uint status)
     {
         var rows = new List<PdhValue>();
         status = Pdh.NoInstance;
@@ -135,7 +163,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
             return [];
         }
 
-        _reader.Read(counter);
+        _reader.Read(counter, token, read);
         status = _reader.Status;
         for (var i = 0; i < _reader.Count; i++)
         {
@@ -148,7 +176,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
         return CpuLiveRules.UniqueValues(rows);
     }
 
-    private Value<double> ReadPower(uint queryStatus, double intervalMs, bool noBaseline)
+    private Value<double> ReadPower(uint queryStatus, double intervalMs, bool noBaseline, CancellationToken token, CpuLiveRead? read)
     {
         if (_energy == 0 || _reader is null)
         {
@@ -162,7 +190,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
             return PdhFailure(queryStatus, CpuLiveRules.PowerSource, noBaseline);
         }
 
-        if (!_reader.Read(_energy))
+        if (!_reader.Read(_energy, token, read))
         {
             return PdhFailure(_reader.Status, CpuLiveRules.PowerSource, noBaseline);
         }

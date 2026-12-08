@@ -8,6 +8,7 @@ namespace PcMieru.Gui;
 internal sealed class GuiContext
 {
     internal Func<PcMieru.Core.Collection.ICpuLiveSession>? CpuLiveSessionFactory { get; set; }
+    internal Func<long>? CpuLiveClock { get; set; }
 
     internal Func<CancellationToken, (PcMieru.Core.Collection.CpuLiveValue State, IReadOnlyList<PcMieru.Core.Collection.CpuLiveValue> Zones)>? CpuThermalReader { get; set; }
     internal bool CpuLiveSuspended { get; set; }

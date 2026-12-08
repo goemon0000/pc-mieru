@@ -12,7 +12,7 @@ using PcMieru.Core.Reporting;
 namespace PcMieru.Gui.Tests;
 
 /// <summary>The pieces of the GUI that hold decisions but no window: classifier, session totals, heavy apps, report text, settings, pump.</summary>
-public class DataAndPagesTests
+public partial class DataAndPagesTests
 {
     private static ProcessInfo Proc(uint pid, string name, double? cpu, long memory = 0, uint session = 1) =>
         new(
@@ -684,10 +684,13 @@ public class DataAndPagesTests
             });
             var opens = 0;
             var current = new LiveSessionFixture();
+            var clock = new CpuSamplingClock();
             var context = new GuiContext(services, pump, theme, new GuiSettings())
             {
+                CpuLiveClock = clock.Read,
                 CpuLiveSessionFactory = () => Interlocked.Increment(ref opens) == 1 ? old : current,
             };
+            Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
             using var form = new MainForm(context);
             form.Show();
             context.Navigate("performance", argument: "cpu");
@@ -713,7 +716,7 @@ public class DataAndPagesTests
                 Assert.True(panel.IsDisposed);
                 Assert.False(old.Disposed);
 
-                Assert.True(Ui.PumpUntil(() => transition.Elapsed >= CpuLiveSession.Period + TimeSpan.FromMilliseconds(100)));
+                clock.Advance(null, 2100);
                 Assert.Equal(1, Volatile.Read(ref opens));
                 Assert.Equal(1, old.Reads);
                 Assert.Equal(0, redraws);
@@ -727,12 +730,23 @@ public class DataAndPagesTests
                     Assert.True(form.ShowPage("performance"));
                 }
 
-                Assert.True(Ui.PumpUntil(() => performance.CpuLive?.RowsText.Contains("Timed out", StringComparison.Ordinal) == true));
+                Assert.Contains("Not collected", performance.CpuLive!.RowsText, StringComparison.Ordinal);
+                Assert.DoesNotContain("Timed out", performance.CpuLive.RowsText, StringComparison.Ordinal);
+                clock.Advance(performance.CpuLive, 2000);
+                Assert.Contains("Timed out", performance.CpuLive.RowsText, StringComparison.Ordinal);
                 Assert.Equal(0, current.Reads);
                 release.Set();
                 Assert.True(Ui.PumpUntil(() => old.Disposed));
-                Assert.True(Ui.PumpUntil(() => current.Reads > 0
-                    && performance.CpuLive?.RowsText.Contains("Access denied", StringComparison.Ordinal) == true));
+                Assert.True(Ui.PumpUntil(() =>
+                {
+                    if (current.Reads == 0)
+                    {
+                        clock.Advance(performance.CpuLive, 100);
+                    }
+                    return current.Reads > 0
+                        && performance.CpuLive?.RowsText.Contains("Access denied", StringComparison.Ordinal) == true;
+                }));
+                clock.Advance(performance.CpuLive, 2000);
                 Assert.True(Ui.PumpUntil(() => performance.CpuLive?.RowsText.Contains("55 W", StringComparison.Ordinal) == true));
                 Assert.DoesNotContain("987 W", performance.CpuLive!.RowsText, StringComparison.Ordinal);
                 Assert.Equal(0, redraws);
@@ -816,6 +830,7 @@ public class DataAndPagesTests
             using var theme = new ThemeService(ThemeMode.Light);
             using var release = new ManualResetEventSlim();
             var thermalCalls = 0;
+            var clock = new CpuSamplingClock();
             var session = new LiveSessionFixture(read =>
             {
                 if (read > 1)
@@ -829,6 +844,7 @@ public class DataAndPagesTests
             });
             var context = new GuiContext(services, pump, theme, new GuiSettings())
             {
+                CpuLiveClock = clock.Read,
                 CpuLiveSessionFactory = () => session,
                 CpuThermalReader = _ =>
                 {
@@ -840,6 +856,7 @@ public class DataAndPagesTests
                     return CpuThermalZones.Format(0, true, [new("TZ00", 3000)], DateTimeOffset.UtcNow);
                 },
             };
+            Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
             using var form = new MainForm(context);
             try
             {
@@ -848,12 +865,14 @@ public class DataAndPagesTests
                 var page = Assert.IsType<PerformancePage>(form.CurrentPage);
                 var readings = new[] { "55 W", "4900 MHz", "130 %", "26.9 °C" };
                 string Rows() => page.CpuLive?.RowsText ?? "";
-                // A completed sample is still usable for the two-second sampling period in §3.1.
                 Assert.True(Ui.PumpUntil(() => readings.All(value => Rows().Contains(value, StringComparison.Ordinal))));
                 Assert.DoesNotContain("Timed out", Rows(), StringComparison.Ordinal);
-                Assert.True(Ui.PumpUntil(() => session.Reads == 2 && Volatile.Read(ref thermalCalls) == 2
-                    && Rows().Split(Environment.NewLine).Count(row => row.Contains("Timed out", StringComparison.Ordinal)) == 3,
-                    5000), Rows());
+                clock.Advance(page.CpuLive, 2000);
+                Assert.True(Ui.PumpUntil(() => session.Reads == 2 && Volatile.Read(ref thermalCalls) == 2));
+                clock.Advance(page.CpuLive, 1999);
+                Assert.All(readings, value => Assert.Contains(value, Rows(), StringComparison.Ordinal));
+                clock.Advance(page.CpuLive, 1);
+                Assert.Equal(3, Rows().Split(Environment.NewLine).Count(row => row.Contains("Timed out", StringComparison.Ordinal)));
                 Assert.All(readings, value => Assert.DoesNotContain(value, Rows(), StringComparison.Ordinal));
             }
             finally
@@ -877,8 +896,10 @@ public class DataAndPagesTests
             using var release = new ManualResetEventSlim();
             var sessions = new ConcurrentQueue<LiveSessionFixture>();
             var thermalCalls = 0;
+            var clock = new CpuSamplingClock();
             var context = new GuiContext(services, pump, theme, new GuiSettings())
             {
+                CpuLiveClock = clock.Read,
                 CpuLiveSessionFactory = () =>
                 {
                     var session = new LiveSessionFixture(read =>
@@ -896,6 +917,7 @@ public class DataAndPagesTests
                     return CpuThermalZones.Format(unchecked((int)0x8004100C), false, [], DateTimeOffset.UtcNow);
                 },
             };
+            Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
             using var form = new MainForm(context);
             try
             {
@@ -922,15 +944,23 @@ public class DataAndPagesTests
                 var current = Assert.IsType<CpuLivePanel>(page.CpuLive);
                 if (waitForDeadline)
                 {
-                    Assert.True(Ui.PumpUntil(() => CountRows(current, "Timed out") == 3, 5000));
+                    clock.Advance(current, 2000);
+                    Assert.Equal(3, CountRows(current, "Timed out"));
                     Assert.Equal(0, CountRows(current, "Not collected"));
                     Assert.Single(sessions);
                     Assert.Equal(1, Volatile.Read(ref thermalCalls));
                 }
 
                 release.Set();
-                Assert.True(Ui.PumpUntil(() => sessions.Count == 2 && sessions.First().Disposed
-                    && page.CpuLive?.RowsText.Contains("WMI thermal zone class unavailable", StringComparison.Ordinal) == true));
+                Assert.True(Ui.PumpUntil(() =>
+                {
+                    if (sessions.Count < 2 || Volatile.Read(ref thermalCalls) < 2)
+                    {
+                        clock.Advance(current, 100);
+                    }
+                    return sessions.Count == 2 && sessions.First().Disposed
+                        && page.CpuLive?.RowsText.Contains("WMI thermal zone class unavailable", StringComparison.Ordinal) == true;
+                }));
                 Assert.True(form.ShowPage("overview"));
                 Assert.Equal(0, CpuLivePanel.ActiveSamplingTimers);
                 Assert.True(Ui.PumpUntil(() => sessions.Last().Disposed));
@@ -1065,7 +1095,7 @@ public class DataAndPagesTests
         return new CpuLiveSample([new(0, 0, 0, 1, "0,0", a), new(0, 0, 1, 1, "0,1", b), new(1, 1, 0, 0, "8,0", c)], a, power, [], zones);
     }
 
-    private sealed class LiveSessionFixture(Func<int, CpuLiveSample>? read = null) : ICpuLiveSession
+    private sealed class LiveSessionFixture(Func<int, CpuLiveSample>? read = null, Action? dispose = null) : ICpuLiveSession
     {
         private readonly object _gate = new();
         private int _reads;
@@ -1086,6 +1116,7 @@ public class DataAndPagesTests
         {
             lock (_gate)
             {
+                dispose?.Invoke();
                 Volatile.Write(ref _disposed, 1);
             }
         }
