@@ -9,6 +9,19 @@ namespace PcMieru.Gui.Tests;
 /// </summary>
 public class SmokePixelsTests
 {
+    [Fact]
+    public void Published_smoke_report_makes_user_profile_screenshot_paths_relative()
+    {
+        var output = @"C:\Users\SmokeTestUser\dist\PCMieru-smoke-fakes";
+        var screenshot = Path.Combine(output, "en-light-overview.png");
+        var json = SmokeRun.ReportJson(Path.Combine(output, "smoke-verify.json"), [], [screenshot]);
+
+        using var report = System.Text.Json.JsonDocument.Parse(json);
+        var reportedPath = Assert.Single(report.RootElement.GetProperty("screenshots").EnumerateArray()).GetString();
+        Assert.Equal("en-light-overview.png", reportedPath);
+        Assert.DoesNotContain("SmokeTestUser", json, StringComparison.Ordinal);
+    }
+
     private const int Dpi = 96;
 
     /// <summary>A white picture of a code box (border, white inside) with a scroll bar of many colours in its right strip; text is added by the caller.</summary>

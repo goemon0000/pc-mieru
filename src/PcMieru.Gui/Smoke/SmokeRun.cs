@@ -112,9 +112,18 @@ internal static partial class SmokeRun
 
     private static double Ms(DateTime since) => Math.Round((DateTime.Now - since).TotalMilliseconds);
 
+    internal static string ReportJson(string path, JsonObject report, IEnumerable<string> screenshots)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        report["screenshots"] = new JsonArray(screenshots
+            .Select(shot => (JsonNode?)JsonValue.Create(Path.GetRelativePath(directory, Path.GetFullPath(shot))))
+            .ToArray());
+        return report.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+
     private sealed partial class Runner(MainForm form, GuiContext context, JsonArray checks, string? shotsDirectory, bool onScreen, int dpiPercent, DateTime startedAt, bool netMeter)
     {
-        private readonly JsonArray _shots = [];
+        private readonly List<string> _shots = [];
 
         public JsonObject Timing { get; } = [];
 
@@ -977,9 +986,8 @@ internal static partial class SmokeRun
                 ["fakeAreas"] = new JsonArray(context.Services.FakeAreas.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
                 ["timing"] = Timing,
                 ["checks"] = checks,
-                ["screenshots"] = _shots,
             };
-            File.WriteAllText(path, report.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new System.Text.UTF8Encoding(false));
+            File.WriteAllText(path, ReportJson(path, report, _shots), new System.Text.UTF8Encoding(false));
         }
     }
 
