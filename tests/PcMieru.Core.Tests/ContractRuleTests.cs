@@ -61,6 +61,15 @@ public class ContractRuleTests
     }
 
     [Fact]
+    public void Static_part_field_value_argument_is_resolvable_by_the_json_chain()
+    {
+        var valueType = typeof(StaticPartField).GetProperty(nameof(StaticPartField.Value))!.PropertyType;
+        var argument = Assert.Single(ValueArguments(valueType));
+        Assert.Equal(argument, PcMieruJson.GetTypeInfo(argument).Type);
+        Assert.Equal(argument, PcMieruJson.GetTypeInfo(argument, indented: true).Type);
+    }
+
+    [Fact]
     public void Every_public_enum_serializes_as_a_camel_case_string()
     {
         var enums = PublicCoreTypes().Concat(typeof(OperationCode).Assembly.GetExportedTypes()).Where(t => t.IsEnum && t != typeof(Language) && t != typeof(HelperOperation)).ToArray();
