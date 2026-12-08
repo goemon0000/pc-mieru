@@ -9,7 +9,6 @@ internal sealed partial class CpuLivePanel : Panel
     private readonly Func<CancellationToken, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? _readThermal;
     private readonly WrapLabel _rows = new() { Name = "cpuLiveRows", UseMnemonic = false };
     private readonly WrapLabel _notes = new() { UseMnemonic = false };
-    private readonly CpuLiveStrings _strings = new();
     private SamplingRun? _run;
     private CpuLiveSample? _latest;
     private (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? _thermal;
@@ -67,14 +66,14 @@ internal sealed partial class CpuLivePanel : Panel
 
     public void ApplyLanguage()
     {
-        AccessibleName = _strings.Get("details");
-        _notes.Text = FormatNotes(_strings);
+        AccessibleName = Strings.Get("gui.perf.live.details");
+        _notes.Text = FormatNotes();
         RenderPoint();
     }
 
     private void RenderPoint()
     {
-        var text = FormatValues(_strings, _latest, _pdhStatus, _thermal);
+        var text = FormatValues(_latest, _pdhStatus, _thermal);
         if (_rows.Text != text)
         {
             _rows.Text = text;
@@ -126,13 +125,13 @@ internal sealed partial class CpuLivePanel : Panel
         }
     }
 
-    internal static string FormatRows(CpuLiveSample? point)
-    {
-        var strings = new CpuLiveStrings();
-        return FormatValues(strings, point, ValueStatus.NotCollected, null) + Environment.NewLine + FormatNotes(strings);
-    }
+    internal static string FormatRows(CpuLiveSample? point) =>
+        FormatValues(point, ValueStatus.NotCollected, null) + Environment.NewLine + FormatNotes();
 
-    private static string FormatValues(CpuLiveStrings strings, CpuLiveSample? point, ValueStatus pdhStatus,
+    private static string FormatText(string key, params string[] args) =>
+        string.Format(CultureInfo.CurrentCulture, Strings.Get(key), args);
+
+    private static string FormatValues(CpuLiveSample? point, ValueStatus pdhStatus,
         (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? thermal)
     {
         static string Number(double n) => n.ToString("0.#", CultureInfo.CurrentCulture);
@@ -148,73 +147,73 @@ internal sealed partial class CpuLivePanel : Panel
 
             var status = value.Status switch
             {
-                ValueStatus.Unsupported => "unsupported",
-                ValueStatus.Denied => "denied",
-                ValueStatus.Timeout => "timeout",
-                ValueStatus.Gone => "gone",
-                ValueStatus.Error => "error",
-                _ => "notCollected",
+                ValueStatus.Unsupported => "gui.perf.live.unsupported",
+                ValueStatus.Denied => "gui.perf.live.denied",
+                ValueStatus.Timeout => "gui.perf.live.timeout",
+                ValueStatus.Gone => "gui.perf.live.gone",
+                ValueStatus.Error => "gui.perf.live.error",
+                _ => "gui.perf.live.notCollected",
             };
             var detail = reason ?? value.Detail;
             return detail is "instantaneousClock" or "currentMultiplier" or "dtsUnavailable" or "mapping" or "nominal"
                 or "invalidSample" or "baseline" or "counterMissing" or "instanceMissing" or "packageMissing" or "zoneMissing" or "zoneUnits" or "zoneClassMissing"
-                ? strings.Format("withReason", strings.Get(status), strings.Get(detail))
-                : strings.Get(status);
+                ? FormatText("gui.perf.live.withReason", Strings.Get(status), Strings.Get("gui.perf.live." + detail))
+                : Strings.Get(status);
         }
 
-        var celsius = strings.Get("celsius");
+        var celsius = Strings.Get("gui.perf.live.celsius");
         var zones = thermal?.Zones ?? point?.ThermalZones ?? [];
         var zoneText = zones.Count == 0 ? Display(thermal?.State.Measurement ?? point?.ThermalZoneState.Measurement ?? pending, celsius)
-            : string.Join("  ", zones.Select(zone => strings.Format("zone", zone.TargetId[CpuThermalZones.TargetPrefix.Length..],
+            : string.Join("  ", zones.Select(zone => FormatText("gui.perf.live.zone", zone.TargetId[CpuThermalZones.TargetPrefix.Length..],
                 Display(zone.Measurement, celsius))));
         var rows = new List<string>
         {
-            strings.Format("row", strings.Get("power"), Display(point?.PackagePowerWatts.Measurement ?? pdh, "W")),
-            strings.Format("row", strings.Get("thermal"), zoneText),
+            FormatText("gui.perf.live.row", Strings.Get("gui.perf.live.power"), Display(point?.PackagePowerWatts.Measurement ?? pdh, "W")),
+            FormatText("gui.perf.live.row", Strings.Get("gui.perf.live.thermal"), zoneText),
             "",
         };
         var clocks = point?.Clocks ?? [];
         if (clocks.Count == 0)
         {
-            rows.Add(strings.Format("row", strings.Get("estimate"), Display(point?.ClockState.Measurement ?? pdh, "MHz")));
+            rows.Add(FormatText("gui.perf.live.row", Strings.Get("gui.perf.live.estimate"), Display(point?.ClockState.Measurement ?? pdh, "MHz")));
         }
         else
         {
-            rows.Add(strings.Get("estimate"));
+            rows.Add(Strings.Get("gui.perf.live.estimate"));
             var hybrid = clocks.Select(clock => clock.EfficiencyClass).Distinct().Count() > 1;
             foreach (var core in clocks.GroupBy(clock => clock.Core).OrderBy(core => core.Key))
             {
-                var label = strings.Format("physicalCore", Number(core.Key));
+                var label = FormatText("gui.perf.live.physicalCore", Number(core.Key));
                 if (hybrid)
                 {
-                    label += " " + strings.Format("efficiency", Number(core.First().EfficiencyClass));
+                    label += " " + FormatText("gui.perf.live.efficiency", Number(core.First().EfficiencyClass));
                 }
 
-                var values = core.Select(clock => strings.Format("logicalCpu", Number(clock.Group), Number(clock.Number),
-                    Display(clock.ClockMhz.Measurement, "MHz") + (clock.ClockMhz.Quality == "estimated" ? " " + strings.Get("estimated") : "")));
-                rows.Add(strings.Format("row", label, string.Join("  ", values)));
+                var values = core.Select(clock => FormatText("gui.perf.live.logicalCpu", Number(clock.Group), Number(clock.Number),
+                    Display(clock.ClockMhz.Measurement, "MHz") + (clock.ClockMhz.Quality == "estimated" ? " " + Strings.Get("gui.perf.live.estimated") : "")));
+                rows.Add(FormatText("gui.perf.live.row", label, string.Join("  ", values)));
             }
         }
 
         if (point?.InstanceClocks is { Count: > 0 } instances)
         {
-            rows.Add(strings.Get("instances"));
+            rows.Add(Strings.Get("gui.perf.live.instances"));
             foreach (var instance in instances)
             {
-                rows.Add(strings.Format("row", instance.PdhInstance, Display(instance.PerformancePercent.Measurement, "%")));
+                rows.Add(FormatText("gui.perf.live.row", instance.PdhInstance, Display(instance.PerformancePercent.Measurement, "%")));
             }
         }
 
         return string.Join(Environment.NewLine, rows);
     }
 
-    private static string FormatNotes(CpuLiveStrings strings)
+    private static string FormatNotes()
     {
-        string Fact(string label, string reason) => strings.Format("row", strings.Get(label),
-            strings.Format("withReason", strings.Get("unsupported"), strings.Get(reason)));
-        return string.Join(Environment.NewLine, "", Fact("instantaneous", "instantaneousClock"),
-            Fact("multiplier", "currentMultiplier"), Fact("packageTemp", "dtsUnavailable"),
-            Fact("coreTemp", "dtsUnavailable"), Fact("tjMax", "dtsUnavailable"), "", strings.Get("pdhNote"), strings.Get("acpiNote"));
+        string Fact(string label, string reason) => FormatText("gui.perf.live.row", Strings.Get(label),
+            FormatText("gui.perf.live.withReason", Strings.Get("gui.perf.live.unsupported"), Strings.Get(reason)));
+        return string.Join(Environment.NewLine, "", Fact("gui.perf.live.instantaneous", "gui.perf.live.instantaneousClock"),
+            Fact("gui.perf.live.multiplier", "gui.perf.live.currentMultiplier"), Fact("gui.perf.live.packageTemp", "gui.perf.live.dtsUnavailable"),
+            Fact("gui.perf.live.coreTemp", "gui.perf.live.dtsUnavailable"), Fact("gui.perf.live.tjMax", "gui.perf.live.dtsUnavailable"), "", Strings.Get("gui.perf.live.pdhNote"), Strings.Get("gui.perf.live.acpiNote"));
     }
 
     protected override void Dispose(bool disposing)
@@ -243,65 +242,4 @@ internal sealed partial class CpuLivePanel : Panel
         {
         }
     }
-}
-
-internal sealed class CpuLiveStrings
-{
-    private readonly Dictionary<string, StringEntry> _entries =
-        CreateEntries().ToDictionary(entry => entry.Key, StringComparer.Ordinal);
-
-    internal string Get(string key)
-    {
-        var entry = _entries["gui.perf.live." + key];
-        return Strings.Current == Language.Ja ? entry.Ja : entry.En;
-    }
-
-    internal string Format(string key, params string[] args) =>
-        string.Format(CultureInfo.CurrentCulture, Get(key), args);
-
-    internal static StringEntry[] CreateEntries() =>
-    [
-        new("gui.perf.live.details", "CPU 詳細計測", "CPU live details"),
-        new("gui.perf.live.instances", @"PDH \Processor Information のインスタンス別 % Processor Performance",
-            @"% Processor Performance by PDH \Processor Information instance"),
-        new("gui.perf.live.zoneClassMissing", "WMI の熱ゾーンクラスを利用できません", "WMI thermal zone class unavailable"),
-        new("gui.perf.live.celsius", "°C", "°C"),
-        new("gui.perf.live.row", "{0}　{1}", "{0}   {1}"),
-        new("gui.perf.live.withReason", "{0}（{1}）", "{0} ({1})"),
-        new("gui.perf.live.estimate", "論理 CPU の実効クロック（区間推定）", "Effective clock per logical CPU (interval estimate)"),
-        new("gui.perf.live.estimated", "［推定］", "[estimated]"),
-        new("gui.perf.live.instantaneous", "コアの瞬時クロック", "Instantaneous core clock"),
-        new("gui.perf.live.multiplier", "コアの現在の倍率", "Current core multiplier"),
-        new("gui.perf.live.packageTemp", "CPU パッケージ温度", "CPU package temperature"),
-        new("gui.perf.live.coreTemp", "CPU コア温度", "CPU core temperatures"),
-        new("gui.perf.live.tjMax", "TjMax までの距離", "Distance to TjMax"),
-        new("gui.perf.live.power", "CPU パッケージ電力（合計）", "CPU package power (total)"),
-        new("gui.perf.live.thermal", "ACPI 熱ゾーン温度", "ACPI thermal zone temperatures"),
-        new("gui.perf.live.zone", "ゾーン {0}　{1}", "Zone {0}  {1}"),
-        new("gui.perf.live.physicalCore", "物理コア {0}", "Physical core {0}"),
-        new("gui.perf.live.efficiency", "（効率クラス {0}）", "(efficiency class {0})"),
-        new("gui.perf.live.logicalCpu", "G{0}/CPU {1}  {2}", "G{0}/CPU {1}  {2}"),
-        new("gui.perf.live.unsupported", "取得非対応", "Unsupported"),
-        new("gui.perf.live.denied", "アクセス拒否", "Access denied"),
-        new("gui.perf.live.notCollected", "未採取", "Not collected"),
-        new("gui.perf.live.timeout", "時間切れ", "Timed out"),
-        new("gui.perf.live.error", "取得エラー", "Read error"),
-        new("gui.perf.live.gone", "対象なし", "Target gone"),
-        new("gui.perf.live.instantaneousClock", "瞬時値の取得元なし", "no instantaneous clock source"),
-        new("gui.perf.live.currentMultiplier", "実倍率の取得元なし", "no actual multiplier source"),
-        new("gui.perf.live.dtsUnavailable", "DTS などの値を取得できません", "DTS readings unavailable"),
-        new("gui.perf.live.mapping", "PDH インスタンスと論理 CPU の対応を確認できません", "PDH instances could not be matched to logical CPUs"),
-        new("gui.perf.live.nominal", "基準周波数を確認できません", "reference frequency could not be verified"),
-        new("gui.perf.live.invalidSample", "有効な区間値なし", "no valid interval reading"),
-        new("gui.perf.live.baseline", "区間の基準点なし", "no interval baseline"),
-        new("gui.perf.live.counterMissing", "PDH カウンタなし", "PDH counter unavailable"),
-        new("gui.perf.live.instanceMissing", "PDH インスタンスなし", "PDH instance unavailable"),
-        new("gui.perf.live.packageMissing", "_PKG インスタンスなし", "no _PKG instance"),
-        new("gui.perf.live.zoneMissing", "熱ゾーンの値が提供されていません", "no thermal zone readings exposed"),
-        new("gui.perf.live.zoneUnits", "0.1 K の単位を確認できません", "0.1 K units could not be verified"),
-        new("gui.perf.live.pdhNote", "電力は Energy Meter の _PKG の合計です。",
-            "Power sums Energy Meter _PKG instances."),
-        new("gui.perf.live.acpiNote", "ACPI 熱ゾーンは WMI が報告するゾーンです。ゾーンは複数の部品を含むことがあります。",
-            "ACPI thermal zones are reported by WMI. A zone can cover multiple components."),
-    ];
 }
