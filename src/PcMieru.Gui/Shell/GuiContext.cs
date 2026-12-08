@@ -142,6 +142,10 @@ internal sealed class GuiContext
     /// <summary>With <c>--fakes</c> and no hub given: the in-memory recorder and store the smoke run seeds. Null otherwise.</summary>
     internal FakeRecordingKit? RecordingFake { get; }
 
+    internal ProcessesPage.NavigationState? ProcessView { get; set; }
+
+    internal HardwarePage.NavigationState? HardwareView { get; set; }
+
     public SnapshotPump Pump { get; }
 
     public ThemeService Theme { get; }

@@ -1218,6 +1218,26 @@ internal class GridView : ListView, IThemed
     /// <summary>The index of the first row on show: 0 for a list that is not scrolled (and for one that has no window or no rows yet).</summary>
     internal int TopRow => IsHandleCreated && VirtualListSize > 0 ? Math.Max((int)SendMessage(Handle, ListTopIndexMessage, IntPtr.Zero, IntPtr.Zero), 0) : 0;
 
+    internal void RestoreTopRow(int row)
+    {
+        if (!IsHandleCreated || VirtualListSize == 0)
+        {
+            return;
+        }
+
+        row = Math.Clamp(row, 0, VirtualListSize - 1);
+        var top = TopRow;
+        if (row < top)
+        {
+            EnsureVisible(row);
+        }
+        else if (row > top)
+        {
+            var bottom = row + Math.Max(RowsThatFit(Height) - 1, 0);
+            EnsureVisible(Math.Min(bottom, VirtualListSize - 1));
+        }
+    }
+
     /// <summary>
     /// True when a row is whole inside the rows on show: not scrolled out above or below, and not cut by the bottom edge. A list with no window, or a row it
     /// gives no rectangle for, answers false. The recording tab's list is a few rows high, and the smoke run asks this of the selected row.

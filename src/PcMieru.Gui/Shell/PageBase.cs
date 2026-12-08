@@ -63,9 +63,18 @@ internal abstract class PageBase : UserControl
 
     public abstract void ApplyLanguage();
 
+    internal virtual bool ReleaseWhenHidden => false;
+
+    internal bool HasPendingWork => _pendingWork != 0;
+
+    internal event Action? WorkFinished;
+
+    private int _pendingWork;
+
     /// <summary>Marks a handler as UI-thread work that must not take the window down: the failure goes to the status bar.</summary>
     protected async void Run(Func<Task> work)
     {
+        _pendingWork++;
         try
         {
             await work().ConfigureAwait(true);
@@ -75,7 +84,17 @@ internal abstract class PageBase : UserControl
         }
         catch (Exception ex)
         {
-            Context.Report(Strings.Format("gui.status.failed", new Dictionary<string, string> { ["error"] = ex.Message }));
+            if (!IsDisposed && !Disposing)
+            {
+                Context.Report(Strings.Format("gui.status.failed", new Dictionary<string, string> { ["error"] = ex.Message }));
+            }
+        }
+        finally
+        {
+            if (--_pendingWork == 0 && !IsDisposed && !Disposing)
+            {
+                WorkFinished?.Invoke();
+            }
         }
     }
 

@@ -32,19 +32,25 @@ internal sealed class HardwarePage : PageBase
     private readonly ToolTip _tips = new() { ShowAlways = true };
     private readonly List<Line> _lines = [];
 
+    internal sealed record NavigationState(string SelectedId, string? TreeTopId, string[] Expanded, int SelectedRow, int TopRow);
+
+    private NavigationState? _restore;
     private JsonObject? _root;
     private List<PartsNode> _nodes = [];
     private DateTime _collected;
     private string _selectedId = "cpu";
     private bool _expertOpen;
     private bool _loaded;
-    private bool _loading;
+    private CancellationTokenSource? _loadCancel;
+    private bool _active;
     private bool _building;
 
     public HardwarePage(GuiContext context)
         : base(context, "hardware", "gui.nav.hardware")
     {
         _expertOpen = context.Settings.GetBool("hw.expert", false);
+        _restore = context.HardwareView;
+        _selectedId = _restore?.SelectedId ?? _selectedId;
 
         _tree.Dock = DockStyle.Fill;
         _tree.BorderStyle = BorderStyle.None;
@@ -143,10 +149,17 @@ internal sealed class HardwarePage : PageBase
 
     public override void OnActivated()
     {
-        if (!_loaded && !_loading)
+        _active = true;
+        if (!_loaded && _loadCancel is null)
         {
             Run(() => LoadAsync(invalidate: false));
         }
+    }
+
+    public override void OnDeactivated()
+    {
+        _active = false;
+        _loadCancel?.Cancel();
     }
 
     public override void RefreshNow() => Run(() => LoadAsync(invalidate: true));
@@ -183,7 +196,33 @@ internal sealed class HardwarePage : PageBase
         _grid.Invalidate();
     }
 
-    public override void SaveState() => Context.Settings.SetBool("hw.expert", _expertOpen);
+    internal override bool ReleaseWhenHidden => true;
+
+    public override void SaveState()
+    {
+        Context.Settings.SetBool("hw.expert", _expertOpen);
+        if (_loaded)
+        {
+            Context.HardwareView = new NavigationState(
+                (_tree.SelectedNode?.Tag as PartsNode)?.Id ?? _selectedId,
+                (_tree.TopNode?.Tag as PartsNode)?.Id,
+                TreeNodes(_tree.Nodes).Where(n => n.IsExpanded).Select(n => ((PartsNode)n.Tag!).Id).ToArray(),
+                _grid.SelectedRow,
+                _grid.TopRow);
+        }
+    }
+
+    private static IEnumerable<TreeNode> TreeNodes(TreeNodeCollection nodes)
+    {
+        foreach (TreeNode node in nodes)
+        {
+            yield return node;
+            foreach (var child in TreeNodes(node.Nodes))
+            {
+                yield return child;
+            }
+        }
+    }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
@@ -204,6 +243,8 @@ internal sealed class HardwarePage : PageBase
 
         if (disposing)
         {
+            _active = false;
+            _loadCancel?.Cancel();
             _tips.Dispose();
         }
 
@@ -212,12 +253,13 @@ internal sealed class HardwarePage : PageBase
 
     private async Task LoadAsync(bool invalidate)
     {
-        if (_loading)
+        if (_loadCancel is not null)
         {
             return;
         }
 
-        _loading = true;
+        using var cancel = new CancellationTokenSource();
+        _loadCancel = cancel;
         _stamp.Text = Strings.Get("gui.common.loading");
         _reload.Enabled = false;
         try
@@ -227,14 +269,25 @@ internal sealed class HardwarePage : PageBase
                 Context.Services.Hardware.Invalidate();
             }
 
-            var info = await Context.Services.Hardware.GetAsync(HardwareCategory.All).ConfigureAwait(true);
-            Show(info);
+            var info = await Context.Services.Hardware.GetAsync(HardwareCategory.All, cancel.Token).ConfigureAwait(true);
+            cancel.Token.ThrowIfCancellationRequested();
+            if (!IsDisposed && !Disposing)
+            {
+                Show(info);
+            }
         }
         finally
         {
-            _loading = false;
-            _reload.Enabled = true;
-            UpdateStamp();
+            _loadCancel = null;
+            if (!IsDisposed && !Disposing)
+            {
+                _reload.Enabled = true;
+                UpdateStamp();
+                if (cancel.IsCancellationRequested && _active && !_loaded)
+                {
+                    OnActivated();
+                }
+            }
         }
     }
 
@@ -246,6 +299,16 @@ internal sealed class HardwarePage : PageBase
         _nodes = _root is null ? [] : PartsModel.Build(_root);
         _loaded = true;
         RebuildTree();
+        if (_restore is { } saved)
+        {
+            _restore = null;
+            if (saved.SelectedId == (_tree.SelectedNode?.Tag as PartsNode)?.Id)
+            {
+                _grid.SelectRow(saved.SelectedRow, scroll: false);
+                _grid.RestoreTopRow(saved.TopRow);
+            }
+        }
+
         UpdateStamp();
     }
 
@@ -273,7 +336,34 @@ internal sealed class HardwarePage : PageBase
                 }
             }
 
-            _tree.SelectedNode = select;
+            if (_restore is { } saved)
+            {
+                var expanded = saved.Expanded.ToHashSet(StringComparer.Ordinal);
+                TreeNode? top = null;
+                foreach (var item in TreeNodes(_tree.Nodes))
+                {
+                    var id = ((PartsNode)item.Tag!).Id;
+                    if (expanded.Contains(id))
+                    {
+                        item.Expand();
+                    }
+
+                    if (id == saved.TreeTopId)
+                    {
+                        top = item;
+                    }
+                }
+
+                _tree.SelectedNode = select;
+                if (top is not null)
+                {
+                    _tree.TopNode = top;
+                }
+            }
+            else
+            {
+                _tree.SelectedNode = select;
+            }
         }
         finally
         {
@@ -457,7 +547,7 @@ internal sealed class HardwarePage : PageBase
 
     private void UpdateStamp()
     {
-        if (_loading)
+        if (_loadCancel is not null)
         {
             return;
         }
@@ -522,16 +612,25 @@ internal sealed class HardwarePage : PageBase
             catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
             {
                 // The status bar is easy to miss: say it where the person is looking.
-                Dialogs.Info(FindForm(), Context.Theme, Strings.Get("gui.hw.share"), Strings.Format("gui.hw.share.error", Fmt.Dict(("error", ex.Message))));
+                if (!IsDisposed && !Disposing)
+                {
+                    Dialogs.Info(FindForm(), Context.Theme, Strings.Get("gui.hw.share"), Strings.Format("gui.hw.share.error", Fmt.Dict(("error", ex.Message))));
+                }
                 return;
             }
 
-            PartsShareDialog.Open(FindForm(), Context.Theme, json, text => Context.CopyText(text, "gui.common.copied"));
+            if (!IsDisposed && !Disposing)
+            {
+                PartsShareDialog.Open(FindForm(), Context.Theme, json, text => Context.CopyText(text, "gui.common.copied"));
+            }
         }
         finally
         {
             _sharing = false;
-            _share.Enabled = true;
+            if (!IsDisposed && !Disposing)
+            {
+                _share.Enabled = true;
+            }
         }
     }
 
@@ -589,11 +688,15 @@ internal sealed class HardwarePage : PageBase
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Context.Report(Strings.Format("gui.hw.pcb1.failed", Fmt.Dict(("detail", CheckFormat.ExceptionDetail(ex)))));
+                if (!IsDisposed && !Disposing)
+                {
+                    Context.Report(Strings.Format("gui.hw.pcb1.failed", Fmt.Dict(("detail", CheckFormat.ExceptionDetail(ex)))));
+                }
+
                 return;
             }
 
-            if (IsDisposed)
+            if (IsDisposed || Disposing)
             {
                 return;
             }
@@ -611,7 +714,10 @@ internal sealed class HardwarePage : PageBase
         finally
         {
             _codeRunning = false;
-            _buildCode.Enabled = true;
+            if (!IsDisposed && !Disposing)
+            {
+                _buildCode.Enabled = true;
+            }
         }
     }
 

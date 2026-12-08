@@ -50,6 +50,24 @@ public class GridScrollTests
     }
 
     [Fact]
+    public void A_recreated_grid_returns_to_the_saved_top_row()
+    {
+        Ui.Run(_ =>
+        {
+            using var previous = new Rig(rows: 12, fitRows: 4, scrollsBack: false);
+            previous.Grid.EnsureVisible(11);
+            previous.Settle();
+            var top = previous.Grid.TopRow;
+            Assert.True(top > 0, previous.Facts);
+
+            using var reopened = new Rig(rows: 12, fitRows: 4, scrollsBack: false);
+            reopened.Grid.RestoreTopRow(top);
+            reopened.Settle();
+            Assert.Equal(top, reopened.Grid.TopRow);
+        });
+    }
+
+    [Fact]
     public void A_scrolled_list_is_put_back_at_its_first_row_by_hand()
     {
         Ui.Run(_ =>

@@ -80,6 +80,9 @@ internal sealed partial class ProcessesPage : PageBase
     /// <summary>The memory columns in megabytes only (a column that can be compared by eye), instead of MB and GB as each size fits.</summary>
     private bool _memoryInMb;
 
+    internal sealed record NavigationState(string Filter, ProcessKey? Selected, int TopRow, ProcessKey? TopKey, ProcessKey[] Collapsed);
+
+    private NavigationState? _restore;
     private readonly ProcessTableModel _model = new();
     private readonly ProcessClassifier _classifier;
     private readonly DetailsCache _details;
@@ -122,6 +125,14 @@ internal sealed partial class ProcessesPage : PageBase
     public ProcessesPage(GuiContext context)
         : base(context, "processes", "gui.nav.processes")
     {
+        _restore = context.ProcessView;
+        if (_restore is { } saved)
+        {
+            _model.RestoreCollapsed(saved.Collapsed);
+        }
+
+        _filter.Text = _restore?.Filter ?? string.Empty;
+        _model.Filter = _filter.Text;
         var groups = context.Services.ProcessGroups;
         _classifier = context.Services.Snapshots is IFakeImplementation
             ? ProcessClassifier.ForSampleData(groups)
@@ -389,8 +400,16 @@ internal sealed partial class ProcessesPage : PageBase
         }
     }
 
+    internal override bool ReleaseWhenHidden => true;
+
     public override void SaveState()
     {
+        var top = _list.TopRow;
+        var topKey = top < _model.Count ? _model[top].Process?.Key : null;
+        Context.ProcessView = _restore is { } saved
+            ? saved with { Filter = _filter.Text }
+            : new NavigationState(_filter.Text, _selectedKey, top, topKey, _model.SaveCollapsed());
+
         var settings = Context.Settings;
         settings.SetValue("proc.view", ViewOptions.First(o => o.Mode == _model.Mode).Saved);
         settings.SetValue("proc.sort", _model.SortColumn.ToString());
@@ -804,6 +823,7 @@ internal sealed partial class ProcessesPage : PageBase
         }
 
         Reload();
+        RestoreNavigation();
         if (_selectedKey is { } key)
         {
             if (_model.Find(key) is { } info)
@@ -822,6 +842,23 @@ internal sealed partial class ProcessesPage : PageBase
 
         UpdateFooter();
         NoteSampled();
+    }
+
+    private void RestoreNavigation()
+    {
+        if (_restore is not { } saved || !_list.IsHandleCreated || _model.Count == 0)
+        {
+            return;
+        }
+
+        _restore = null;
+        if (saved.Selected is { } selected && _model.IndexOf(selected) is >= 0 and var row)
+        {
+            _list.SelectRow(row, scroll: false);
+        }
+
+        var top = saved.TopKey is { } key ? _model.IndexOf(key) : -1;
+        _list.RestoreTopRow(top >= 0 ? top : saved.TopRow);
     }
 
     private bool ComputeFrozen() => _menuOpen || (_selectedKey is not null && _list.SelectedRow >= 0);

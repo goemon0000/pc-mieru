@@ -185,14 +185,14 @@ internal sealed class MainForm : Form
 
     public int SelectedNavIndex => _nav.SelectedIndex;
 
-    /// <summary>The page with this id if it has been created (opened at least once). Smoke and tests use it.</summary>
+    /// <summary>The page with this id if it is currently instantiated. Smoke and tests use it.</summary>
     public PageBase? PageById(string id)
     {
         var index = IndexOf(id);
         return index >= 0 ? _pages[index] : null;
     }
 
-    /// <summary>The page with this id, created now if it was never opened.</summary>
+    /// <summary>The page with this id, created now if needed.</summary>
     public PageBase? EnsurePage(string id)
     {
         var index = IndexOf(id);
@@ -243,14 +243,18 @@ internal sealed class MainForm : Form
             return;
         }
 
-        if (_current >= 0 && _pages[_current] is { } old)
+        var previous = _current;
+        _current = index;
+        if (previous >= 0 && _pages[previous] is { } old)
         {
             old.OnDeactivated();
-            old.Visible = false;
+            if (!old.IsDisposed && !ReleasePage(previous, old))
+            {
+                old.Visible = false;
+            }
         }
 
         var page = _pages[index] ??= CreatePage(index);
-        _current = index;
         page.Visible = true;
         page.BringToFront();
         page.OnActivated();
@@ -780,7 +784,25 @@ internal sealed class MainForm : Form
         page.Visible = false;
         _host.Controls.Add(page);
         _context.Theme.Apply(page);
+        if (page.ReleaseWhenHidden)
+        {
+            page.WorkFinished += () => ReleasePage(index, page);
+        }
+
         return page;
+    }
+
+    private bool ReleasePage(int index, PageBase page)
+    {
+        if (index == _current || !page.ReleaseWhenHidden || page.HasPendingWork || _pages[index] != page || IsDisposed || Disposing)
+        {
+            return false;
+        }
+
+        page.SaveState();
+        _pages[index] = null;
+        page.Dispose();
+        return true;
     }
 
     /// <summary>A minimized or hidden window samples every 5 s instead of every interval; it never stops, so the history stays whole.</summary>

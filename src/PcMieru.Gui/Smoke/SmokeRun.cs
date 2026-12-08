@@ -296,9 +296,10 @@ internal static partial class SmokeRun
             if (processes is not null && !context.Services.UsesFakeData && processes.SelectedKey is not null)
             {
                 // After the language and theme walk the page was hidden and shown again; the icon must still be there.
-                await Open("processes").ConfigureAwait(true);
-                await Until(() => processes.Pane.HasIcon, 5000).ConfigureAwait(true);
-                Check("detail pane still shows the icon after the language and theme walk", processes.Pane.HasIcon);
+                var selected = processes.SelectedKey;
+                var reopened = await Open("processes").ConfigureAwait(true) as ProcessesPage;
+                await Until(() => reopened?.Pane.HasIcon == true, 5000).ConfigureAwait(true);
+                Check("detail pane still shows the icon after the language and theme walk", reopened?.SelectedKey == selected && reopened?.Pane.HasIcon == true);
             }
 
             await Behaviour().ConfigureAwait(true);

@@ -160,4 +160,59 @@ public class ThemeAndPagesTests
             }
         }
     }
+
+    [Fact]
+    public void Returning_to_processes_and_parts_recreates_the_pages_and_restores_the_view()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            using var form = new MainForm(context);
+            form.Show();
+
+            Assert.True(form.ShowPage("processes"));
+            var processes = Assert.IsType<ProcessesPage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => processes.VisibleRowCount > 0));
+            var selected = Enumerable.Range(0, processes.Model.Count)
+                .Select(i => processes.Model[i].Process).First(p => p is not null)!;
+            processes.FilterBox.Text = selected.Name;
+            processes.List.SelectRow(processes.Model.IndexOf(selected.Key));
+            processes.SetDetailShown(false);
+            Assert.Equal(selected.Key, processes.SelectedKey);
+
+            Assert.True(form.ShowPage("hardware"));
+            Assert.True(processes.IsDisposed);
+            Assert.Null(form.PageById("processes"));
+            var parts = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => parts.Loaded));
+            var node = parts.Tree.Nodes[1];
+            parts.Tree.SelectedNode = node;
+            var partId = Assert.IsType<PartsNode>(node.Tag).Id;
+            parts.Grid.SelectRow(0);
+
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(parts.IsDisposed);
+            Assert.Null(form.PageById("hardware"));
+            context.SetTheme(ThemeMode.Dark);
+            context.SetLanguage(Language.Ja);
+            Assert.True(form.ShowPage("processes"));
+            var freshProcesses = Assert.IsType<ProcessesPage>(form.CurrentPage);
+            Assert.NotSame(processes, freshProcesses);
+            Assert.Equal(Strings.Get("gui.nav.processes", Language.Ja), freshProcesses.Title);
+            Assert.Equal(selected.Name, freshProcesses.FilterBox.Text);
+            Assert.Equal(selected.Key, freshProcesses.SelectedKey);
+            Assert.False(context.Settings.GetBool("proc.detail", true));
+
+            Assert.True(form.ShowPage("hardware"));
+            var freshParts = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.NotSame(parts, freshParts);
+            Assert.True(Ui.PumpUntil(() => freshParts.Loaded));
+            Assert.Equal(partId, Assert.IsType<PartsNode>(freshParts.Tree.SelectedNode?.Tag).Id);
+            Assert.Equal(0, freshParts.Grid.SelectedRow);
+        });
+    }
 }

@@ -194,6 +194,11 @@ internal sealed class ProcessTableModel
         Rebuild();
     }
 
+    internal void RestoreCollapsed(IEnumerable<ProcessKey> keys) => _collapsed.UnionWith(keys);
+
+    internal ProcessKey[] SaveCollapsed() =>
+        _all.Where(p => _collapsed.Contains(p.Key)).Select(p => p.Key).ToArray();
+
     private void Rebuild()
     {
         var previous = new Dictionary<ProcessKey, int>(_rows.Length);
