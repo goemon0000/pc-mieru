@@ -146,6 +146,9 @@ internal sealed class GuiContext
 
     internal HardwarePage.NavigationState? HardwareView { get; set; }
 
+    // An F5 queued during a read must survive releasing the hardware page.
+    internal bool HardwareRefreshPending { get; set; }
+
     public SnapshotPump Pump { get; }
 
     public ThemeService Theme { get; }

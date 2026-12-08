@@ -43,7 +43,6 @@ internal sealed class HardwarePage : PageBase
     private bool _loaded;
     private bool _reloadNeeded;
     private CancellationTokenSource? _loadCancel;
-    private bool _refreshQueued;
     private bool _active;
     private bool _building;
 
@@ -154,7 +153,7 @@ internal sealed class HardwarePage : PageBase
         _active = true;
         if (!IsReady && _loadCancel is null)
         {
-            Run(() => LoadAsync(invalidate: false));
+            Run(LoadAsync);
         }
     }
 
@@ -168,7 +167,14 @@ internal sealed class HardwarePage : PageBase
         }
     }
 
-    public override void RefreshNow() => Run(() => LoadAsync(invalidate: true));
+    public override void RefreshNow()
+    {
+        Context.HardwareRefreshPending = true;
+        if (_loadCancel is null)
+        {
+            Run(LoadAsync);
+        }
+    }
 
     public override void ApplyLanguage()
     {
@@ -257,22 +263,17 @@ internal sealed class HardwarePage : PageBase
         base.Dispose(disposing);
     }
 
-    private async Task LoadAsync(bool invalidate)
+    private async Task LoadAsync()
     {
-        if (_loadCancel is not null)
-        {
-            _refreshQueued |= invalidate;
-            return;
-        }
-
         using var cancel = new CancellationTokenSource();
         _loadCancel = cancel;
         _stamp.Text = Strings.Get("gui.common.loading");
         _reload.Enabled = false;
         try
         {
-            if (invalidate)
+            if (Context.HardwareRefreshPending)
             {
+                Context.HardwareRefreshPending = false;
                 Context.Services.Hardware.Invalidate();
             }
 
@@ -290,10 +291,9 @@ internal sealed class HardwarePage : PageBase
             {
                 _reload.Enabled = true;
                 UpdateStamp();
-                if (_active && _refreshQueued)
+                if (_active && Context.HardwareRefreshPending)
                 {
-                    _refreshQueued = false;
-                    RefreshNow();
+                    Run(LoadAsync);
                 }
                 else if (cancel.IsCancellationRequested && _active)
                 {

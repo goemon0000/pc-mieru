@@ -87,6 +87,54 @@ public class DeviceChangeTests
         });
     }
 
+    [Fact]
+    public void F5_queued_during_hardware_read_survives_page_release()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            var hardware = new HardwareRefresh();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, r => r.Set<IHardwareProvider>(hardware));
+            using var pump = new SnapshotPump(services, 5000);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var form = new MainForm(new GuiContext(services, pump, theme, new GuiSettings()));
+            form.Show();
+            Assert.True(form.ShowPage("hardware"));
+            var first = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => first.IsReady));
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(first.IsDisposed);
+            Assert.True(form.ShowPage("hardware"));
+            var reading = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.NotSame(first, reading);
+            Assert.Equal(2, hardware.Calls);
+
+            reading.RefreshNow(); // The handler MainForm calls for F5.
+            reading.RefreshNow();
+            Assert.Equal(0, hardware.Invalidations);
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(hardware.RefreshToken.IsCancellationRequested);
+            hardware.HeldRead.SetCanceled(hardware.RefreshToken);
+            Assert.True(Ui.PumpUntil(() => reading.IsDisposed));
+            Assert.Equal(2, hardware.Calls);
+
+            Assert.True(form.ShowPage("hardware"));
+            var recreated = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.NotSame(reading, recreated);
+            Assert.True(Ui.PumpUntil(() => recreated.IsReady && !recreated.HasPendingWork));
+            Assert.Equal(1, hardware.InvalidationsAtLastRead);
+            Assert.Equal(1, hardware.Invalidations);
+            Assert.Equal(3, hardware.Calls);
+
+            Assert.True(form.ShowPage("overview"));
+            Assert.True(recreated.IsDisposed);
+            Assert.True(form.ShowPage("hardware"));
+            Assert.True(Ui.PumpUntil(() => form.CurrentPage.IsReady));
+            Assert.Equal(1, hardware.Invalidations);
+            Assert.Equal(4, hardware.Calls);
+        });
+    }
+
     private sealed class HardwareRefresh : IHardwareProvider
     {
         public static readonly DateTime InitialTime = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
