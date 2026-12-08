@@ -10,14 +10,8 @@ namespace PcMieru.Core.Hardware.Collectors;
 /// <summary>Reads the raw SMBIOS table once (GetSystemFirmwareTable 'RSMB'). No administrator rights needed.</summary>
 internal static class SmbiosReader
 {
-    public static SmbiosTable? Read(out string? error)
-    {
-        var value = ReadFirmware(strict: false);
-        error = value.Detail;
-        return value.Data;
-    }
-
-    internal static Value<SmbiosTable> ReadFirmware(bool strict = true)
+    // Both views use the same bytes. Legacy collectors also accept a partial table.
+    internal static (Value<SmbiosTable> Legacy, Value<SmbiosTable> Strict) ReadFirmware()
     {
         const string source = "winapi:GetSystemFirmwareTable(RSMB)";
         try
@@ -25,24 +19,35 @@ internal static class SmbiosReader
             var size = Kernel32.GetSystemFirmwareTable(SmbiosTable.RsmbSignature, 0, null, 0);
             if (size == 0)
             {
-                return Probe.FromWin32<SmbiosTable>(Marshal.GetLastWin32Error(), source, "GetSystemFirmwareTable(RSMB)");
+                return Win32Failure();
             }
 
             var buffer = new byte[size];
             var written = Kernel32.GetSystemFirmwareTable(SmbiosTable.RsmbSignature, 0, buffer, size);
             if (written == 0 || written > size)
             {
-                return Probe.FromWin32<SmbiosTable>(Marshal.GetLastWin32Error(), source, "GetSystemFirmwareTable(RSMB)");
+                return Win32Failure();
             }
 
             var table = SmbiosTable.ParseRaw(buffer.AsSpan(0, (int)written));
-            return table is null || (strict && BitConverter.ToUInt32(buffer, 4) > written - 8)
-                ? Value.Failed<SmbiosTable>(source, "SMBIOS data was too short")
-                : Value.Ok(table, source);
+            var shortData = Value.Failed<SmbiosTable>(source, "SMBIOS data was too short");
+            if (table is null)
+            {
+                return (shortData, shortData);
+            }
+
+            var legacy = Value.Ok(table, source);
+            return (legacy, BitConverter.ToUInt32(buffer, 4) > written - 8 ? shortData : legacy);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return strict ? Probe.FromException<SmbiosTable>(ex, source) : Value.Failed<SmbiosTable>(source, ex.GetType().Name);
+            return (Value.Failed<SmbiosTable>(source, ex.GetType().Name), Probe.FromException<SmbiosTable>(ex, source));
+        }
+
+        static (Value<SmbiosTable>, Value<SmbiosTable>) Win32Failure()
+        {
+            var value = Probe.FromWin32<SmbiosTable>(Marshal.GetLastWin32Error(), source, "GetSystemFirmwareTable(RSMB)");
+            return (value, value);
         }
     }
 }

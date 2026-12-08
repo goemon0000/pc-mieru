@@ -1,3 +1,5 @@
+using System.Reflection;
+using PcMieru.Checks.Build;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware;
@@ -17,6 +19,118 @@ public class DeviceChangeTests
     }
 
     private static Message Device(int message, long wParam) => Message.Create(0, message, (nint)wParam, 0);
+
+    [Theory]
+    [InlineData(0x0218, 0x0012)] // WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC
+    [InlineData(0x0219, 0x0018)] // WM_DEVICECHANGE, DBT_CONFIGCHANGED
+    [InlineData(0x0219, 0x0007)] // WM_DEVICECHANGE, DBT_DEVNODES_CHANGED
+    public void Memory_total_and_slot_details_refresh_together_after_a_notification(int message, int wParam)
+    {
+        WithHardwarePage((form, page, hardware) =>
+        {
+            page.Tree.SelectedNode = page.Tree.Nodes[1];
+            Assert.True(Ui.PumpUntil(() => page.Nodes[1].StaticFields.Count > 0));
+            var before = page.Nodes[1];
+            var beforeFields = before.StaticFields;
+            var total = Total(before);
+            var oldTotal = hardware.Info.Memory.Data!.TotalBytes;
+            var fresh = FakeHardwareData.Create(HardwareRefresh.InitialTime.AddSeconds(2));
+
+            SendNotification(form, message, wParam);
+            Assert.Equal(2, hardware.Calls);
+            Assert.Equal(1, hardware.Invalidations);
+            Assert.Same(before, page.Nodes[1]); // held root: keep the previous pair visible together
+            Assert.Same(beforeFields, page.Nodes[1].StaticFields);
+            hardware.HeldRead.SetResult(fresh);
+
+            Assert.True(Ui.PumpUntil(() => page.IsReady && !page.HasPendingWork));
+            var after = page.Nodes[1];
+            Assert.NotSame(beforeFields, after.StaticFields);
+            Assert.Equal(8L << 30, oldTotal.Data);
+            Assert.NotEqual(total, Total(after));
+            var slotBytes = after.Children.SelectMany(n => n.StaticFields)
+                .Where(f => f.Key == "capacityBytes").Sum(f => f.Value.Data is long bytes ? bytes : 0);
+            Assert.Equal(fresh.Memory.Data!.TotalBytes.Data, slotBytes);
+        });
+
+        static string Total(PartsNode memory) => Assert.Single(PartsModel.Rows(memory), r => r.Key == "totalBytes").Text;
+    }
+
+    [Fact]
+    public void Resume_while_the_parts_page_is_hidden_and_retained_refreshes_it_on_return()
+    {
+        WithHardwarePage((form, page, hardware) =>
+        {
+            var previous = page.Nodes[0].StaticFields;
+            Assert.NotEmpty(previous);
+            var code = new HeldBuildCode();
+            page.BuildCodeProvider = code;
+            page.BuildCodeButton.PerformClick();
+            Assert.True(page.HasPendingWork);
+            try
+            {
+                Assert.True(form.ShowPage("overview"));
+                Assert.False(page.IsDisposed);
+                SendNotification(form, 0x0218, 0x0012);
+                Assert.Equal(1, hardware.Calls);
+                Assert.True(form.ShowPage("hardware"));
+                Assert.Same(page, form.CurrentPage);
+                Assert.Equal(2, hardware.Calls);
+                Assert.False(page.IsReady);
+                Assert.Empty(page.Nodes);
+                hardware.HeldRead.SetResult(FakeHardwareData.Create(HardwareRefresh.InitialTime.AddSeconds(2)));
+                Assert.True(Ui.PumpUntil(() => page.IsReady));
+                Assert.NotSame(previous, page.Nodes[0].StaticFields);
+                Assert.NotEmpty(page.Nodes[0].StaticFields);
+            }
+            finally
+            {
+                code.Read.TrySetException(new InvalidOperationException("fixture finished"));
+                Assert.True(Ui.PumpUntil(() => !page.HasPendingWork));
+            }
+        });
+    }
+
+    private static void SendNotification(MainForm form, int message, int wParam) =>
+        typeof(MainForm).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(form, [Device(message, wParam)]);
+
+    private static void WithHardwarePage(Action<MainForm, HardwarePage, HardwareRefresh> test)
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale(Language.En);
+            var hardware = new HardwareRefresh();
+            var memory = hardware.Info.Memory;
+            hardware.Info = hardware.Info with { Memory = memory with
+                {
+                    Data = memory.Data! with { TotalBytes = Value.Ok(8L << 30, "fixture") },
+                } };
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, r => r.Set<IHardwareProvider>(hardware));
+            using var pump = new SnapshotPump(services, 5000);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var form = new MainForm(new GuiContext(services, pump, theme, new GuiSettings()));
+            form.Show();
+            Assert.True(form.ShowPage("hardware"));
+            var page = Assert.IsType<HardwarePage>(form.CurrentPage);
+            Assert.True(Ui.PumpUntil(() => page.IsReady));
+            try
+            {
+                test(form, page, hardware);
+            }
+            finally
+            {
+                hardware.HeldRead.TrySetCanceled();
+            }
+        });
+    }
+
+    private sealed class HeldBuildCode : IBuildCodeProvider
+    {
+        public TaskCompletionSource<BuildCodeResult> Read { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<BuildCodeResult> CreateAsync(CancellationToken ct) => Read.Task;
+    }
 
     [Fact]
     public void Returning_to_hardware_before_cancel_finishes_retries_the_pending_refresh()
@@ -139,6 +253,8 @@ public class DeviceChangeTests
     {
         public static readonly DateTime InitialTime = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
 
+        public HardwareInfo Info { get; set; } = FakeHardwareData.Create(InitialTime.AddSeconds(1));
+
         public TaskCompletionSource<HardwareInfo> HeldRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationToken RefreshToken { get; private set; }
@@ -158,7 +274,7 @@ public class DeviceChangeTests
                 return HeldRead.Task;
             }
 
-            return Task.FromResult(FakeHardwareData.Create(InitialTime.AddSeconds(Calls)));
+            return Task.FromResult(Calls == 1 ? Info : FakeHardwareData.Create(InitialTime.AddSeconds(Calls)));
         }
 
         public void Invalidate() => Invalidations++;

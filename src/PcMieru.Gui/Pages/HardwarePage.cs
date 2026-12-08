@@ -70,7 +70,7 @@ internal sealed class HardwarePage : PageBase
             {
                 _selectedId = node.Id;
                 ShowNode(node);
-                if (_active && _loaded && _loadCancel is null)
+                if (_active && IsReady && _loadCancel is null)
                 {
                     LoadSelectedDetails();
                 }
@@ -159,6 +159,15 @@ internal sealed class HardwarePage : PageBase
 
     public override void OnActivated()
     {
+        if (_reloadNeeded && _loaded)
+        {
+            _restore = RememberNavigation();
+            _root = null;
+            _loaded = false;
+            _nodes = [];
+            RebuildTree();
+        }
+
         _active = true;
         if (!IsReady && _loadCancel is null)
         {
@@ -215,7 +224,7 @@ internal sealed class HardwarePage : PageBase
         _hint.SetTone(CellTone.Dim);
         UpdateHint();
         UpdateStamp();
-        if (_loaded)
+        if (IsReady)
         {
             RenderTree(rememberNavigation: true);
         }
@@ -228,9 +237,9 @@ internal sealed class HardwarePage : PageBase
     public override void SaveState()
     {
         Context.Settings.SetBool("hw.expert", _expertOpen);
-        if (_loaded)
+        if (_loaded || _restore is not null)
         {
-            Context.HardwareView = RememberNavigation();
+            Context.HardwareView = _restore ?? RememberNavigation();
         }
     }
 
@@ -291,6 +300,7 @@ internal sealed class HardwarePage : PageBase
                 InvalidateStaticDetails();
             }
 
+            _staticSession ??= CreateStaticSession();
             var info = await Context.Services.Hardware.GetAsync(HardwareCategory.All, cancel.Token).ConfigureAwait(true);
             cancel.Token.ThrowIfCancellationRequested();
             int generation;
@@ -339,23 +349,26 @@ internal sealed class HardwarePage : PageBase
         UpdateStamp();
     }
 
-    internal void InvalidateStaticDetails(bool reloadSelected = false)
+    internal void OnHardwareInvalidated()
     {
+        InvalidateStaticDetails();
+        if (_loadCancel is { } load)
+        {
+            load.Cancel();
+        }
+        else if (_active)
+        {
+            Run(LoadAsync);
+        }
+    }
+
+    private void InvalidateStaticDetails()
+    {
+        _reloadNeeded = true;
         _staticGeneration++;
-        _staticSession?.Invalidate();
+        _staticSession = null;
         _staticDetails.Clear();
         CancelDetailWaits();
-        if (reloadSelected && _active && _loaded && _loadCancel is null)
-        {
-            if (DetailCategory(_selectedId) == HardwareCategory.All)
-            {
-                RenderTree(rememberNavigation: true);
-            }
-            else
-            {
-                LoadSelectedDetails();
-            }
-        }
     }
 
     private void CancelDetailWaits()
@@ -382,12 +395,15 @@ internal sealed class HardwarePage : PageBase
         }
 
         var generation = _staticGeneration;
-        _staticSession ??= Context.Services.Options.ForceFakes || Context.Services.Hardware is FakeHardwareProvider
-            ? FakeStaticParts.CreateSession()
-            : new StaticPartsSession();
+        _staticSession ??= CreateStaticSession();
         var details = await _staticSession.GetAsync(category, ct).ConfigureAwait(true);
         return _active && !ct.IsCancellationRequested && generation == _staticGeneration && _staticDetails.TryAdd(category, details);
     }
+
+    private StaticPartsSession CreateStaticSession() =>
+        Context.Services.Options.ForceFakes || Context.Services.Hardware is FakeHardwareProvider
+            ? FakeStaticParts.CreateSession()
+            : Context.Services.Hardware is RealHardwareProvider real ? real.CreateStaticPartsSession() : new StaticPartsSession();
 
     private async void LoadSelectedDetails()
     {

@@ -18,8 +18,11 @@ public sealed class StaticPartsSession
     private readonly Func<HardwareCategory, Value<SmbiosTable>, StaticPartDetails> _collect;
     private Cache _cache;
 
-    public StaticPartsSession()
-        : this(() => SmbiosReader.ReadFirmware(), Collect)
+    public StaticPartsSession() : this(() => SmbiosReader.ReadFirmware().Strict)
+    {
+    }
+
+    internal StaticPartsSession(Func<Value<SmbiosTable>> firmware) : this(firmware, Collect)
     {
     }
 
