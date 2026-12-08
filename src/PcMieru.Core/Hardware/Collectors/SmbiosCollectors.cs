@@ -12,31 +12,37 @@ internal static class SmbiosReader
 {
     public static SmbiosTable? Read(out string? error)
     {
+        var value = ReadFirmware(strict: false);
+        error = value.Detail;
+        return value.Data;
+    }
+
+    internal static Value<SmbiosTable> ReadFirmware(bool strict = true)
+    {
+        const string source = "winapi:GetSystemFirmwareTable(RSMB)";
         try
         {
             var size = Kernel32.GetSystemFirmwareTable(SmbiosTable.RsmbSignature, 0, null, 0);
             if (size == 0)
             {
-                error = $"GetSystemFirmwareTable(RSMB): Win32 error {Marshal.GetLastWin32Error()}";
-                return null;
+                return Probe.FromWin32<SmbiosTable>(Marshal.GetLastWin32Error(), source, "GetSystemFirmwareTable(RSMB)");
             }
 
             var buffer = new byte[size];
             var written = Kernel32.GetSystemFirmwareTable(SmbiosTable.RsmbSignature, 0, buffer, size);
             if (written == 0 || written > size)
             {
-                error = $"GetSystemFirmwareTable(RSMB): Win32 error {Marshal.GetLastWin32Error()}";
-                return null;
+                return Probe.FromWin32<SmbiosTable>(Marshal.GetLastWin32Error(), source, "GetSystemFirmwareTable(RSMB)");
             }
 
             var table = SmbiosTable.ParseRaw(buffer.AsSpan(0, (int)written));
-            error = table is null ? "SMBIOS data was too short" : null;
-            return table;
+            return table is null || (strict && BitConverter.ToUInt32(buffer, 4) > written - 8)
+                ? Value.Failed<SmbiosTable>(source, "SMBIOS data was too short")
+                : Value.Ok(table, source);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            error = ex.GetType().Name;
-            return null;
+            return strict ? Probe.FromException<SmbiosTable>(ex, source) : Value.Failed<SmbiosTable>(source, ex.GetType().Name);
         }
     }
 }
@@ -223,7 +229,7 @@ internal static class MemoryCollector
                 MemoryTechnology: Skip(() => d.U8(0x28) is { } t ? Value.Ok(Technology(t), s) : Value.Unsupported<string>(s, "not reported"))));
     }
 
-    private static Value<MemoryType> Type(SmbiosStructure d)
+    internal static Value<MemoryType> Type(SmbiosStructure d)
     {
         const string s = "smbios:type17";
         if (d.U8(0x12) is not { } t)
@@ -243,7 +249,7 @@ internal static class MemoryCollector
         };
     }
 
-    private static string FormFactor(int f) => f switch
+    internal static string FormFactor(int f) => f switch
     {
         0x03 => "SIMM",
         0x09 => "DIMM",
