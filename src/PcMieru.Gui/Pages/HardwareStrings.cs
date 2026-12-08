@@ -47,7 +47,7 @@ internal static class HardwareStrings
         new("gui.hw.f.performanceCores", "高性能コア数", "Performance cores"),
         new("gui.hw.f.efficiencyCores", "省電力コア数", "Efficiency cores"),
         new("gui.hw.f.baseClockMhz", "基本クロック", "Base clock"),
-        new("gui.hw.f.socket", "ソケット", "Socket"),
+        new("gui.hw.f.socket", "ソケット（SMBIOS の申告名）", "Socket (SMBIOS designation)"),
         new("gui.hw.f.l1CacheBytes", "L1 キャッシュ", "L1 cache"),
         new("gui.hw.f.l2CacheBytes", "L2 キャッシュ", "L2 cache"),
         new("gui.hw.f.l3CacheBytes", "L3 キャッシュ", "L3 cache"),

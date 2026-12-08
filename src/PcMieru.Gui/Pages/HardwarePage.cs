@@ -746,7 +746,17 @@ internal sealed class HardwarePage : PageBase
             return tree.ToJsonString(PcMieruJson.Indented);
         }
 
-        var text = PartsModel.ToText(PartsModel.Build(tree));
+        var copyNodes = PartsModel.Build(tree);
+        var displayedCpu = PartsModel.Find(_nodes, "cpu");
+        if (displayedCpu?.StaticFields.FirstOrDefault(field => field.Key == "socket") is { } socket)
+        {
+            // A failed refresh can clear the detail cache while the previous rows are still on screen.
+            var copyCpu = copyNodes.Single(node => node.Id == "cpu");
+            copyCpu.StaticFields = [socket];
+            copyCpu.StaticStrings = displayedCpu.StaticStrings;
+        }
+
+        var text = PartsModel.ToText(copyNodes);
         return redactor.RedactText(text, redact);
     }
 

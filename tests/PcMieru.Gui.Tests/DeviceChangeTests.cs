@@ -1,8 +1,11 @@
 using System.Reflection;
+using System.Text;
+using System.Text.Json.Nodes;
 using PcMieru.Checks.Build;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware;
+using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Smbios;
 
 namespace PcMieru.Gui.Tests;
@@ -147,6 +150,86 @@ public class DeviceChangeTests
         }, copies.Add);
     }
 
+    [Theory]
+    [InlineData("CPU0", "CPU1", false, "no unambiguous Type 4 socket mapping")]
+    [InlineData("CPU0", "CPU1", true, "no unambiguous Type 4 socket mapping")]
+    [InlineData("To Be Filled By O.E.M.", null, false, "firmware left a template string")]
+    [InlineData("To Be Filled By O.E.M.", null, true, "firmware left a template string")]
+    public void CPU_socket_text_copy_matches_the_display_before_and_after_F5_failure_or_cancellation(
+        string firstSocket, string? secondSocket, bool canceled, string reason)
+    {
+        var copies = new List<string>();
+        WithHardwarePage((_, page, hardware) =>
+        {
+            var copyText = Assert.IsType<Button>(Assert.Single(page.Controls.Find("partsCopyText", true)));
+            var copyJson = Assert.IsType<Button>(Assert.Single(page.Controls.Find("partsCopyJson", true)));
+            var before = CopyAndCheckSocket();
+
+            page.RefreshNow();
+            Assert.Equal(2, hardware.Calls);
+            if (canceled)
+            {
+                hardware.HeldRead.SetCanceled();
+            }
+            else
+            {
+                hardware.HeldRead.SetException(new InvalidOperationException("fixture refresh failed"));
+            }
+
+            Assert.True(Ui.PumpUntil(() => !page.HasPendingWork));
+            Assert.Equal(before, CopyAndCheckSocket());
+            Assert.Equal("Socket (SMBIOS designation)", before.Label);
+
+            PartsRow CopyAndCheckSocket()
+            {
+                var row = Assert.Single(Enumerable.Range(0, page.LineCount).Select(page.RowAt).OfType<PartsRow>(),
+                    r => r.Key == "socket");
+                Assert.Equal(ValueStatus.Unsupported, row.Status);
+                Assert.Equal(Fmt.Dash, row.Text);
+                Assert.Equal(reason, row.Detail);
+
+                copies.Clear();
+                copyText.PerformClick();
+                copyJson.PerformClick();
+                Assert.Equal(2, copies.Count);
+                var socketLine = Assert.Single(copies[0].Split('\n'), line => line.StartsWith($"- {row.Label}: ", StringComparison.Ordinal));
+                Assert.Equal($"- {row.Label}: {row.Text} ({PartsModel.StatusText(row.Status)}: {row.Detail})", socketLine);
+                var reported = JsonNode.Parse(copies[1])!["cpu"]!["value"]!["socket"]!;
+                Assert.Equal("ok", reported["status"]!.GetValue<string>());
+                Assert.Equal("smbios:type4", reported["source"]!.GetValue<string>());
+                Assert.Equal(firstSocket, reported["value"]!.GetValue<string>());
+                return row;
+            }
+        }, copies.Add, hardware =>
+        {
+            var records = Type4(firstSocket);
+            if (secondSocket is not null)
+            {
+                records = [.. records, .. Type4(secondSocket)];
+            }
+
+            var firmware = Value.Ok(SmbiosTable.ParseStructures(records, 3, 5), "fixture");
+            var packages = secondSocket is null ? 1 : 2;
+            var topology = Value.Ok(new CpuTopology(8, 16, packages, 1, 1, 8, new Dictionary<int, int>(), []), "fixture");
+            var cpu = hardware.Info.Cpu;
+            var reported = firmware.Data!.First(4)!.Str(0x04)!;
+            hardware.Info = hardware.Info with { Cpu = cpu with { Data = cpu.Data! with { Socket = Value.Ok(reported, "smbios:type4") } } };
+            return () => new StaticPartsSession(() => firmware, (_, table) =>
+                CpuStaticDetails.Build(new CpuIdDetails((_, _) => null), topology, table,
+                    _ => Value.Ok(false, "fixture"), () => Value.Ok(0UL, "fixture"), _ => false));
+        });
+
+        static byte[] Type4(string name)
+        {
+            var record = new byte[0x1A];
+            record[0] = 4;
+            record[1] = 0x1A;
+            record[0x04] = 1;
+            record[0x18] = 0x40; // Socket populated.
+            return [.. record, .. Encoding.ASCII.GetBytes(name), 0, 0];
+        }
+    }
+
     [Fact]
     public void Resume_while_the_parts_page_is_hidden_and_retained_refreshes_it_on_return()
     {
@@ -287,7 +370,8 @@ public class DeviceChangeTests
         typeof(MainForm).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(form, [Device(message, wParam)]);
 
-    private static void WithHardwarePage(Action<MainForm, HardwarePage, HardwareRefresh> test, Action<string>? clipboard = null)
+    private static void WithHardwarePage(Action<MainForm, HardwarePage, HardwareRefresh> test, Action<string>? clipboard = null,
+        Func<HardwareRefresh, Func<StaticPartsSession>>? configure = null)
     {
         Ui.Run(_ =>
         {
@@ -301,7 +385,10 @@ public class DeviceChangeTests
             using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, r => r.Set<IHardwareProvider>(hardware));
             using var pump = new SnapshotPump(services, 5000);
             using var theme = new ThemeService(ThemeMode.Light);
-            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                StaticPartsSessionFactory = configure?.Invoke(hardware),
+            };
             if (clipboard is not null)
             {
                 context.ClipboardWriter = clipboard;
