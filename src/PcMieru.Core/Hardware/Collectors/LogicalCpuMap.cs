@@ -28,27 +28,32 @@ internal static class LogicalCpuMap
     /// </summary>
     public static IReadOnlyList<LogicalCpu> Read()
     {
+        var cpus = ReadVerified();
+        return cpus.Count > 0 ? cpus : Fallback(Environment.ProcessorCount);
+    }
+
+    internal static IReadOnlyList<LogicalCpu> ReadVerified()
+    {
         try
         {
             uint length = 0;
             Kernel32.GetLogicalProcessorInformationEx(RelationProcessorCore, null, ref length);
             if (length == 0)
             {
-                return Fallback(Environment.ProcessorCount);
+                return [];
             }
 
             var buffer = new byte[length];
             if (!Kernel32.GetLogicalProcessorInformationEx(RelationProcessorCore, buffer, ref length))
             {
-                return Fallback(Environment.ProcessorCount);
+                return [];
             }
 
-            var cpus = Parse(buffer.AsSpan(0, (int)Math.Min(length, (uint)buffer.Length)));
-            return cpus.Count > 0 ? cpus : Fallback(Environment.ProcessorCount);
+            return Parse(buffer.AsSpan(0, (int)Math.Min(length, (uint)buffer.Length)));
         }
         catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
         {
-            return Fallback(Environment.ProcessorCount);
+            return [];
         }
     }
 

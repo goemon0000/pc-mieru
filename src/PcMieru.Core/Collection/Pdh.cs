@@ -30,6 +30,10 @@ internal static unsafe partial class Pdh
 
     [LibraryImport("pdh.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    public static partial uint PdhCollectQueryDataWithTime(nint query, out long utcFileTime);
+
+    [LibraryImport("pdh.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static partial uint PdhGetFormattedCounterArrayW(nint counter, uint format, ref uint bufferSize, out uint itemCount, byte* buffer);
 
     [LibraryImport("pdh.dll")]
@@ -190,6 +194,8 @@ internal sealed class PdhQuery : IPdhQuery
     }
 
     public uint Collect() => Pdh.PdhCollectQueryData(_query);
+
+    public uint Collect(out long utcFileTime) => Pdh.PdhCollectQueryDataWithTime(_query, out utcFileTime);
 
     public void Dispose()
     {
