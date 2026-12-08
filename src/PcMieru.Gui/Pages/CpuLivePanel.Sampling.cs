@@ -1,163 +1,209 @@
 using PcMieru.Core.Collection;
+using ThermalPoint = (PcMieru.Core.Collection.CpuLiveValue State, System.Collections.Generic.IReadOnlyList<PcMieru.Core.Collection.CpuLiveValue> Zones);
 
 namespace PcMieru.Gui;
 
 internal sealed partial class CpuLivePanel
 {
-    // One run owns its PDH query and baselines. A blocked native read can outlive
-    // the run on screen, so the worker must not hold the panel alive.
-    private sealed class SamplingRun
+    internal static int ActiveSamplingTimers => Volatile.Read(ref SamplingRun.TimerCount);
+
+    // The UI owns the timer and the displayed values. Native calls run on workers.
+    private sealed class SamplingRun(
+        CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, ThermalPoint>? readThermal)
     {
-        private static readonly TimeSpan ThermalDeadline = TimeSpan.FromSeconds(2);
-        private readonly WeakReference<CpuLivePanel> _panel;
+        private static int _pdhInUse;
+        private static int _thermalInUse;
+        internal static int TimerCount;
+        private readonly WeakReference<CpuLivePanel> _panel = new(panel);
         private readonly CancellationTokenSource _stop = new();
-        private readonly Task _pdh;
-        private readonly Task _thermal;
+        private readonly System.Windows.Forms.Timer _timer = new() { Interval = (int)CpuLiveSession.Period.TotalMilliseconds };
 
-        public SamplingRun(CpuLivePanel panel, Func<ICpuLiveSession> open,
-            Func<CancellationToken, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? readThermal)
+        private ICpuLiveSession? _session;
+        private Task<CpuLiveSample>? _pdhRead;
+        private bool _ownsPdh;
+        private bool _readingThermal;
+        private bool _thermalTimedOut;
+        private bool _thermalUnavailable;
+        private IReadOnlyList<CpuLiveValue> _previousZones = [];
+
+        public void Start()
         {
-            _panel = new(panel);
-            var token = _stop.Token;
-            _pdh = Task.Run(() => CollectPdh(open, token));
-            _thermal = readThermal is null ? Task.CompletedTask : Task.Run(() => CollectThermal(readThermal, token));
+            _timer.Tick += Tick;
+            _timer.Start();
+            Interlocked.Increment(ref TimerCount);
+            Tick(null, EventArgs.Empty);
         }
 
-        public void Stop() => _ = StopAsync();
-
-        private async Task StopAsync()
+        public void Stop()
         {
-            using (_stop)
+            _timer.Stop();
+            _timer.Tick -= Tick;
+            _timer.Dispose();
+            Interlocked.Decrement(ref TimerCount);
+            _previousZones = [];
+            var read = _pdhRead;
+            _pdhRead = null;
+            _ = CancelAsync(_stop);
+
+            if (_ownsPdh)
             {
-                await _stop.CancelAsync().ConfigureAwait(false);
-                await Task.WhenAll(_pdh, _thermal).ConfigureAwait(false);
+                _ = Task.Run(() => ClosePdh(read));
             }
         }
 
-        private async Task CollectPdh(Func<ICpuLiveSession> open, CancellationToken token)
+        private static async Task CancelAsync(CancellationTokenSource stop)
         {
-            try
+            using (stop)
             {
-                token.ThrowIfCancellationRequested();
-                using var session = open();
-                using var timer = new PeriodicTimer(CpuLiveSession.Period);
-                do
+                await stop.CancelAsync().ConfigureAwait(false);
+            }
+        }
+
+        private void Tick(object? sender, EventArgs e)
+        {
+            if (_pdhRead is null)
+            {
+                if (_ownsPdh || Interlocked.CompareExchange(ref _pdhInUse, 1, 0) == 0)
                 {
-                    token.ThrowIfCancellationRequested();
-                    CpuLiveSample? point = null;
-                    try
-                    {
-                        point = session.Sample(token);
-                    }
-                    catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
-                    {
-                        // Surface a failed point and keep the subscription running.
-                    }
-
-                    Post(token, panel =>
-                    {
-                        panel._latest = point;
-                        panel._failed = point is null;
-                        panel.RenderPoint();
-                    });
+                    _ownsPdh = true;
+                    _ = CollectPdh(_stop.Token);
                 }
-                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-            }
-        }
-
-        private async Task CollectThermal(
-            Func<CancellationToken, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)> read, CancellationToken token)
-        {
-            IReadOnlyList<CpuLiveValue> previous = [];
-            using var timer = new PeriodicTimer(CpuLiveSession.Period);
-            try
-            {
-                do
+                else if (CurrentPanel() is { } current)
                 {
-                    token.ThrowIfCancellationRequested();
-                    var reading = StartThermalRead(read, token);
-                    (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) point;
-                    try
-                    {
-                        point = await reading.WaitAsync(ThermalDeadline, token).ConfigureAwait(false);
-                    }
-                    catch (TimeoutException)
-                    {
-                        var state = new CpuLiveValue("acpi:zones", DateTimeOffset.UtcNow, 0,
-                            Value.Missing<double>(ValueStatus.Timeout, CpuThermalZones.Source));
-                        PostThermal(token, state, []);
-                        // One native call at a time in this run. Stop abandons this wait, and a
-                        // new run has its own deadline and can start even if this call never exits.
-                        var late = await reading.WaitAsync(token).ConfigureAwait(false);
-                        if (late.State.Measurement.Detail == "zoneClassMissing")
-                        {
-                            PostThermal(token, late.State, []);
-                            return;
-                        }
-
-                        continue;
-                    }
-
-                    var zones = point.Zones;
-                    if (point.State.Measurement.IsOk || point.State.Measurement.Detail is "zoneMissing" or "zoneUnits")
-                    {
-                        zones = CpuThermalZones.WithGoneZones(previous, point.Zones, point.State.CollectedUtc);
-                        previous = point.Zones;
-                    }
-
-                    PostThermal(token, point.State, zones);
-                    if (point.State.Measurement.Detail == "zoneClassMissing")
-                    {
-                        return;
-                    }
+                    current.SetPdhTimeout();
                 }
-                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-            }
-        }
 
-        private static Task<(CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)> StartThermalRead(
-            Func<CancellationToken, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)> read, CancellationToken token) =>
-            Task.Run(() => read(token), token);
-
-        private void PostThermal(CancellationToken token, CpuLiveValue state, IReadOnlyList<CpuLiveValue> zones) =>
-            Post(token, panel =>
-            {
-                var previous = panel._thermal;
-                panel._thermal = (state, zones);
-                if (previous is not { } prior || prior.State.Measurement != state.Measurement
-                    || prior.Zones.Count != zones.Count || !prior.Zones.Zip(zones).All(pair =>
-                        pair.First.TargetId == pair.Second.TargetId && pair.First.Measurement == pair.Second.Measurement))
-                {
-                    panel.RenderPoint();
-                }
-            });
-
-        private void Post(CancellationToken token, Action<CpuLivePanel> accept)
-        {
-            if (token.IsCancellationRequested || !_panel.TryGetTarget(out var panel))
+            if (readThermal is null || _thermalUnavailable)
             {
                 return;
             }
 
-            try
+            if (!_readingThermal && Interlocked.CompareExchange(ref _thermalInUse, 1, 0) == 0)
             {
-                panel.BeginInvoke(() =>
-                {
-                    if (_panel.TryGetTarget(out var current) && ReferenceEquals(current._run, this))
-                    {
-                        accept(current);
-                    }
-                });
+                _ = CollectThermal(readThermal, _stop.Token);
             }
-            catch (InvalidOperationException) when (token.IsCancellationRequested || panel.IsDisposed || !panel.IsHandleCreated)
+            else
             {
+                _thermalTimedOut = true;
+                AcceptThermal((new("acpi:zones", DateTimeOffset.UtcNow, 0,
+                    Value.Missing<double>(ValueStatus.Timeout, CpuThermalZones.Source)), []));
             }
         }
+
+        private async Task CollectPdh(CancellationToken token)
+        {
+            var read = Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                return (_session ??= open()).Sample(token);
+            }, token);
+            _pdhRead = read;
+            try
+            {
+                var point = await read.WaitAsync(token);
+                CurrentPanel()?.SetPdhPoint(point, ValueStatus.NotCollected);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                CurrentPanel()?.SetPdhPoint(null, ValueStatus.Error);
+            }
+            finally
+            {
+                _pdhRead = null;
+            }
+        }
+
+        private async Task ClosePdh(Task<CpuLiveSample>? read)
+        {
+            try
+            {
+                if (read is not null)
+                {
+                    await read.ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The active run already handles read failures. The query still needs closing.
+            }
+            finally
+            {
+                try
+                {
+                    _session?.Dispose();
+                }
+                finally
+                {
+                    _session = null;
+                    Volatile.Write(ref _pdhInUse, 0);
+                }
+            }
+        }
+
+        private async Task CollectThermal(Func<CancellationToken, ThermalPoint> read, CancellationToken token)
+        {
+            _readingThermal = true;
+            _thermalTimedOut = false;
+            try
+            {
+                // The detached worker captures only the reader and token. It keeps the
+                // process-wide slot even if the current panel stops waiting for it.
+                var point = await Task.Run(() => ReadThermal(read, token)).WaitAsync(token);
+                _thermalUnavailable = point.State.Measurement.Detail == "zoneClassMissing";
+                if (!_thermalTimedOut || _thermalUnavailable)
+                {
+                    AcceptThermal(point);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                AcceptThermal((new("acpi:zones", DateTimeOffset.UtcNow, 0,
+                    Value.Failed<double>(CpuThermalZones.Source)), []));
+            }
+            finally
+            {
+                _readingThermal = false;
+            }
+        }
+
+        private static ThermalPoint ReadThermal(Func<CancellationToken, ThermalPoint> read, CancellationToken token)
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                return read(token);
+            }
+            finally
+            {
+                Volatile.Write(ref _thermalInUse, 0);
+            }
+        }
+
+        private void AcceptThermal(ThermalPoint point)
+        {
+            if (CurrentPanel() is not { } current)
+            {
+                return;
+            }
+
+            var zones = point.Zones;
+            if (point.State.Measurement.IsOk || point.State.Measurement.Detail is "zoneMissing" or "zoneUnits")
+            {
+                zones = CpuThermalZones.WithGoneZones(_previousZones, point.Zones, point.State.CollectedUtc);
+                _previousZones = point.Zones;
+            }
+
+            current.SetThermalPoint((point.State, zones));
+        }
+
+        private CpuLivePanel? CurrentPanel() =>
+            _panel.TryGetTarget(out var current) && ReferenceEquals(current._run, this) ? current : null;
     }
 }

@@ -11,7 +11,7 @@ public partial class GuiStringsTests
     [GeneratedRegex("\\{([a-zA-Z0-9_]+)\\}")]
     private static partial Regex Placeholder();
 
-    private static readonly StringEntry[] All = [.. GuiStrings.All, .. StaticHardwareStrings.CreateEntries(), .. CpuLiveStrings.All, .. PcMieru.Checks.RecordStrings.All];
+    private static readonly StringEntry[] All = [.. GuiStrings.All, .. StaticHardwareStrings.CreateEntries(), .. CpuLiveStrings.CreateEntries(), .. PcMieru.Checks.RecordStrings.All];
 
     private static readonly HashSet<string> Registered = All.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
 
@@ -30,6 +30,23 @@ public partial class GuiStringsTests
             Assert.False(string.IsNullOrWhiteSpace(entry.Ja), entry.Key + " ja");
             Assert.False(string.IsNullOrWhiteSpace(entry.En), entry.Key + " en");
             Assert.Equal(PlaceholdersOf(entry.Ja), PlaceholdersOf(entry.En));
+        }
+    }
+
+    [Fact]
+    public void Cpu_live_sources_are_valid_utf8_without_replacement_characters()
+    {
+        var corePages = Path.Combine(Directory.GetParent(Harness.GuiSource)!.FullName, "PcMieru.Core", "Collection");
+        var guiPages = Path.Combine(Harness.GuiSource, "Pages");
+        var encoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        foreach (var (directory, file) in new[]
+        {
+            (corePages, "CpuLiveRules.cs"), (corePages, "CpuLiveSession.cs"), (corePages, "CpuThermalZones.cs"),
+            (guiPages, "CpuLivePanel.cs"), (guiPages, "CpuLivePanel.Sampling.cs"),
+        })
+        {
+            var source = encoding.GetString(File.ReadAllBytes(Path.Combine(directory, file)));
+            Assert.DoesNotContain("\uFFFD", source, StringComparison.Ordinal);
         }
     }
 

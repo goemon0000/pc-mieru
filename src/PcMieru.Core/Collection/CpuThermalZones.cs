@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using PcMieru.Core.Hardware.Native;
 
@@ -27,14 +28,13 @@ public static class CpuThermalZones
             }
 
             locator = Activator.CreateInstance(type);
-            dynamic loc = locator!;
-            service = loc.ConnectServer(".", @"root\wmi");
-            dynamic svc = service;
+            service = Invoke(locator!, "ConnectServer", BindingFlags.InvokeMethod, ".", @"root\wmi");
             // The synchronous query returns provider errors as HRESULTs. The semisynchronous
             // scripting enumerator can yield a null item instead, losing denial/unsupported.
-            results = svc.ExecQuery($"SELECT InstanceName, {Temperature} FROM {ClassName}", "WQL", 0);
+            results = Invoke(service!, "ExecQuery", BindingFlags.InvokeMethod,
+                $"SELECT InstanceName, {Temperature} FROM {ClassName}", "WQL", 0);
             var values = new SortedDictionary<string, uint?>(StringComparer.OrdinalIgnoreCase);
-            foreach (dynamic item in (IEnumerable)results!)
+            foreach (object item in (IEnumerable)results!)
             {
                 try
                 {
@@ -64,9 +64,13 @@ public static class CpuThermalZones
             }
 
             // WBEM_FLAG_USE_AMENDED_QUALIFIERS requests the provider's descriptions as well as its units.
-            schema = svc.Get(ClassName, 0x20000);
-            var confirmed = HasConfirmedUnits(schema);
+            schema = Invoke(service!, "Get", BindingFlags.InvokeMethod, ClassName, 0x20000);
+            var confirmed = HasConfirmedUnits(schema!);
             return Format(0, confirmed, [.. values], collectedUtc);
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is COMException)
+        {
+            return Format(ex.InnerException.HResult, false, [], DateTimeOffset.UtcNow);
         }
         catch (COMException ex)
         {
@@ -85,14 +89,19 @@ public static class CpuThermalZones
         }
     }
 
+    // Invoke the scripting API through IDispatch without creating process-wide dynamic call sites.
+    private static object? Invoke(object target, string member, BindingFlags kind, params object[] args) =>
+        target.GetType().InvokeMember(member, kind | BindingFlags.OptionalParamBinding | BindingFlags.DoNotWrapExceptions,
+            binder: null, target, args);
+
     private static object? ReadProperty(object item, string name)
     {
-        object properties = ((dynamic)item).Properties_;
+        var properties = Invoke(item, "Properties_", BindingFlags.GetProperty);
         object? property = null;
         try
         {
-            property = ((dynamic)properties).Item(name);
-            return ((dynamic)property).Value;
+            property = Invoke(properties!, "Item", BindingFlags.InvokeMethod | BindingFlags.GetProperty, name);
+            return Invoke(property!, "Value", BindingFlags.GetProperty);
         }
         finally
         {
@@ -108,24 +117,24 @@ public static class CpuThermalZones
         object? qualifiers = null;
         try
         {
-            properties = ((dynamic)schema).Properties_;
-            property = ((dynamic)properties).Item(Temperature);
-            if ((int)((dynamic)property).CIMType != 19) // CIM_UINT32
+            properties = Invoke(schema, "Properties_", BindingFlags.GetProperty);
+            property = Invoke(properties!, "Item", BindingFlags.InvokeMethod | BindingFlags.GetProperty, Temperature);
+            if (Invoke(property!, "CIMType", BindingFlags.GetProperty) is not 19) // CIM_UINT32
             {
                 return false;
             }
 
-            qualifiers = ((dynamic)property).Qualifiers_;
+            qualifiers = Invoke(property!, "Qualifiers_", BindingFlags.GetProperty);
             string? units = null;
             string? description = null;
-            foreach (dynamic qualifier in (IEnumerable)qualifiers)
+            foreach (object qualifier in (IEnumerable)qualifiers!)
             {
                 try
                 {
-                    switch ((string)qualifier.Name)
+                    switch (Invoke(qualifier, "Name", BindingFlags.GetProperty))
                     {
-                        case "Units": units = (object?)qualifier.Value as string; break;
-                        case "Description": description = (object?)qualifier.Value as string; break;
+                        case "Units": units = Invoke(qualifier, "Value", BindingFlags.GetProperty) as string; break;
+                        case "Description": description = Invoke(qualifier, "Value", BindingFlags.GetProperty) as string; break;
                     }
                 }
                 finally

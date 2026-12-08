@@ -1,5 +1,3 @@
-using PcMieru.Core.Hardware.Collectors;
-
 namespace PcMieru.Core.Collection;
 
 internal static class CpuLiveRules
@@ -8,10 +6,6 @@ internal static class CpuLiveRules
     internal const string PowerSource = @"PDH:\Energy Meter(*)\Power (_PKG)";
 
     internal const string PerformanceSource = @"PDH:\Processor Information(*)\% Processor Performance";
-
-    internal static int? ReadNominalMhz() =>
-        CpuTopology.ReadDetails().TryGet(out var topology) && topology.Packages == 1 && !topology.IsHybrid
-            && CpuCollector.BaseClock().TryGet(out var mhz) ? mhz : null;
 
     internal static Dictionary<string, PdhValue> UniqueValues(IReadOnlyList<PdhValue> rows) =>
         rows.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
@@ -26,27 +20,26 @@ internal static class CpuLiveRules
         : state;
 
     internal static InstanceCpuClock[] InstanceClocks(
-        int? nominalMhz, IReadOnlyDictionary<string, PdhValue> previousFrequencies,
-        IReadOnlyDictionary<string, PdhValue> frequencies, IReadOnlyDictionary<string, PdhValue> performance,
+        IReadOnlyDictionary<string, PdhValue> performance,
         Value<double> state, DateTimeOffset utc, double intervalMs)
     {
-        if (frequencies.Count == 0 && performance.Count == 0)
+        if (performance.Count == 0)
         {
             return [];
         }
 
-        return [.. frequencies.Keys.Union(performance.Keys, StringComparer.OrdinalIgnoreCase)
-            .Where(name => !name.EndsWith("_Total", StringComparison.OrdinalIgnoreCase))
-            .Select(name =>
+        var estimate = Value.Unsupported<double>(ClockSource, "mapping");
+        return [.. performance.Values
+            .Where(row => !row.Name.EndsWith("_Total", StringComparison.OrdinalIgnoreCase))
+            .Select(row =>
             {
-                var estimate = state.IsOk ? Estimate(name, nominalMhz, previousFrequencies, frequencies, performance, intervalMs) : state;
-                var percent = intervalMs > 0 && performance.TryGetValue(name, out var row)
+                var percent = state.IsOk && intervalMs > 0
                     && row.IsValid && double.IsFinite(row.Value) && row.Value >= 0
                     ? Value.Ok(row.Value, PerformanceSource)
                     : state.IsOk ? Value.Failed<double>(PerformanceSource, "invalidSample")
                     : state with { Source = PerformanceSource };
-                var target = "pdh:processor:" + name;
-                return new InstanceCpuClock(name, new(target, utc, intervalMs, estimate, estimate.IsOk ? "estimated" : null),
+                var target = "pdh:processor:" + row.Name;
+                return new InstanceCpuClock(row.Name, new(target, utc, intervalMs, estimate),
                     new(target, utc, intervalMs, percent));
             })];
     }

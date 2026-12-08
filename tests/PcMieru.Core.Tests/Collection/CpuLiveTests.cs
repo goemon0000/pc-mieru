@@ -42,20 +42,23 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
     [InlineData("3,63", "8,0")]
     public void Reversed_node_assignment_cannot_identify_logical_cpus(string instanceForSecondCpu, string instanceForFirstCpu)
     {
-        var frequency = new PdhValue[] { new(instanceForSecondCpu, 3000, 0), new(instanceForFirstCpu, 3000, 0) };
         var performance = new PdhValue[] { new(instanceForFirstCpu, 105, 0), new(instanceForSecondCpu, 70, 0), new("_Total", 88, 0) };
-        var state = CpuLiveSession.ClockReadingState(0, 0, 0, 0, false);
-        var instances = CpuLiveRules.InstanceClocks(3000, Rows(frequency), Rows(frequency), Rows(performance), state, DateTimeOffset.UtcNow, 2000);
+        var state = CpuLiveSession.ClockReadingState(0, 0, 0, false);
+        var instances = CpuLiveRules.InstanceClocks(Rows(performance), state, DateTimeOffset.UtcNow, 2000);
 
         var logical = CpuLiveRules.LogicalClockState(state);
         Assert.Equal(ValueStatus.Unsupported, logical.Status);
         Assert.Equal("mapping", logical.Detail);
         Assert.Equal(2, instances.Length);
-        Assert.Equal(2100, instances.Single(row => row.PdhInstance == instanceForSecondCpu).ClockMhz.Measurement.Data);
+        Assert.All(instances, row =>
+        {
+            Assert.Equal(ValueStatus.Unsupported, row.ClockMhz.Measurement.Status);
+            Assert.Equal("mapping", row.ClockMhz.Measurement.Detail);
+            Assert.Null(row.ClockMhz.Quality);
+        });
+        Assert.Equal(70, instances.Single(row => row.PdhInstance == instanceForSecondCpu).PerformancePercent.Measurement.Data);
         var first = instances.Single(row => row.PdhInstance == instanceForFirstCpu);
-        Assert.Equal(3150, first.ClockMhz.Measurement.Data);
-        Assert.Equal("estimated", first.ClockMhz.Quality);
-        Assert.Equal($"pdh:processor:{instanceForFirstCpu}", first.ClockMhz.TargetId);
+        Assert.Equal($"pdh:processor:{instanceForFirstCpu}", first.PerformancePercent.TargetId);
         Assert.Equal(105, first.PerformancePercent.Measurement.Data);
         Assert.Equal(CpuLiveRules.PerformanceSource, first.PerformancePercent.Measurement.Source);
     }
@@ -71,7 +74,22 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
     public void Pdh_reports_add_failure_denial_timeout_and_missing_baseline_separately(
         uint add, uint collect, uint performance, bool noBaseline, ValueStatus expected)
     {
-        Assert.Equal(expected, CpuLiveSession.ClockReadingState(add, collect, 0, performance, noBaseline).Status);
+        Assert.Equal(expected, CpuLiveSession.ClockReadingState(add, collect, performance, noBaseline).Status);
+    }
+
+    [Theory]
+    [InlineData(0xC0000BB8u, ValueStatus.Unsupported)]
+    [InlineData(0xC0000BB9u, ValueStatus.Unsupported)]
+    [InlineData(0x800007D1u, ValueStatus.Unsupported)]
+    [InlineData(0xC0000BDBu, ValueStatus.Denied)]
+    [InlineData(0x80070005u, ValueStatus.Denied)]
+    [InlineData(0xC0000BFEu, ValueStatus.Timeout)]
+    [InlineData(0x800007DBu, ValueStatus.Timeout)]
+    [InlineData(0xC0000BBBu, ValueStatus.Error)]
+    [InlineData(0xDEADBEEFu, ValueStatus.Error)]
+    public void Pdh_add_status_distinguishes_missing_denied_timeout_and_error(uint status, ValueStatus expected)
+    {
+        Assert.Equal(expected, CpuLiveSession.ClockReadingState(status, 0x800007D5, 0, true).Status);
     }
 
     [Fact]
