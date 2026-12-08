@@ -80,7 +80,7 @@ internal sealed partial class ProcessesPage : PageBase
     /// <summary>The memory columns in megabytes only (a column that can be compared by eye), instead of MB and GB as each size fits.</summary>
     private bool _memoryInMb;
 
-    internal sealed record NavigationState(string Filter, ProcessKey? Selected, int TopRow, ProcessKey? TopKey, ProcessKey[] Collapsed);
+    internal sealed record NavigationState(string Filter, ProcessKey? Selected, string SelectedName, int TopRow, ProcessKey? TopKey, ProcessKey[] Collapsed);
 
     private NavigationState? _restore;
     private readonly ProcessTableModel _model = new();
@@ -408,7 +408,7 @@ internal sealed partial class ProcessesPage : PageBase
         var topKey = top < _model.Count ? _model[top].Process?.Key : null;
         Context.ProcessView = _restore is { } saved
             ? saved with { Filter = _filter.Text }
-            : new NavigationState(_filter.Text, _selectedKey, top, topKey, _model.SaveCollapsed());
+            : new NavigationState(_filter.Text, _selectedKey, _selectedName, top, topKey, _model.SaveCollapsed());
 
         var settings = Context.Settings;
         settings.SetValue("proc.view", ViewOptions.First(o => o.Mode == _model.Mode).Saved);
@@ -845,15 +845,28 @@ internal sealed partial class ProcessesPage : PageBase
 
     private void RestoreNavigation()
     {
-        if (_restore is not { } saved || !_list.IsHandleCreated || _model.Count == 0)
+        if (_restore is not { } saved || !_list.IsHandleCreated || (_model.Count == 0 && saved.Selected is null))
         {
             return;
         }
 
         _restore = null;
-        if (saved.Selected is { } selected && _model.IndexOf(selected) is >= 0 and var row)
+        if (saved.Selected is { } selected)
         {
-            _list.SelectRow(row, scroll: false);
+            if (_model.IndexOf(selected) is >= 0 and var row)
+            {
+                _list.SelectRow(row, scroll: false);
+            }
+            else
+            {
+                _selectedKey = selected;
+                _selectedName = saved.SelectedName;
+                if (_model.Find(selected) is not null)
+                {
+                    _verdict = Context.Services.Protection.Evaluate(selected);
+                    ShowSelected();
+                }
+            }
         }
 
         var top = saved.TopKey is { } key ? _model.IndexOf(key) : -1;
