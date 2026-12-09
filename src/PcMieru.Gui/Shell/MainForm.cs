@@ -715,6 +715,15 @@ internal sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x0218 && (long)m.WParam is 0x0004 or 0x0012) // WM_POWERBROADCAST: suspend / resume automatic
+        {
+            _context.CpuLiveSuspended = (long)m.WParam == 0x0004;
+            if (CurrentPage is PerformancePage performance)
+            {
+                performance.OnCpuPowerChanged();
+            }
+        }
+
         // A device change or resume makes both parts views stale, even when the parts page is hidden.
         var devicesChanged = DeviceChange.Handle(m, _context.Services.Hardware);
         if (devicesChanged || DeviceChange.AffectsStaticDetails(m.Msg, m.WParam))

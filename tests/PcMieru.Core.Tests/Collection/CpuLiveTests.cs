@@ -1,0 +1,315 @@
+using PcMieru.Core.Collection;
+using Xunit.Abstractions;
+
+namespace PcMieru.Core.Tests.Collection;
+
+public sealed class CpuLiveTests(ITestOutputHelper output)
+{
+    [Fact]
+    public void Same_instance_and_a_stable_verified_reference_are_required_and_boost_is_uncapped()
+    {
+        var bases = Rows(new("0,0", 3200, 0), new("0,1", 4500, 1));
+        var perf = Rows(new("0,1", 130, 1), new("0,0", 80, 0));
+        var crossInstance = Rows(new PdhValue("0,0", 130, 1));
+        Assert.Equal(5850, CpuLiveRules.Estimate("0,1", 4500, bases, bases, perf, 2000).Data);
+        Assert.Equal(2560, CpuLiveRules.Estimate("0,0", 3200, bases, bases, perf, 2000).Data);
+        Assert.Equal(ValueStatus.NotCollected, CpuLiveRules.Estimate("0,1", 4500, bases, bases, crossInstance, 2000).Status);
+        Assert.Equal(ValueStatus.Unsupported, CpuLiveRules.Estimate("0,1", null, bases, bases, perf, 2000).Status);
+        Assert.Equal(ValueStatus.Unsupported, CpuLiveRules.Estimate("0,1", 3200, bases, bases, perf, 2000).Status);
+        Assert.Equal(ValueStatus.Unsupported, CpuLiveRules.Estimate(null, 4500, bases, bases, perf, 2000).Status);
+        var changed = Rows(new PdhValue("0,1", 4501, 0));
+        Assert.Equal(ValueStatus.Unsupported, CpuLiveRules.Estimate("0,1", 4500, bases, changed, perf, 2000).Status);
+    }
+
+    [Fact]
+    public void Invalid_status_on_either_counter_or_point_duplicate_instances_and_zero_interval_do_not_estimate()
+    {
+        var bases = Rows(new PdhValue("0,0", 3200, 0));
+        var perf = Rows(new PdhValue("0,0", 80, 0));
+        var badFrequency = Rows(new PdhValue("0,0", 3200, 0xC0000BBA));
+        var badPerf = Rows(new PdhValue("0,0", 80, 0xC0000BBA));
+        var duplicates = Rows(new("0,0", 80, 0), new("0,0", 120, 0));
+        Assert.Equal(ValueStatus.NotCollected, CpuLiveRules.Estimate("0,0", 3200, badFrequency, bases, perf, 2000).Status);
+        Assert.Equal(ValueStatus.NotCollected, CpuLiveRules.Estimate("0,0", 3200, bases, badFrequency, perf, 2000).Status);
+        Assert.Equal(ValueStatus.NotCollected, CpuLiveRules.Estimate("0,0", 3200, bases, bases, badPerf, 2000).Status);
+        Assert.Equal(ValueStatus.NotCollected, CpuLiveRules.Estimate("0,0", 3200, bases, bases, duplicates, 2000).Status);
+        Assert.Equal(ValueStatus.NotCollected, CpuLiveRules.Estimate("0,0", 3200, bases, bases, perf, 0).Status);
+        Assert.Equal(ValueStatus.Ok, CpuLiveRules.Estimate("0,0", 3200, bases, bases, Rows(new PdhValue("0,0", 0, 1)), 2000).Status);
+    }
+
+    [Theory]
+    [InlineData("12,0", "12,1")]
+    [InlineData("3,63", "8,0")]
+    public void Reversed_node_assignment_cannot_identify_logical_cpus(string instanceForSecondCpu, string instanceForFirstCpu)
+    {
+        var performance = new PdhValue[] { new(instanceForFirstCpu, 105, 0), new(instanceForSecondCpu, 70, 0), new("_Total", 88, 0) };
+        var state = CpuLiveSession.ClockReadingState(0, 0, 0, false);
+        var instances = CpuLiveRules.InstanceClocks(Rows(performance), state, DateTimeOffset.UtcNow, 2000);
+
+        var logical = CpuLiveRules.LogicalClockState(state);
+        Assert.Equal(ValueStatus.Unsupported, logical.Status);
+        Assert.Equal("mapping", logical.Detail);
+        Assert.Equal(2, instances.Length);
+        Assert.All(instances, row =>
+        {
+            Assert.Equal(ValueStatus.Unsupported, row.ClockMhz.Measurement.Status);
+            Assert.Equal("mapping", row.ClockMhz.Measurement.Detail);
+            Assert.Null(row.ClockMhz.Quality);
+        });
+        Assert.Equal(70, instances.Single(row => row.PdhInstance == instanceForSecondCpu).PerformancePercent.Measurement.Data);
+        var first = instances.Single(row => row.PdhInstance == instanceForFirstCpu);
+        Assert.Equal($"pdh:processor:{instanceForFirstCpu}", first.PerformancePercent.TargetId);
+        Assert.Equal(105, first.PerformancePercent.Measurement.Data);
+        Assert.Equal(CpuLiveRules.PerformanceSource, first.PerformancePercent.Measurement.Source);
+    }
+
+    [Theory]
+    [InlineData(0xC0000BB9u, 0x800007D5u, 0u, true, ValueStatus.Unsupported)]
+    [InlineData(0xC0000BDBu, 0x800007D5u, 0u, true, ValueStatus.Denied)]
+    [InlineData(0u, 0u, 0xC0000BFEu, false, ValueStatus.Timeout)]
+    [InlineData(0u, 0xC0000BFEu, 0u, true, ValueStatus.Timeout)]
+    [InlineData(0u, 0u, 0x800007D5u, true, ValueStatus.NotCollected)]
+    [InlineData(0u, 0u, 0x800007D5u, false, ValueStatus.Error)]
+    [InlineData(0u, 0x800007D5u, 0u, false, ValueStatus.Error)]
+    public void Pdh_reports_add_failure_denial_timeout_and_missing_baseline_separately(
+        uint add, uint collect, uint performance, bool noBaseline, ValueStatus expected)
+    {
+        Assert.Equal(expected, CpuLiveSession.ClockReadingState(add, collect, performance, noBaseline).Status);
+    }
+
+    [Theory]
+    [InlineData(0xC0000BB8u, ValueStatus.Unsupported)]
+    [InlineData(0xC0000BB9u, ValueStatus.Unsupported)]
+    [InlineData(0x800007D1u, ValueStatus.Unsupported)]
+    [InlineData(0xC0000BDBu, ValueStatus.Denied)]
+    [InlineData(0x80070005u, ValueStatus.Denied)]
+    [InlineData(0xC0000BFEu, ValueStatus.Timeout)]
+    [InlineData(0x800007DBu, ValueStatus.Timeout)]
+    [InlineData(0xC0000BBBu, ValueStatus.Error)]
+    [InlineData(0xDEADBEEFu, ValueStatus.Error)]
+    public void Pdh_add_status_distinguishes_missing_denied_timeout_and_error(uint status, ValueStatus expected)
+    {
+        Assert.Equal(expected, CpuLiveSession.ClockReadingState(status, 0x800007D5, 0, true).Status);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Pdh_add_returning_after_stop_closes_the_query_without_collecting(int blockedAdd)
+    {
+        using var stop = new CancellationTokenSource();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var query = new BlockingPdhQuery(blockedAdd, entered, release);
+        using var session = new CpuLiveSession(() => query);
+        var read = Task.Run(() => session.Sample(stop.Token));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            stop.Cancel();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+        Assert.Equal(blockedAdd, query.Adds);
+        Assert.Equal(0, query.Collects);
+        Assert.True(query.Disposed);
+    }
+
+    [Fact]
+    public async Task Wmi_connect_returning_after_stop_releases_objects_without_querying()
+    {
+        using var stop = new CancellationTokenSource();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var service = new WmiService();
+        var locator = new BlockingWmiLocator(service, entered, release);
+        var released = new List<object>();
+        var read = Task.Run(() => CpuThermalZones.Read(stop.Token, () => locator, value =>
+        {
+            if (value is not null)
+            {
+                released.Add(value);
+            }
+        }));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            stop.Cancel();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+        Assert.Equal(0, service.Queries);
+        Assert.Equal(new object[] { service, locator }, released);
+    }
+
+    [Theory]
+    [InlineData(0x00040004u, "WBEM_S_TIMEDOUT", ValueStatus.Timeout)]
+    [InlineData(0x80041032u, "WBEM_E_CALL_CANCELLED", ValueStatus.Error)]
+    [InlineData(0x80041069u, "WBEM_E_TIMED_OUT", ValueStatus.Timeout)]
+    [InlineData(0x80041088u, "WBEM_E_PROVIDER_TIMED_OUT", ValueStatus.Timeout)]
+    [InlineData(0x800705B4u, "HRESULT_FROM_WIN32(ERROR_TIMEOUT)", ValueStatus.Timeout)]
+    [InlineData(0x80041003u, "WBEM_E_ACCESS_DENIED", ValueStatus.Denied)]
+    [InlineData(0x80041010u, "WBEM_E_INVALID_CLASS", ValueStatus.Unsupported)]
+    [InlineData(0x80041001u, "WBEM_E_FAILED", ValueStatus.Error)]
+    [InlineData(0x80043001u, "WBEM_E_RETRY_LATER", ValueStatus.Error)]
+    public void Wmi_hresult_is_classified_by_its_documented_meaning(uint code, string definition, ValueStatus expected)
+    {
+        var (state, zones) = CpuThermalZones.Format(unchecked((int)code), false, [], DateTimeOffset.UtcNow);
+        Assert.True(state.Measurement.Status == expected,
+            $"{definition} (0x{code:X8}): expected {expected}, got {state.Measurement.Status}");
+        Assert.Empty(zones);
+    }
+
+    [Fact]
+    public void Zero_backward_and_suspend_sized_intervals_do_not_supply_a_baseline()
+    {
+        Assert.Equal(0, CpuLiveSession.IntervalMs(0, 100));
+        Assert.Equal(0, CpuLiveSession.IntervalMs(100, 100));
+        Assert.Equal(0, CpuLiveSession.IntervalMs(101, 100));
+        Assert.Equal(0, CpuLiveSession.IntervalMs(100, 100 + TimeSpan.FromMinutes(1).Ticks));
+        Assert.Equal(2000, CpuLiveSession.IntervalMs(100, 100 + TimeSpan.FromSeconds(2).Ticks));
+    }
+
+    [Fact]
+    public void Only_pkg_instances_make_the_package_total_after_a_baseline()
+    {
+        var pkg = PdhReadRuleTests.Power(
+            PdhReadRuleTests.Valid("RAPL_Package0_PKG", 40_000),
+            PdhReadRuleTests.Valid("RAPL_Package1_pkg", 20_000),
+            PdhReadRuleTests.Valid("RAPL_Package1_PP0", 900_000));
+        Assert.Equal(60, CpuLiveRules.PackagePower(pkg, 2000).Data);
+        Assert.Equal(ValueStatus.NotCollected, CpuLiveRules.PackagePower(pkg, 0).Status);
+        var noPkg = PdhReadRuleTests.Power(PdhReadRuleTests.Valid("RAPL_Package1_PP0", 9000));
+        Assert.Equal(ValueStatus.Unsupported, CpuLiveRules.PackagePower(noPkg, 2000).Status);
+        Assert.Equal(ValueStatus.Unsupported, CpuLiveRules.PackagePower(new(PackagePowerState.NoCounter, 0), 0).Status);
+    }
+
+    [Fact]
+    public void Acpi_read_requires_a_zone_value_and_confirmed_units_and_preserves_access_denial()
+    {
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(ValueStatus.Denied, CpuThermalZones.Format(unchecked((int)0x80041003), false, [], now).State.Measurement.Status);
+        Assert.Equal(ValueStatus.Unsupported, CpuThermalZones.Format(unchecked((int)0x80041010), false, [], now).State.Measurement.Status);
+        Assert.Equal("zoneMissing", CpuThermalZones.Format(0, true, [new("TZ00", null), new("TZ01", 0)], now).State.Measurement.Detail);
+        Assert.Equal("zoneUnits", CpuThermalZones.Format(0, false, [new("TZ00", 3000)], now).State.Measurement.Detail);
+        Assert.True(CpuThermalZones.ConfirmsTenthsKelvin("0.1 K", null));
+        Assert.True(CpuThermalZones.ConfirmsTenthsKelvin(null, "Temperature at thermal zone in tenths of degrees Kelvin"));
+        Assert.False(CpuThermalZones.ConfirmsTenthsKelvin("Celsius", "tenths of degrees Kelvin"));
+        Assert.False(CpuThermalZones.ConfirmsTenthsKelvin(null, null));
+        var zones = CpuThermalZones.Format(0, true, [new("TZ00", 3000), new("TZ01", null)], now).Zones;
+        Assert.Equal(26.85, zones[0].Measurement.Data, 6);
+        Assert.Equal("acpi:zone:TZ00", zones[0].TargetId);
+        Assert.Equal(now, zones[0].CollectedUtc);
+        Assert.Equal(ValueStatus.Unsupported, zones[1].Measurement.Status);
+        Assert.Equal(ValueStatus.Unsupported, CpuLiveSample.NoTemperature.Status);
+    }
+
+    [Fact]
+    public void Acpi_zone_names_survive_reordering_and_disappearance()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var first = CpuThermalZones.Format(0, true, [new("TZ00", 3000), new("TZ01", 3200)], now);
+        var next = CpuThermalZones.Format(0, true, [new("TZ02", 3100), new("TZ01", 3200)], now.AddSeconds(2));
+        var zones = CpuThermalZones.WithGoneZones(first.Zones, next.Zones, next.State.CollectedUtc);
+
+        Assert.Equal("acpi:zone:TZ02", zones[0].TargetId);
+        Assert.Equal(first.Zones[1].TargetId, zones[1].TargetId);
+        Assert.Equal(first.Zones[1].Measurement, zones[1].Measurement);
+        Assert.Equal(first.Zones[0].TargetId, zones[2].TargetId);
+        Assert.Equal(ValueStatus.Gone, zones[2].Measurement.Status);
+        Assert.Equal(next.State.CollectedUtc, zones[2].CollectedUtc);
+    }
+
+    [Fact]
+    public async Task Real_machine_reports_the_available_counters_from_the_current_token()
+    {
+        using var session = new CpuLiveSession();
+        var utilization = new SystemCpuSampler();
+        var first = await Task.Run(() => session.Sample());
+        Assert.DoesNotContain(first.Clocks, clock => clock.ClockMhz.Measurement.IsOk);
+        Assert.DoesNotContain(first.InstanceClocks, clock => clock.ClockMhz.Measurement.IsOk);
+        Assert.False(first.PackagePowerWatts.Measurement.IsOk);
+        Assert.Equal(ValueStatus.Unsupported, first.PackageTemperatureC.Measurement.Status);
+        Assert.Equal(first.ClockState.CollectedUtc, first.PackageTemperatureC.CollectedUtc);
+        utilization.Sample();
+        await Task.Delay(CpuLiveSession.Period);
+        var next = await Task.Run(() => session.Sample());
+        output.WriteLine($"CPU utilization: {Show(utilization.Sample().Total)} %");
+        Assert.Empty(next.Clocks);
+        var estimates = next.InstanceClocks.Count(clock => clock.ClockMhz.Measurement.IsOk);
+        output.WriteLine($"Logical MHz: {Show(next.ClockState.Measurement)}; PDH names: {next.InstanceClocks.Count}, {estimates} estimates, interval {next.ClockState.IntervalMs:F0} ms");
+        foreach (var clock in next.InstanceClocks.Take(4))
+        {
+            output.WriteLine($"{clock.PdhInstance} ({clock.ClockMhz.TargetId}): {Show(clock.ClockMhz.Measurement)}");
+        }
+
+        output.WriteLine($"Package power {Show(next.PackagePowerWatts.Measurement)}");
+    }
+
+    private static string Show(Value<double> value) => value.IsOk ? $"{value.Data:F2} ({value.Source})" : $"{value.Status}: {value.Detail}";
+    private static Dictionary<string, PdhValue> Rows(params PdhValue[] rows) => CpuLiveRules.UniqueValues(rows);
+
+    private sealed class BlockingPdhQuery(int blockedAdd, ManualResetEventSlim entered, ManualResetEventSlim release) : ITimedPdhQuery
+    {
+        public bool IsOpen => true;
+        public uint OpenStatus => 0;
+        public int Adds { get; private set; }
+        public int Collects { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public nint Add(string englishPath, out uint status)
+        {
+            if (++Adds == blockedAdd)
+            {
+                entered.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            }
+
+            status = 0;
+            return Adds;
+        }
+
+        public uint Collect(out long utcFileTime)
+        {
+            utcFileTime = DateTimeOffset.UtcNow.ToFileTime();
+            return Collect();
+        }
+
+        public uint Collect()
+        {
+            Collects++;
+            return 0xC0000BB9; // Do not hand fixture handles to the native array reader.
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class BlockingWmiLocator(WmiService service, ManualResetEventSlim entered, ManualResetEventSlim release)
+    {
+        public WmiService ConnectServer(string server, string scope)
+        {
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            return service;
+        }
+    }
+
+    private sealed class WmiService
+    {
+        public int Queries { get; private set; }
+
+        public object[] ExecQuery(string query, string dialect, int flags)
+        {
+            Queries++;
+            return [];
+        }
+    }
+}

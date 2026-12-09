@@ -32,6 +32,8 @@ internal sealed class PerformancePage : PageBase
     private readonly ToneLabel[] _values = new ToneLabel[PerfMetrics.MaxStats];
     private readonly string?[] _tipText = new string?[PerfMetrics.MaxStats];
     private readonly ToolTip _tips = new() { ShowAlways = true };
+    private readonly Panel _right;
+    private CpuLivePanel? _cpuLive;
 
     private List<PerfPanel> _panels = [];
     private PerfPanel? _current;
@@ -43,6 +45,7 @@ internal sealed class PerformancePage : PageBase
     private bool _layingOut;
     private int _scaleMs;
     private string? _wanted;
+    private bool _active;
 
     public PerformancePage(GuiContext context)
         : base(context, "performance", "gui.nav.performance")
@@ -113,15 +116,16 @@ internal sealed class PerformancePage : PageBase
         }
 
         var bar = PageLayout.Bar("perfHead", pad, [_heading, _detail], [_perCore]);
-        var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, pad), Name = "perfRight" };
-        right.Controls.Add(_graphHost);
-        right.Controls.Add(_coreHost);
-        right.Controls.Add(_listNote);
-        right.Controls.Add(_note);
-        right.Controls.Add(_stats);
-        right.Controls.Add(bar);
+        _right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, pad), Name = "perfRight" };
+        _right.Controls.Add(_graphHost);
+        _right.Controls.Add(_coreHost);
+        _right.Controls.Add(_listNote);
+        _right.Controls.Add(_note);
+        _right.Controls.Add(_stats);
+        _right.Controls.Add(bar);
+        _right.SizeChanged += (_, _) => FitCpuLive();
 
-        Controls.Add(right);
+        Controls.Add(_right);
         Controls.Add(_list);
         _list.TabIndex = 0;
         _perCore.TabIndex = 1;
@@ -141,12 +145,21 @@ internal sealed class PerformancePage : PageBase
 
     internal GraphControl[] Graphs => _graphs;
 
+    internal CpuLivePanel? CpuLive => _cpuLive;
+
     internal IReadOnlyList<string> ShownStats => _values.Where(v => v.Visible).Select(v => _captions[Array.IndexOf(_values, v)].Text + ": " + v.Text).ToList();
 
     public override void OnActivated()
     {
         Context.Pump.Sampled -= OnSampled;
         Context.Pump.Sampled += OnSampled;
+        Context.Pump.StateChanged -= UpdateCpuLive;
+        Context.Pump.StateChanged += UpdateCpuLive;
+        if (Context.NavigationArgument is { Length: > 0 } argument)
+        {
+            Select(argument);
+        }
+
         if (!_factsRequested)
         {
             _factsRequested = true;
@@ -157,9 +170,55 @@ internal sealed class PerformancePage : PageBase
         {
             OnSampled(latest);
         }
+
+        _active = true;
+        UpdateCpuLive();
     }
 
-    public override void OnDeactivated() => Context.Pump.Sampled -= OnSampled;
+    public override void OnDeactivated()
+    {
+        _active = false;
+        Context.Pump.Sampled -= OnSampled;
+        Context.Pump.StateChanged -= UpdateCpuLive;
+        UpdateCpuLive();
+    }
+
+    internal void OnCpuPowerChanged()
+    {
+        _cpuLive?.SetSampling(false);
+        UpdateCpuLive();
+    }
+
+    private void UpdateCpuLive()
+    {
+        var selected = _active && _current is { Kind: PerfKind.Cpu } && !Context.Pump.SlowMode;
+        if (!selected)
+        {
+            _cpuLive?.Dispose();
+            _cpuLive = null;
+            return;
+        }
+
+        if (_cpuLive is null)
+        {
+            _cpuLive = new CpuLivePanel(Context, Px(16));
+            _right.Controls.Add(_cpuLive);
+            _right.Controls.SetChildIndex(_cpuLive, 2);
+            Context.Theme.Apply(_cpuLive);
+            _cpuLive.ApplyLanguage();
+            FitCpuLive();
+        }
+
+        _cpuLive.SetSampling(!Context.CpuLiveSuspended && Context.Pump.Running);
+    }
+
+    private void FitCpuLive()
+    {
+        if (_cpuLive is { } live)
+        {
+            live.Height = Math.Min(Px(230), _right.ClientSize.Height * 2 / 5);
+        }
+    }
 
     public override void OnNavigatedTo(ProcessKey? process)
     {
@@ -180,6 +239,7 @@ internal sealed class PerformancePage : PageBase
 
     public override void ApplyLanguage()
     {
+        _cpuLive?.ApplyLanguage();
         _perCore.Text = Strings.Get("gui.perf.percore");
         _list.AccessibleName = Strings.Get("gui.nav.performance");
         UpdateTimeScale(force: true);
@@ -204,7 +264,7 @@ internal sealed class PerformancePage : PageBase
     {
         if (disposing)
         {
-            Context.Pump.Sampled -= OnSampled;
+            OnDeactivated();
             Context.NetworkUnitChanged -= OnNetworkUnitChanged;
             _tips.Dispose();
         }
@@ -322,6 +382,7 @@ internal sealed class PerformancePage : PageBase
     {
         var index = _list.SelectedIndex;
         _current = index >= 0 && index < _panels.Count ? _panels[index] : null;
+        UpdateCpuLive();
         if (_current is null)
         {
             return;
@@ -616,6 +677,48 @@ internal static class PerfStrings
     public static readonly StringEntry[] All =
     [
         new("gui.perf.cpu", "CPU", "CPU"),
+        new("gui.perf.live.details", "CPU 詳細計測", "CPU live details"),
+        new("gui.perf.live.instances", @"PDH \Processor Information のインスタンス別 % Processor Performance",
+            @"% Processor Performance by PDH \Processor Information instance"),
+        new("gui.perf.live.zoneClassMissing", "WMI の熱ゾーンクラスを利用できません", "WMI thermal zone class unavailable"),
+        new("gui.perf.live.celsius", "°C", "°C"),
+        new("gui.perf.live.row", "{0}　{1}", "{0}   {1}"),
+        new("gui.perf.live.withReason", "{0}（{1}）", "{0} ({1})"),
+        new("gui.perf.live.estimate", "論理 CPU の実効クロック（区間推定）", "Effective clock per logical CPU (interval estimate)"),
+        new("gui.perf.live.estimated", "［推定］", "[estimated]"),
+        new("gui.perf.live.instantaneous", "コアの瞬時クロック", "Instantaneous core clock"),
+        new("gui.perf.live.multiplier", "コアの現在の倍率", "Current core multiplier"),
+        new("gui.perf.live.packageTemp", "CPU パッケージ温度", "CPU package temperature"),
+        new("gui.perf.live.coreTemp", "CPU コア温度", "CPU core temperatures"),
+        new("gui.perf.live.tjMax", "TjMax までの距離", "Distance to TjMax"),
+        new("gui.perf.live.power", "CPU パッケージ電力（合計）", "CPU package power (total)"),
+        new("gui.perf.live.thermal", "ACPI 熱ゾーン温度", "ACPI thermal zone temperatures"),
+        new("gui.perf.live.zone", "ゾーン {0}　{1}", "Zone {0}  {1}"),
+        new("gui.perf.live.physicalCore", "物理コア {0}", "Physical core {0}"),
+        new("gui.perf.live.efficiency", "（効率クラス {0}）", "(efficiency class {0})"),
+        new("gui.perf.live.logicalCpu", "G{0}/CPU {1}  {2}", "G{0}/CPU {1}  {2}"),
+        new("gui.perf.live.unsupported", "取得非対応", "Unsupported"),
+        new("gui.perf.live.denied", "アクセス拒否", "Access denied"),
+        new("gui.perf.live.notCollected", "未採取", "Not collected"),
+        new("gui.perf.live.timeout", "時間切れ", "Timed out"),
+        new("gui.perf.live.error", "取得エラー", "Read error"),
+        new("gui.perf.live.gone", "対象なし", "Target gone"),
+        new("gui.perf.live.instantaneousClock", "瞬時値の取得元なし", "no instantaneous clock source"),
+        new("gui.perf.live.currentMultiplier", "実倍率の取得元なし", "no actual multiplier source"),
+        new("gui.perf.live.dtsUnavailable", "DTS などの値を取得できません", "DTS readings unavailable"),
+        new("gui.perf.live.mapping", "PDH インスタンスと論理 CPU の対応を確認できません", "PDH instances could not be matched to logical CPUs"),
+        new("gui.perf.live.nominal", "基準周波数を確認できません", "reference frequency could not be verified"),
+        new("gui.perf.live.invalidSample", "有効な区間値なし", "no valid interval reading"),
+        new("gui.perf.live.baseline", "区間の基準点なし", "no interval baseline"),
+        new("gui.perf.live.counterMissing", "PDH カウンタなし", "PDH counter unavailable"),
+        new("gui.perf.live.instanceMissing", "PDH インスタンスなし", "PDH instance unavailable"),
+        new("gui.perf.live.packageMissing", "_PKG インスタンスなし", "no _PKG instance"),
+        new("gui.perf.live.zoneMissing", "熱ゾーンの値が提供されていません", "no thermal zone readings exposed"),
+        new("gui.perf.live.zoneUnits", "0.1 K の単位を確認できません", "0.1 K units could not be verified"),
+        new("gui.perf.live.pdhNote", "電力は Energy Meter の _PKG の合計です。",
+            "Power sums Energy Meter _PKG instances."),
+        new("gui.perf.live.acpiNote", "ACPI 熱ゾーンは WMI が報告するゾーンです。ゾーンは複数の部品を含むことがあります。",
+            "ACPI thermal zones are reported by WMI. A zone can cover multiple components."),
         new("gui.perf.memory", "メモリ", "Memory"),
         new("gui.perf.disk", "ディスク {name}", "Disk {name}"),
         new("gui.perf.percore", "論理CPUごとに表示", "Show each logical CPU separately"),

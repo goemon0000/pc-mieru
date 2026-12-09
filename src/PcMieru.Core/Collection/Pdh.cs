@@ -30,6 +30,10 @@ internal static unsafe partial class Pdh
 
     [LibraryImport("pdh.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    public static partial uint PdhCollectQueryDataWithTime(nint query, out long utcFileTime);
+
+    [LibraryImport("pdh.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static partial uint PdhGetFormattedCounterArrayW(nint counter, uint format, ref uint bufferSize, out uint itemCount, byte* buffer);
 
     [LibraryImport("pdh.dll")]
@@ -94,8 +98,13 @@ internal static class PdhArray
 }
 
 /// <summary>A reusable pinned buffer plus the call that fills it, growing until PDH is satisfied.</summary>
-internal sealed unsafe class PdhArrayReader
+internal sealed unsafe class PdhArrayReader(PdhArrayReader.ReadArray? read = null)
 {
+    internal delegate uint ReadArray(nint counter, uint format, ref uint size, out uint count, nint buffer);
+    private readonly ReadArray _read = read ?? NativeRead;
+
+    private static uint NativeRead(nint counter, uint format, ref uint size, out uint count, nint buffer) =>
+        Pdh.PdhGetFormattedCounterArrayW(counter, format, ref size, out count, (byte*)buffer);
     private const int MaxBytes = 16 << 20;
     private byte[] _buffer = GC.AllocateUninitializedArray<byte>(64 << 10, pinned: true);
 
@@ -108,7 +117,7 @@ internal sealed unsafe class PdhArrayReader
     public ulong BaseAddress => (ulong)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(_buffer));
 
     /// <summary>True when the counter array was read. On false, <see cref="Status"/> is the PDH error.</summary>
-    public bool Read(nint counter)
+    public bool Read(nint counter, CancellationToken cancellationToken = default, CpuLiveRead? read = null)
     {
         Count = 0;
         for (var attempt = 0; attempt < 4; attempt++)
@@ -118,9 +127,11 @@ internal sealed unsafe class PdhArrayReader
             uint status;
             fixed (byte* p = _buffer)
             {
-                status = Pdh.PdhGetFormattedCounterArrayW(counter, Pdh.FormatDouble | Pdh.FormatNoCap100, ref size, out count, p);
+                using var operation = CpuLiveRead.Begin(read, cancellationToken);
+                status = _read(counter, Pdh.FormatDouble | Pdh.FormatNoCap100, ref size, out count, (nint)p);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             Status = status;
             if (status == Pdh.Success)
             {
@@ -163,8 +174,14 @@ internal interface IPdhQuery : IDisposable
     uint Collect();
 }
 
+internal interface ITimedPdhQuery : IPdhQuery
+{
+    uint OpenStatus { get; }
+    uint Collect(out long utcFileTime);
+}
+
 /// <summary>A PDH query that stays open between ticks (rates need two collections).</summary>
-internal sealed class PdhQuery : IPdhQuery
+internal sealed class PdhQuery : ITimedPdhQuery
 {
     private nint _query;
 
@@ -190,6 +207,8 @@ internal sealed class PdhQuery : IPdhQuery
     }
 
     public uint Collect() => Pdh.PdhCollectQueryData(_query);
+
+    public uint Collect(out long utcFileTime) => Pdh.PdhCollectQueryDataWithTime(_query, out utcFileTime);
 
     public void Dispose()
     {

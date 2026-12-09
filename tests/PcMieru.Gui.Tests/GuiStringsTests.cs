@@ -5,7 +5,7 @@ namespace PcMieru.Gui.Tests;
 
 public partial class GuiStringsTests
 {
-    [GeneratedRegex("\"(gui\\.[a-z0-9_]+(?:\\.[a-z0-9_]+)*\\.?)\"")]
+    [GeneratedRegex("\"(gui\\.[a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)*\\.?)\"")]
     private static partial Regex KeyLiteral();
 
     [GeneratedRegex("\\{([a-zA-Z0-9_]+)\\}")]
@@ -34,11 +34,42 @@ public partial class GuiStringsTests
     }
 
     [Fact]
+    public void Cpu_live_sources_are_valid_utf8_without_replacement_characters()
+    {
+        var corePages = Path.Combine(Directory.GetParent(Harness.GuiSource)!.FullName, "PcMieru.Core", "Collection");
+        var guiPages = Path.Combine(Harness.GuiSource, "Pages");
+        var encoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        foreach (var (directory, file) in new[]
+        {
+            (corePages, "CpuLiveRules.cs"), (corePages, "CpuLiveSession.cs"), (corePages, "CpuThermalZones.cs"),
+            (guiPages, "CpuLivePanel.cs"), (guiPages, "CpuLivePanel.Sampling.cs"), (guiPages, "PerformancePage.cs"),
+        })
+        {
+            var source = encoding.GetString(File.ReadAllBytes(Path.Combine(directory, file)));
+            Assert.DoesNotContain("\uFFFD", source, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void Registering_twice_is_harmless()
     {
         Strings.Register(GuiStrings.All);
         Strings.Register(GuiStrings.All);
         Assert.Equal("Processes", Strings.Get("gui.nav.processes", Language.En));
+    }
+
+    [Fact]
+    public void Cpu_live_texts_use_the_common_startup_registration()
+    {
+        Strings.Register(GuiStrings.All);
+        var entries = GuiStrings.All.Where(e => e.Key.StartsWith("gui.perf.live.", StringComparison.Ordinal)).ToArray();
+        Assert.Contains(entries, e => e.Key == "gui.perf.live.details");
+        Assert.Contains(entries, e => e.Key == "gui.perf.live.celsius");
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal(entry.Ja, Strings.Get(entry.Key, Language.Ja));
+            Assert.Equal(entry.En, Strings.Get(entry.Key, Language.En));
+        });
     }
 
     [Fact]

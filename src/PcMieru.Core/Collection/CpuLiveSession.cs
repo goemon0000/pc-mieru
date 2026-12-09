@@ -1,0 +1,234 @@
+namespace PcMieru.Core.Collection;
+
+public interface ICpuLiveSession : IDisposable
+{
+    CpuLiveSample Sample(CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// A separate, on-demand CPU detail subscription. Sample immediately and then every two seconds.
+/// Dispose at the end of the subscription or on suspension and use a fresh session to resume.
+/// </summary>
+public sealed class CpuLiveSession : ICpuLiveSession
+{
+    public static TimeSpan Period { get; } = TimeSpan.FromSeconds(2);
+    private readonly object _gate = new();
+    private readonly Func<ITimedPdhQuery> _openQuery;
+    private readonly PdhArrayReader.ReadArray? _readArray;
+    private ITimedPdhQuery? _query;
+    private PdhArrayReader? _reader;
+    private nint _performance;
+    private nint _energy;
+    private uint _clockAddStatus;
+    private uint _energyAddStatus;
+    private long _previousFileTime;
+    private bool _disposed;
+
+    public CpuLiveSession() : this(static () => new PdhQuery()) { }
+
+    internal CpuLiveSession(Func<ITimedPdhQuery> openQuery, PdhArrayReader.ReadArray? readArray = null)
+    {
+        _openQuery = openQuery;
+        _readArray = readArray;
+    }
+
+    /// <summary>One PDH point on the caller's worker thread.</summary>
+    public CpuLiveSample Sample(CancellationToken cancellationToken = default) => Sample(cancellationToken, null);
+
+    internal CpuLiveSample Sample(CancellationToken cancellationToken, CpuLiveRead? read)
+    {
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_query is null)
+            {
+                Open(cancellationToken, read);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            long fileTime = 0;
+            uint status;
+            if (_query!.IsOpen)
+            {
+                using var operation = CpuLiveRead.Begin(read, cancellationToken);
+                status = _query.Collect(out fileTime);
+            }
+            else
+            {
+                status = _query.OpenStatus;
+            }
+
+            var previousFileTime = _previousFileTime;
+            // A successful collect advances PDH's baseline even if its arrays are never read.
+            if (status == Pdh.Success)
+            {
+                _previousFileTime = fileTime;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var utc = fileTime > 0 ? DateTimeOffset.FromFileTime(fileTime).ToUniversalTime() : DateTimeOffset.UtcNow;
+            var intervalMs = status == Pdh.Success ? IntervalMs(previousFileTime, fileTime) : 0;
+            var noBaseline = previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
+            uint performanceStatus = Pdh.Success;
+            var performance = status == Pdh.Success && _performance != 0
+                ? ReadRows(_performance, cancellationToken, read, out performanceStatus) : [];
+            cancellationToken.ThrowIfCancellationRequested();
+            var state = ClockReadingState(_query.IsOpen ? _clockAddStatus : Pdh.Success,
+                status, performanceStatus, noBaseline);
+            var instances = CpuLiveRules.InstanceClocks(performance, state, utc, intervalMs);
+            if (status != Pdh.Success)
+            {
+                _previousFileTime = 0;
+            }
+
+            var power = ReadPower(status, intervalMs, noBaseline, cancellationToken, read);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new CpuLiveSample([], new("cpu:logical", utc, intervalMs, CpuLiveRules.LogicalClockState(state)),
+                new("cpu:packages", utc, intervalMs, power), [],
+                new("acpi:zones", utc, 0, Value.NotCollected<double>(CpuThermalZones.Source)))
+            {
+                InstanceClocks = instances,
+            };
+        }
+    }
+
+    internal static Value<double> ClockReadingState(
+        uint addStatus, uint collectStatus, uint performanceStatus, bool noBaseline)
+    {
+        const string source = CpuLiveRules.ClockSource;
+        if (addStatus != Pdh.Success)
+        {
+            return PdhFailure(addStatus, source, false);
+        }
+
+        if (collectStatus != Pdh.Success)
+        {
+            return PdhFailure(collectStatus, source, noBaseline);
+        }
+
+        if (performanceStatus != Pdh.Success)
+        {
+            return PdhFailure(performanceStatus, source, noBaseline);
+        }
+
+        return noBaseline ? Value.NotCollected<double>(source, "baseline") : Value.Ok(0.0, source);
+    }
+
+    internal static double IntervalMs(long previousFileTime, long fileTime)
+    {
+        // Also discard long gaps when a suspend or resume notification could not be delivered.
+        if (previousFileTime <= 0 || fileTime <= previousFileTime)
+        {
+            return 0;
+        }
+
+        var elapsed = (fileTime - previousFileTime) / (double)TimeSpan.TicksPerMillisecond;
+        return elapsed <= Period.TotalMilliseconds * 2 ? elapsed : 0;
+    }
+
+    private void Open(CancellationToken cancellationToken, CpuLiveRead? read)
+    {
+        ITimedPdhQuery query;
+        using (CpuLiveRead.Begin(read, cancellationToken))
+        {
+            query = _openQuery();
+        }
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (query.IsOpen)
+            {
+                using (CpuLiveRead.Begin(read, cancellationToken))
+                {
+                    _performance = query.Add(@"\Processor Information(*)\% Processor Performance", out _clockAddStatus);
+                }
+
+                using (CpuLiveRead.Begin(read, cancellationToken))
+                {
+                    _energy = query.Add(@"\Energy Meter(*)\Power", out _energyAddStatus);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                _reader = new PdhArrayReader(_readArray);
+            }
+
+            _query = query;
+        }
+        finally
+        {
+            if (_query is null)
+            {
+                query.Dispose();
+            }
+        }
+    }
+
+    private Dictionary<string, PdhValue> ReadRows(nint counter, CancellationToken token, CpuLiveRead? read, out uint status)
+    {
+        var rows = new List<PdhValue>();
+        status = Pdh.NoInstance;
+        if (counter == 0 || _reader is null)
+        {
+            return [];
+        }
+
+        _reader.Read(counter, token, read);
+        status = _reader.Status;
+        for (var i = 0; i < _reader.Count; i++)
+        {
+            if (PdhArray.TryGetItem(_reader.Bytes, _reader.BaseAddress, i, _reader.Count, out var name, out var value, out var cstatus))
+            {
+                rows.Add(new PdhValue(name.ToString(), value, cstatus));
+            }
+        }
+
+        return CpuLiveRules.UniqueValues(rows);
+    }
+
+    private Value<double> ReadPower(uint queryStatus, double intervalMs, bool noBaseline, CancellationToken token, CpuLiveRead? read)
+    {
+        if (_energy == 0 || _reader is null)
+        {
+            return _query!.IsOpen
+                ? PdhFailure(_energyAddStatus, CpuLiveRules.PowerSource, false)
+                : PdhFailure(queryStatus, CpuLiveRules.PowerSource, noBaseline);
+        }
+
+        if (queryStatus != Pdh.Success)
+        {
+            return PdhFailure(queryStatus, CpuLiveRules.PowerSource, noBaseline);
+        }
+
+        if (!_reader.Read(_energy, token, read))
+        {
+            return PdhFailure(_reader.Status, CpuLiveRules.PowerSource, noBaseline);
+        }
+
+        return CpuLiveRules.PackagePower(PdhReadRule.PackagePower(_reader.Bytes, _reader.BaseAddress, _reader.Count), intervalMs);
+    }
+
+    private static bool IsDenied(uint status) => status is 5 or 0x80070005 or 0xC0000BDB;
+
+    // https://learn.microsoft.com/en-us/windows/win32/perfctrs/pdh-error-codes
+    private static Value<double> PdhFailure(uint status, string source, bool noBaseline) => status switch
+    {
+        _ when IsDenied(status) => Value.Denied<double>(source, $"PDH 0x{status:X8}"),
+        0xC0000BFE or 0x800007DB or 1460 or 0x800705B4 => Value.Missing<double>(ValueStatus.Timeout, source, $"PDH 0x{status:X8}"),
+        Pdh.NoInstance => Value.Unsupported<double>(source, "instanceMissing"),
+        0xC0000BB8 or 0xC0000BB9 or 0xC0000BDF => Value.Unsupported<double>(source, "counterMissing"),
+        0x800007D5 or 0xC0000BBA or 0xC0000BC6 when noBaseline => Value.NotCollected<double>(source, "baseline"),
+        _ => Value.Failed<double>(source, $"PDH 0x{status:X8}"),
+    };
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            _query?.Dispose();
+            _query = null;
+            _reader = null;
+        }
+    }
+}

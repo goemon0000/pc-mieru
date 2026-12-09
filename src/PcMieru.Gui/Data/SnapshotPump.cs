@@ -99,6 +99,7 @@ internal sealed class SnapshotPump : IDisposable
         HookPower();
         _history.Clear();
         _loop.Start(); // resets the baseline; a paused loop waits for the resume
+        StateChanged?.Invoke();
     }
 
     /// <summary>Stops delivering. The loop itself belongs to the services and stops with them.</summary>
@@ -107,6 +108,7 @@ internal sealed class SnapshotPump : IDisposable
         _started = false;
         Interlocked.Exchange(ref _pending, null);
         CompleteWaiters();
+        StateChanged?.Invoke();
     }
 
     public void SetInterval(int intervalMs)
