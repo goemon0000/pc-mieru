@@ -36,6 +36,7 @@ public static class CpuThermalZones
         object? service = null;
         object? results = null;
         object? schema = null;
+        var classOperation = true;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -52,22 +53,17 @@ public static class CpuThermalZones
             results = Invoke(cancellationToken, read, service!, "ExecQuery", BindingFlags.InvokeMethod,
                 $"SELECT InstanceName, {Temperature} FROM {ClassName}", "WQL", 0);
             cancellationToken.ThrowIfCancellationRequested();
-            var values = new SortedDictionary<string, uint?>(StringComparer.OrdinalIgnoreCase);
+            var values = new SortedDictionary<string, (uint? Raw, int HResult)>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in Enumerate(cancellationToken, read, (IEnumerable)results!, release))
             {
+                classOperation = false;
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var instance = ReadProperty(cancellationToken, read, item, "InstanceName", release) as string;
                     if (!string.IsNullOrWhiteSpace(instance))
                     {
-                        var raw = ReadProperty(cancellationToken, read, item, Temperature, release);
-                        values[instance] = raw switch
-                        {
-                            uint value => value,
-                            int value when value > 0 => (uint)value,
-                            _ => null,
-                        };
+                        values[instance] = ReadTemperature(cancellationToken, read, item, release);
                     }
                 }
                 finally
@@ -75,31 +71,33 @@ public static class CpuThermalZones
                     release(item);
                 }
 
+                classOperation = true;
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
             cancellationToken.ThrowIfCancellationRequested();
             var collectedUtc = DateTimeOffset.UtcNow;
-            if (values.Count == 0)
+            var confirmed = false;
+            if (values.Values.Any(value => IsUsable(value.Raw)))
             {
-                return Format(0, false, [], collectedUtc);
+                // WBEM_FLAG_USE_AMENDED_QUALIFIERS requests the provider's descriptions as well as its units.
+                schema = Invoke(cancellationToken, read, service!, "Get", BindingFlags.InvokeMethod, ClassName, 0x20000);
+                classOperation = false;
+                confirmed = HasConfirmedUnits(cancellationToken, read, schema!, release);
             }
 
-            // WBEM_FLAG_USE_AMENDED_QUALIFIERS requests the provider's descriptions as well as its units.
-            schema = Invoke(cancellationToken, read, service!, "Get", BindingFlags.InvokeMethod, ClassName, 0x20000);
-            var confirmed = HasConfirmedUnits(cancellationToken, read, schema!, release);
             cancellationToken.ThrowIfCancellationRequested();
-            return Format(0, confirmed, [.. values], collectedUtc);
+            return FormatZones(confirmed, values.Select(item => (item.Key, item.Value.Raw, item.Value.HResult)), collectedUtc);
         }
         catch (TargetInvocationException ex) when (ex.InnerException is COMException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Format(ex.InnerException.HResult, false, [], DateTimeOffset.UtcNow, read?.Expired == true);
+            return Format(ex.InnerException.HResult, false, [], DateTimeOffset.UtcNow, read?.Expired == true, classOperation);
         }
         catch (COMException ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Format(ex.HResult, false, [], DateTimeOffset.UtcNow, read?.Expired == true);
+            return Format(ex.HResult, false, [], DateTimeOffset.UtcNow, read?.Expired == true, classOperation);
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
@@ -165,6 +163,26 @@ public static class CpuThermalZones
         }
     }
 
+    private static (uint? Raw, int HResult) ReadTemperature(CancellationToken token, CpuLiveRead? read, object item,
+        Action<object?> release)
+    {
+        try
+        {
+            var raw = ReadProperty(token, read, item, Temperature, release);
+            return (raw switch
+            {
+                uint value => value,
+                int value when value > 0 => (uint)value,
+                _ => null,
+            }, 0);
+        }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException or TimeoutException))
+        {
+            token.ThrowIfCancellationRequested();
+            return (null, ex is TargetInvocationException { InnerException: COMException inner } ? inner.HResult : ex.HResult);
+        }
+    }
+
     private static bool HasConfirmedUnits(CancellationToken cancellationToken, CpuLiveRead? read, object schema,
         Action<object?> release)
     {
@@ -217,7 +235,7 @@ public static class CpuThermalZones
 
     internal static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) Format(
         int hresult, bool unitsConfirmed, IReadOnlyList<KeyValuePair<string, uint?>> raw, DateTimeOffset utc,
-        bool deadlineExpired = false)
+        bool deadlineExpired = false, bool classOperation = true)
     {
         CpuLiveValue State(Value<double> value) => new("acpi:zones", utc, 0, value);
         if (hresult != 0)
@@ -225,7 +243,7 @@ public static class CpuThermalZones
             var status = unchecked((uint)hresult) switch
             {
                 0x80041003 or 0x80070005 => ValueStatus.Denied,
-                0x8004100C or 0x8004100E or 0x80041010 or 0x80041002 or 0x80040154 => ValueStatus.Unsupported,
+                0x8004100C or 0x8004100E or 0x80041010 or 0x80041002 or 0x80040154 when classOperation => ValueStatus.Unsupported,
                 // WBEM_E_CALL_CANCELLED may also come from the provider before our deadline.
                 0x80041032 when deadlineExpired => ValueStatus.Timeout,
                 0x00040004 or 0x80041069 or 0x80041088 or 0x800705B4 => ValueStatus.Timeout,
@@ -235,13 +253,32 @@ public static class CpuThermalZones
             return (State(Value.Missing<double>(status, Source, reason)), []);
         }
 
-        var zones = raw.Select(item => new CpuLiveValue(TargetPrefix + item.Key, utc, 0,
-            item.Value is not (> 0 and < uint.MaxValue) ? Value.Unsupported<double>(Source, "zoneMissing")
-            : !unitsConfirmed ? Value.Unsupported<double>(Source, "zoneUnits")
-            : Value.Ok(item.Value.Value / 10.0 - 273.15, Source))).ToArray();
+        return FormatZones(unitsConfirmed, raw.Select(item => (item.Key, item.Value, 0)), utc);
+    }
+
+    private static bool IsUsable(uint? value) => value is > 0 and < uint.MaxValue;
+
+    private static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) FormatZones(
+        bool unitsConfirmed, IEnumerable<(string Name, uint? Raw, int HResult)> readings, DateTimeOffset utc)
+    {
+        var zones = readings.Select(item => new CpuLiveValue(TargetPrefix + item.Name, utc, 0,
+            FormatTemperature(item.Raw, item.HResult, unitsConfirmed))).ToArray();
         var valid = zones.Count(zone => zone.Measurement.IsOk);
-        return (State(valid > 0 ? Value.Ok((double)valid, Source)
-            : Value.Unsupported<double>(Source, raw.Any(item => item.Value is > 0 and < uint.MaxValue) ? "zoneUnits" : "zoneMissing")), zones);
+        var state = valid > 0 ? Value.Ok((double)valid, Source)
+            : Value.Unsupported<double>(Source, zones.Any(zone => zone.Measurement.Detail == "zoneUnits") ? "zoneUnits" : "zoneMissing");
+        return (new CpuLiveValue("acpi:zones", utc, 0, state), zones);
+    }
+
+    private static Value<double> FormatTemperature(uint? raw, int hresult, bool unitsConfirmed)
+    {
+        return unchecked((uint)hresult) switch
+        {
+            0 or 0x80041002 when !IsUsable(raw) => Value.Unsupported<double>(Source, "zoneMissing"),
+            0 when !unitsConfirmed => Value.Unsupported<double>(Source, "zoneUnits"),
+            0 => Value.Ok(raw.GetValueOrDefault() / 10.0 - 273.15, Source),
+            0x80041003 or 0x80070005 => Value.Missing<double>(ValueStatus.Denied, Source, $"WMI 0x{hresult:X8}"),
+            _ => Value.Missing<double>(ValueStatus.Error, Source, $"WMI 0x{hresult:X8}"),
+        };
     }
 
     // Only a completed enumeration can tell us that a previously seen name disappeared.

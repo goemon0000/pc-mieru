@@ -7,6 +7,108 @@ namespace PcMieru.Gui.Tests;
 
 public partial class DataAndPagesTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Missing_WMI_zone_temperatures_allow_the_next_query(bool allMissing)
+    {
+        const string classUnavailable = "WMI thermal zone class unavailable";
+        const string missing = "no thermal zone readings exposed";
+        var queries = 0;
+        var wmi = new NativeWmi(call =>
+        {
+            if (call == "WMI query")
+            {
+                Interlocked.Increment(ref queries);
+            }
+        }, twoZones: true, firstTemperatureMissing: allMissing);
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var clock = new CpuSamplingClock();
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                CpuLiveClock = clock.Read,
+                CpuLiveSessionFactory = () => new LiveSessionFixture(),
+            };
+            (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? point = null;
+            using var panel = new CpuLivePanel(context, 8, (token, read) =>
+            {
+                var result = CpuThermalZones.Read(token, wmi.Open, _ => { }, read);
+                point = result;
+                return result;
+            }, manualSampling: true);
+            Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+            try
+            {
+                panel.SetSampling(true);
+                Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains(missing, StringComparison.Ordinal)
+                    || panel.RowsText.Contains(classUnavailable, StringComparison.Ordinal)), panel.RowsText);
+                Assert.DoesNotContain(classUnavailable, panel.RowsText, StringComparison.Ordinal);
+                Assert.True(point.HasValue);
+                var (state, zones) = point.Value;
+                Assert.Equal(allMissing ? ValueStatus.Unsupported : ValueStatus.Ok, state.Measurement.Status);
+                if (allMissing)
+                {
+                    Assert.Equal("zoneMissing", state.Measurement.Detail);
+                }
+                else
+                {
+                    Assert.Contains("26.9", panel.RowsText, StringComparison.Ordinal);
+                }
+                Assert.Collection(zones,
+                    first => Assert.Equal(allMissing ? ValueStatus.Unsupported : ValueStatus.Ok, first.Measurement.Status),
+                    second =>
+                    {
+                        Assert.Equal(CpuThermalZones.TargetPrefix + "TZ01", second.TargetId);
+                        Assert.Equal(ValueStatus.Unsupported, second.Measurement.Status);
+                        Assert.Equal("zoneMissing", second.Measurement.Detail);
+                    });
+                Assert.Equal(1, Volatile.Read(ref queries));
+                clock.Advance(panel, (int)CpuLiveSession.Period.TotalMilliseconds);
+                Assert.True(Ui.PumpUntil(() => Volatile.Read(ref queries) == 2));
+            }
+            finally
+            {
+                panel.SetSampling(false);
+                Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+            }
+        });
+    }
+
+    [Fact]
+    public void Invalid_WMI_class_during_enumeration_marks_the_class_unavailable()
+    {
+        var wmi = new NativeWmi(call =>
+        {
+            if (call == "WMI results MoveNext")
+            {
+                throw new COMException(null, unchecked((int)0x80041010));
+            }
+        });
+        var point = CpuThermalZones.Read(CancellationToken.None, wmi.Open, _ => { });
+        Assert.Equal(ValueStatus.Unsupported, point.State.Measurement.Status);
+        Assert.Equal("zoneClassMissing", point.State.Measurement.Detail);
+        Assert.Empty(point.Zones);
+    }
+
+    [Theory]
+    [InlineData(0x80041003u, ValueStatus.Denied)]
+    [InlineData(0x80070005u, ValueStatus.Denied)]
+    [InlineData(0x80041010u, ValueStatus.Error)]
+    public void WMI_temperature_denials_and_errors_affect_only_the_failed_zone(uint hresult, ValueStatus status)
+    {
+        var wmi = new NativeWmi(_ => { }, twoZones: true, secondTemperatureHResult: hresult);
+        var point = CpuThermalZones.Read(CancellationToken.None, wmi.Open, _ => { });
+        Assert.Equal(ValueStatus.Ok, point.State.Measurement.Status);
+        Assert.Collection(point.Zones,
+            first => Assert.Equal(ValueStatus.Ok, first.Measurement.Status),
+            second => Assert.Equal(status, second.Measurement.Status));
+    }
+
     private static void Interrupted_collect_advances_pdh_baseline(int offsetFromDeadline)
     {
         using var stop = new CancellationTokenSource();
@@ -531,9 +633,12 @@ public partial class DataAndPagesTests
         }
     }
 
-    private sealed class NativeWmi(Action<string> observe)
+    private sealed class NativeWmi(Action<string> observe, bool twoZones = false, bool firstTemperatureMissing = false,
+        uint secondTemperatureHResult = 0x80041002)
     {
-        public NativeWmiObject Zone { get; } = new(observe, schema: false);
+        public NativeWmiObject Zone { get; } = new(observe, schema: false,
+            temperatureHResult: firstTemperatureMissing ? 0x80041002u : 0u);
+        private readonly NativeWmiObject _secondZone = new(observe, schema: false, "TZ01", secondTemperatureHResult);
         public NativeWmiObject Schema { get; } = new(observe, schema: true);
 
         public NativeWmi Open()
@@ -551,7 +656,7 @@ public partial class DataAndPagesTests
         public IEnumerable ExecQuery(string query, string dialect, int flags)
         {
             observe("WMI query");
-            return new NativeWmiItems(observe, "results", Zone);
+            return new NativeWmiItems(observe, "results", twoZones ? [Zone, _secondZone] : [Zone]);
         }
 
         public NativeWmiObject Get(string name, int flags)
@@ -561,39 +666,38 @@ public partial class DataAndPagesTests
         }
     }
 
-    private sealed class NativeWmiItems(Action<string> observe, string name, object item) : IEnumerable
+    private sealed class NativeWmiItems(Action<string> observe, string name, params object[] items) : IEnumerable
     {
         public IEnumerator GetEnumerator()
         {
             observe($"WMI {name} enumerator");
-            return new Enumerator(observe, name, item);
+            return new Enumerator(observe, name, items);
         }
 
-        private sealed class Enumerator(Action<string> observe, string name, object item) : IEnumerator
+        private sealed class Enumerator(Action<string> observe, string name, object[] items) : IEnumerator
         {
-            private bool _moved;
+            private int _index = -1;
             public object Current
             {
                 get
                 {
                     observe($"WMI {name} Current");
-                    return item;
+                    return items[_index];
                 }
             }
 
             public bool MoveNext()
             {
                 observe($"WMI {name} MoveNext");
-                var first = !_moved;
-                _moved = true;
-                return first;
+                return ++_index < items.Length;
             }
 
             public void Reset() => throw new NotSupportedException();
         }
     }
 
-    private sealed class NativeWmiObject(Action<string> observe, bool schema)
+    private sealed class NativeWmiObject(Action<string> observe, bool schema, string instance = "TZ00",
+        uint temperatureHResult = 0)
     {
         public NativeWmiObject Properties_
         {
@@ -608,18 +712,22 @@ public partial class DataAndPagesTests
         {
             var property = schema ? "schema" : name == "InstanceName" ? "instance name" : "temperature";
             observe($"WMI {property} item");
-            return new NativeWmiProperty(observe, property);
+            return new NativeWmiProperty(observe, property, instance, temperatureHResult);
         }
     }
 
-    private sealed class NativeWmiProperty(Action<string> observe, string property)
+    private sealed class NativeWmiProperty(Action<string> observe, string property, string instance, uint temperatureHResult)
     {
         public object Value
         {
             get
             {
                 observe($"WMI {property} value");
-                return property == "instance name" ? "TZ00" : 3000u;
+                if (property == "temperature" && temperatureHResult != 0)
+                {
+                    throw new COMException(null, unchecked((int)temperatureHResult));
+                }
+                return property == "instance name" ? instance : 3000u;
             }
         }
 
