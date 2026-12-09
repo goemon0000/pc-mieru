@@ -48,6 +48,8 @@ internal sealed partial class CpuLivePanel
             _timer.Dispose();
             Interlocked.Decrement(ref TimerCount);
             _previousZones = [];
+            _pdh.StopWaiting();
+            _thermal.StopWaiting();
             var read = _pdhRead;
             _pdhRead = null;
             _ = CancelAsync(_stop);
@@ -92,10 +94,10 @@ internal sealed partial class CpuLivePanel
         private void Schedule(CpuLivePanel current)
         {
             var now = _now();
-            var next = _pdh.Check(now, _pdhRead is not null, Volatile.Read(ref _pdhSlot), current.SetPdhTimeout);
+            var next = _pdh.Check(now, _pdhRead is not null, current.SetPdhTimeout);
             if (readThermal is not null && !_thermalUnavailable)
             {
-                next = Math.Min(next, _thermal.Check(now, _readingThermal, Volatile.Read(ref _thermalSlot), SetThermalTimeout));
+                next = Math.Min(next, _thermal.Check(now, _readingThermal, SetThermalTimeout));
             }
 
             _timer.Stop();
@@ -106,81 +108,70 @@ internal sealed partial class CpuLivePanel
             }
         }
 
-        // Waiting for the slot and waiting for a native call have independent lifetimes.
-        // In particular a worker keeps its slot through cleanup after the last call ends.
-        private sealed class SourceWait(Func<long> now)
+        private sealed class SourceWait(Func<long> clock)
         {
-            public CpuLiveRead Read { get; } = new(now);
+            private CpuLiveRead? _read;
             private long _next;
-            private long? _waitFloor;
-            private long? _waitDeadline;
+            private CpuLiveRead? _blockingRead;
+            private CpuLiveRead.SlotWait? _wait;
+
+            public CpuLiveRead Read => _read!;
 
             public bool TryStart(ref CpuLiveRead? slot, long now, Action expire, bool ownsSlot = false)
             {
-                if (now < _next)
+                // A released slot can be reused at this tick even if the retry timer is still pending.
+                if (now < _next && (_blockingRead is null || ReferenceEquals(Volatile.Read(ref slot), _blockingRead)))
                 {
                     return false;
                 }
 
-                if (!ownsSlot && Interlocked.CompareExchange(ref slot, Read, null) is { } occupied)
+                if (!ownsSlot && !Reserve(ref slot, now, expire))
                 {
-                    _waitFloor ??= now + PeriodMs;
-                    ObserveWait(occupied);
                     _next = now + RetryMs;
                     return false;
                 }
 
-                if (_waitDeadline is long deadline && now >= deadline)
-                {
-                    expire();
-                }
-
-                _waitFloor = null;
-                _waitDeadline = null;
+                _wait?.Check(now, _next, expire);
+                StopWaiting();
                 _next = now + PeriodMs;
                 Read.Reset();
                 return true;
             }
 
-            public long Check(long now, bool running, CpuLiveRead? slot, Action expire)
+            private bool Reserve(ref CpuLiveRead? slot, long now, Action expire)
             {
-                var next = running ? now + RetryMs : _next;
-                if (running && Read.Expired)
+                var occupied = Volatile.Read(ref slot);
+                if (occupied is null)
                 {
-                    // The call can return late between timer ticks and still have cleanup to do.
-                    expire();
-                    return long.MaxValue;
+                    var read = new CpuLiveRead(clock);
+                    occupied = Interlocked.CompareExchange(ref slot, read, null);
+                    if (occupied is null)
+                    {
+                        _read = read;
+                        return true;
+                    }
                 }
 
-                if (!running && slot is not null)
+                if (!ReferenceEquals(_blockingRead, occupied))
                 {
-                    ObserveWait(slot);
+                    _wait?.Check(now, _next, expire);
+                    StopWaiting();
+                    _blockingRead = occupied;
+                    _wait = occupied.WaitForSlot(now);
                 }
 
-                if ((running ? Read.ActiveDeadline : _waitDeadline) is not long deadline)
-                {
-                    return next;
-                }
-
-                if (now >= deadline)
-                {
-                    expire();
-                }
-                else
-                {
-                    next = Math.Min(next, deadline);
-                }
-
-                return next;
+                return false;
             }
 
-            private void ObserveWait(CpuLiveRead occupied)
+            public long Check(long now, bool running, Action expire) => running
+                ? Read.Check(now, now + RetryMs, expire)
+                : _wait?.Check(now, _next, expire) ?? _next;
+
+            public void StopWaiting()
             {
-                // Once observed, the deadline belongs to this generation through slot cleanup.
-                if (_waitFloor is long floor && occupied.ActiveDeadline is long activeDeadline)
-                {
-                    _waitDeadline = Math.Max(_waitDeadline ?? floor, activeDeadline);
-                }
+                _wait?.Dispose();
+                _wait = null;
+                _blockingRead = null;
             }
         }
 
@@ -208,24 +199,14 @@ internal sealed partial class CpuLivePanel
             try
             {
                 var point = await read.WaitAsync(token);
-                if (CurrentPanel() is { } current)
-                {
-                    if (calls.Expired)
-                    {
-                        current.SetPdhTimeout();
-                    }
-                    else
-                    {
-                        current.SetPdhPoint(point, ValueStatus.NotCollected);
-                    }
-                }
+                Publish(point, ValueStatus.NotCollected);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                CurrentPanel()?.SetPdhPoint(null, calls.Expired ? ValueStatus.Timeout : ValueStatus.Error);
+                Publish(null, ValueStatus.Error);
             }
             finally
             {
@@ -233,6 +214,23 @@ internal sealed partial class CpuLivePanel
                 if (CurrentPanel() is { } current)
                 {
                     Schedule(current);
+                }
+            }
+
+            void Publish(CpuLiveSample? point, ValueStatus result)
+            {
+                if (CurrentPanel() is not { } current || calls.Result(result, token.IsCancellationRequested) is not { } status)
+                {
+                    return;
+                }
+
+                if (status == ValueStatus.Timeout)
+                {
+                    current.SetPdhTimeout();
+                }
+                else
+                {
+                    current.SetPdhPoint(point, status);
                 }
             }
         }
@@ -259,7 +257,7 @@ internal sealed partial class CpuLivePanel
                 finally
                 {
                     _session = null;
-                    Volatile.Write(ref _pdhSlot, null);
+                    _pdh.Read.ReleaseSlot(ref _pdhSlot);
                 }
             }
         }
@@ -271,30 +269,15 @@ internal sealed partial class CpuLivePanel
             try
             {
                 var point = await Task.Run(() => ReadThermal(read, calls, token)).WaitAsync(token);
-                if (calls.Expired)
-                {
-                    SetThermalTimeout();
-                }
-                else
-                {
-                    _thermalUnavailable = point.State.Measurement.Detail == "zoneClassMissing";
-                    AcceptThermal(point);
-                }
+                Publish(point);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (calls.Expired)
-                {
-                    SetThermalTimeout();
-                }
-                else
-                {
-                    AcceptThermal((new("acpi:zones", DateTimeOffset.UtcNow, 0,
-                        Value.Failed<double>(CpuThermalZones.Source)), []));
-                }
+                Publish((new("acpi:zones", DateTimeOffset.UtcNow, 0,
+                    Value.Failed<double>(CpuThermalZones.Source)), []));
             }
             finally
             {
@@ -302,6 +285,25 @@ internal sealed partial class CpuLivePanel
                 if (CurrentPanel() is { } current)
                 {
                     Schedule(current);
+                }
+            }
+
+            void Publish(ThermalPoint point)
+            {
+                var result = point.State.Measurement.Status;
+                if (calls.Result(result, token.IsCancellationRequested) is not { } status)
+                {
+                    return;
+                }
+
+                if (status != result)
+                {
+                    SetThermalTimeout();
+                }
+                else
+                {
+                    _thermalUnavailable = point.State.Measurement.Detail == "zoneClassMissing";
+                    AcceptThermal(point);
                 }
             }
         }
@@ -316,7 +318,7 @@ internal sealed partial class CpuLivePanel
             }
             finally
             {
-                Volatile.Write(ref _thermalSlot, null);
+                calls.ReleaseSlot(ref _thermalSlot);
             }
         }
 

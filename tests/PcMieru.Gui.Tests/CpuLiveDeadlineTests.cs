@@ -59,10 +59,20 @@ public partial class DataAndPagesTests
     [InlineData("old slot clears just after new wait deadline")]
     [InlineData("old native deadline is later than new wait deadline")]
     [InlineData("suspend and resume while native reads are blocked")]
-    public void Cpu_live_read_deadline_table(string scenario)
+    [InlineData("own read returns before delayed check", 1999, 2001)]
+    [InlineData("own read returns after deadline before check", 2001, 2001)]
+    [InlineData("old slot clears before delayed check", 1999, 2001)]
+    [InlineData("old slot clears after deadline before check", 2001, 2001)]
+    public void Cpu_live_read_deadline_table(string scenario, int? eventMs = null, int? checkMs = null)
     {
+        AssertDeadlineDecision(scenario, eventMs);
         switch (scenario)
         {
+            case "old slot clears before delayed check":
+            case "old slot clears after deadline before check":
+                Old_read_completion_preserves_new_wait_deadline(-2, holdCleanup: false,
+                    slotReleaseDelay: eventMs!.Value - 1998, observationDelay: checkMs!.Value - eventMs.Value);
+                return;
             case "collect succeeds just before deadline (PDH only)":
                 Interrupted_collect_advances_pdh_baseline(-1);
                 return;
@@ -108,7 +118,7 @@ public partial class DataAndPagesTests
             return;
         }
 
-        Ui.Run(_ =>
+        Ui.Run(ui =>
         {
             using var locale = Harness.Locale();
             using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
@@ -175,7 +185,7 @@ public partial class DataAndPagesTests
                     WaitForCalls(1);
                     if (scenario == "WMI cancellation after deadline")
                     {
-                        Advance(2000);
+                        Advance(2001);
                         AssertRows("Timed out", "Timed out");
                         release.Set();
                         Assert.True(Ui.PumpUntil(() => Volatile.Read(ref wmiStatus) != -1));
@@ -218,7 +228,7 @@ public partial class DataAndPagesTests
                         AssertRows("Not collected", "Not collected");
                         if (scenario != "reopen and old read returns within deadline")
                         {
-                            Advance(1999);
+                            Advance(2000);
                             AssertRows("Not collected", "Not collected");
                             Advance(1);
                             AssertRows("Timed out", "Timed out");
@@ -261,7 +271,7 @@ public partial class DataAndPagesTests
 
                 if (scenario is "returns after deadline" or "does not return")
                 {
-                    Advance(1999);
+                    Advance(2000);
                     AssertRows(firstPdh, firstWmi);
                     Advance(1);
                     AssertRows("Timed out", "Timed out");
@@ -279,11 +289,28 @@ public partial class DataAndPagesTests
                 }
                 else if (scenario == "returns late between timer ticks")
                 {
-                    Interlocked.Add(ref now, 2000);
+                    Interlocked.Add(ref now, 2001);
                 }
 
-                release.Set();
-                if (scenario is "returns after deadline" or "returns late between timer ticks")
+                if (eventMs is int returnedAt)
+                {
+                    Interlocked.Add(ref now, returnedAt);
+                    release.Set();
+                    // Both workers post their completed reads before the UI observes either one.
+                    Assert.True(SpinWait.SpinUntil(() => ui.Queued >= 2, TimeSpan.FromSeconds(5)));
+                    Advance(checkMs!.Value - returnedAt);
+                    if (scenario == "own read returns before delayed check")
+                    {
+                        AssertRows(firstPdh, firstWmi);
+                    }
+                }
+                else
+                {
+                    release.Set();
+                }
+
+                if (scenario is "returns after deadline" or "returns late between timer ticks"
+                    or "own read returns after deadline before check")
                 {
                     Assert.True(Ui.PumpUntil(() => Row(0).Contains("Timed out", StringComparison.Ordinal)
                         && Row(1).Contains("Timed out", StringComparison.Ordinal)), panel.RowsText);
@@ -377,6 +404,40 @@ public partial class DataAndPagesTests
         });
 
         static string StatusText(ValueStatus status) => Strings.Get("gui.perf.live." + status.ToString().ToLowerInvariant());
+    }
+
+    private static void AssertDeadlineDecision(string scenario, int? eventMs)
+    {
+        // Evaluate the decisive event in each integration row directly against the rule.
+        (long? Deadline, int? EventAt, ValueStatus Result, bool Cancelled, ValueStatus? Expected) test = scenario switch
+        {
+            "own read returns before delayed check" => (2000L, eventMs, ValueStatus.Ok, false, (ValueStatus?)ValueStatus.Ok),
+            "own read returns after deadline before check" => (2000L, eventMs, ValueStatus.Ok, false, ValueStatus.Timeout),
+            "old slot clears before delayed check" => (2000L, eventMs, ValueStatus.NotCollected, false, ValueStatus.NotCollected),
+            "old slot clears after deadline before check" => (2000L, eventMs, ValueStatus.NotCollected, false, ValueStatus.Timeout),
+            "returns after deadline" or "returns late between timer ticks" or "returns late with cleanup pending"
+                or "collect succeeds just after deadline (PDH only)"
+                => (2000L, 2001, ValueStatus.Ok, false, ValueStatus.Timeout),
+            "does not return" or "reopen before old deadline" or "reopen after old deadline"
+                or "old read returns just after new wait deadline" or "suspend and resume while native reads are blocked"
+                => (2000L, null, ValueStatus.NotCollected, false, ValueStatus.Timeout),
+            "WMI cancellation after deadline" => (2000L, 2001, ValueStatus.Error, false, ValueStatus.Timeout),
+            "delayed after unsupported" => (2000L, 0, ValueStatus.Unsupported, false, ValueStatus.Unsupported),
+            "delayed after denied" => (2000L, 0, ValueStatus.Denied, false, ValueStatus.Denied),
+            "delayed after error" or "WMI cancellation before deadline"
+                => (2000L, 0, ValueStatus.Error, false, ValueStatus.Error),
+            "reopen during cleanup" => ((long?)null, null, ValueStatus.NotCollected, false, ValueStatus.NotCollected),
+            "reopen and old read returns within deadline" or "old read returns just before new wait deadline"
+                => (2000L, 1999, ValueStatus.NotCollected, false, ValueStatus.NotCollected),
+            "old slot clears just after new wait deadline" => (2000L, 2001, ValueStatus.NotCollected, false, ValueStatus.Timeout),
+            "old native deadline is later than new wait deadline" => (2100L, 2101, ValueStatus.NotCollected, false, ValueStatus.Timeout),
+            "collect succeeds just before deadline (PDH only)" => (2000L, 1999, ValueStatus.Ok, true, null),
+            "collect succeeds at deadline (PDH only)" => (2000L, 2000, ValueStatus.Ok, true, null),
+            "normal second read" => (2000L, 2000, ValueStatus.Ok, false, ValueStatus.Ok),
+            "returns before deadline" or "staggered native calls" => (2000L, 1999, ValueStatus.Ok, false, ValueStatus.Ok),
+            _ => (2000L, 0, ValueStatus.Ok, true, null), // Stop at the PDH or WMI boundary named by the row.
+        };
+        Assert.Equal(test.Expected, CpuLiveDeadline.Decide(test.Deadline, test.EventAt, test.Result, test.Cancelled));
     }
 
     private sealed class DeadlineWmiLocator

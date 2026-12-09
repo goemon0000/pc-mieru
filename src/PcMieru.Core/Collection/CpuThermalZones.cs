@@ -93,14 +93,17 @@ public static class CpuThermalZones
         }
         catch (TargetInvocationException ex) when (ex.InnerException is COMException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return Format(ex.InnerException.HResult, false, [], DateTimeOffset.UtcNow, read?.Expired == true);
         }
         catch (COMException ex)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return Format(ex.HResult, false, [], DateTimeOffset.UtcNow, read?.Expired == true);
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return (new CpuLiveValue("acpi:zones", DateTimeOffset.UtcNow, 0, Probe.FromException<double>(ex, Source)), []);
         }
         finally

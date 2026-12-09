@@ -743,7 +743,7 @@ public partial class DataAndPagesTests
 
                 Assert.Contains("Not collected", performance.CpuLive!.RowsText, StringComparison.Ordinal);
                 Assert.DoesNotContain("Timed out", performance.CpuLive.RowsText, StringComparison.Ordinal);
-                clock.Advance(performance.CpuLive, 2000);
+                clock.Advance(performance.CpuLive, 2001);
                 Assert.Contains("Timed out", performance.CpuLive.RowsText, StringComparison.Ordinal);
                 Assert.Equal(0, current.Reads);
                 release.Set();
@@ -880,7 +880,7 @@ public partial class DataAndPagesTests
                 Assert.DoesNotContain("Timed out", Rows(), StringComparison.Ordinal);
                 clock.Advance(page.CpuLive, 2000);
                 Assert.True(Ui.PumpUntil(() => session.Reads == 2 && Volatile.Read(ref thermalCalls) == 2));
-                clock.Advance(page.CpuLive, 1999);
+                clock.Advance(page.CpuLive, 2000);
                 Assert.All(readings, value => Assert.Contains(value, Rows(), StringComparison.Ordinal));
                 clock.Advance(page.CpuLive, 1);
                 Assert.Equal(3, Rows().Split(Environment.NewLine).Count(row => row.Contains("Timed out", StringComparison.Ordinal)));
@@ -955,7 +955,7 @@ public partial class DataAndPagesTests
                 var current = Assert.IsType<CpuLivePanel>(page.CpuLive);
                 if (waitForDeadline)
                 {
-                    clock.Advance(current, 2000);
+                    clock.Advance(current, 2001);
                     Assert.Equal(3, CountRows(current, "Timed out"));
                     Assert.Equal(0, CountRows(current, "Not collected"));
                     Assert.Single(sessions);

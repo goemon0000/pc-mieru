@@ -20,7 +20,7 @@ public partial class DataAndPagesTests
             if (name == "PDH collect" && times.Count == 1)
             {
                 now = 4000 + offsetFromDeadline;
-                if (offsetFromDeadline < 0)
+                if (offsetFromDeadline <= 0)
                 {
                     stop.Cancel();
                 }
@@ -32,9 +32,10 @@ public partial class DataAndPagesTests
         Assert.Equal(ValueStatus.NotCollected, first.PackagePowerWatts.Measurement.Status);
         Assert.Equal(2, arrays);
         now = 2000;
-        if (offsetFromDeadline < 0)
+        if (offsetFromDeadline <= 0)
         {
             Assert.ThrowsAny<OperationCanceledException>(() => session.Sample(stop.Token, read));
+            Assert.False(read.Expired);
         }
         else
         {
@@ -67,7 +68,8 @@ public partial class DataAndPagesTests
     }
 
     private static void Old_read_completion_preserves_new_wait_deadline(
-        int offsetFromDeadline, bool holdCleanup, bool laterNativeDeadline = false)
+        int offsetFromDeadline, bool holdCleanup, bool laterNativeDeadline = false,
+        int slotReleaseDelay = 0, int observationDelay = 0)
     {
         Ui.Run(_ =>
         {
@@ -78,7 +80,8 @@ public partial class DataAndPagesTests
             using var entered = new CountdownEvent(2);
             using var closing = new CountdownEvent(2);
             using var returnFromRead = new ManualResetEventSlim();
-            using var finishCleanup = new ManualResetEventSlim(!holdCleanup);
+            using var finishCleanup = new ManualResetEventSlim(!holdCleanup && slotReleaseDelay == 0);
+            using var finishNewRead = new ManualResetEventSlim();
             using var reserved = new CountdownEvent(2);
             using var startNativeRead = new ManualResetEventSlim(!laterNativeDeadline);
             var clock = new CpuSamplingClock();
@@ -106,7 +109,11 @@ public partial class DataAndPagesTests
                 {
                     if (Interlocked.Increment(ref pdhOpens) != 1)
                     {
-                        return new LiveSessionFixture(_ => LivePoint(first: false));
+                        return new LiveSessionFixture(_ =>
+                        {
+                            Assert.True(finishNewRead.Wait(TimeSpan.FromSeconds(10)));
+                            return LivePoint(first: false);
+                        });
                     }
 
                     AwaitNativeStart();
@@ -145,18 +152,33 @@ public partial class DataAndPagesTests
                 }
                 else
                 {
-                    clock.Advance(null, 2000 + offsetFromDeadline);
+                    if (slotReleaseDelay != 0)
+                    {
+                        // The next retry is due at 2050 ms. A released slot is usable at the 2001 ms check.
+                        clock.Advance(panel, 1950);
+                        AssertRows("Not collected");
+                        clock.Advance(null, 50 + offsetFromDeadline);
+                    }
+                    else
+                    {
+                        clock.Advance(null, 2000 + offsetFromDeadline);
+                    }
                 }
 
                 returnFromRead.Set();
                 Assert.True(closing.Wait(TimeSpan.FromSeconds(5)));
+                if (slotReleaseDelay != 0)
+                {
+                    clock.Advance(null, slotReleaseDelay);
+                    finishCleanup.Set();
+                }
                 if (!holdCleanup)
                 {
                     Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
                 }
 
-                panel.RefreshSampling();
-                AssertRows(offsetFromDeadline < 0 ? "Not collected" : "Timed out");
+                clock.Advance(panel, observationDelay);
+                AssertRows(offsetFromDeadline + slotReleaseDelay <= 0 ? "Not collected" : "Timed out");
                 if (holdCleanup)
                 {
                     Assert.Equal(1, Volatile.Read(ref pdhOpens));
@@ -167,6 +189,7 @@ public partial class DataAndPagesTests
                     AssertRows("Timed out");
                 }
 
+                finishNewRead.Set();
                 Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains("55 W", StringComparison.Ordinal)
                     && panel.RowsText.Contains("26.9", StringComparison.Ordinal)), panel.RowsText);
             }
@@ -177,6 +200,7 @@ public partial class DataAndPagesTests
                 startNativeRead.Set();
                 returnFromRead.Set();
                 finishCleanup.Set();
+                finishNewRead.Set();
                 Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
             }
 
@@ -204,7 +228,10 @@ public partial class DataAndPagesTests
                 }
 
                 return CpuLiveRead.Call(read, token, () =>
-                    CpuThermalZones.Format(0, true, [new("TZ00", 3000)], DateTimeOffset.UtcNow));
+                {
+                    Assert.True(finishNewRead.Wait(TimeSpan.FromSeconds(10)));
+                    return CpuThermalZones.Format(0, true, [new("TZ00", 3000)], DateTimeOffset.UtcNow);
+                });
             }
         });
     }
@@ -271,7 +298,7 @@ public partial class DataAndPagesTests
                 var displayed = new List<string> { panel.RowsText };
                 rowsLabel.TextChanged += (_, _) => displayed.Add(panel.RowsText);
                 AssertRows("Not collected");
-                clock.Advance(panel, 1999);
+                clock.Advance(panel, 2000);
                 AssertRows("Not collected");
                 clock.Advance(panel, 1);
                 AssertRows("Timed out");
@@ -431,7 +458,7 @@ public partial class DataAndPagesTests
             {
                 panel.SetSampling(true);
                 Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
-                clock.Advance(null, 2000);
+                clock.Advance(null, 2001);
                 returnFromRead.Set();
                 Assert.True(closing.Wait(TimeSpan.FromSeconds(5)));
                 panel.RefreshSampling();
