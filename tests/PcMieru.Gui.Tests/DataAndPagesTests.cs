@@ -716,9 +716,20 @@ public partial class DataAndPagesTests
                 Assert.True(panel.IsDisposed);
                 Assert.False(old.Disposed);
 
-                clock.Advance(null, 2100);
+                // Pump actual timer messages while hidden, with enough virtual time for a new sample.
+                using var hiddenTimer = new System.Windows.Forms.Timer { Interval = 100 };
+                var hiddenTicks = 0;
+                hiddenTimer.Tick += (_, _) =>
+                {
+                    clock.Advance(panel, 1000);
+                    hiddenTicks++;
+                };
+                hiddenTimer.Start();
+                Assert.True(Ui.PumpUntil(() => hiddenTicks >= 3));
+                hiddenTimer.Stop();
                 Assert.Equal(1, Volatile.Read(ref opens));
                 Assert.Equal(1, old.Reads);
+                Assert.Equal(0, current.Reads);
                 Assert.Equal(0, redraws);
 
                 if (minimize)

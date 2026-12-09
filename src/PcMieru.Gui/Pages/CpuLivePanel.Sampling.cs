@@ -74,14 +74,14 @@ internal sealed partial class CpuLivePanel
             }
 
             var now = _now();
-            if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, _ownsPdh))
+            if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, current.SetPdhTimeout, _ownsPdh))
             {
                 _ownsPdh = true;
                 _ = CollectPdh(_stop.Token);
             }
 
             if (readThermal is not null && !_thermalUnavailable && !_readingThermal
-                && _thermal.TryStart(ref _thermalSlot, now))
+                && _thermal.TryStart(ref _thermalSlot, now, SetThermalTimeout))
             {
                 _ = CollectThermal(readThermal, _stop.Token);
             }
@@ -112,22 +112,30 @@ internal sealed partial class CpuLivePanel
         {
             public CpuLiveRead Read { get; } = new(now);
             private long _next;
+            private long? _waitFloor;
             private long? _waitDeadline;
 
-            public bool TryStart(ref CpuLiveRead? slot, long now, bool ownsSlot = false)
+            public bool TryStart(ref CpuLiveRead? slot, long now, Action expire, bool ownsSlot = false)
             {
                 if (now < _next)
                 {
                     return false;
                 }
 
-                if (!ownsSlot && Interlocked.CompareExchange(ref slot, Read, null) is not null)
+                if (!ownsSlot && Interlocked.CompareExchange(ref slot, Read, null) is { } occupied)
                 {
-                    _waitDeadline ??= now + PeriodMs;
+                    _waitFloor ??= now + PeriodMs;
+                    ObserveWait(occupied);
                     _next = now + RetryMs;
                     return false;
                 }
 
+                if (_waitDeadline is long deadline && now >= deadline)
+                {
+                    expire();
+                }
+
+                _waitFloor = null;
                 _waitDeadline = null;
                 _next = now + PeriodMs;
                 Read.Reset();
@@ -144,13 +152,16 @@ internal sealed partial class CpuLivePanel
                     return long.MaxValue;
                 }
 
-                var waiting = running ? Read : _waitDeadline.HasValue ? slot : null;
-                if (waiting?.ActiveDeadline is not long deadline)
+                if (!running && slot is not null)
+                {
+                    ObserveWait(slot);
+                }
+
+                if ((running ? Read.ActiveDeadline : _waitDeadline) is not long deadline)
                 {
                     return next;
                 }
 
-                deadline = Math.Max(deadline, _waitDeadline ?? deadline);
                 if (now >= deadline)
                 {
                     expire();
@@ -161,6 +172,15 @@ internal sealed partial class CpuLivePanel
                 }
 
                 return next;
+            }
+
+            private void ObserveWait(CpuLiveRead occupied)
+            {
+                // Once observed, the deadline belongs to this generation through slot cleanup.
+                if (_waitFloor is long floor && occupied.ActiveDeadline is long activeDeadline)
+                {
+                    _waitDeadline = Math.Max(_waitDeadline ?? floor, activeDeadline);
+                }
             }
         }
 

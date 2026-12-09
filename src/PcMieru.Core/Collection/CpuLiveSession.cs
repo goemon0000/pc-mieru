@@ -59,10 +59,17 @@ public sealed class CpuLiveSession : ICpuLiveSession
                 status = _query.OpenStatus;
             }
 
+            var previousFileTime = _previousFileTime;
+            // A successful collect advances PDH's baseline even if its arrays are never read.
+            if (status == Pdh.Success)
+            {
+                _previousFileTime = fileTime;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             var utc = fileTime > 0 ? DateTimeOffset.FromFileTime(fileTime).ToUniversalTime() : DateTimeOffset.UtcNow;
-            var intervalMs = status == Pdh.Success ? IntervalMs(_previousFileTime, fileTime) : 0;
-            var noBaseline = _previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
+            var intervalMs = status == Pdh.Success ? IntervalMs(previousFileTime, fileTime) : 0;
+            var noBaseline = previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
             uint performanceStatus = Pdh.Success;
             var performance = status == Pdh.Success && _performance != 0
                 ? ReadRows(_performance, cancellationToken, read, out performanceStatus) : [];
@@ -70,7 +77,10 @@ public sealed class CpuLiveSession : ICpuLiveSession
             var state = ClockReadingState(_query.IsOpen ? _clockAddStatus : Pdh.Success,
                 status, performanceStatus, noBaseline);
             var instances = CpuLiveRules.InstanceClocks(performance, state, utc, intervalMs);
-            _previousFileTime = status == Pdh.Success ? fileTime : 0;
+            if (status != Pdh.Success)
+            {
+                _previousFileTime = 0;
+            }
 
             var power = ReadPower(status, intervalMs, noBaseline, cancellationToken, read);
             cancellationToken.ThrowIfCancellationRequested();

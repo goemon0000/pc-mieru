@@ -51,8 +51,44 @@ public partial class DataAndPagesTests
     [InlineData("staggered native calls")]
     [InlineData("WMI cancellation before deadline")]
     [InlineData("WMI cancellation after deadline")]
+    [InlineData("collect succeeds just before deadline (PDH only)")]
+    [InlineData("collect succeeds at deadline (PDH only)")]
+    [InlineData("collect succeeds just after deadline (PDH only)")]
+    [InlineData("old read returns just before new wait deadline")]
+    [InlineData("old read returns just after new wait deadline")]
+    [InlineData("old slot clears just after new wait deadline")]
+    [InlineData("old native deadline is later than new wait deadline")]
+    [InlineData("suspend and resume while native reads are blocked")]
     public void Cpu_live_read_deadline_table(string scenario)
     {
+        switch (scenario)
+        {
+            case "collect succeeds just before deadline (PDH only)":
+                Interrupted_collect_advances_pdh_baseline(-1);
+                return;
+            case "collect succeeds at deadline (PDH only)":
+                Interrupted_collect_advances_pdh_baseline(0);
+                return;
+            case "collect succeeds just after deadline (PDH only)":
+                Interrupted_collect_advances_pdh_baseline(1);
+                return;
+            case "old read returns just before new wait deadline":
+                Old_read_completion_preserves_new_wait_deadline(-1, holdCleanup: false);
+                return;
+            case "old read returns just after new wait deadline":
+                Old_read_completion_preserves_new_wait_deadline(1, holdCleanup: true);
+                return;
+            case "old slot clears just after new wait deadline":
+                Old_read_completion_preserves_new_wait_deadline(1, holdCleanup: false);
+                return;
+            case "old native deadline is later than new wait deadline":
+                Old_read_completion_preserves_new_wait_deadline(1, holdCleanup: true, laterNativeDeadline: true);
+                return;
+            case "suspend and resume while native reads are blocked":
+                Suspend_and_resume_while_native_reads_are_blocked();
+                return;
+        }
+
         if (scenario == "staggered native calls")
         {
             Each_native_call_gets_its_own_deadline();

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Runtime.InteropServices;
 using PcMieru.Core;
 using PcMieru.Core.Collection;
 
@@ -6,6 +7,307 @@ namespace PcMieru.Gui.Tests;
 
 public partial class DataAndPagesTests
 {
+    private static void Interrupted_collect_advances_pdh_baseline(int offsetFromDeadline)
+    {
+        using var stop = new CancellationTokenSource();
+        var epoch = DateTimeOffset.UnixEpoch;
+        long now = 100;
+        var read = new CpuLiveRead(() => now);
+        var times = new Queue<int>([100, 2000, 4101]);
+        var arrays = 0;
+        var pdh = new NativePdh(name =>
+        {
+            if (name == "PDH collect" && times.Count == 1)
+            {
+                now = 4000 + offsetFromDeadline;
+                if (offsetFromDeadline < 0)
+                {
+                    stop.Cancel();
+                }
+            }
+        }, moreData: false, collectTime: () => epoch.AddMilliseconds(times.Dequeue()).ToFileTime());
+
+        using var session = new CpuLiveSession(pdh.Open, ReadArray);
+        var first = session.Sample(CancellationToken.None, read);
+        Assert.Equal(ValueStatus.NotCollected, first.PackagePowerWatts.Measurement.Status);
+        Assert.Equal(2, arrays);
+        now = 2000;
+        if (offsetFromDeadline < 0)
+        {
+            Assert.ThrowsAny<OperationCanceledException>(() => session.Sample(stop.Token, read));
+        }
+        else
+        {
+            Assert.Throws<TimeoutException>(() => session.Sample(stop.Token, read));
+        }
+        Assert.Equal(2, arrays);
+
+        now = 4101;
+        read.Reset();
+        var next = session.Sample(CancellationToken.None, read);
+        Assert.Equal(2101.0, next.PackagePowerWatts.IntervalMs);
+        Assert.Equal(55.0, next.PackagePowerWatts.Measurement.Data);
+        var cpu = Assert.Single(next.InstanceClocks);
+        Assert.Equal(2101.0, cpu.PerformancePercent.IntervalMs);
+        Assert.Equal(130.0, cpu.PerformancePercent.Measurement.Data);
+        Assert.Equal(4, arrays);
+
+        uint ReadArray(nint counter, uint format, ref uint size, out uint count, nint buffer)
+        {
+            arrays++;
+            var name = counter == 1 ? "0,0\0" : "RAPL_Package0_PKG\0";
+            Marshal.WriteIntPtr(buffer, buffer + PdhArray.ItemSize);
+            Marshal.WriteInt32(buffer, 8, 0);
+            Marshal.WriteInt64(buffer, 16, BitConverter.DoubleToInt64Bits(counter == 1 ? 130 : 55_000));
+            Marshal.Copy(name.ToCharArray(), 0, buffer + PdhArray.ItemSize, name.Length);
+            size = (uint)(PdhArray.ItemSize + name.Length * sizeof(char));
+            count = 1;
+            return Pdh.Success;
+        }
+    }
+
+    private static void Old_read_completion_preserves_new_wait_deadline(
+        int offsetFromDeadline, bool holdCleanup, bool laterNativeDeadline = false)
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var entered = new CountdownEvent(2);
+            using var closing = new CountdownEvent(2);
+            using var returnFromRead = new ManualResetEventSlim();
+            using var finishCleanup = new ManualResetEventSlim(!holdCleanup);
+            using var reserved = new CountdownEvent(2);
+            using var startNativeRead = new ManualResetEventSlim(!laterNativeDeadline);
+            var clock = new CpuSamplingClock();
+            var pdhOpens = 0;
+            var wmiReads = 0;
+            void BlockOld(string name)
+            {
+                Assert.True(name is "PDH open" or "WMI locator", name);
+                entered.Signal();
+                Assert.True(returnFromRead.Wait(TimeSpan.FromSeconds(10)));
+            }
+
+            void Cleanup()
+            {
+                closing.Signal();
+                Assert.True(finishCleanup.Wait(TimeSpan.FromSeconds(10)));
+            }
+
+            var pdh = new NativePdh(BlockOld, moreData: false, dispose: Cleanup);
+            var wmi = new NativeWmi(BlockOld);
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                CpuLiveClock = clock.Read,
+                CpuLiveSessionFactory = () =>
+                {
+                    if (Interlocked.Increment(ref pdhOpens) != 1)
+                    {
+                        return new LiveSessionFixture(_ => LivePoint(first: false));
+                    }
+
+                    AwaitNativeStart();
+                    return new CpuLiveSession(pdh.Open, pdh.ReadArray);
+                },
+            };
+            using var oldPanel = new CpuLivePanel(context, 8, ReadThermal, manualSampling: true);
+            // Keep the old owner live in this case so it can publish a native deadline after
+            // the new generation has started waiting for its reserved slot.
+            using var waitingPanel = laterNativeDeadline ? new CpuLivePanel(context, 8, ReadThermal, manualSampling: true) : null;
+            var panel = waitingPanel ?? oldPanel;
+            Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+            try
+            {
+                oldPanel.SetSampling(true);
+                Assert.True(reserved.Wait(TimeSpan.FromSeconds(5)));
+                if (!laterNativeDeadline)
+                {
+                    Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+                    oldPanel.SetSampling(false);
+                }
+
+                clock.Advance(null, 1000);
+                panel.SetSampling(true);
+                AssertRows("Not collected");
+
+                if (laterNativeDeadline)
+                {
+                    clock.Advance(null, 100);
+                    startNativeRead.Set();
+                    Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+                    oldPanel.SetSampling(false);
+                    clock.Advance(panel, 1900);
+                    AssertRows("Not collected");
+                    clock.Advance(null, 100 + offsetFromDeadline);
+                }
+                else
+                {
+                    clock.Advance(null, 2000 + offsetFromDeadline);
+                }
+
+                returnFromRead.Set();
+                Assert.True(closing.Wait(TimeSpan.FromSeconds(5)));
+                if (!holdCleanup)
+                {
+                    Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+                }
+
+                panel.RefreshSampling();
+                AssertRows(offsetFromDeadline < 0 ? "Not collected" : "Timed out");
+                if (holdCleanup)
+                {
+                    Assert.Equal(1, Volatile.Read(ref pdhOpens));
+                    Assert.Equal(1, Volatile.Read(ref wmiReads));
+                    finishCleanup.Set();
+                    Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+                    clock.Advance(panel, 100);
+                    AssertRows("Timed out");
+                }
+
+                Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains("55 W", StringComparison.Ordinal)
+                    && panel.RowsText.Contains("26.9", StringComparison.Ordinal)), panel.RowsText);
+            }
+            finally
+            {
+                panel.SetSampling(false);
+                oldPanel.SetSampling(false);
+                startNativeRead.Set();
+                returnFromRead.Set();
+                finishCleanup.Set();
+                Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+            }
+
+            void AssertRows(string expected) => Assert.All(panel.RowsText.Split(Environment.NewLine).Take(2),
+                row => Assert.Contains(expected, row, StringComparison.Ordinal));
+
+            void AwaitNativeStart()
+            {
+                reserved.Signal();
+                Assert.True(startNativeRead.Wait(TimeSpan.FromSeconds(10)));
+            }
+
+            (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) ReadThermal(CancellationToken token, CpuLiveRead read)
+            {
+                if (Interlocked.Increment(ref wmiReads) == 1)
+                {
+                    AwaitNativeStart();
+                    return CpuThermalZones.Read(token, wmi.Open, obj =>
+                    {
+                        if (ReferenceEquals(obj, wmi))
+                        {
+                            Cleanup();
+                        }
+                    }, read);
+                }
+
+                return CpuLiveRead.Call(read, token, () =>
+                    CpuThermalZones.Format(0, true, [new("TZ00", 3000)], DateTimeOffset.UtcNow));
+            }
+        });
+    }
+
+    private static void Suspend_and_resume_while_native_reads_are_blocked()
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var entered = new CountdownEvent(2);
+            using var release = new ManualResetEventSlim();
+            var clock = new CpuSamplingClock();
+            var pdhOpens = 0;
+            var wmiReads = 0;
+            var old = new LiveSessionFixture(_ =>
+            {
+                BlockOldRead();
+                return LivePoint(first: false, watts: 987);
+            });
+            var resumed = new LiveSessionFixture();
+            var context = new GuiContext(services, pump, theme, new GuiSettings())
+            {
+                CpuLiveClock = clock.Read,
+                CpuLiveSessionFactory = () => Interlocked.Increment(ref pdhOpens) == 1 ? old : resumed,
+                CpuThermalReader = _ =>
+                {
+                    var first = Interlocked.Increment(ref wmiReads) == 1;
+                    if (first)
+                    {
+                        BlockOldRead();
+                    }
+                    return CpuThermalZones.Format(0, true, [new("TZ00", first ? 3000u : 3100u)], DateTimeOffset.UtcNow);
+                },
+            };
+            Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+            using var form = new MainForm(context);
+            try
+            {
+                form.Show();
+                context.Navigate("performance", argument: "cpu");
+                var page = Assert.IsType<PerformancePage>(form.CurrentPage);
+                Assert.True(Ui.PumpUntil(() => entered.IsSet));
+                var panel = Assert.IsType<CpuLivePanel>(page.CpuLive);
+                var activeTimers = CpuLivePanel.ActiveSamplingTimers;
+                BroadcastCpuPower(form, 0x0004);
+                Assert.Equal(activeTimers - 1, CpuLivePanel.ActiveSamplingTimers);
+                var redraws = 0;
+                var rowsLabel = Assert.Single(panel.Controls.Find("cpuLiveRows", false));
+                EventHandler countRedraw = (_, _) => redraws++;
+                rowsLabel.TextChanged += countRedraw;
+                clock.Advance(panel, 10_000);
+                Ui.Settle(() => panel.RowsText);
+                Assert.Equal(1, Volatile.Read(ref pdhOpens));
+                Assert.Equal(1, Volatile.Read(ref wmiReads));
+                Assert.Equal(0, redraws);
+                rowsLabel.TextChanged -= countRedraw;
+
+                BroadcastCpuPower(form, 0x0012);
+                Assert.Same(panel, page.CpuLive);
+                Assert.Equal(activeTimers, CpuLivePanel.ActiveSamplingTimers);
+                var displayed = new List<string> { panel.RowsText };
+                rowsLabel.TextChanged += (_, _) => displayed.Add(panel.RowsText);
+                AssertRows("Not collected");
+                clock.Advance(panel, 1999);
+                AssertRows("Not collected");
+                clock.Advance(panel, 1);
+                AssertRows("Timed out");
+                Assert.Equal(0, resumed.Reads);
+                Assert.Equal(1, Volatile.Read(ref wmiReads));
+
+                release.Set();
+                Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+                clock.Advance(panel, 100);
+                Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains("36.9", StringComparison.Ordinal)
+                    && panel.RowsText.Split(Environment.NewLine)[0].Contains("Not collected", StringComparison.Ordinal)),
+                    panel.RowsText);
+                clock.Advance(panel, 2000);
+                Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains("55 W", StringComparison.Ordinal)));
+                Assert.Equal(2, resumed.Reads);
+                Assert.DoesNotContain(displayed, rows => rows.Contains("987 W", StringComparison.Ordinal)
+                    || rows.Contains("26.9", StringComparison.Ordinal));
+
+                void AssertRows(string status) => Assert.All(panel.RowsText.Split(Environment.NewLine).Take(2),
+                    row => Assert.Contains(status, row, StringComparison.Ordinal));
+            }
+            finally
+            {
+                form.Dispose();
+                release.Set();
+                Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+            }
+
+            void BlockOldRead()
+            {
+                entered.Signal();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            }
+        });
+    }
+
     private static void Stopping_between_native_calls_releases_resources(string boundary)
     {
         using var stop = new CancellationTokenSource();
@@ -146,7 +448,8 @@ public partial class DataAndPagesTests
         });
     }
 
-    private sealed class NativePdh(Action<string> observe, bool moreData, Action? dispose = null) : ITimedPdhQuery
+    private sealed class NativePdh(Action<string> observe, bool moreData, Action? dispose = null,
+        Func<long>? collectTime = null) : ITimedPdhQuery
     {
         private int _adds;
         private bool _retry = moreData;
@@ -169,7 +472,7 @@ public partial class DataAndPagesTests
 
         public uint Collect(out long utcFileTime)
         {
-            utcFileTime = DateTimeOffset.UtcNow.ToFileTime();
+            utcFileTime = collectTime?.Invoke() ?? DateTimeOffset.UtcNow.ToFileTime();
             return Collect();
         }
 
