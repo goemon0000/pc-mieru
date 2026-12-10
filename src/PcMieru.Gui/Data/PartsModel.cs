@@ -49,7 +49,8 @@ internal sealed class PartsNode
 }
 
 /// <summary>One line of the property grid.</summary>
-internal sealed record PartsRow(string Key, string Label, string Text, ValueStatus Status, string Source, string? Detail, bool Expert);
+/// <param name="Stamp">When a live value was read (a clock time, shown on the row), or null for the rows of the collected model, which have none.</param>
+internal sealed record PartsRow(string Key, string Label, string Text, ValueStatus Status, string Source, string? Detail, bool Expert, string? Stamp = null);
 
 /// <summary>Turns the JSON of a <see cref="HardwareInfo"/> into tree nodes and property rows. No UI in here.</summary>
 internal static class PartsModel

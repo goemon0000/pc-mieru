@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using PcMieru.Checks.Build;
 using PcMieru.Core.Hardware;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Hardware.Sensors;
 using PcMieru.Core.Hardware.Share;
 
 namespace PcMieru.Gui;
@@ -51,6 +52,18 @@ internal sealed class HardwarePage : PageBase
     private int _staticGeneration;
     private bool _active;
     private bool _building;
+
+    /// <summary>How often the live GPU block is read while one GPU is shown (SPEC-1208 3.3: every two seconds, only while the view is open).</summary>
+    internal const int GpuDetailPeriodMs = 2000;
+
+    private GpuDetailSession? _gpuSession;
+    private string? _gpuSessionKey;
+    private string? _gpuSessionNode;
+    private GpuDetailSample? _gpuSample;
+    private System.Windows.Forms.Timer? _gpuTimer;
+    private CancellationTokenSource? _gpuCancel;
+    private bool _gpuPolling;
+    private int _gpuEpoch;
 
     public HardwarePage(GuiContext context)
         : base(context, "hardware", "gui.nav.hardware")
@@ -171,6 +184,7 @@ internal sealed class HardwarePage : PageBase
         }
 
         _active = true;
+        SyncGpuDetail(_tree.SelectedNode?.Tag as PartsNode);
         if (!IsReady && _loadCancel is null)
         {
             Run(LoadAsync);
@@ -185,6 +199,7 @@ internal sealed class HardwarePage : PageBase
     public override void OnDeactivated()
     {
         _active = false;
+        EndGpuDetail();
         CancelDetailWaits();
         if (_loadCancel is { } load)
         {
@@ -274,6 +289,7 @@ internal sealed class HardwarePage : PageBase
             _codeCancel.Dispose();
             Context.HardwareInvalidated -= OnHardwareInvalidated;
             _active = false;
+            EndGpuDetail();
             _loadCancel?.Cancel();
             CancelDetailWaits();
             _staticSession = null;
@@ -588,6 +604,12 @@ internal sealed class HardwarePage : PageBase
         if (node is not null)
         {
             var rows = PartsModel.Rows(node, _staticStrings);
+            if (GpuLiveRows.IsGpuItem(node))
+            {
+                // The live block always has all its places, so the grid never changes length when a value comes or goes.
+                rows.AddRange(GpuLiveRows.Build(_gpuSessionNode == node.Id ? _gpuSample : null));
+            }
+
             var expert = new List<PartsRow>();
             foreach (var row in rows)
             {
@@ -617,6 +639,128 @@ internal sealed class HardwarePage : PageBase
         _grid.VirtualListSize = _lines.Count;
         _grid.Invalidate();
         UpdateHint();
+        SyncGpuDetail(node);
+    }
+
+    /// <summary>
+    /// Starts, keeps or ends the live GPU subscription so that it exists exactly while this page is active and shows one GPU. A different GPU (or the
+    /// same one after a reload that changed its identity) ends the old subscription before the new one starts: SensorHost reads one GPU at a time.
+    /// </summary>
+    private void SyncGpuDetail(PartsNode? node)
+    {
+        if (!_active || IsDisposed || Disposing || node is null || !GpuLiveRows.IsGpuItem(node))
+        {
+            EndGpuDetail();
+            return;
+        }
+
+        var (luid, pci) = GpuLiveRows.Identity(node);
+        var key = node.Id + "|" + luid + "|" + pci;
+        if (key == _gpuSessionKey)
+        {
+            return;
+        }
+
+        EndGpuDetail();
+        _gpuSessionKey = key;
+        _gpuSessionNode = node.Id;
+        var session = Context.OpenGpuDetail(luid, pci);
+        _gpuSession = session;
+        if (session is null)
+        {
+            RefreshLiveLines(GpuLiveRows.NoReader());
+            return;
+        }
+
+        _gpuCancel = new CancellationTokenSource();
+        var timer = new System.Windows.Forms.Timer { Interval = GpuDetailPeriodMs };
+        timer.Tick += (_, _) => _ = PollGpuAsync();
+        _gpuTimer = timer;
+        timer.Start();
+        _ = PollGpuAsync();
+    }
+
+    /// <summary>Ends the live GPU subscription (SensorHost then reads no detail) and forgets what it showed. Safe to call when there is none.</summary>
+    private void EndGpuDetail()
+    {
+        _gpuEpoch++;
+        _gpuPolling = false;
+        var timer = _gpuTimer;
+        _gpuTimer = null;
+        timer?.Stop();
+        timer?.Dispose();
+        var cancel = _gpuCancel;
+        _gpuCancel = null;
+        cancel?.Cancel();
+        cancel?.Dispose();
+        var session = _gpuSession;
+        _gpuSession = null;
+        _gpuSessionKey = null;
+        _gpuSessionNode = null;
+        _gpuSample = null;
+        session?.Dispose();
+    }
+
+    private async Task PollGpuAsync()
+    {
+        if (_gpuPolling || _gpuSession is not { } session || _gpuCancel is not { } cancel)
+        {
+            return;
+        }
+
+        _gpuPolling = true;
+        var epoch = _gpuEpoch;
+        try
+        {
+            var sample = await session.PollAsync(cancel.Token).ConfigureAwait(true);
+            if (epoch == _gpuEpoch && !IsDisposed && !Disposing)
+            {
+                _gpuSample = sample;
+                RefreshLiveLines(GpuLiveRows.Build(sample));
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // The view was left while a read was on its way: nothing to show.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (epoch == _gpuEpoch && !IsDisposed && !Disposing)
+            {
+                _gpuSample = null;
+                RefreshLiveLines(GpuLiveRows.Build(new GpuDetailSample(
+                    GpuDetailFields.Missing(ValueStatus.Error, "sensorhost", ex.GetType().Name),
+                    null, null, null, new HashSet<string>(StringComparer.Ordinal), false)));
+            }
+        }
+        finally
+        {
+            if (epoch == _gpuEpoch)
+            {
+                _gpuPolling = false;
+            }
+        }
+    }
+
+    /// <summary>Replaces the live rows in place (same keys, same places), so the selection and scroll position of the grid stay where they are.</summary>
+    private void RefreshLiveLines(IReadOnlyList<PartsRow> rows)
+    {
+        var changed = false;
+        for (var i = 0; i < _lines.Count; i++)
+        {
+            if (_lines[i].Row is { } old && old.Key.StartsWith(GpuLiveRows.KeyPrefix, StringComparison.Ordinal)
+                && rows.FirstOrDefault(r => r.Key == old.Key) is { } fresh)
+            {
+                _lines[i] = _lines[i] with { Row = fresh };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            _grid.Invalidate();
+            UpdateHint();
+        }
     }
 
     private void ToggleExpert(int row)
@@ -674,7 +818,9 @@ internal sealed class HardwarePage : PageBase
         {
             LabelColumn => new GridCell(r.Label, CellTone.Dim),
             ValueColumn => new GridCell(r.Text, ok ? CellTone.Normal : CellTone.Dim),
-            StatusColumn => ok ? new GridCell(string.Empty) : new GridCell(PartsModel.StatusText(r.Status)),
+            StatusColumn => ok
+                ? (r.Stamp is { } stamp ? new GridCell(stamp, CellTone.Dim) : new GridCell(string.Empty))
+                : new GridCell(PartsModel.StatusText(r.Status)),
             _ => new GridCell(string.Empty),
         };
     }
@@ -692,7 +838,8 @@ internal sealed class HardwarePage : PageBase
         }
 
         // Where a value came from is a detail, not a column: it is under the pointer, and in the line under the list for the selected row.
-        return column == ValueColumn && r.Text.Length > 40 ? r.Text + Environment.NewLine + Origin(r) : Origin(r);
+        var origin = r.Stamp is null ? Origin(r) : GpuLiveRows.SourceLine(r);
+        return column == ValueColumn && r.Text.Length > 40 ? r.Text + Environment.NewLine + origin : origin;
     }
 
     /// <summary>"Source: WMI". The sample data's own name for itself ("fake") is shown as what it is.</summary>
@@ -709,7 +856,7 @@ internal sealed class HardwarePage : PageBase
             return;
         }
 
-        var text = r.Status == ValueStatus.Ok ? Origin(r) : Reason(r);
+        var text = r.Status == ValueStatus.Ok ? (r.Stamp is null ? Origin(r) : GpuLiveRows.SourceLine(r)) : Reason(r);
         _hint.Text = text.Length > HintLength ? text[..(HintLength - 1)] + "…" : text;
     }
 
@@ -917,4 +1064,10 @@ internal sealed class HardwarePage : PageBase
     }
 
     private readonly record struct Line(PartsRow? Row, int ExpertCount);
+
+    /// <summary>The GPU node the live block is subscribed to, or null. For tests.</summary>
+    internal string? LiveGpuNode => _gpuSessionNode is not null && _gpuSession is not null ? _gpuSessionNode : null;
+
+    /// <summary>Reads the live block once now, outside the two-second timer. For tests.</summary>
+    internal Task PollLiveNowAsync() => PollGpuAsync();
 }

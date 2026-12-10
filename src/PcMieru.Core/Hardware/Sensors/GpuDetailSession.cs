@@ -53,6 +53,7 @@ internal sealed class GpuDetailSession : IDisposable
     private GpuDetailSample? _last;
     private long? _deadlineMs;
     private bool _disposed;
+    private readonly object _gate = new();
 
     public GpuDetailSession(IFramedSensorClient client, string? luid, string? pciLocation, Func<long>? monotonicUs = null, Func<DateTimeOffset>? now = null)
     {
@@ -84,7 +85,11 @@ internal sealed class GpuDetailSession : IDisposable
         {
             // Two identical cards, an iGPU and a dGPU of one name, an eGPU, or a GPU the vendor library does not list: no vendor value is
             // better than another card's value.
-            Unsubscribe();
+            lock (_gate)
+            {
+                Unsubscribe();
+            }
+
             return Missing(
                 ValueStatus.Unsupported,
                 "sensorhost",
@@ -93,11 +98,20 @@ internal sealed class GpuDetailSession : IDisposable
 
         if (!string.Equals(id, _subscribed, StringComparison.Ordinal))
         {
-            _subscribed = id;
-            _previous = null;
-            _last = null;
-            _deadlineMs = _monotonicUs() / 1000 + DeadlineBudgetMs;
-            _client.SetGpuDetail(id);
+            lock (_gate)
+            {
+                // Dispose may have run while the read above was on its way: a subscription made now would never be ended.
+                if (_disposed)
+                {
+                    return Missing(ValueStatus.Gone, "sensorhost", "the GPU detail view was closed");
+                }
+
+                _subscribed = id;
+                _previous = null;
+                _last = null;
+                _deadlineMs = _monotonicUs() / 1000 + DeadlineBudgetMs;
+                _client.SetGpuDetail(id);
+            }
         }
 
         var answer = await _client.ReadGpuDetailAsync(id, ct).ConfigureAwait(false);
@@ -151,8 +165,11 @@ internal sealed class GpuDetailSession : IDisposable
             return;
         }
 
-        _disposed = true;
-        Unsubscribe();
+        lock (_gate)
+        {
+            _disposed = true;
+            Unsubscribe();
+        }
     }
 
     private long? _lastGeneration;
