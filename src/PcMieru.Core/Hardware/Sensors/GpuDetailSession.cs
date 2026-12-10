@@ -144,7 +144,9 @@ internal sealed class GpuDetailSession : IDisposable
         }
 
         // No reading yet (or any more). After the deadline the answer is a Timeout; before it, what the client said (usually "waiting").
-        var status = GpuDetailDeadline.Decide(_deadlineMs, null, answer.Status == ValueStatus.Ok ? ValueStatus.NotCollected : answer.Status, ct.IsCancellationRequested);
+        // Decide adjudicates a missing event as soon as it is given a deadline, so the deadline is handed over only once it has passed.
+        long? passed = _deadlineMs is long due && nowMs > due ? due : null;
+        var status = GpuDetailDeadline.Decide(passed, null, answer.Status == ValueStatus.Ok ? ValueStatus.NotCollected : answer.Status, ct.IsCancellationRequested);
         if (status is null)
         {
             return _last ?? Missing(ValueStatus.NotCollected, "sensorhost", "the read was cancelled");
