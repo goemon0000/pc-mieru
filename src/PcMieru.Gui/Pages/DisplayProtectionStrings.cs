@@ -20,7 +20,7 @@ internal static class DisplayProtectionStrings
         new("gui.hw.protection.actual", "現在の HDCP", "Current HDCP state"),
         new("gui.hw.protection.playready", "PC 全体の PlayReady ハードウェア DRM", "PC-wide PlayReady hardware DRM"),
         new("gui.hw.protection.playreadyUnchecked", "非パッケージ版からの読み取り到達性が未確認です。", "Read-only access from this unpackaged build is unverified."),
-        new("gui.hw.protection.cause", "再生画質の原因は判定できません。比較するには普段の再生状態のまま再実行してください。", "Playback quality cause is indeterminate. Run again during normal playback to compare observations."),
+        new("gui.hw.protection.cause", "再生画質の原因は判定できません。普段の再生状態で再実行し、接続構成を変えて比較した場合は時刻と変更した条件を記録してください。対応機器・配線・ブラウザーの条件はサービスの公式情報で確認してください。", "Playback quality cause is indeterminate. Run again during normal playback. If you compare connection setups, note the time and what changed. Check the service's official device, connection, and browser requirements."),
         new("gui.hw.protection.supported", "対応", "Supported"),
         new("gui.hw.protection.unsupported", "非対応", "Unsupported"),
         new("gui.hw.protection.indeterminate", "判定できない", "Indeterminate"),
@@ -35,5 +35,11 @@ internal static class DisplayProtectionStrings
         new("gui.hw.protection.accessDenied", "読み取りが拒否されました", "The read was denied"),
         new("gui.hw.protection.deadlineExceeded", "診断の期限を超えました", "The check reached its deadline"),
         new("gui.hw.protection.conflictingEvidence", "能力と現在の状態が矛盾しています", "The capability and current state conflict"),
+        new("gui.hw.protection.tech.dp", "外部 DisplayPort", "External DisplayPort"),
+        new("gui.hw.protection.tech.edp", "内蔵 DisplayPort (eDP)", "Embedded DisplayPort (eDP)"),
+        new("gui.hw.protection.tech.tunnel", "DisplayPort USB トンネル", "DisplayPort USB tunnel"),
+        new("gui.hw.protection.tech.wired", "間接表示（有線）", "Indirect display (wired)"),
+        new("gui.hw.protection.tech.virtual", "間接表示（仮想）", "Indirect display (virtual)"),
+        new("gui.hw.protection.tech.internal", "内蔵", "Internal"),
     ];
 }

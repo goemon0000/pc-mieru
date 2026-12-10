@@ -225,7 +225,10 @@ internal sealed class SystemSensorProcess : ISensorProcess
                     _process.StandardInput.WriteLine(diagnostic);
                 }
 
-                _process.StandardInput.Flush();
+                if (ms != 0 || diagnostic is not null)
+                {
+                    _process.StandardInput.Flush();
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
             {

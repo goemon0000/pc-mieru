@@ -26,12 +26,19 @@ internal static unsafe class OpmOutput
     private const int EncryptedInitSize = 256;
     private const int MaxCertificateBytes = 64 * 1024;
 
-    public static DisplayProtectionRow Read(nint monitor, DisplayProtectionRow row)
+    public static DisplayProtectionRow Read(nint monitor, DisplayProtectionRow row, long deadline)
     {
         nint outputs = 0;
         uint count = 0;
+        var apartment = CoInitializeEx(0, 0); // COINIT_MULTITHREADED
+        if (apartment < 0)
+        {
+            return FromFailure(row, "CoInitializeEx", apartment);
+        }
+
         try
         {
+            CheckDeadline(deadline);
             var hr = OPMGetVideoOutputsFromHMONITOR(monitor, OpmSemantics, out count, out outputs);
             if (hr != 0)
             {
@@ -44,7 +51,11 @@ internal static unsafe class OpmOutput
                     $"{DisplayProtection.Enumeration}: returned {count} outputs; one physical output is required");
             }
 
-            return Query(*(nint*)outputs, row);
+            return Query(*(nint*)outputs, row, deadline);
+        }
+        catch (TimeoutException)
+        {
+            return DisplayProtection.Missing(row, ValueStatus.Timeout, "deadlineExceeded", "OPM route deadline");
         }
         catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
         {
@@ -67,10 +78,12 @@ internal static unsafe class OpmOutput
 
                 Marshal.FreeCoTaskMem(outputs);
             }
+
+            CoUninitialize();
         }
     }
 
-    private static DisplayProtectionRow Query(nint output, DisplayProtectionRow row)
+    private static DisplayProtectionRow Query(nint output, DisplayProtectionRow row, long deadline)
     {
         var table = *(nint**)output;
         var start = (delegate* unmanaged[Stdcall]<nint, byte*, nint*, uint*, int>)table[StartInitializationSlot];
@@ -81,6 +94,7 @@ internal static unsafe class OpmOutput
         uint size = 0;
         try
         {
+            CheckDeadline(deadline);
             int hr;
             fixed (byte* plain = initialization)
             {
@@ -92,6 +106,7 @@ internal static unsafe class OpmOutput
                 return FromFailure(row, "IOPMVideoOutput::StartInitialization", hr);
             }
 
+            CheckDeadline(deadline);
             using var key = ReadDriverKey(certificate, size);
             if (key is null)
             {
@@ -99,6 +114,7 @@ internal static unsafe class OpmOutput
                     "StartInitialization: the driver certificate chain could not be verified against local Microsoft trust");
             }
 
+            CheckDeadline(deadline);
             RandomNumberGenerator.Fill(initialization[NonceSize..]);
             var sequence = BinaryPrimitives.ReadUInt32LittleEndian(initialization[(NonceSize + MacSize)..]);
             // Microsoft OPM Example Code specifies RSAES-OAEP with SHA-512 for this handshake.
@@ -109,13 +125,14 @@ internal static unsafe class OpmOutput
                     "FinishInitialization: unexpected RSA ciphertext size");
             }
 
+            CheckDeadline(deadline);
             fixed (byte* ciphertext = encrypted)
             {
                 hr = finish(output, ciphertext);
             }
 
             return hr == 0
-                ? ReadFields(output, initialization.Slice(NonceSize, MacSize), sequence, row)
+                ? ReadFields(output, initialization.Slice(NonceSize, MacSize), sequence, row, deadline)
                 : FromFailure(row, "IOPMVideoOutput::FinishInitialization", hr);
         }
         finally
@@ -156,11 +173,11 @@ internal static unsafe class OpmOutput
         }
     }
 
-    private static DisplayProtectionRow ReadFields(nint output, ReadOnlySpan<byte> key, uint sequence, DisplayProtectionRow row)
+    private static DisplayProtectionRow ReadFields(nint output, ReadOnlySpan<byte> key, uint sequence, DisplayProtectionRow row, long deadline)
     {
-        var connector = ReadInformation(output, key, ref sequence, ConnectorRequest, DisplayProtection.Connector);
-        var capability = ReadNext(output, key, ref sequence, CapabilityRequest, DisplayProtection.Capability, connector);
-        var actual = ReadNext(output, key, ref sequence, ActualRequest, DisplayProtection.Actual, capability);
+        var connector = ReadInformation(output, key, ref sequence, ConnectorRequest, DisplayProtection.Connector, deadline);
+        var capability = ReadNext(output, key, ref sequence, CapabilityRequest, DisplayProtection.Capability, connector, deadline);
+        var actual = ReadNext(output, key, ref sequence, ActualRequest, DisplayProtection.Actual, capability, deadline);
         Reading[] readings = [connector, capability, actual];
         var authentication = readings.FirstOrDefault(r => r.Reason == "authenticationFailed");
         if (authentication.Reason is not null)
@@ -192,14 +209,16 @@ internal static unsafe class OpmOutput
         return DisplayProtection.WithEvidence(row, kind, hasHdcp, active, reason);
     }
 
-    private static Reading ReadNext(nint output, ReadOnlySpan<byte> key, ref uint sequence, Guid query, string api, Reading previous) =>
+    private static Reading ReadNext(nint output, ReadOnlySpan<byte> key, ref uint sequence, Guid query, string api,
+        Reading previous, long deadline) =>
         previous.Stop
             ? new Reading(Value.Missing<uint>(previous.Value.Status, api, $"Session stopped at {previous.Value.Source}: {previous.Value.Detail}"),
                 previous.Reason, true)
-            : ReadInformation(output, key, ref sequence, query, api);
+            : ReadInformation(output, key, ref sequence, query, api, deadline);
 
-    private static Reading ReadInformation(nint output, ReadOnlySpan<byte> key, ref uint sequence, Guid query, string api)
+    private static Reading ReadInformation(nint output, ReadOnlySpan<byte> key, ref uint sequence, Guid query, string api, long deadline)
     {
+        CheckDeadline(deadline);
         var read = (delegate* unmanaged[Stdcall]<nint, byte*, byte*, int>)(*(nint**)output)[GetInformationSlot];
         Span<byte> request = stackalloc byte[RequestSize];
         Span<byte> response = stackalloc byte[ResponseSize];
@@ -320,6 +339,14 @@ internal static unsafe class OpmOutput
 
     internal readonly record struct Reading(Value<uint> Value, string? Reason = null, bool Stop = false);
 
+    private static void CheckDeadline(long deadline)
+    {
+        if (Environment.TickCount64 >= deadline)
+        {
+            throw new TimeoutException();
+        }
+    }
+
     // AES-CMAC is OMAC1. CNG owns the hash object and key; all input/output buffers stay in this process.
     internal static void ComputeMac(ReadOnlySpan<byte> key, ReadOnlySpan<byte> data, Span<byte> mac)
     {
@@ -340,4 +367,12 @@ internal static unsafe class OpmOutput
     [DllImport("dxva2.dll", ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int OPMGetVideoOutputsFromHMONITOR(nint monitor, int semantics, out uint outputCount, out nint outputs);
+
+    [DllImport("ole32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int CoInitializeEx(nint reserved, uint apartment);
+
+    [DllImport("ole32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern void CoUninitialize();
 }

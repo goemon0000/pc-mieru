@@ -64,7 +64,7 @@ if (!once)
                             void Send(string kind, DisplayProtectionReport? report, string? token)
                             {
                                 var message = new DisplayProtectionMessage(request, Environment.TickCount64, kind, report, token);
-                                output.WriteLine(DisplayProtectionProtocol.Prefix + PcMieruJson.Serialize(message));
+                                output.WriteLine(DisplayProtectionProtocol.Line(message));
                             }
 
                             DisplayProtectionReport result;

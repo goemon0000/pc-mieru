@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PcMieru.Core.Hardware.Display;
 
@@ -50,14 +51,23 @@ internal static class DisplayProtectionProtocol
 
         try
         {
-            return PcMieruJson.Deserialize<DisplayProtectionMessage>(line[Prefix.Length..]);
+            return JsonSerializer.Deserialize(line[Prefix.Length..], DisplayProtectionPipeJson.Default.DisplayProtectionMessage);
         }
         catch (Exception ex) when (ex is JsonException or FormatException)
         {
             return null;
         }
     }
+
+    public static string Line(DisplayProtectionMessage message) =>
+        Prefix + JsonSerializer.Serialize(message, DisplayProtectionPipeJson.Default.DisplayProtectionMessage);
 }
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(DisplayProtectionMessage))]
+[JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(bool))]
+internal partial class DisplayProtectionPipeJson : JsonSerializerContext;
 
 internal sealed class DisplayProtectionDeadline(long overall)
 {

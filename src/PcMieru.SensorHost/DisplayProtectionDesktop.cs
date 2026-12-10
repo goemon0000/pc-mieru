@@ -54,7 +54,7 @@ internal static unsafe class DisplayProtectionDesktop
         if (!EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
             {
                 var info = new MonitorInfo { Size = (uint)sizeof(MonitorInfo) };
-                if (!GetMonitorInfoW(monitor, ref info))
+                if (!GetMonitorInfoW(monitor, &info))
                 {
                     infoFailed = true;
                 }
@@ -78,7 +78,7 @@ internal static unsafe class DisplayProtectionDesktop
         }
 
         name.AsSpan().CopyTo(new Span<char>(adapter.DeviceName, 32));
-        var status = D3DKMTOpenAdapterFromGdiDisplayName(ref adapter);
+        var status = D3DKMTOpenAdapterFromGdiDisplayName(&adapter);
         if (status != 0)
         {
             return (0, $"D3DKMTOpenAdapterFromGdiDisplayName: NTSTATUS 0x{status:X8}");
@@ -125,11 +125,11 @@ internal static unsafe class DisplayProtectionDesktop
     [DllImport("user32.dll", ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+    private static extern bool GetMonitorInfoW(nint monitor, MonitorInfo* info);
 
     [DllImport("gdi32.dll", ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int D3DKMTOpenAdapterFromGdiDisplayName(ref GdiAdapter adapter);
+    private static extern int D3DKMTOpenAdapterFromGdiDisplayName(GdiAdapter* adapter);
 
     [DllImport("user32.dll", ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

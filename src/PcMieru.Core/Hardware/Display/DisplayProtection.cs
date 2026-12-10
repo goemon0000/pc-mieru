@@ -12,6 +12,7 @@ public sealed record DisplayProtectionReport(
     DateTime TakenAtUtc, long TopologyGeneration, ValueStatus DisplaysState, DisplayProtectionRow[] Displays,
     Value<bool> PlayReadyHardwareDrm, int OmittedCount, string? Detail = null)
 {
+    public const string UnverifiedPlayReady = "Read-only availability for the unpackaged desktop build has not been verified";
     public string SchemaVersion => "pcm-display-protection/1";
     public bool Redacted => true;
 }

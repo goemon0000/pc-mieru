@@ -7,8 +7,8 @@ namespace PcMieru.SensorHost;
 
 internal static class DisplayProtectionProbe
 {
-    private static Value<bool> PlayReadyAvailability() => Value.Unsupported<bool>(DisplayProtection.PlayReady,
-        "Read-only availability for the unpackaged desktop build has not been verified");
+    private static Value<bool> PlayReadyAvailability() =>
+        Value.Unsupported<bool>(DisplayProtection.PlayReady, DisplayProtectionReport.UnverifiedPlayReady);
 
     public static (DisplayProtectionReport Report, string? Token) Read(
         Guid session, long deadline, Action<string, DisplayProtectionReport?, string?> progress)
@@ -42,16 +42,18 @@ internal static class DisplayProtectionProbe
         var baseline = new DisplayProtectionReport(taken, 0, ValueStatus.Ok, rows, PlayReadyAvailability(), paths.Length - rows.Length);
         progress(DisplayProtectionProtocol.Baseline, baseline, token);
         var observed = (DisplayProtectionRow[])rows.Clone();
+        var mapped = (ProtectionPath[])paths.Clone();
         for (var i = 0; i < observed.Length; i++)
         {
-            if (Environment.TickCount64 >= deadline)
+            var start = Environment.TickCount64;
+            if (start >= deadline)
             {
-                observed[i] = DisplayProtection.Missing(observed[i], ValueStatus.Timeout, "deadlineExceeded", "Overall diagnosis deadline");
-                continue;
+                return (Failure(ValueStatus.Timeout, "deadlineExceeded"), null);
             }
 
             progress(DisplayProtectionProtocol.BeginRoute, null, null);
-            observed[i] = ReadRoute(paths[i], paths, observed[i]);
+            mapped[i] = DisplayConfig.ResolveProtectionNames(paths[i]);
+            observed[i] = ReadRoute(mapped[i], mapped, observed[i], Math.Min(deadline, start + DisplayProtection.RouteMs));
             progress(DisplayProtectionProtocol.EndRoute, null, null);
         }
 
@@ -67,9 +69,23 @@ internal static class DisplayProtectionProbe
                 $"{DisplayProtection.Ccd}: post-query Win32 {currentError}; earlier observations discarded"), null);
         }
 
-        if (!paths.SequenceEqual(current))
+        if (!paths.SequenceEqual(current) || observed.Any(row => row.ReasonCodes.Contains("topologyChanged")))
         {
             return (DisplayProtection.Changed(baseline), null);
+        }
+
+        token = TopologyToken(mapped, session);
+        for (var i = 0; i < observed.Length; i++)
+        {
+            var row = observed[i];
+            if ((row.ConnectorType.IsOk || row.HdcpCapability.IsOk || row.HdcpActual.IsOk) &&
+                !DisplayProtection.CanMap(mapped[i], mapped))
+            {
+                row = DisplayProtection.Missing(row, ValueStatus.Unsupported, "ambiguousOutput",
+                    "DisplayConfigGetDeviceInfo: more than one path names the same monitor or GDI source");
+            }
+
+            observed[i] = row with { DisplayId = FormattableString.Invariant($"{token}-{i + 1}") };
         }
 
         return (baseline with { Displays = observed }, token);
@@ -83,13 +99,20 @@ internal static class DisplayProtectionProbe
         .ThenBy(path => path.Display.TargetId).ThenBy(path => path.SourceLuidHigh).ThenBy(path => path.SourceLuidLow)
         .ThenBy(path => path.Display.SourceId).ToArray();
 
-    private static DisplayProtectionRow ReadRoute(ProtectionPath path, ProtectionPath[] topology, DisplayProtectionRow row)
+    private static DisplayProtectionRow ReadRoute(ProtectionPath path, ProtectionPath[] topology,
+        DisplayProtectionRow row, long deadline)
     {
-        if (path.GdiNameError != 0)
+        if (Environment.TickCount64 >= deadline)
         {
-            var status = DisplayProtection.CcdError(path.GdiNameError);
+            return TimedOut(row);
+        }
+
+        if (path.GdiNameError != 0 || path.TargetNameError != 0)
+        {
+            var (api, code) = path.GdiNameError != 0 ? ("GET_SOURCE_NAME", path.GdiNameError) : ("GET_TARGET_NAME", path.TargetNameError);
+            var status = DisplayProtection.CcdError(code);
             return DisplayProtection.Missing(row, status, status == ValueStatus.Denied ? "accessDenied" : "ambiguousOutput",
-                $"DisplayConfigGetDeviceInfo(GET_SOURCE_NAME): Win32 {path.GdiNameError}");
+                $"DisplayConfigGetDeviceInfo({api}): Win32 {code}");
         }
 
         if (!DisplayProtection.CanMap(path, topology))
@@ -104,15 +127,29 @@ internal static class DisplayProtectionProbe
             return DisplayProtection.Missing(row, ValueStatus.Unsupported, "ambiguousOutput", detail);
         }
 
-        var answer = OpmOutput.Read(monitor, row);
-        if (DisplayProtectionDesktop.Map(path).Monitor != monitor)
+        if (Environment.TickCount64 >= deadline)
         {
-            return DisplayProtection.Missing(row, ValueStatus.Gone, "topologyChanged",
-                "EnumDisplayMonitors/GetMonitorInfoW: monitor mapping changed during OPM read");
+            return TimedOut(row);
         }
 
-        return answer with { TakenAtUtc = DateTime.UtcNow };
+        var answer = OpmOutput.Read(monitor, row, deadline) with { TakenAtUtc = DateTime.UtcNow };
+        if (Environment.TickCount64 >= deadline)
+        {
+            return TimedOut(row);
+        }
+
+        var current = DisplayConfig.ResolveProtectionNames(path);
+        if (current != path || DisplayProtectionDesktop.Map(current).Monitor != monitor)
+        {
+            return DisplayProtection.Missing(row, ValueStatus.Gone, "topologyChanged",
+                "DisplayConfigGetDeviceInfo/EnumDisplayMonitors/GetMonitorInfoW: monitor mapping changed during OPM read");
+        }
+
+        return answer;
     }
+
+    private static DisplayProtectionRow TimedOut(DisplayProtectionRow row) =>
+        DisplayProtection.Missing(row, ValueStatus.Timeout, "deadlineExceeded", "OPM route deadline");
 
     private static string TopologyToken(ProtectionPath[] paths, Guid session)
     {
@@ -132,6 +169,7 @@ internal static class DisplayProtectionProbe
                 writer.Write(target.TargetId);
                 writer.Write(path.GdiName ?? "");
                 writer.Write(path.GdiNameError);
+                writer.Write(path.TargetNameError);
                 writer.Write(target.DevicePath ?? "");
                 writer.Write(path.TargetAvailable);
                 writer.Write(target.OutputTechnology);
@@ -139,6 +177,10 @@ internal static class DisplayProtectionProbe
                 writer.Write(target.Height ?? -1);
                 writer.Write(target.RefreshHz ?? -1);
                 writer.Write(path.Rotation);
+                writer.Write(path.Scaling);
+                writer.Write(path.PathFlags);
+                writer.Write(path.SourceX ?? 0);
+                writer.Write(path.SourceY ?? 0);
                 writer.Write(path.SourceStatus);
                 writer.Write(path.TargetStatus);
             }

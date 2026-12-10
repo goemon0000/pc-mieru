@@ -7,6 +7,7 @@ namespace PcMieru.Core.Hardware.Sensors;
 public sealed partial class SensorHostClient
 {
     private Task<DisplayProtectionReport>? _displayTask;
+    private object? _displayTaskGate;
     private Channel<DisplayProtectionMessage>? _displayExchange;
     private bool _displayOnly;
     private long _displayRequest;
@@ -23,8 +24,15 @@ public sealed partial class SensorHostClient
         cancellationToken.ThrowIfCancellationRequested();
         // Process creation, waits and cleanup all stay off the caller's UI thread.
         var start = Environment.TickCount64;
-        return await Task.Run(() => GetDisplayTask(start), cancellationToken)
-            .WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await GetDisplayTask(start).WaitAsync(TimeSpan.FromMilliseconds(DisplayProtection.OverallMs), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return DisplayProtection.Empty(ValueStatus.Timeout, "deadlineExceeded");
+        }
     }
 
     /// <summary>Invalidate an in-flight result and any previous display IDs after a display or desktop change.</summary>
@@ -32,15 +40,29 @@ public sealed partial class SensorHostClient
 
     private Task<DisplayProtectionReport> GetDisplayTask(long start)
     {
-        lock (_gate)
+        var gate = LazyInitializer.EnsureInitialized(ref _displayTaskGate);
+        lock (gate)
         {
-            if (_displayTask is not { IsCompleted: false })
+            if (_displayTask is { } pending)
             {
-                var epoch = Volatile.Read(ref _displayEpoch);
-                _displayTask = Task.Run(() => RunDisplayProtectionAsync(start, epoch));
+                return pending;
             }
 
-            return _displayTask;
+            var epoch = Volatile.Read(ref _displayEpoch);
+            return _displayTask = Task.Run(async () =>
+            {
+                try
+                {
+                    return await RunDisplayProtectionAsync(start, epoch).ConfigureAwait(false);
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        _displayTask = null;
+                    }
+                }
+            });
         }
     }
 

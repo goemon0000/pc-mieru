@@ -10,6 +10,7 @@ internal sealed class DisplayProtectionDialog : Form
 {
     private const int WmDisplayChange = 0x007E;
     private const int WmWtsSessionChange = 0x02B1;
+    private const uint DesktopSwitch = 0x0020; // EVENT_SYSTEM_DESKTOPSWITCH
     private readonly SensorHostClient? _client;
     private readonly TextBox _readings = new()
     {
@@ -22,10 +23,13 @@ internal sealed class DisplayProtectionDialog : Form
     private DisplayProtectionReport? _report;
     private bool _invalidated;
     private nint _notificationsWindow;
+    private nint _desktopHook;
+    private readonly WinEventCallback _desktopSwitchCallback;
 
     public DisplayProtectionDialog(ThemeService theme, SensorHostClient? client)
     {
         _client = client;
+        _desktopSwitchCallback = (_, _, _, _, _, _, _) => InvalidateResult();
         Name = "DisplayProtectionDialog";
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
@@ -64,10 +68,19 @@ internal sealed class DisplayProtectionDialog : Form
         {
             _notificationsWindow = Handle;
         }
+
+        // Out-of-context delivery on this window's message loop. The hook exists only while the dialog is open.
+        _desktopHook = SetWinEventHook(DesktopSwitch, DesktopSwitch, 0, _desktopSwitchCallback, 0, 0, 0);
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        if (_desktopHook != 0)
+        {
+            _ = UnhookWinEvent(_desktopHook);
+            _desktopHook = 0;
+        }
+
         if (_notificationsWindow != 0)
         {
             _ = WTSUnRegisterSessionNotification(_notificationsWindow);
@@ -158,8 +171,12 @@ internal sealed class DisplayProtectionDialog : Form
         var text = new StringBuilder();
         if (report.DisplaysState != ValueStatus.Ok)
         {
-            text.AppendLine(report.Detail == "topologyChanged" ? Strings.Get("gui.hw.protection.changed")
-                : $"{Strings.Status(report.DisplaysState)}  ({report.Detail})");
+            text.AppendLine(report.Detail switch
+            {
+                "topologyChanged" => Strings.Get("gui.hw.protection.changed"),
+                "deadlineExceeded" => Strings.Get("gui.hw.protection.deadlineExceeded"),
+                _ => $"{ReadingState(report.DisplaysState)}  ({report.Detail})",
+            });
         }
         else if (report.Displays.Length == 0)
         {
@@ -177,8 +194,8 @@ internal sealed class DisplayProtectionDialog : Form
                 text.AppendLine(Strings.Get("gui.hw.protection." + reason));
             }
 
-            Add("gui.hw.protection.output", row.OutputTechnology, value => value);
-            Add("gui.hw.protection.connector", row.ConnectorType, value => value);
+            Add("gui.hw.protection.output", row.OutputTechnology, Technology);
+            Add("gui.hw.protection.connector", row.ConnectorType, Technology);
             Add("gui.hw.protection.capability", row.HdcpCapability,
                 capable => Strings.Get(capable ? "gui.hw.protection.supported" : "gui.hw.protection.unsupported"));
             Add("gui.hw.protection.actual", row.HdcpActual, active => active ? "ON" : "OFF");
@@ -191,7 +208,7 @@ internal sealed class DisplayProtectionDialog : Form
         }
 
         var playReady = report.PlayReadyHardwareDrm;
-        if (playReady.Status == ValueStatus.Unsupported && playReady.Detail is not null)
+        if (playReady.Status == ValueStatus.Unsupported && playReady.Detail == DisplayProtectionReport.UnverifiedPlayReady)
         {
             playReady = playReady with { Detail = Strings.Get("gui.hw.protection.playreadyUnchecked") };
         }
@@ -203,8 +220,7 @@ internal sealed class DisplayProtectionDialog : Form
 
         void Add<T>(string label, Value<T> field, Func<T, string> show)
         {
-            var value = field.TryGet(out var data) ? show(data)
-                : field.Status == ValueStatus.Unsupported ? Strings.Get("gui.hw.protection.unconfirmed") : Strings.Status(field.Status);
+            var value = field.TryGet(out var data) ? show(data) : ReadingState(field.Status);
             text.Append(Strings.Get(label)).Append("  ").Append(value).Append("  (").Append(field.Source);
             if (field.Detail is { } detail)
             {
@@ -215,6 +231,21 @@ internal sealed class DisplayProtectionDialog : Form
         }
     }
 
+    private static string ReadingState(ValueStatus status) => status == ValueStatus.Unsupported
+        ? Strings.Get("gui.hw.protection.unconfirmed") : Strings.Status(status);
+
+    private static string Technology(string kind) => kind switch
+    {
+        "DISPLAYPORT_EXTERNAL" => Strings.Get("gui.hw.protection.tech.dp"),
+        "DISPLAYPORT_EMBEDDED" => Strings.Get("gui.hw.protection.tech.edp"),
+        "DISPLAYPORT_USB_TUNNEL" => Strings.Get("gui.hw.protection.tech.tunnel"),
+        "INDIRECT_WIRED" => Strings.Get("gui.hw.protection.tech.wired"),
+        "INDIRECT_VIRTUAL" => Strings.Get("gui.hw.protection.tech.virtual"),
+        "INTERNAL" => Strings.Get("gui.hw.protection.tech.internal"),
+        "HD15" => "VGA (HD15)",
+        _ => kind,
+    };
+
     [DllImport("wtsapi32.dll", ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -224,4 +255,15 @@ internal sealed class DisplayProtectionDialog : Form
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool WTSUnRegisterSessionNotification(nint window);
+
+    private delegate void WinEventCallback(nint hook, uint eventId, nint window, int objectId, int childId, uint threadId, uint time);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern nint SetWinEventHook(uint min, uint max, nint module, WinEventCallback callback, uint process, uint thread, uint flags);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWinEvent(nint hook);
 }
