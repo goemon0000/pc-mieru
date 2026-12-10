@@ -21,7 +21,8 @@ internal sealed record GpuDetailMemory(DateTimeOffset TakenAtUtc, GpuAggregator 
         var shared = query.Add(@"\GPU Adapter Memory(*)\Shared Usage", out var sharedStatus);
         ct.ThrowIfCancellationRequested();
         var statusCollect = query.Collect(out var fileTime);
-        var utc = fileTime > 0 ? DateTimeOffset.FromFileTime(fileTime).ToUniversalTime() : DateTimeOffset.UtcNow;
+        // PdhCollectQueryDataWithTime returns a FILETIME in local time, not UTC (CpuLiveSession.PdhTimeToUtc explains).
+        var utc = CpuLiveSession.PdhTimeToUtc(fileTime, TimeZoneInfo.Local, DateTimeOffset.UtcNow);
         var reader = new PdhArrayReader();
         return new(utc, memory, ReadGauge(dedicated, dedicatedStatus, true), ReadGauge(shared, sharedStatus, false));
 
