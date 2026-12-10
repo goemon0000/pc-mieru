@@ -63,19 +63,43 @@ public class CpuLiveTimerPlanTests
     }
 
     [Fact]
-    public void A_steady_two_second_cadence_never_re_arms_after_the_first_arm()
+    public void A_steady_two_second_cadence_arms_twice_per_period()
     {
-        // Mirrors the panel: the repeating timer fires on its own, the read starts, completes and asks again.
-        long now = 0;
-        var step = CpuLiveTimerPlan.Decide(2000, now, Period, false, armed: false, 0);
-        Assert.Equal(CpuLiveTimerStep.Arm, step.Step);
-        var armedDue = step.DueMs;
-        for (var i = 0; i < 5; i++)
+        // The real sequence of one period with a PDH and a thermal read:
+        //   timer fires -> both reads start, so both are in flight and the next look is 100 ms away  -> Arm(100)
+        //   PDH completes, thermal still in flight (look again at +100, a few ms later than armed)    -> Keep
+        //   thermal completes, nothing left but the next period                                       -> Arm(~2000)
+        long fired = 2000;
+        var interval = 2000;
+        int arms = 0, keeps = 0;
+        for (var period = 0; period < 5; period++)
         {
-            now = armedDue; // WM_TIMER; next fire is one Interval later
-            armedDue = now + step.IntervalMs;
-            var again = CpuLiveTimerPlan.Decide(now + Period, now + 3, Period, false, armed: true, armedDue);
-            Assert.Equal(CpuLiveTimerStep.Keep, again.Step);
+            long armedDue = fired + interval; // the repeating timer's own next fire
+            var tick = CpuLiveTimerPlan.Decide(fired + 100, fired, Period, false, armed: true, armedDue);
+            Assert.Equal(CpuLiveTimerStep.Arm, tick.Step);
+            Assert.Equal(100, tick.IntervalMs);
+            arms++;
+            armedDue = tick.DueMs;
+
+            var pdhDone = CpuLiveTimerPlan.Decide(fired + 5 + 100, fired + 5, Period, false, armed: true, armedDue);
+            Assert.Equal(CpuLiveTimerStep.Keep, pdhDone.Step);
+            keeps++;
+
+            var thermalDone = CpuLiveTimerPlan.Decide(fired + 2000, fired + 40, Period, false, armed: true, armedDue);
+            Assert.Equal(CpuLiveTimerStep.Arm, thermalDone.Step);
+            Assert.Equal(1960, thermalDone.IntervalMs);
+            arms++;
+            interval = thermalDone.IntervalMs;
+
+            // A late look at the same wanted time (a wake or a refresh) must not touch the timer again.
+            var later = CpuLiveTimerPlan.Decide(fired + 2000, fired + 41, Period, false, armed: true, thermalDone.DueMs);
+            Assert.Equal(CpuLiveTimerStep.Keep, later.Step);
+            keeps++;
+
+            fired += 2000 + 9; // WM_TIMER arrives a few ms late; the next period starts from there
         }
+
+        Assert.Equal(10, arms);
+        Assert.Equal(10, keeps);
     }
 }
