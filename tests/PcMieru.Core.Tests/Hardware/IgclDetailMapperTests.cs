@@ -71,11 +71,11 @@ public class IgclDetailMapperTests
     }
 
     [Fact]
-    public void TheMeasuredFanFieldCarriesTheNoteThatIgclDoesNotSayItIsMeasured()
+    public void TheMeasuredFanFieldSaysFanZeroOnlyAndThatThisIsIgclsCurrentSpeedAndThePowerSaysWhatItDoesNotKnow()
     {
         var r = Map();
         Assert.Contains("fan 0 only", r.FanMeasuredRpm.Detail);
-        Assert.Contains("does not say", r.FanMeasuredRpm.Detail);
+        Assert.Contains("current speed", r.FanMeasuredRpm.Detail);
         Assert.Contains("does not say", r.GpuPowerWatts.Detail);
     }
 

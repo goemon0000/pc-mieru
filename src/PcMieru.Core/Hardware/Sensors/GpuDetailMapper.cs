@@ -127,7 +127,7 @@ internal static class GpuDetailMapper
         // on Intel hardware (a wrong layout is an access violation that would end SensorHost).
         const string AbiUnconfirmed = "igcl-abi-unconfirmed: no IGCL call for this text is made until its layout is confirmed on Intel hardware";
         const string NoTarget = "IGCL gives one fan speed; it is not read as a target";
-        const string FanNote = "fan 0 only (a card with more fans is not read for them); the header does not say whether this is measured or the requested speed";
+        const string FanNote = "fan 0 only (a card with more fans is not read for them); the header calls it the current speed of the fan (-1 means it cannot be measured)";
         static VendorNumber Known(VendorNumber n) => n.Ok && n.Number < 0 ? VendorNumber.Failed(IgclResult.ValueUnknown) : n;
 
         var pcieGeneration = Known(raw.PcieGeneration);
