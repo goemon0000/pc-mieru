@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PcMieru.Core\PcMieru.Core.csproj" />
+    <InternalsVisibleTo Include="PcMieru.Core.Tests" />
   </ItemGroup>
 
   <!-- Dev builds: the start gate file beside the exe (see build/GateNextToExe.targets). -->

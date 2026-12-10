@@ -23,6 +23,12 @@ internal sealed record ActiveDisplayPath(
     public string AdapterLuidText => $"luid_0x{(uint)AdapterLuidHigh:x8}_0x{AdapterLuidLow:x8}";
 }
 
+// Internal CCD identity. Names and device paths must stay in the reader process.
+internal sealed record ProtectionPath(
+    ActiveDisplayPath Display, uint SourceLuidLow, int SourceLuidHigh,
+    string? GdiName, int GdiNameError, bool TargetAvailable, int Rotation, uint SourceStatus, uint TargetStatus,
+    int TargetNameError = 0, int? SourceX = null, int? SourceY = null, int Scaling = 0, uint PathFlags = 0);
+
 /// <summary>HDR / wide-colour state of one monitor as Windows reports it.</summary>
 internal sealed record AdvancedColorState(bool HdrSupported, bool HdrEnabled, bool? WideColorSupported, int? BitsPerColor, string Source, string? Detail);
 
@@ -53,7 +59,15 @@ internal static class DisplayConfig
     private const int ErrorInsufficientBuffer = 122;
     private const uint InvalidModeIndex = 0xFFFFFFFF;
 
-    public static IReadOnlyList<ActiveDisplayPath>? Query(out int error)
+    public static IReadOnlyList<ActiveDisplayPath>? Query(out int error) => Query(out error, null);
+
+    public static IReadOnlyList<ProtectionPath>? QueryProtectionPaths(out int error)
+    {
+        var paths = new List<ProtectionPath>();
+        return Query(out error, paths) is null ? null : paths;
+    }
+
+    private static IReadOnlyList<ActiveDisplayPath>? Query(out int error, List<ProtectionPath>? protection)
     {
         byte[] paths = [];
         byte[] modes = [];
@@ -90,7 +104,7 @@ internal static class DisplayConfig
             var rateNum = BinaryPrimitives.ReadUInt32LittleEndian(p[48..]);
             var rateDen = BinaryPrimitives.ReadUInt32LittleEndian(p[52..]);
 
-            int? width = null, height = null;
+            int? width = null, height = null, sourceX = null, sourceY = null;
             if (sourceModeIdx != InvalidModeIndex && sourceModeIdx < nModes)
             {
                 var m = modes.AsSpan((int)sourceModeIdx * ModeSize, ModeSize);
@@ -98,11 +112,17 @@ internal static class DisplayConfig
                 {
                     width = (int)BinaryPrimitives.ReadUInt32LittleEndian(m[16..]);
                     height = (int)BinaryPrimitives.ReadUInt32LittleEndian(m[20..]);
+                    if (protection is not null)
+                    {
+                        sourceX = BinaryPrimitives.ReadInt32LittleEndian(m[28..]);
+                        sourceY = BinaryPrimitives.ReadInt32LittleEndian(m[32..]);
+                    }
                 }
             }
 
-            var (name, path, mfg, product, idsValid) = TargetName(targetLow, targetHigh, targetId);
-            list.Add(new ActiveDisplayPath(
+            var (name, path, mfg, product, idsValid) = protection is null
+                ? TargetName(targetLow, targetHigh, targetId, out _) : default;
+            var display = new ActiveDisplayPath(
                 targetLow,
                 targetHigh,
                 sourceId,
@@ -115,17 +135,55 @@ internal static class DisplayConfig
                 path,
                 mfg,
                 product,
-                idsValid));
+                idsValid);
+            list.Add(display);
+            if (protection is not null)
+            {
+                var sourceLow = BinaryPrimitives.ReadUInt32LittleEndian(p);
+                var sourceHigh = BinaryPrimitives.ReadInt32LittleEndian(p[4..]);
+                protection.Add(new ProtectionPath(display, sourceLow, sourceHigh, null, 0,
+                    BinaryPrimitives.ReadInt32LittleEndian(p[60..]) != 0,
+                    BinaryPrimitives.ReadInt32LittleEndian(p[40..]),
+                    BinaryPrimitives.ReadUInt32LittleEndian(p[16..]),
+                    BinaryPrimitives.ReadUInt32LittleEndian(p[64..]),
+                    SourceX: sourceX, SourceY: sourceY,
+                    Scaling: BinaryPrimitives.ReadInt32LittleEndian(p[44..]), PathFlags: BinaryPrimitives.ReadUInt32LittleEndian(p[68..])));
+            }
         }
 
         return list;
     }
 
-    private static (string? Name, string? Path, ushort Manufacturer, ushort Product, bool IdsValid) TargetName(uint luidLow, int luidHigh, uint targetId)
+    public static ProtectionPath ResolveProtectionNames(ProtectionPath path)
+    {
+        var target = path.Display;
+        var (name, devicePath, _, _, _) = TargetName(target.AdapterLuidLow, target.AdapterLuidHigh, target.TargetId, out var targetError);
+        var (gdiName, gdiError) = SourceName(path.SourceLuidLow, path.SourceLuidHigh, target.SourceId);
+        return path with
+        {
+            Display = target with { FriendlyName = name, DevicePath = devicePath },
+            GdiName = gdiName,
+            GdiNameError = gdiError,
+            TargetNameError = targetError,
+        };
+    }
+
+    // DISPLAYCONFIG_SOURCE_DEVICE_NAME: 20-byte header and WCHAR viewGdiDeviceName[32].
+    private static (string? Name, int Error) SourceName(uint luidLow, int luidHigh, uint sourceId)
+    {
+        var packet = new byte[20 + 32 * sizeof(char)];
+        WriteHeader(packet, 1, luidLow, luidHigh, sourceId); // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+        var error = DisplayConfigNative.DisplayConfigGetDeviceInfo(packet);
+        return (error == 0 ? Wide(packet.AsSpan(20)) : null, error);
+    }
+
+    private static (string? Name, string? Path, ushort Manufacturer, ushort Product, bool IdsValid) TargetName(
+        uint luidLow, int luidHigh, uint targetId, out int error)
     {
         var buf = new byte[420];
         WriteHeader(buf, 2, luidLow, luidHigh, targetId);
-        if (DisplayConfigNative.DisplayConfigGetDeviceInfo(buf) != 0)
+        error = DisplayConfigNative.DisplayConfigGetDeviceInfo(buf);
+        if (error != 0)
         {
             return (null, null, 0, 0, false);
         }

@@ -4,6 +4,7 @@ using PcMieru.Checks.Build;
 using PcMieru.Core.Hardware;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Share;
+using PcMieru.Core.Hardware.Sensors;
 
 namespace PcMieru.Gui;
 
@@ -27,6 +28,7 @@ internal sealed class HardwarePage : PageBase
     private readonly Button _copyJson = new() { Name = "partsCopyJson", AutoSize = true, Enabled = false };
     private readonly Button _share = new() { Name = "partsShare", AutoSize = true };
     private readonly Button _buildCode = new() { Name = "partsBuildCode", AutoSize = true };
+    private readonly Button _displayProtection = new() { Name = "partsDisplayProtection", AutoSize = true, Visible = false };
     private readonly CheckBox _redact = new() { Name = "partsRedact", AutoSize = true, Checked = true };
     private readonly Label _stamp = new() { AutoSize = true, Name = "partsStamp", Margin = new Padding(0, 0, 16, 0) };
     private readonly ToneLabel _hint = new() { AutoSize = true, Name = "partsHint" };
@@ -51,6 +53,7 @@ internal sealed class HardwarePage : PageBase
     private int _staticGeneration;
     private bool _active;
     private bool _building;
+    private DisplayProtectionDialog? _displayDialog;
 
     public HardwarePage(GuiContext context)
         : base(context, "hardware", "gui.nav.hardware")
@@ -70,6 +73,11 @@ internal sealed class HardwarePage : PageBase
             if (!_building && e.Node?.Tag is PartsNode node)
             {
                 _selectedId = node.Id;
+                if (node.CategoryKey != "display")
+                {
+                    _displayDialog?.Close();
+                }
+
                 ShowNode(node);
                 if (_active && IsReady && _loadCancel is null)
                 {
@@ -103,6 +111,7 @@ internal sealed class HardwarePage : PageBase
         _copyJson.Click += (_, _) => Copy(json: true);
         _share.Click += (_, _) => Run(ShareAsync);
         _buildCode.Click += (_, _) => Run(BuildCodeAsync);
+        _displayProtection.Click += (_, _) => OpenDisplayProtection();
         _redact.Checked = Context.Services.Redactor.Enabled && context.Settings.GetBool("hw.redact", true);
         _redact.Enabled = Context.Services.Redactor.Enabled;
         _redact.CheckedChanged += (_, _) => context.Settings.SetBool("hw.redact", _redact.Checked);
@@ -115,6 +124,7 @@ internal sealed class HardwarePage : PageBase
         _copyJson.TabIndex = 5;
         _share.TabIndex = 6;
         _buildCode.TabIndex = 7;
+        _displayProtection.TabIndex = 8;
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Name = "partsBody" };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(260)));
@@ -130,7 +140,7 @@ internal sealed class HardwarePage : PageBase
         Controls.Add(PageLayout.Footer("partsFooter", pad, _stamp, _hint));
         // The share button has a bar of its own under the first one: the first bar already fills the page's width at the window's
         // smallest size, and a button this wide would push the copy buttons off the right edge.
-        var shareBar = PageLayout.Bar("partsShareBar", pad, [_share, _buildCode], []);
+        var shareBar = PageLayout.Bar("partsShareBar", pad, [_share, _buildCode, _displayProtection], []);
         shareBar.Padding = new Padding(pad, 0, pad, pad * 2 / 3);
         Controls.Add(shareBar);
         Controls.Add(PageLayout.Bar("partsBar", pad, [_reload], [_redact, _copyText, _copyJson]));
@@ -185,6 +195,7 @@ internal sealed class HardwarePage : PageBase
     public override void OnDeactivated()
     {
         _active = false;
+        _displayDialog?.Close();
         CancelDetailWaits();
         if (_loadCancel is { } load)
         {
@@ -209,6 +220,8 @@ internal sealed class HardwarePage : PageBase
         _copyJson.Text = Strings.Get("gui.hw.copy.json");
         _share.Text = Strings.Get("gui.hw.share");
         _buildCode.Text = Strings.Get("gui.hw.pcb1");
+        _displayProtection.Text = Strings.Get("gui.hw.protection.open");
+        _displayDialog?.ApplyLanguage();
         _redact.Text = Strings.Get("gui.hw.redact");
         _tips.SetToolTip(_redact, Strings.Get(Context.Services.Redactor.Enabled ? "gui.hw.redact.tip" : "gui.hw.redact.off"));
         _tips.SetToolTip(_copyText, Strings.Get("gui.hw.copy.tip"));
@@ -272,6 +285,7 @@ internal sealed class HardwarePage : PageBase
             // A configuration code that is still being read is not wanted any more (the read gives up; no dialog opens on a page that is gone).
             _codeCancel.Cancel();
             _codeCancel.Dispose();
+            _displayDialog?.Close();
             Context.HardwareInvalidated -= OnHardwareInvalidated;
             _active = false;
             _loadCancel?.Cancel();
@@ -362,6 +376,7 @@ internal sealed class HardwarePage : PageBase
 
     private void OnHardwareInvalidated()
     {
+        _displayDialog?.InvalidateResult();
         InvalidateStaticDetails();
         if (_loadCancel is { } load)
         {
@@ -584,6 +599,7 @@ internal sealed class HardwarePage : PageBase
 
     private void ShowNode(PartsNode? node)
     {
+        _displayProtection.Visible = node?.CategoryKey == "display";
         _lines.Clear();
         if (node is not null)
         {
@@ -617,6 +633,27 @@ internal sealed class HardwarePage : PageBase
         _grid.VirtualListSize = _lines.Count;
         _grid.Invalidate();
         UpdateHint();
+    }
+
+    private void OpenDisplayProtection()
+    {
+        if (_displayDialog is { } open)
+        {
+            open.Activate();
+            return;
+        }
+
+        var owner = FindForm();
+        if (owner is null)
+        {
+            return;
+        }
+
+        var client = Context.Services.Options.InProcessOnly ? null : Context.Services.Sensors as SensorHostClient;
+        var dialog = new DisplayProtectionDialog(Context.Theme, client);
+        _displayDialog = dialog;
+        dialog.FormClosed += (_, _) => _displayDialog = null;
+        dialog.Show(owner);
     }
 
     private void ToggleExpert(int row)

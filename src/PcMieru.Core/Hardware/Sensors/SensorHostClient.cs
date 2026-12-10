@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Core.Hardware.Sensors;
@@ -33,7 +34,7 @@ internal sealed record SensorHostOptions
 /// While a one-second lease is held (<see cref="AcquireOneSecondLease"/>) the process is asked for a frame every second instead of every two,
 /// and a process started or restarted meanwhile starts at one second.
 /// </summary>
-public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISensorCadence
+public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClient, ISensorCadence
 {
     private const string Src = "sensorhost";
 
@@ -220,7 +221,7 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
                 return fresh;
             }
 
-            if (_process is null)
+            if (_process is null || _displayOnly)
             {
                 return Missing(NotRunning(now), _gap);
             }
@@ -284,7 +285,12 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
 
                 var now = _nowMs();
                 var process = _process;
-                if (_wanted && now - _lastAskedAt >= (long)_options.IdleStopAfter.TotalMilliseconds)
+                if (_displayOnly)
+                {
+                    return; // The on-demand request has its own deadline and owns this child's cleanup.
+                }
+
+                if (_displayExchange is null && _wanted && now - _lastAskedAt >= (long)_options.IdleStopAfter.TotalMilliseconds)
                 {
                     // Nobody has looked at GPU sensors for a while. This is not a failure and does not back off. Checked before the
                     // "restart a dead host" branch so a host that keeps failing is not relaunched for an app that stopped asking.
@@ -344,6 +350,7 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
             _disposed = true;
             process = _process;
             _process = null;
+            _displayExchange?.Writer.TryComplete();
             _restarting = false;
             _latest = null;
             _firstFrame.TrySetResult();
@@ -443,6 +450,12 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
                     continue;
                 }
 
+                if (line.StartsWith(DisplayProtectionProtocol.Prefix, StringComparison.Ordinal))
+                {
+                    ReceiveDisplayProtection(process, line);
+                    continue;
+                }
+
                 var ok = SensorFrameParser.TryParse(line, out var frame, out var error, out var incompatible);
                 lock (_gate)
                 {
@@ -502,6 +515,7 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
                 {
                     // Wake anybody waiting for a first reading that will not come.
                     _firstFrame.TrySetResult();
+                    _displayExchange?.Writer.TryComplete();
                 }
             }
         }
@@ -521,6 +535,8 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
     {
         var process = _process;
         _process = null;
+        _displayOnly = false;
+        _displayExchange?.Writer.TryComplete();
         _latest = null;
         _latestOrigin = null;
         _lastFrameAt = -1;

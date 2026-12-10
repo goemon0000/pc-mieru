@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Core.Hardware.Sensors;
@@ -30,6 +31,8 @@ internal interface ISensorProcess : IDisposable
     /// </summary>
     void SetPeriod(int periodMs);
 
+    void RequestDisplayProtection(string command) { }
+
     bool WaitForExit(int milliseconds);
 
     void Kill();
@@ -42,6 +45,8 @@ internal interface ISensorProcessFactory
     /// frames with <paramref name="generation"/> (<c>--generation</c>). Throws <see cref="FileNotFoundException"/> when the executable is missing.
     /// </summary>
     ISensorProcess Start(int intervalMs, long generation);
+
+    ISensorProcess StartDisplayProtection() => throw new NotSupportedException();
 }
 
 /// <summary>Launches PCMieru.SensorHost.exe hidden, with its three standard streams redirected. Never through a shell and never elevated.</summary>
@@ -51,7 +56,11 @@ internal sealed class SystemSensorProcessFactory(string exePath) : ISensorProces
 
     public static string DefaultPath() => Path.Combine(AppContext.BaseDirectory, ExeName);
 
-    public ISensorProcess Start(int intervalMs, long generation)
+    public ISensorProcess Start(int intervalMs, long generation) => StartCore(intervalMs, generation, false);
+
+    public ISensorProcess StartDisplayProtection() => StartCore(SensorCadence.SlowMs, 0, true);
+
+    private ISensorProcess StartCore(int intervalMs, long generation, bool displayOnly)
     {
         if (!File.Exists(exePath))
         {
@@ -75,6 +84,11 @@ internal sealed class SystemSensorProcessFactory(string exePath) : ISensorProces
         info.ArgumentList.Add(intervalMs.ToString(CultureInfo.InvariantCulture));
         info.ArgumentList.Add("--generation");
         info.ArgumentList.Add(generation.ToString(CultureInfo.InvariantCulture));
+        if (displayOnly)
+        {
+            info.ArgumentList.Add(DisplayProtectionProtocol.OnlyArgument);
+        }
+
         var process = Process.Start(info) ?? throw new Win32Exception("the process did not start");
         return new SystemSensorProcess(process);
     }
@@ -90,6 +104,7 @@ internal sealed class SystemSensorProcess : ISensorProcess
     private readonly object _tailGate = new();
     private int _requestedMs;
     private int _writing;
+    private string? _displayCommand;
 
     public int? LivePid => HasExited ? null : _process.Id;
 
@@ -175,6 +190,17 @@ internal sealed class SystemSensorProcess : ISensorProcess
         // Latest wins, and the pipe write happens on a pool thread: a caller (the UI thread releasing a recording lease, the watchdog)
         // never waits on the child's stdin.
         Volatile.Write(ref _requestedMs, periodMs);
+        ScheduleWriter();
+    }
+
+    public void RequestDisplayProtection(string command)
+    {
+        Volatile.Write(ref _displayCommand, command);
+        ScheduleWriter();
+    }
+
+    private void ScheduleWriter()
+    {
         if (Interlocked.Exchange(ref _writing, 1) == 0)
         {
             _ = Task.Run(DrainRequests);
@@ -185,23 +211,34 @@ internal sealed class SystemSensorProcess : ISensorProcess
     {
         do
         {
+            var diagnostic = Interlocked.Exchange(ref _displayCommand, null);
             var ms = Interlocked.Exchange(ref _requestedMs, 0);
-            if (ms != 0)
+            try
             {
-                try
+                if (ms != 0)
                 {
                     _process.StandardInput.WriteLine(SensorCadence.Line(ms));
+                }
+
+                if (diagnostic is not null)
+                {
+                    _process.StandardInput.WriteLine(diagnostic);
+                }
+
+                if (ms != 0 || diagnostic is not null)
+                {
                     _process.StandardInput.Flush();
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
-                {
-                    // The child is gone or its input is closed: the watchdog notices that on its own.
-                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+            {
+                // The parent read loop and watchdog handle a child that went away.
             }
 
             Volatile.Write(ref _writing, 0);
         }
-        while (Volatile.Read(ref _requestedMs) != 0 && Interlocked.Exchange(ref _writing, 1) == 0);
+        while ((Volatile.Read(ref _requestedMs) != 0 || Volatile.Read(ref _displayCommand) is not null)
+            && Interlocked.Exchange(ref _writing, 1) == 0);
     }
 
     public bool WaitForExit(int milliseconds)

@@ -1,5 +1,6 @@
 using System.Text;
 using PcMieru.Core;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Sensors;
 using PcMieru.SensorHost;
@@ -21,6 +22,7 @@ if (!gate.IsOpen)
 const int DefaultIntervalMs = 2000;
 
 var once = args.Contains("--once", StringComparer.Ordinal);
+var displayOnly = args.Contains(DisplayProtectionProtocol.OnlyArgument, StringComparer.Ordinal);
 var intervalMs = DefaultIntervalMs;
 long generation = 0;
 for (var i = 0; i + 1 < args.Length; i++)
@@ -40,6 +42,8 @@ using var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encodi
 using var stderr = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
 
 var cadence = new SensorCadence(intervalMs);
+var output = TextWriter.Synchronized(stdout);
+var diagnosing = 0;
 if (!once)
 {
     // Lines from the parent are period requests; the parent closing our input is the "you may stop" signal. Exit the whole process: the
@@ -50,7 +54,47 @@ if (!once)
         {
             while (Console.In.ReadLine() is { } line)
             {
-                _ = cadence.TryRequest(line);
+                if (DisplayProtectionProtocol.TryCommand(line, out var request, out var deadline, out var session))
+                {
+                    var remaining = deadline - Environment.TickCount64;
+                    if (remaining is > 0 and <= DisplayProtection.OverallMs && Interlocked.CompareExchange(ref diagnosing, 1, 0) == 0)
+                    {
+                        _ = Task.Run(() =>
+                        {
+                            void Send(string kind, DisplayProtectionReport? report, string? token)
+                            {
+                                var message = new DisplayProtectionMessage(request, Environment.TickCount64, kind, report, token);
+                                output.WriteLine(DisplayProtectionProtocol.Line(message));
+                            }
+
+                            DisplayProtectionReport result;
+                            string? token;
+                            try
+                            {
+                                (result, token) = DisplayProtectionProbe.Read(session, deadline, Send);
+                            }
+                            catch (IOException)
+                            {
+                                return; // The parent closed the pipe.
+                            }
+                            catch (Exception ex) when (ex is not OutOfMemoryException)
+                            {
+                                result = DisplayProtectionProbe.Failure(ValueStatus.Error, $"Display diagnosis: {ex.GetType().Name}");
+                                token = null;
+                            }
+                            finally
+                            {
+                                Volatile.Write(ref diagnosing, 0);
+                            }
+
+                            Send(DisplayProtectionProtocol.Done, result, token);
+                        });
+                    }
+                }
+                else if (!displayOnly)
+                {
+                    _ = cadence.TryRequest(line);
+                }
             }
         }
         catch (IOException)
@@ -64,6 +108,16 @@ if (!once)
         Name = "parent-watch",
     };
     watcher.Start();
+}
+
+if (displayOnly)
+{
+    if (!once)
+    {
+        Thread.Sleep(Timeout.Infinite); // The stdin watch exits when the parent closes the diagnostic process.
+    }
+
+    return 0;
 }
 
 var sampler = new GpuSampler(line => stderr.WriteLine("sensorhost " + line));
@@ -95,7 +149,7 @@ do
         sequence,
         framePeriod,
         MonotonicClock.NowMicroseconds());
-    stdout.WriteLine(PcMieruJson.Serialize(frame));
+    output.WriteLine(PcMieruJson.Serialize(frame));
     if (once)
     {
         break;

@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\PcMieru.Core\PcMieru.Core.csproj" />
     <ProjectReference Include="..\..\src\PcMieru.Wire\PcMieru.Wire.csproj" />
+    <ProjectReference Include="..\..\src\PcMieru.SensorHost\PcMieru.SensorHost.csproj" />
   </ItemGroup>
 
   <!-- The real-machine tests start PCMieru.NetMeter.exe: build it and put it next to the test binaries. -->

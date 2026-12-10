@@ -34,6 +34,7 @@ internal static class GuiStrings
         .. ServiceStrings.All,
         .. UsersStrings.All,
         .. HardwareStrings.All,
+        .. DisplayProtectionStrings.All,
         .. BuildCodeStrings.All,
         .. DiagnoseStrings.All,
         .. CheckStrings.All,
