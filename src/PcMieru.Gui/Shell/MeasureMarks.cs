@@ -116,6 +116,45 @@ internal sealed class MeasureMarks
         }
     }
 
+    /// <summary>
+    /// Diagnostic, not a mark: one more line in the same file that says what the GC holds when a page is switched to (<c>{"mark":"gc",...}</c>).
+    /// The meter ignores it (it only reads the two marks above) and it never counts as one of them. It reads what the GC already knows and
+    /// asks for no collection, so a measured run is not changed by it.
+    /// </summary>
+    public void GcState(int page, string pageName)
+    {
+        try
+        {
+            _writeLine(FormatGcState(_clock(), page, pageName, GC.GetGCMemoryInfo(), GC.CollectionCount(0), GC.CollectionCount(1),
+                GC.CollectionCount(2), GC.GetTotalAllocatedBytes(precise: false)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Missing in the file, like a mark.
+        }
+    }
+
+    internal static string FormatGcState(DateTime now, int page, string pageName, GCMemoryInfo info, int count0, int count1, int count2, long allocated)
+    {
+        var text = new StringBuilder(512);
+        text.Append("{\"mark\":\"gc\",\"utc\":\"").Append(now.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))
+            .Append("\",\"page\":").Append(page.ToString(CultureInfo.InvariantCulture))
+            .Append(",\"name\":\"").Append(pageName).Append("\",\"committed\":").Append(info.TotalCommittedBytes.ToString(CultureInfo.InvariantCulture))
+            .Append(",\"gc_index\":").Append(info.Index.ToString(CultureInfo.InvariantCulture))
+            .Append(",\"gc_generation\":").Append(info.Generation.ToString(CultureInfo.InvariantCulture))
+            .Append(",\"generations\":[");
+        var generations = info.GenerationInfo;
+        for (var i = 0; i < generations.Length; i++)
+        {
+            text.Append(i == 0 ? "{" : ",{").Append("\"size_after\":").Append(generations[i].SizeAfterBytes.ToString(CultureInfo.InvariantCulture))
+                .Append(",\"fragmentation_after\":").Append(generations[i].FragmentationAfterBytes.ToString(CultureInfo.InvariantCulture)).Append('}');
+        }
+
+        return text.Append("],\"collections\":[").Append(count0.ToString(CultureInfo.InvariantCulture)).Append(',')
+            .Append(count1.ToString(CultureInfo.InvariantCulture)).Append(',').Append(count2.ToString(CultureInfo.InvariantCulture))
+            .Append("],\"allocated\":").Append(allocated.ToString(CultureInfo.InvariantCulture)).Append('}').ToString();
+    }
+
     private void Write(string mark, DateTime now)
     {
         // Counted even when the write fails: a mark is taken once, and a retry later would be a later time than the paint it names.

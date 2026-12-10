@@ -29,25 +29,124 @@ public static class CpuThermalZones
         CancellationToken cancellationToken, Func<object?> createLocator, Action<object?> release, CpuLiveRead? read = null) =>
         ReadCore(cancellationToken, read, () => CpuLiveRead.Call(read, cancellationToken, createLocator), release);
 
+    /// <summary>
+    /// The WMI connection of one sampling run. The locator and the service are made on the first read and kept for
+    /// the next ones; each read still makes and releases its own query result, enumerator and class object. A read
+    /// that does not finish normally drops the connection, so the next read connects again. Dispose never waits for
+    /// a read: the read that is running drops the connection when it ends.
+    /// </summary>
+    internal sealed class Session(Func<object?>? createLocator = null, Action<object?>? release = null) : IDisposable
+    {
+        private readonly Action<object?> _release = release ?? Release;
+        private readonly object _gate = new();
+        private bool _reading;
+        private bool _disposed;
+        // Used only by the read that holds _reading, or by Dispose/the end of a read when none does.
+        internal object? Locator;
+        internal object? Service;
+
+        public (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) Read(CancellationToken cancellationToken, CpuLiveRead? read)
+        {
+            bool own;
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                own = !_reading;
+                _reading = true;
+            }
+
+            Func<object?> make = createLocator is null
+                ? () => CreateLocator(cancellationToken, read)
+                : () => CpuLiveRead.Call(read, cancellationToken, createLocator);
+            if (!own)
+            {
+                // Not expected (one read at a time), but never share a connection between two reads.
+                return ReadCore(cancellationToken, read, make, _release);
+            }
+
+            try
+            {
+                return ReadCore(cancellationToken, read, make, _release, this);
+            }
+            finally
+            {
+                bool drop;
+                lock (_gate)
+                {
+                    _reading = false;
+                    drop = _disposed;
+                }
+
+                if (drop)
+                {
+                    Drop();
+                }
+            }
+        }
+
+        internal void Drop()
+        {
+            var (service, locator) = (Service, Locator);
+            (Service, Locator) = (null, null);
+            _release(service);
+            _release(locator);
+        }
+
+        public void Dispose()
+        {
+            bool drop;
+            lock (_gate)
+            {
+                _disposed = true;
+                drop = !_reading;
+            }
+
+            if (drop)
+            {
+                Drop();
+            }
+        }
+    }
+
     private static (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones) ReadCore(
-        CancellationToken cancellationToken, CpuLiveRead? read, Func<object?> createLocator, Action<object?> release)
+        CancellationToken cancellationToken, CpuLiveRead? read, Func<object?> createLocator, Action<object?> release,
+        Session? session = null)
     {
         object? locator = null;
         object? service = null;
         object? results = null;
         object? schema = null;
         var classOperation = true;
+        var keep = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            locator = createLocator();
+            locator = session?.Locator;
+            if (locator is null)
+            {
+                locator = createLocator();
+                if (session is not null)
+                {
+                    session.Locator = locator;
+                }
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             if (locator is null)
             {
                 return Format(Wmi.ClassNotRegistered, false, [], DateTimeOffset.UtcNow);
             }
 
-            service = Invoke(cancellationToken, read, locator, "ConnectServer", BindingFlags.InvokeMethod, ".", @"root\wmi");
+            service = session?.Service;
+            if (service is null)
+            {
+                service = Invoke(cancellationToken, read, locator, "ConnectServer", BindingFlags.InvokeMethod, ".", @"root\wmi");
+                if (session is not null)
+                {
+                    session.Service = service;
+                }
+            }
+
             // The synchronous query returns provider errors as HRESULTs. The semisynchronous
             // scripting enumerator can yield a null item instead, losing denial/unsupported.
             results = Invoke(cancellationToken, read, service!, "ExecQuery", BindingFlags.InvokeMethod,
@@ -87,6 +186,7 @@ public static class CpuThermalZones
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            keep = true;
             return FormatZones(confirmed, values.Select(item => (item.Key, item.Value.Raw, item.Value.HResult)), collectedUtc);
         }
         catch (TargetInvocationException ex) when (ex.InnerException is COMException)
@@ -108,8 +208,15 @@ public static class CpuThermalZones
         {
             release(schema);
             release(results);
-            release(service);
-            release(locator);
+            if (session is null)
+            {
+                release(service);
+                release(locator);
+            }
+            else if (!keep)
+            {
+                session.Drop();
+            }
         }
     }
 
@@ -142,6 +249,14 @@ public static class CpuThermalZones
             else
             {
                 release(enumerator);
+            }
+
+            // For a scripting COM collection the framework's enumerator is a managed view over the IEnumVARIANT.
+            // Leaving here early (cancel, timeout) would hand that reference to the finalizer. The RCW is private to
+            // this loop and may have been counted more than once on the way in, so release it completely.
+            if (enumerator is ICustomAdapter adapter && adapter.GetUnderlyingObject() is { } underlying)
+            {
+                release(new FinalRelease(underlying));
             }
         }
     }
@@ -290,8 +405,21 @@ public static class CpuThermalZones
             .Select(zone => new CpuLiveValue(zone.TargetId, utc, 0, Value.Gone<double>(Source)))];
     }
 
+    /// <summary>Asks the release callback to drop every reference to a COM object that nothing else uses.</summary>
+    internal readonly record struct FinalRelease(object Target);
+
     private static void Release(object? value)
     {
+        if (value is FinalRelease final)
+        {
+            if (Marshal.IsComObject(final.Target))
+            {
+                Marshal.FinalReleaseComObject(final.Target);
+            }
+
+            return;
+        }
+
         if (value is not null && Marshal.IsComObject(value))
         {
             Marshal.ReleaseComObject(value);

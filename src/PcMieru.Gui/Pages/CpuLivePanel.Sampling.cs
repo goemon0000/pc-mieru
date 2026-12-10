@@ -10,7 +10,8 @@ internal sealed partial class CpuLivePanel
 
     // The UI owns the timer and the displayed values. Native calls run on workers.
     private sealed class SamplingRun(
-        CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, CpuLiveRead, ThermalPoint>? readThermal)
+        CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, CpuLiveRead, ThermalPoint>? readThermal,
+        IDisposable? thermalConnection = null)
     {
         private static readonly int PeriodMs = (int)CpuLiveSession.Period.TotalMilliseconds;
         private const int RetryMs = 100;
@@ -30,7 +31,14 @@ internal sealed partial class CpuLivePanel
         private bool _ownsPdh;
         private bool _readingThermal;
         private bool _thermalUnavailable;
+        private long _armedDue;
         private IReadOnlyList<CpuLiveValue> _previousZones = [];
+        // Created once per run: the deadline checks run every tick and must not allocate a delegate each time.
+        private Action? _expirePdh;
+        private Action? _expireThermal;
+
+        private Action ExpirePdh => _expirePdh ??= ExpirePdhCore;
+        private Action ExpireThermal => _expireThermal ??= SetThermalTimeout;
 
         public void Start()
         {
@@ -54,6 +62,12 @@ internal sealed partial class CpuLivePanel
             _pdhRead = null;
             _ = CancelAsync(_stop);
 
+            if (thermalConnection is not null)
+            {
+                // Closing the connection releases COM objects: not on the UI thread, and not waiting for a read.
+                _ = Task.Run(thermalConnection.Dispose);
+            }
+
             if (_ownsPdh)
             {
                 _ = Task.Run(() => ClosePdh(read));
@@ -76,14 +90,20 @@ internal sealed partial class CpuLivePanel
             }
 
             var now = _now();
-            if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, current.SetPdhTimeout, _ownsPdh))
+            if (sender is not null)
+            {
+                // A running WinForms timer repeats by itself: its next fire is one Interval after this one.
+                _armedDue = now + _timer.Interval;
+            }
+
+            if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, ExpirePdh, _ownsPdh))
             {
                 _ownsPdh = true;
                 _ = CollectPdh(_stop.Token);
             }
 
             if (readThermal is not null && !_thermalUnavailable && !_readingThermal
-                && _thermal.TryStart(ref _thermalSlot, now, SetThermalTimeout))
+                && _thermal.TryStart(ref _thermalSlot, now, ExpireThermal))
             {
                 _ = CollectThermal(readThermal, _stop.Token);
             }
@@ -94,17 +114,32 @@ internal sealed partial class CpuLivePanel
         private void Schedule(CpuLivePanel current)
         {
             var now = _now();
-            var next = _pdh.Check(now, _pdhRead is not null, current.SetPdhTimeout);
+            var next = _pdh.Check(now, _pdhRead is not null, ExpirePdh);
             if (readThermal is not null && !_thermalUnavailable)
             {
-                next = Math.Min(next, _thermal.Check(now, _readingThermal, SetThermalTimeout));
+                next = Math.Min(next, _thermal.Check(now, _readingThermal, ExpireThermal));
             }
 
-            _timer.Stop();
-            if (!current._manualSampling && next != long.MaxValue)
+            // The timer keeps running between ticks: Stop() would destroy its message window each time.
+            var plan = CpuLiveTimerPlan.Decide(next, _now(), PeriodMs, current._manualSampling, _timer.Enabled, _armedDue);
+            switch (plan.Step)
             {
-                _timer.Interval = (int)Math.Clamp(next - _now(), 1, PeriodMs);
-                _timer.Start();
+                case CpuLiveTimerStep.Stop:
+                    if (_timer.Enabled)
+                    {
+                        _timer.Stop();
+                    }
+
+                    break;
+                case CpuLiveTimerStep.Arm:
+                    _timer.Interval = plan.IntervalMs;
+                    _armedDue = plan.DueMs;
+                    if (!_timer.Enabled)
+                    {
+                        _timer.Start();
+                    }
+
+                    break;
             }
         }
 
@@ -172,6 +207,14 @@ internal sealed partial class CpuLivePanel
                 _wait?.Dispose();
                 _wait = null;
                 _blockingRead = null;
+            }
+        }
+
+        private void ExpirePdhCore()
+        {
+            if (CurrentPanel() is { } current)
+            {
+                current.SetPdhTimeout();
             }
         }
 
