@@ -45,7 +45,7 @@ internal static class GpuDetailMapper
 {
     private const string NvmlProvider = "nvml";
     private const string AdlxProvider = "adlx";
-    private const string IgclProvider = "igcl";
+    internal const string IgclProvider = "igcl";
 
     public static GpuDetailReading FromNvml(string gpuId, NvmlLive live, NvmlStatic fixedValues, NvmlDetailExtra extra, long capturedMonotonicUs, int intervalMs)
     {
