@@ -157,9 +157,20 @@ internal static class GpuSensorMerge
         return true;
     }
 
-    private static GpuSensorReading? Find(GpuHardware gpu, IReadOnlyList<GpuSensorReading> readings)
+    private static GpuSensorReading? Find(GpuHardware gpu, IReadOnlyList<GpuSensorReading> readings) =>
+        Find(gpu.Luid.Status == ValueStatus.Ok ? gpu.Luid.Data : null, gpu.Details?.PciLocation.Data, readings);
+
+    /// <summary>
+    /// The id the vendor reading of one GPU goes by (what the GPU detail request must carry), joined by the adapter LUID first and by the PCI
+    /// position second, and only when exactly ONE reading matches. Null when none or more than one does (two identical cards that cannot be
+    /// told apart, a GPU the vendor library does not list): the caller then shows the vendor values as missing instead of choosing a card.
+    /// </summary>
+    internal static string? FindId(string? luid, string? pciLocation, IReadOnlyList<GpuSensorReading> readings) =>
+        Find(luid, pciLocation, readings)?.Id;
+
+    private static GpuSensorReading? Find(string? luid, string? pciLocation, IReadOnlyList<GpuSensorReading> readings)
     {
-        if (gpu.Luid.Status == ValueStatus.Ok && gpu.Luid.Data is { } luid)
+        if (!string.IsNullOrEmpty(luid))
         {
             var byLuid = readings.Where(r => string.Equals(r.Id, luid, StringComparison.OrdinalIgnoreCase)).ToList();
             if (byLuid.Count == 1)
@@ -168,7 +179,7 @@ internal static class GpuSensorMerge
             }
         }
 
-        if (gpu.Details is { } details && PciBusIds.TryParseLocation(details.PciLocation.Data, out var bus, out var device))
+        if (PciBusIds.TryParseLocation(pciLocation, out var bus, out var device))
         {
             var byBus = readings.Where(r => PciBusIds.TryParse(r.Extras?.PciBusId, out var b, out var d) && b == bus && d == device).ToList();
             if (byBus.Count == 1)

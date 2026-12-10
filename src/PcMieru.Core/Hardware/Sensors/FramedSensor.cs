@@ -22,4 +22,17 @@ internal interface IFramedSensorClient : ISensorClient
     /// When there is no frame the origin says why (<see cref="SourceGap"/>). Like the plain read it never waits on a native vendor call.
     /// </summary>
     Task<GpuSensorView> ReadGpuFramedAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Subscribes to the extra detail of ONE GPU (SPEC-1208 3.3), by the id its sensor reading goes by, or ends the subscription (null). While
+    /// it exists SensorHost reads that GPU's detail about every two seconds; with none it reads nothing extra. Never waits; the latest call
+    /// wins. A client that does not give detail (the default) ignores it and <see cref="ReadGpuDetailAsync"/> says so.
+    /// </summary>
+    void SetGpuDetail(string? gpuId)
+    {
+    }
+
+    /// <summary>The newest GPU detail for the subscribed GPU, with its own capture time, or why there is none. Same non-blocking contract as <see cref="ReadGpuFramedAsync"/>.</summary>
+    Task<GpuDetailView> ReadGpuDetailAsync(string gpuId, CancellationToken ct = default) =>
+        Task.FromResult(new GpuDetailView(null, ValueStatus.Unsupported, "this sensor client does not give GPU detail", null));
 }

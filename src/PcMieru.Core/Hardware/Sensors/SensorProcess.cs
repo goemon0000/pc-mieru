@@ -30,6 +30,15 @@ internal interface ISensorProcess : IDisposable
     /// </summary>
     void SetPeriod(int periodMs);
 
+    /// <summary>
+    /// Asks the running SensorHost to read the detail of the GPU with this id (SPEC-1208 3.3), or to stop doing so (null). Same hand-off as
+    /// <see cref="SetPeriod"/>: never waits, the latest request wins, a request to a process that is gone is dropped. A process that does
+    /// not take requests (the default) simply never produces a detail.
+    /// </summary>
+    void SetDetailTarget(string? gpuId)
+    {
+    }
+
     bool WaitForExit(int milliseconds);
 
     void Kill();
@@ -89,6 +98,7 @@ internal sealed class SystemSensorProcess : ISensorProcess
     private readonly Queue<string> _tail = new();
     private readonly object _tailGate = new();
     private int _requestedMs;
+    private string? _requestedDetail;
     private int _writing;
 
     public int? LivePid => HasExited ? null : _process.Id;
@@ -175,6 +185,18 @@ internal sealed class SystemSensorProcess : ISensorProcess
         // Latest wins, and the pipe write happens on a pool thread: a caller (the UI thread releasing a recording lease, the watchdog)
         // never waits on the child's stdin.
         Volatile.Write(ref _requestedMs, periodMs);
+        StartWriter();
+    }
+
+    public void SetDetailTarget(string? gpuId)
+    {
+        // An id that would not be accepted is turned into "off" here rather than thrown at a caller that is on the UI thread.
+        Volatile.Write(ref _requestedDetail, GpuDetailTarget.IsValidId(gpuId) ? GpuDetailTarget.Line(gpuId) : GpuDetailTarget.Line(null));
+        StartWriter();
+    }
+
+    private void StartWriter()
+    {
         if (Interlocked.Exchange(ref _writing, 1) == 0)
         {
             _ = Task.Run(DrainRequests);
@@ -186,11 +208,21 @@ internal sealed class SystemSensorProcess : ISensorProcess
         do
         {
             var ms = Interlocked.Exchange(ref _requestedMs, 0);
-            if (ms != 0)
+            var detail = Interlocked.Exchange(ref _requestedDetail, null);
+            if (ms != 0 || detail is not null)
             {
                 try
                 {
-                    _process.StandardInput.WriteLine(SensorCadence.Line(ms));
+                    if (ms != 0)
+                    {
+                        _process.StandardInput.WriteLine(SensorCadence.Line(ms));
+                    }
+
+                    if (detail is not null)
+                    {
+                        _process.StandardInput.WriteLine(detail);
+                    }
+
                     _process.StandardInput.Flush();
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
@@ -201,7 +233,7 @@ internal sealed class SystemSensorProcess : ISensorProcess
 
             Volatile.Write(ref _writing, 0);
         }
-        while (Volatile.Read(ref _requestedMs) != 0 && Interlocked.Exchange(ref _writing, 1) == 0);
+        while ((Volatile.Read(ref _requestedMs) != 0 || Volatile.Read(ref _requestedDetail) is not null) && Interlocked.Exchange(ref _writing, 1) == 0);
     }
 
     public bool WaitForExit(int milliseconds)
