@@ -109,6 +109,7 @@ internal sealed class GpuDetailSession : IDisposable
                 _subscribed = id;
                 _previous = null;
                 _last = null;
+                _lastGeneration = null;
                 _deadlineMs = _monotonicUs() / 1000 + DeadlineBudgetMs;
                 _client.SetGpuDetail(id);
             }
@@ -120,12 +121,22 @@ internal sealed class GpuDetailSession : IDisposable
         {
             if (_previous is { } before && before.CapturedMonotonicUs == reading.CapturedMonotonicUs && _last is not null)
             {
-                return _last; // the same reading as the last poll: no new stamp
+                // The same reading as the last poll: no new stamp. It still has to be on time: the deadline runs from its CAPTURE, so a reading
+                // that nothing has followed within the budget is not shown again as if it were current.
+                if (!ct.IsCancellationRequested && _deadlineMs is long overdue && nowMs > overdue)
+                {
+                    return Missing(ValueStatus.Timeout, "sensorhost", "no new GPU detail arrived in time");
+                }
+
+                return _last;
             }
 
             var decided = GpuDetailDeadline.Decide(_deadlineMs, reading, ValueStatus.Ok, ct.IsCancellationRequested);
-            var restarted = _previous is not null && answer.Origin?.Frame is { } frameId && _lastGeneration is long g && g != frameId.Generation;
-            _lastGeneration = answer.Origin?.Frame?.Generation;
+            // The generation of the last reading is kept across polls that had no detail (a restart shows up first as exactly such a poll),
+            // so a reading from another host generation cuts every series however many polls fell in between.
+            var generation = answer.Origin?.Frame?.Generation;
+            var restarted = _lastGeneration is long g && generation is long current && g != current;
+            _lastGeneration = generation ?? _lastGeneration;
             var cut = restarted
                 ? new HashSet<string>(GpuDetailFields.Keys, StringComparer.Ordinal)
                 : new HashSet<string>(GpuDetailMapper.ChangedSources(_previous, reading), StringComparer.Ordinal);
@@ -139,7 +150,9 @@ internal sealed class GpuDetailSession : IDisposable
                 decided == ValueStatus.Timeout);
             _previous = reading;
             _last = sample;
-            _deadlineMs = nowMs + DeadlineBudgetMs; // the wait for the NEXT reading starts now, and is set once
+            // The wait for the NEXT reading runs from the moment this one was captured (SPEC 3.1: capture time + period + margin), not from
+            // this poll: a UI that polls late must not give the host more time.
+            _deadlineMs = reading.CapturedMonotonicUs / 1000 + DeadlineBudgetMs;
             return sample;
         }
 
@@ -156,7 +169,7 @@ internal sealed class GpuDetailSession : IDisposable
             ? "no GPU detail arrived in time"
             : answer.Reason;
         _previous = null;
-        _last = null;
+        _last = null; // the generation is NOT forgotten here: the next reading is compared with the last one that was shown
         return Missing(status.Value, "sensorhost", string.IsNullOrEmpty(reason) ? "waiting for the first GPU detail" : reason);
     }
 

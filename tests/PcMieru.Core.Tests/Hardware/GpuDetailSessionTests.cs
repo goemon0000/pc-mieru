@@ -176,6 +176,47 @@ public class GpuDetailSessionTests
     }
 
     [Fact]
+    public async Task ARestartIsFoundEvenWhenPollsWithoutADetailFallBetweenTheTwoReadings()
+    {
+        _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
+        Answer(Reading(capturedUs: 9_000_000), generation: 1, sequence: 4);
+        using var session = NewSession();
+        await session.PollAsync();
+
+        // What really happens: the host dies, the next polls find a new host that has not produced a detail yet ...
+        SetNowMs(11_000);
+        _client.Detail = _ => new GpuDetailView(null, ValueStatus.NotCollected, "waiting for the first GPU detail", new SourceOrigin(new FrameId(2, 1), 10_500_000, 2000));
+        var between = await session.PollAsync();
+        Assert.All(between.Items, i => Assert.Equal(ValueStatus.NotCollected, i.Status));
+
+        // ... and only then the first detail of the new generation arrives.
+        SetNowMs(13_000);
+        Answer(Reading(capturedUs: 12_500_000), generation: 2, sequence: 3);
+        var after = await session.PollAsync();
+
+        Assert.Equal(GpuDetailFields.Keys.Count, after.CutKeys.Count);
+        Assert.All(GpuDetailFields.Keys, k => Assert.Contains(k, after.CutKeys));
+    }
+
+    [Fact]
+    public async Task ATimeoutGapInTheSameHostGenerationCutsNothing()
+    {
+        _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
+        Answer(Reading(capturedUs: 9_000_000), generation: 1, sequence: 4);
+        using var session = NewSession();
+        await session.PollAsync();
+
+        SetNowMs(11_000);
+        _client.Detail = _ => new GpuDetailView(null, ValueStatus.NotCollected, "waiting", new SourceOrigin(new FrameId(1, 5), 10_500_000, 2000));
+        await session.PollAsync();
+        SetNowMs(13_000);
+        Answer(Reading(capturedUs: 12_500_000), generation: 1, sequence: 7);
+        var after = await session.PollAsync();
+
+        Assert.Empty(after.CutKeys);
+    }
+
+    [Fact]
     public async Task ATimeoutOfTheClientIsPassedOnWithItsReason()
     {
         _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
@@ -214,16 +255,67 @@ public class GpuDetailSessionTests
         _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
         Answer(Reading(capturedUs: 9_000_000));
         using var session = NewSession();
-        await session.PollAsync(); // the next reading is due 6 s after this poll (10 s)
+        await session.PollAsync(); // the next reading is due 6 s after this one was CAPTURED (9 s), so at 15 s
 
         SetNowMs(30_000);
-        Answer(Reading(capturedUs: 25_000_000)); // captured at 25 s, long after the 16 s deadline
+        Answer(Reading(capturedUs: 25_000_000)); // captured at 25 s, long after the 15 s deadline
         var late = await session.PollAsync();
 
         Assert.True(late.Delayed);
         Assert.Equal(25_000_000, late.CapturedMonotonicUs);
         Assert.Equal(Wall - TimeSpan.FromSeconds(5), late.CapturedAt);
         Assert.Equal(ValueStatus.Ok, late.Items.First(i => i.Key == "temperatureC").Status);
+    }
+
+    [Fact]
+    public async Task TheDeadlineRunsFromTheCaptureOfTheLastReadingNotFromTheUiPoll()
+    {
+        _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
+        Answer(Reading(capturedUs: 9_000_000), sequence: 1);
+        using var session = NewSession();
+        await session.PollAsync(); // polled at 10 s, captured at 9 s: the next one is due at 15 s
+
+        SetNowMs(16_500);
+        Answer(Reading(capturedUs: 15_500_000), sequence: 2); // captured 0.5 s late; a deadline counted from the poll (16 s) would let it pass
+        var late = await session.PollAsync();
+
+        Assert.True(late.Delayed);
+    }
+
+    [Fact]
+    public async Task AReadingCapturedInTimeAfterALatePollIsNotDelayed()
+    {
+        _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
+        Answer(Reading(capturedUs: 9_000_000), sequence: 1);
+        using var session = NewSession();
+        await session.PollAsync();
+
+        SetNowMs(20_000); // the UI polled late, but the host captured on time
+        Answer(Reading(capturedUs: 14_000_000), sequence: 2);
+        var sample = await session.PollAsync();
+
+        Assert.False(sample.Delayed);
+        Assert.Equal(Wall - TimeSpan.FromSeconds(6), sample.CapturedAt);
+    }
+
+    [Fact]
+    public async Task TheSameReadingPolledAgainAfterItsDeadlineIsATimeoutNotTheOldSample()
+    {
+        _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
+        Answer(Reading(capturedUs: 9_000_000));
+        using var session = NewSession();
+        var first = await session.PollAsync();
+
+        SetNowMs(14_999);
+        var inTime = await session.PollAsync();
+        SetNowMs(15_001);
+        var late = await session.PollAsync();
+        var stillLate = await session.PollAsync();
+
+        Assert.Same(first, inTime);
+        Assert.All(late.Items, i => Assert.Equal(ValueStatus.Timeout, i.Status));
+        Assert.Null(late.CapturedAt);
+        Assert.All(stillLate.Items, i => Assert.Equal(ValueStatus.Timeout, i.Status));
     }
 
     [Fact]
