@@ -258,6 +258,43 @@ public class GpuDetailUiTests
     }
 
     [Fact]
+    public void The_live_gpu_reading_stops_while_the_pc_sleeps_the_window_is_minimized_or_sampling_is_paused()
+    {
+        Ui.Run(_ =>
+        {
+            using var rig = new Rig(Language.En);
+            using var page = new HardwarePage(rig.Context);
+            Assert.NotEqual(nint.Zero, page.Tree.Handle);
+            page.OnActivated();
+            Assert.True(Ui.PumpUntil(() => page.IsReady));
+            Select(page, GpuNode);
+            Assert.True(Ui.PumpUntil(() => rig.Context.FakeGpuDetail?.Subscribed == FakeGpuDetailClient.GpuId));
+
+            // Sleep (WM_POWERBROADCAST suspend): the shell sets the flag and tells the page, as it does for the CPU live view.
+            rig.Context.CpuLiveSuspended = true;
+            page.OnLiveSuspendChanged();
+            Assert.Null(rig.Context.FakeGpuDetail!.Subscribed);
+            Assert.Equal(Strings.Get("gui.gpu.suspended"), LiveRow(page, "pcieWidth")!.Detail);
+            Assert.Equal(ValueStatus.NotCollected, LiveRow(page, "pcieWidth")!.Status);
+            rig.Context.CpuLiveSuspended = false;
+            page.OnLiveSuspendChanged();
+            Assert.True(Ui.PumpUntil(() => rig.Context.FakeGpuDetail!.Subscribed == FakeGpuDetailClient.GpuId));
+
+            // Minimized (or hidden): the pump's slow mode.
+            rig.Pump.SetSlowMode(true);
+            Assert.Null(rig.Context.FakeGpuDetail!.Subscribed);
+            rig.Pump.SetSlowMode(false);
+            Assert.True(Ui.PumpUntil(() => rig.Context.FakeGpuDetail!.Subscribed == FakeGpuDetailClient.GpuId));
+
+            // Paused by the user.
+            rig.Pump.SetPaused(true);
+            Assert.Null(rig.Context.FakeGpuDetail!.Subscribed);
+            rig.Pump.SetPaused(false);
+            Assert.True(Ui.PumpUntil(() => rig.Context.FakeGpuDetail!.Subscribed == FakeGpuDetailClient.GpuId));
+        });
+    }
+
+    [Fact]
     public void One_poll_by_hand_fills_the_block_with_the_fake_reading()
     {
         Ui.Run(_ =>

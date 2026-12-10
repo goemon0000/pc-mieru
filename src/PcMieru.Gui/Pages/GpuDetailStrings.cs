@@ -36,6 +36,7 @@ internal static class GpuDetailStrings
         new("gui.gpu.waiting", "最初の詳細値を待っています", "Waiting for the first detail reading"),
         new("gui.gpu.delayed", "{time}（遅れて届いた値）", "{time} (arrived late)"),
         new("gui.gpu.noReader", "この版にはベンダーライブラリから詳細を読む仕組みがありません", "This build has no way to read vendor-library detail"),
+        new("gui.gpu.suspended", "最小化・スリープ・一時停止の間は、ライブ値を読みません", "Live values are not read while the window is minimized, the PC sleeps or sampling is paused"),
         new("gui.gpu.srcNote", "取得元: {source}。{note}", "Source: {source}. {note}"),
     ];
 }

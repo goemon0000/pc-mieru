@@ -85,6 +85,12 @@ internal static class GpuLiveRows
             GpuDetailFields.Missing(ValueStatus.Unsupported, "sensorhost", Strings.Get("gui.gpu.noReader")),
             null, null, null, new HashSet<string>(StringComparer.Ordinal), false));
 
+    /// <summary>The live rows while reading is switched off (minimized, asleep or paused): every field NotCollected with one reason, no stamp.</summary>
+    public static List<PartsRow> Suspended() =>
+        Build(new GpuDetailSample(
+            GpuDetailFields.Missing(ValueStatus.NotCollected, "sensorhost", Strings.Get("gui.gpu.suspended")),
+            null, null, null, new HashSet<string>(StringComparer.Ordinal), false));
+
     /// <summary>The line under the list for a live row that was read: where it came from, and what kind of value it is.</summary>
     public static string SourceLine(PartsRow row) =>
         string.IsNullOrWhiteSpace(row.Detail)

@@ -184,6 +184,8 @@ internal sealed class HardwarePage : PageBase
         }
 
         _active = true;
+        Context.Pump.StateChanged -= OnPumpStateChanged; // never twice, whatever order the shell calls these in
+        Context.Pump.StateChanged += OnPumpStateChanged;
         SyncGpuDetail(_tree.SelectedNode?.Tag as PartsNode);
         if (!IsReady && _loadCancel is null)
         {
@@ -199,6 +201,7 @@ internal sealed class HardwarePage : PageBase
     public override void OnDeactivated()
     {
         _active = false;
+        Context.Pump.StateChanged -= OnPumpStateChanged;
         EndGpuDetail();
         CancelDetailWaits();
         if (_loadCancel is { } load)
@@ -288,6 +291,7 @@ internal sealed class HardwarePage : PageBase
             _codeCancel.Cancel();
             _codeCancel.Dispose();
             Context.HardwareInvalidated -= OnHardwareInvalidated;
+            Context.Pump.StateChanged -= OnPumpStateChanged;
             _active = false;
             EndGpuDetail();
             _loadCancel?.Cancel();
@@ -654,6 +658,15 @@ internal sealed class HardwarePage : PageBase
             return;
         }
 
+        if (GpuLiveSuspended)
+        {
+            // The same rules as the CPU live view: nothing is subscribed (so SensorHost reads no detail) while the window is minimized or
+            // hidden, the PC sleeps or sampling is paused. The rows keep their places and say why they are not read.
+            EndGpuDetail();
+            RefreshLiveLines(GpuLiveRows.Suspended());
+            return;
+        }
+
         var (luid, pci) = GpuLiveRows.Identity(node);
         var key = node.Id + "|" + luid + "|" + pci;
         if (key == _gpuSessionKey)
@@ -680,6 +693,50 @@ internal sealed class HardwarePage : PageBase
         _ = PollGpuAsync();
     }
 
+    /// <summary>
+    /// True while the live GPU view must not read: the PC is going to sleep (<see cref="GuiContext.CpuLiveSuspended"/>), the window is minimized or
+    /// hidden (slow mode), or the user paused sampling. This is the rule of the CPU live view (<c>!CpuLiveSuspended &amp;&amp; Pump.Running</c>, which
+    /// is not used itself because it also needs the loop to be started).
+    /// </summary>
+    private bool GpuLiveSuspended => Context.CpuLiveSuspended || Context.Pump.SlowMode || Context.Pump.Paused;
+
+    /// <summary>The shell tells the page that the PC is going to sleep or has woken (WM_POWERBROADCAST).</summary>
+    internal void OnLiveSuspendChanged() => ResyncGpuDetail();
+
+    private void OnPumpStateChanged()
+    {
+        if (!_active || IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        if (!InvokeRequired)
+        {
+            ResyncGpuDetail();
+            return;
+        }
+
+        if (IsHandleCreated)
+        {
+            try
+            {
+                BeginInvoke(new Action(ResyncGpuDetail));
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            {
+                // The page went away between the check and the call: nothing to do.
+            }
+        }
+    }
+
+    private void ResyncGpuDetail()
+    {
+        if (_active && !IsDisposed && !Disposing)
+        {
+            SyncGpuDetail(_tree.SelectedNode?.Tag as PartsNode);
+        }
+    }
+
     /// <summary>Ends the live GPU subscription (SensorHost then reads no detail) and forgets what it showed. Safe to call when there is none.</summary>
     private void EndGpuDetail()
     {
@@ -703,7 +760,7 @@ internal sealed class HardwarePage : PageBase
 
     private async Task PollGpuAsync()
     {
-        if (_gpuPolling || _gpuSession is not { } session || _gpuCancel is not { } cancel)
+        if (_gpuPolling || GpuLiveSuspended || _gpuSession is not { } session || _gpuCancel is not { } cancel)
         {
             return;
         }

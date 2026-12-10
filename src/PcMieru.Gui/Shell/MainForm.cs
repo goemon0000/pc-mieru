@@ -722,6 +722,10 @@ internal sealed class MainForm : Form
             {
                 performance.OnCpuPowerChanged();
             }
+            else if (CurrentPage is HardwarePage hardware)
+            {
+                hardware.OnLiveSuspendChanged();
+            }
         }
 
         // A device change or resume makes both parts views stale, even when the parts page is hidden.
