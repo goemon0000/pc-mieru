@@ -145,10 +145,11 @@ public static class CpuThermalZones
             }
 
             // For a scripting COM collection the framework's enumerator is a managed view over the IEnumVARIANT.
-            // Leaving here early (cancel, timeout) would hand that reference to the finalizer.
-            if (enumerator is ICustomAdapter adapter)
+            // Leaving here early (cancel, timeout) would hand that reference to the finalizer. The RCW is private to
+            // this loop and may have been counted more than once on the way in, so release it completely.
+            if (enumerator is ICustomAdapter adapter && adapter.GetUnderlyingObject() is { } underlying)
             {
-                release(adapter.GetUnderlyingObject());
+                release(new FinalRelease(underlying));
             }
         }
     }
@@ -297,8 +298,21 @@ public static class CpuThermalZones
             .Select(zone => new CpuLiveValue(zone.TargetId, utc, 0, Value.Gone<double>(Source)))];
     }
 
+    /// <summary>Asks the release callback to drop every reference to a COM object that nothing else uses.</summary>
+    internal readonly record struct FinalRelease(object Target);
+
     private static void Release(object? value)
     {
+        if (value is FinalRelease final)
+        {
+            if (Marshal.IsComObject(final.Target))
+            {
+                Marshal.FinalReleaseComObject(final.Target);
+            }
+
+            return;
+        }
+
         if (value is not null && Marshal.IsComObject(value))
         {
             Marshal.ReleaseComObject(value);

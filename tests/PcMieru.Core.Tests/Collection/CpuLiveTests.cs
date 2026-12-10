@@ -186,7 +186,7 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
                 released.Add(value);
             }
         }));
-        Assert.Single(released, item => ReferenceEquals(item, underlying));
+        Assert.Single(released, item => item is CpuThermalZones.FinalRelease final && ReferenceEquals(final.Target, underlying));
         Assert.Equal(1, adapter.Moves);
     }
 
