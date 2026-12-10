@@ -315,8 +315,21 @@ public class GpuDetailUiTests
 
     private static void Select(HardwarePage page, string id)
     {
-        page.Tree.SelectedNode = page.Tree.Nodes.Cast<TreeNode>().Single(n => ((PartsNode)n.Tag!).Id == id);
+        // A GPU is an item below the "gpu" category (id "gpu.0"), not a top-level node: look through the whole tree, as the page's own lookup does.
+        page.Tree.SelectedNode = Flatten(page.Tree.Nodes).Single(n => ((PartsNode)n.Tag!).Id == id);
         Assert.True(Ui.PumpUntil(() => page.Tree.SelectedNode is { Tag: PartsNode node } && node.Id == id, 2_000));
+    }
+
+    private static IEnumerable<TreeNode> Flatten(TreeNodeCollection nodes)
+    {
+        foreach (TreeNode node in nodes)
+        {
+            yield return node;
+            foreach (var child in Flatten(node.Nodes))
+            {
+                yield return child;
+            }
+        }
     }
 
     private static PartsRow? LiveRow(HardwarePage page, string key) =>
