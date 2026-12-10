@@ -8,6 +8,7 @@ internal sealed partial class CpuLivePanel : Panel
     private readonly Func<ICpuLiveSession> _open;
     private readonly Func<long> _now;
     private readonly bool _manualSampling;
+    private readonly bool _ownThermalSession;
     private readonly Func<CancellationToken, CpuLiveRead, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? _readThermal;
     private readonly WrapLabel _rows = new() { Name = "cpuLiveRows", UseMnemonic = false };
     private readonly WrapLabel _notes = new() { UseMnemonic = false };
@@ -35,9 +36,12 @@ internal sealed partial class CpuLivePanel : Panel
         var fakes = context.Services.Options.ForceFakes;
         _open = context.CpuLiveSessionFactory ?? (fakes
             ? static () => new FakeSession() : static () => new CpuLiveSession());
+        // The product reads through a WMI connection that each sampling run makes once and closes at its end;
+        // a reader that is passed in (a test) or a fixture keeps its own way of reading.
+        _ownThermalSession = readThermal is null && context.CpuThermalReader is null && !fakes;
         _readThermal = readThermal ?? (context.CpuThermalReader is { } fixture
             ? (token, read) => CpuLiveRead.Call(read, token, () => fixture(token))
-            : fakes ? null : CpuThermalZones.Read);
+            : null);
         Name = "perfCpuLive";
         Dock = DockStyle.Bottom;
         SetStyle(ControlStyles.Selectable, true);
@@ -63,7 +67,8 @@ internal sealed partial class CpuLivePanel : Panel
         {
             // The worker posts via this handle, even before the panel first receives focus.
             _ = Handle;
-            _run = new SamplingRun(this, _open, _readThermal);
+            var connection = _ownThermalSession ? new CpuThermalZones.Session() : null;
+            _run = new SamplingRun(this, _open, connection is null ? _readThermal : connection.Read, connection);
             _run.Start();
         }
         else

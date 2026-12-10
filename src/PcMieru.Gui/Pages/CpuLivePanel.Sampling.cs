@@ -10,7 +10,8 @@ internal sealed partial class CpuLivePanel
 
     // The UI owns the timer and the displayed values. Native calls run on workers.
     private sealed class SamplingRun(
-        CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, CpuLiveRead, ThermalPoint>? readThermal)
+        CpuLivePanel panel, Func<ICpuLiveSession> open, Func<CancellationToken, CpuLiveRead, ThermalPoint>? readThermal,
+        IDisposable? thermalConnection = null)
     {
         private static readonly int PeriodMs = (int)CpuLiveSession.Period.TotalMilliseconds;
         private const int RetryMs = 100;
@@ -60,6 +61,12 @@ internal sealed partial class CpuLivePanel
             var read = _pdhRead;
             _pdhRead = null;
             _ = CancelAsync(_stop);
+
+            if (thermalConnection is not null)
+            {
+                // Closing the connection releases COM objects: not on the UI thread, and not waiting for a read.
+                _ = Task.Run(thermalConnection.Dispose);
+            }
 
             if (_ownsPdh)
             {
