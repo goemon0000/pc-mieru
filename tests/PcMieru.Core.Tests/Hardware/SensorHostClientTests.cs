@@ -10,6 +10,7 @@ internal sealed class FakeSensorProcess : ISensorProcess
 {
     private readonly Channel<string?> _lines = Channel.CreateUnbounded<string?>();
     private readonly List<int> _periods = [];
+    private readonly List<string?> _detailTargets = [];
     private int _killed;
     private int _killEntered;
     private int _inputClosed;
@@ -80,6 +81,26 @@ internal sealed class FakeSensorProcess : ISensorProcess
     public Channel<string> DisplayCommands { get; } = Channel.CreateUnbounded<string>();
 
     public void RequestDisplayProtection(string command) => DisplayCommands.Writer.TryWrite(command);
+
+    /// <summary>Every GPU detail request the client sent this process, in order ("off" is null).</summary>
+    public IReadOnlyList<string?> DetailTargets
+    {
+        get
+        {
+            lock (_periods)
+            {
+                return [.. _detailTargets];
+            }
+        }
+    }
+
+    public void SetDetailTarget(string? gpuId)
+    {
+        lock (_periods)
+        {
+            _detailTargets.Add(gpuId);
+        }
+    }
 
     public bool WaitForExit(int milliseconds) => ExitsOnCloseInput;
 

@@ -44,6 +44,7 @@ using var stderr = new StreamWriter(Console.OpenStandardError(), new UTF8Encodin
 var cadence = new SensorCadence(intervalMs);
 var output = TextWriter.Synchronized(stdout);
 var diagnosing = 0;
+var detailTarget = new GpuDetailTarget();
 if (!once)
 {
     // Lines from the parent are period requests; the parent closing our input is the "you may stop" signal. Exit the whole process: the
@@ -93,7 +94,11 @@ if (!once)
                 }
                 else if (!displayOnly)
                 {
-                    _ = cadence.TryRequest(line);
+                    // A period line ("1000"/"2000") or a GPU detail request ("detail <id>" / "detail off"); each ignores the other's lines.
+                    if (!cadence.TryRequest(line))
+                    {
+                        _ = detailTarget.TryRequest(line);
+                    }
                 }
             }
         }
@@ -123,6 +128,18 @@ if (displayOnly)
 var sampler = new GpuSampler(line => stderr.WriteLine("sensorhost " + line));
 var next = Environment.TickCount64;
 long sequence = 0;
+string? lastDetailId = null;
+long lastDetailAtMs = 0;
+
+// 1500 ms, not 2000: frames come on a fixed cadence with a little jitter, and a read that is 2 ms early must not wait a whole extra frame.
+const long DetailMinGapMs = 1500;
+
+// The detail read runs on a worker and the frame waits at most this long for it, so a vendor call that hangs in the detail path costs one late
+// frame, not the base sensors. Once one did not come back, this process reads no more detail (the stuck call may still hold the driver's lock);
+// every later frame says so. If the base read then hangs too, the parent's watchdog replaces this process, and the parent does not ask the
+// replacement for the same detail again (SensorHostClient: circuit breaker).
+const int DetailWaitMs = 2500;
+var detailHung = false;
 do
 {
     // The sampling boundary. The frame says the period that led up to it; a request that came in while we waited starts to count now.
@@ -140,6 +157,60 @@ do
         gpus = Value.Failed<IReadOnlyList<GpuSensorReading>>("sensorhost", "reading the GPU sensors failed (" + ex.GetType().Name + ")");
     }
 
+    // The time of the base reading is taken here, before the detail read: a slow detail read must not make the base sensors look newer.
+    var frameUs = MonotonicClock.NowMicroseconds();
+
+    // The GPU detail (SPEC-1208 3.3): only while the app asked for one GPU, only that GPU, and at most every two seconds even when frames
+    // come every second.
+    GpuDetailReading? detail = null;
+    var wanted = detailTarget.Current;
+    if (wanted is null)
+    {
+        lastDetailId = null;
+    }
+    else
+    {
+        var nowMs = Environment.TickCount64;
+        var changed = !string.Equals(wanted, lastDetailId, StringComparison.Ordinal);
+        if (changed || nowMs - lastDetailAtMs >= DetailMinGapMs)
+        {
+            var sinceLast = changed ? 0 : (int)Math.Min(nowMs - lastDetailAtMs, 60_000);
+            if (detailHung)
+            {
+                detail = GpuDetailMapper.Unavailable(wanted, sampler.ProviderFor(wanted), ValueStatus.Timeout, "sensorhost", "an earlier detail read did not finish; this host reads no more detail", MonotonicClock.NowMicroseconds(), sinceLast);
+            }
+            else
+            {
+                var target = wanted;
+                var read = Task.Run(() =>
+                {
+                    try
+                    {
+                        return sampler.ReadDetail(target, sinceLast);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        stderr.WriteLine("sensorhost detail failed: " + ex.GetType().Name);
+                        return GpuDetailMapper.Unavailable(target, sampler.ProviderFor(target), ValueStatus.Error, "sensorhost", "reading the GPU detail failed (" + ex.GetType().Name + ")", MonotonicClock.NowMicroseconds(), sinceLast);
+                    }
+                });
+                if (read.Wait(DetailWaitMs))
+                {
+                    detail = read.Result;
+                }
+                else
+                {
+                    detailHung = true;
+                    stderr.WriteLine("sensorhost detail read did not finish in " + DetailWaitMs + " ms");
+                    detail = GpuDetailMapper.Unavailable(target, sampler.ProviderFor(target), ValueStatus.Timeout, "sensorhost", "the detail read did not finish in time", MonotonicClock.NowMicroseconds(), sinceLast);
+                }
+            }
+
+            lastDetailId = wanted;
+            lastDetailAtMs = nowMs;
+        }
+    }
+
     sequence++;
     var frame = new SensorFrame(
         SensorFrame.CurrentSchemaVersion,
@@ -148,7 +219,8 @@ do
         generation,
         sequence,
         framePeriod,
-        MonotonicClock.NowMicroseconds());
+        frameUs,
+        detail);
     output.WriteLine(PcMieruJson.Serialize(frame));
     if (once)
     {

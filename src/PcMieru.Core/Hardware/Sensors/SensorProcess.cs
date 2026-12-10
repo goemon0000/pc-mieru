@@ -33,6 +33,15 @@ internal interface ISensorProcess : IDisposable
 
     void RequestDisplayProtection(string command) { }
 
+    /// <summary>
+    /// Asks the running SensorHost to read the detail of the GPU with this id (SPEC-1208 3.3), or to stop doing so (null). Same hand-off as
+    /// <see cref="SetPeriod"/>: never waits, the latest request wins, a request to a process that is gone is dropped. A process that does
+    /// not take requests (the default) simply never produces a detail.
+    /// </summary>
+    void SetDetailTarget(string? gpuId)
+    {
+    }
+
     bool WaitForExit(int milliseconds);
 
     void Kill();
@@ -103,6 +112,7 @@ internal sealed class SystemSensorProcess : ISensorProcess
     private readonly Queue<string> _tail = new();
     private readonly object _tailGate = new();
     private int _requestedMs;
+    private string? _requestedDetail;
     private int _writing;
     private string? _displayCommand;
 
@@ -190,16 +200,23 @@ internal sealed class SystemSensorProcess : ISensorProcess
         // Latest wins, and the pipe write happens on a pool thread: a caller (the UI thread releasing a recording lease, the watchdog)
         // never waits on the child's stdin.
         Volatile.Write(ref _requestedMs, periodMs);
-        ScheduleWriter();
+        StartWriter();
     }
 
     public void RequestDisplayProtection(string command)
     {
         Volatile.Write(ref _displayCommand, command);
-        ScheduleWriter();
+        StartWriter();
     }
 
-    private void ScheduleWriter()
+    public void SetDetailTarget(string? gpuId)
+    {
+        // An id that would not be accepted is turned into "off" here rather than thrown at a caller that is on the UI thread.
+        Volatile.Write(ref _requestedDetail, GpuDetailTarget.IsValidId(gpuId) ? GpuDetailTarget.Line(gpuId) : GpuDetailTarget.Line(null));
+        StartWriter();
+    }
+
+    private void StartWriter()
     {
         if (Interlocked.Exchange(ref _writing, 1) == 0)
         {
@@ -213,6 +230,7 @@ internal sealed class SystemSensorProcess : ISensorProcess
         {
             var diagnostic = Interlocked.Exchange(ref _displayCommand, null);
             var ms = Interlocked.Exchange(ref _requestedMs, 0);
+            var detail = Interlocked.Exchange(ref _requestedDetail, null);
             try
             {
                 if (ms != 0)
@@ -225,7 +243,12 @@ internal sealed class SystemSensorProcess : ISensorProcess
                     _process.StandardInput.WriteLine(diagnostic);
                 }
 
-                if (ms != 0 || diagnostic is not null)
+                if (detail is not null)
+                {
+                    _process.StandardInput.WriteLine(detail);
+                }
+
+                if (ms != 0 || diagnostic is not null || detail is not null)
                 {
                     _process.StandardInput.Flush();
                 }
@@ -237,7 +260,7 @@ internal sealed class SystemSensorProcess : ISensorProcess
 
             Volatile.Write(ref _writing, 0);
         }
-        while ((Volatile.Read(ref _requestedMs) != 0 || Volatile.Read(ref _displayCommand) is not null)
+        while ((Volatile.Read(ref _requestedMs) != 0 || Volatile.Read(ref _displayCommand) is not null || Volatile.Read(ref _requestedDetail) is not null)
             && Interlocked.Exchange(ref _writing, 1) == 0);
     }
 
@@ -277,13 +300,67 @@ internal static class SensorFrameParser
     /// <summary>A frame for a handful of GPUs is a few KB. Anything near this size is not a frame.</summary>
     public const int MaxLineChars = 256 * 1024;
 
+    /// <summary>
+    /// The frame, with its optional detail read on its own: a detail that does not fit this build's shape (damaged, or written by a newer
+    /// SensorHost) is dropped and named in <paramref name="detailError"/>, and everything else in the line still counts. A line with no detail
+    /// takes the plain path.
+    /// </summary>
+    private static SensorFrame? ParseLeniently(string line, out string? detailError)
+    {
+        detailError = null;
+        if (!line.Contains("\"detail\"", StringComparison.Ordinal))
+        {
+            return PcMieruJson.Deserialize<SensorFrame>(line);
+        }
+
+        if (System.Text.Json.Nodes.JsonNode.Parse(line) is not System.Text.Json.Nodes.JsonObject root)
+        {
+            return null;
+        }
+
+        System.Text.Json.Nodes.JsonNode? detailNode = null;
+        if (root.TryGetPropertyValue("detail", out detailNode))
+        {
+            root.Remove("detail");
+        }
+
+        var frame = System.Text.Json.JsonSerializer.Deserialize(root, PcMieruJson.Info<SensorFrame>());
+        if (frame is null || detailNode is null)
+        {
+            return frame;
+        }
+
+        try
+        {
+            var detail = System.Text.Json.JsonSerializer.Deserialize(detailNode, PcMieruJson.Info<GpuDetailReading>());
+            if (detail is null)
+            {
+                detailError = "the GPU detail of a frame was empty";
+                return frame;
+            }
+
+            return frame with { Detail = detail };
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException or InvalidOperationException or NotSupportedException)
+        {
+            detailError = "the GPU detail of a frame could not be read (a different version of SensorHost?)";
+            return frame;
+        }
+    }
+
     public static bool TryParse(string line, out SensorFrame? frame, out string error) => TryParse(line, out frame, out error, out _);
 
     /// <param name="incompatible">True when the line is a well-formed frame of ANOTHER schema version: a SensorHost that does not belong to
     /// this app. Retrying cannot help, so the client reports it as a standing failure instead of restarting the child again and again.</param>
-    public static bool TryParse(string line, out SensorFrame? frame, out string error, out bool incompatible)
+    public static bool TryParse(string line, out SensorFrame? frame, out string error, out bool incompatible) =>
+        TryParse(line, out frame, out error, out incompatible, out _);
+
+    /// <param name="detailError">Set when the line was a good frame whose GPU detail could not be read (malformed, or a shape of another version).
+    /// The detail is then dropped and the frame is kept: the base sensors never depend on an extra.</param>
+    public static bool TryParse(string line, out SensorFrame? frame, out string error, out bool incompatible, out string? detailError)
     {
         frame = null;
+        detailError = null;
         error = string.Empty;
         incompatible = false;
         if (line.Length > MaxLineChars)
@@ -294,7 +371,7 @@ internal static class SensorFrameParser
 
         try
         {
-            var parsed = PcMieruJson.Deserialize<SensorFrame>(line);
+            var parsed = ParseLeniently(line, out detailError);
             if (parsed is null)
             {
                 error = "the line was empty";

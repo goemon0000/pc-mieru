@@ -13,6 +13,33 @@ internal sealed class GuiContext
     internal Func<CancellationToken, (PcMieru.Core.Collection.CpuLiveValue State, IReadOnlyList<PcMieru.Core.Collection.CpuLiveValue> Zones)>? CpuThermalReader { get; set; }
     internal bool CpuLiveSuspended { get; set; }
 
+    /// <summary>
+    /// Opens the live GPU detail subscription of the parts page for the GPU with this adapter LUID and PCI location (either may be null). Null from the
+    /// factory means there is no reader. A test sets this to its own session; with <c>--fakes</c> the sample client answers; otherwise the real
+    /// SensorHost client does, when it is one that gives detail.
+    /// </summary>
+    internal Func<string?, string?, PcMieru.Core.Hardware.Sensors.GpuDetailSession?>? GpuDetailSessionFactory { get; set; }
+
+    /// <summary>The sample client of a <c>--fakes</c> run once the parts page has asked for GPU detail; null before that and in a real run.</summary>
+    internal FakeGpuDetailClient? FakeGpuDetail { get; private set; }
+
+    internal PcMieru.Core.Hardware.Sensors.GpuDetailSession? OpenGpuDetail(string? luid, string? pciLocation)
+    {
+        if (GpuDetailSessionFactory is { } factory)
+        {
+            return factory(luid, pciLocation);
+        }
+
+        if (Services.Options.ForceFakes)
+        {
+            return new PcMieru.Core.Hardware.Sensors.GpuDetailSession(FakeGpuDetail ??= new FakeGpuDetailClient(), luid, pciLocation);
+        }
+
+        return Services.Sensors is PcMieru.Core.Hardware.Sensors.IFramedSensorClient framed
+            ? new PcMieru.Core.Hardware.Sensors.GpuDetailSession(framed, luid, pciLocation)
+            : null;
+    }
+
     /// <param name="netMeter">The network meter the pages control. Null: the one in <paramref name="services"/>. A test passes its own.</param>
     /// <param name="checks">The window's one check run. Null: the real one, or the fake one with <c>--fakes</c> (made without reading or creating anything, see <see cref="CheckComposition"/>). A test passes its own.</param>
     /// <param name="buildCode">The maker of the configuration code (PCB1). Null: the Windows one, or the sample one with <c>--fakes</c> (making either reads nothing). A test passes its own.</param>

@@ -10,6 +10,7 @@ namespace PcMieru.Core;
 [JsonSerializable(typeof(StorageHealthReport))]
 [JsonSerializable(typeof(SensorFrame))]
 [JsonSerializable(typeof(DisplayProtectionReport))]
+[JsonSerializable(typeof(GpuDetailReading))]
 [JsonSerializable(typeof(CpuHardware))]
 [JsonSerializable(typeof(MemoryHardware))]
 [JsonSerializable(typeof(BoardHardware))]

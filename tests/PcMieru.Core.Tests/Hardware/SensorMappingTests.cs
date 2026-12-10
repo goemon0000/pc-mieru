@@ -202,6 +202,42 @@ public class SensorMappingTests
         Assert.Equal(device, d);
     }
 
+    [Fact]
+    public void ThePciAddressKeepsDomainAndFunctionWhenTheyAreKnown()
+    {
+        Assert.Equal("0000:01:00.0", PciBusIds.Format(0, 1, 0, 0));
+        Assert.Equal("0001:0a:1f.7", PciBusIds.Format(1, 10, 31, 7));
+        Assert.Equal("0000:01:00", PciBusIds.Format(0, 1, 0, null));
+
+        Assert.True(PciBusIds.TryParseAddress("0001:0a:1f.7", out var domain, out var bus, out var device, out var function));
+        Assert.Equal((1u, 10u, 31u), (domain, bus, device));
+        Assert.Equal(7u, function);
+        Assert.True(PciBusIds.TryParseAddress("0000:01:00", out _, out _, out _, out var none));
+        Assert.Null(none);
+        Assert.True(PciBusIds.TryParseAddress("00000000:01:00.1", out var wide, out _, out _, out var one));
+        Assert.Equal(0u, wide);
+        Assert.Equal(1u, one);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("01:00")]
+    [InlineData("0000:01:00.8")]
+    [InlineData("0000:01:00.")]
+    [InlineData("0000:zz:00.0")]
+    public void MalformedPciAddressesAreRejected(string? text) => Assert.False(PciBusIds.TryParseAddress(text, out _, out _, out _, out _));
+
+    [Fact]
+    public void TheLocationTextGivesItsFunctionWhenItNamesOne()
+    {
+        Assert.True(PciBusIds.TryParseLocationAddress("bus 1, device 0, function 1", out var bus, out var device, out var function));
+        Assert.Equal((1u, 0u), (bus, device));
+        Assert.Equal(1u, function);
+        Assert.True(PciBusIds.TryParseLocationAddress("bus 18, device 0", out _, out _, out var none));
+        Assert.Null(none);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

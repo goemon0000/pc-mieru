@@ -14,6 +14,7 @@ internal enum VendorApi
 {
     Nvml,
     Adlx,
+    Igcl,
 }
 
 /// <summary>
@@ -34,6 +35,7 @@ internal static class SensorMapping
     private const int NvmlGpuLost = 15;
     private const int NvmlFunctionNotFound = 13;
     private const int NvmlFreqNotSupported = 24;
+    private const int NvmlArgumentVersionMismatch = 25;
 
     // ADLX_RESULT
     private const int AdlxNotFound = 9;
@@ -46,10 +48,23 @@ internal static class SensorMapping
         FunctionMissing => ValueStatus.Unsupported,
         _ when api == VendorApi.Nvml => code switch
         {
-            NvmlNotSupported or NvmlNotFound or NvmlFunctionNotFound or NvmlFreqNotSupported => ValueStatus.Unsupported,
+            NvmlNotSupported or NvmlNotFound or NvmlFunctionNotFound or NvmlFreqNotSupported or NvmlArgumentVersionMismatch => ValueStatus.Unsupported,
             NvmlNoPermission => ValueStatus.Denied,
             NvmlTimeout => ValueStatus.Timeout,
             NvmlGpuLost => ValueStatus.Gone,
+            _ => ValueStatus.Error,
+        },
+        _ when api == VendorApi.Igcl => code switch
+        {
+            IgclResult.NoneListed or IgclResult.MoreThanOneListed or IgclResult.SharedSystemMemory or IgclResult.ValueUnknown or IgclResult.LimitDisabled => ValueStatus.Unsupported,
+            IgclResult.NeedsTwoSamples => ValueStatus.NotCollected,
+            IgclResult.PowerWindowRejected => ValueStatus.Error,
+            IgclResult.UnsupportedVersion or IgclResult.UnsupportedFeature or IgclResult.InvalidSize or IgclResult.UnsupportedSize
+                or IgclResult.DataNotFound or IgclResult.NotImplemented or IgclResult.NotAvailable or IgclResult.ZeLoader
+                or IgclResult.PlatformNotSupported or IgclResult.RestrictedApplication => ValueStatus.Unsupported,
+            IgclResult.InsufficientPermissions => ValueStatus.Denied,
+            IgclResult.WaitTimeout => ValueStatus.Timeout,
+            IgclResult.DeviceLost => ValueStatus.Gone,
             _ => ValueStatus.Error,
         },
         _ => code switch
@@ -66,8 +81,9 @@ internal static class SensorMapping
             return "this driver does not provide the function";
         }
 
-        var name = api == VendorApi.Nvml
-            ? code switch
+        var name = api switch
+        {
+            VendorApi.Nvml => code switch
             {
                 NvmlNotSupported => "not supported by this GPU",
                 NvmlNoPermission => "no permission",
@@ -76,17 +92,52 @@ internal static class SensorMapping
                 NvmlGpuLost => "the GPU fell off the bus",
                 NvmlFunctionNotFound => "function not found",
                 NvmlFreqNotSupported => "not supported by this GPU",
+                NvmlArgumentVersionMismatch => "this driver does not know the structure version the app uses",
                 _ => null,
-            }
-            : code switch
+            },
+            VendorApi.Igcl => code switch
+            {
+                IgclResult.NoneListed => "the driver lists none",
+                IgclResult.MoreThanOneListed => "the driver lists more than one, and which one is meant is not known",
+                IgclResult.NeedsTwoSamples => "a power needs two readings; waiting for the second",
+                IgclResult.SharedSystemMemory => "this is shared system memory, not video memory",
+                IgclResult.PowerWindowRejected => "the two energy readings could not be turned into a power (counter reset, or too close or too far apart)",
+                IgclResult.ValueUnknown => "the driver says this value is not known",
+                IgclResult.LimitDisabled => "the driver says the sustained power limit is disabled",
+                IgclResult.DeviceLost => "the device was lost, reset or removed",
+                IgclResult.InsufficientPermissions => "no permission",
+                IgclResult.NotAvailable => "not available",
+                IgclResult.UnsupportedVersion => "this driver does not know the structure version the app uses",
+                IgclResult.UnsupportedFeature => "not supported by this GPU",
+                IgclResult.InvalidSize => "this driver does not accept the structure size the app uses",
+                IgclResult.UnsupportedSize => "this driver does not accept the structure size the app uses",
+                IgclResult.DataNotFound => "no data",
+                IgclResult.NotImplemented => "not implemented by this driver",
+                IgclResult.ZeLoader => "the Level Zero loader was not found",
+                IgclResult.WaitTimeout => "timed out",
+                IgclResult.PlatformNotSupported => "platform not supported",
+                IgclResult.DeviceUnavailable => "the device is unavailable now (loading, low power state or recovery)",
+                IgclResult.RestrictedApplication => "the driver does not allow this application",
+                _ => null,
+            },
+            _ => code switch
             {
                 AdlxNotSupported => "not supported by this GPU",
                 AdlxNotFound => "not found",
                 AdlxGpuInactive => "the GPU is inactive",
                 _ => null,
-            };
-        var vendor = api == VendorApi.Nvml ? "NVML" : "ADLX";
-        return name is null ? $"{vendor} result {code}" : $"{vendor} result {code} ({name})";
+            },
+        };
+        var vendor = api switch { VendorApi.Nvml => "NVML", VendorApi.Igcl => "IGCL", _ => "ADLX" };
+        // IGCL codes are written in hex like the header does (0x40000006); the other two vendors use small decimals.
+        if (api == VendorApi.Igcl && code < 0 && name is not null)
+        {
+            // This app's own codes (IgclResult.NoneListed and the like) are not Intel's: no "result 0xfffffffe" for them.
+            return $"IGCL: {name}";
+        }
+
+        var shown = api == VendorApi.Igcl ? "0x" + code.ToString("x8", CultureInfo.InvariantCulture) : code.ToString(CultureInfo.InvariantCulture);
+        return name is null ? $"{vendor} result {shown}" : $"{vendor} result {shown} ({name})";
     }
 
     /// <summary>A measured number. Out-of-range and non-finite values are reported as errors instead of being shown.</summary>
@@ -246,9 +297,66 @@ internal static partial class PciBusIds
         return true;
     }
 
+    /// <summary>"0000:01:00.0" when the function is known, else the same text as the three-number form.</summary>
+    public static string Format(uint domain, uint bus, uint device, uint? function) =>
+        function is uint f
+            ? string.Create(CultureInfo.InvariantCulture, $"{domain:x4}:{bus:x2}:{device:x2}.{f:x}")
+            : Format(domain, bus, device);
+
+    /// <summary>
+    /// Reads the bus id text with its domain and, when the text carries one, its function ("0000:01:00" has none, "0000:01:00.0" has 0).
+    /// A function that is not 0 to 7 makes the whole text unreadable.
+    /// </summary>
+    public static bool TryParseAddress(string? text, out uint domain, out uint bus, out uint device, out uint? function)
+    {
+        domain = bus = device = 0;
+        function = null;
+        if (text is null)
+        {
+            return false;
+        }
+
+        var m = FullBusId().Match(text);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        domain = uint.Parse(m.Groups["dom"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        bus = uint.Parse(m.Groups["bus"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        device = uint.Parse(m.Groups["dev"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        function = m.Groups["fn"].Success ? uint.Parse(m.Groups["fn"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) : null;
+        return true;
+    }
+
+    /// <summary>Like <see cref="TryParseLocation"/>, and gives the function when the location text names one.</summary>
+    public static bool TryParseLocationAddress(string? text, out uint bus, out uint device, out uint? function)
+    {
+        bus = device = 0;
+        function = null;
+        if (text is null)
+        {
+            return false;
+        }
+
+        var m = Location().Match(text);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        bus = uint.Parse(m.Groups["bus"].Value, CultureInfo.InvariantCulture);
+        device = uint.Parse(m.Groups["dev"].Value, CultureInfo.InvariantCulture);
+        function = m.Groups["fn"].Success ? uint.Parse(m.Groups["fn"].Value, CultureInfo.InvariantCulture) : null;
+        return true;
+    }
+
     [GeneratedRegex(@"^[0-9a-fA-F]{4}:(?<bus>[0-9a-fA-F]{2}):(?<dev>[0-9a-fA-F]{2})$")]
     private static partial Regex BusId();
 
-    [GeneratedRegex(@"^bus (?<bus>\d{1,10}), device (?<dev>\d{1,10})(, function \d{1,10})?$")]
+    [GeneratedRegex(@"^(?<dom>[0-9a-fA-F]{4,8}):(?<bus>[0-9a-fA-F]{2}):(?<dev>[0-9a-fA-F]{2})(\.(?<fn>[0-7]))?$")]
+    private static partial Regex FullBusId();
+
+    [GeneratedRegex(@"^bus (?<bus>\d{1,10}), device (?<dev>\d{1,10})(, function (?<fn>\d{1,10}))?$")]
     private static partial Regex Location();
 }

@@ -4,6 +4,7 @@
 // (checked against AMD's public ADLX headers by the original) and read-only calls only.
 
 using System.Runtime.InteropServices;
+using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Sensors;
 
 namespace PcMieru.SensorHost;
@@ -44,6 +45,11 @@ internal sealed unsafe class AdlxReader
     private const int PowerSlot = 9;
     private const int BoardPowerSlot = 10;
     private const int FanSlot = 11;
+
+    // IADLXGPU::VRAMType and ::BIOSInfo are deliberately NOT called. Counting the SDK's declaration order gives slots 12 and 13 (3 VendorId,
+    // 4 ASICFamilyType, 5 Type, 6 IsExternal, 7 Name, 8 DriverPath, 9 PNPString, 10 HasDesktops, 11 TotalVRAM), but that count could not be
+    // checked against a pinned ADLX SDK tag, and a wrong slot is an access violation that ends this process. Before re-enabling: pin the SDK tag,
+    // check the order of IADLXGPU (and the argument lists of VRAMType and BIOSInfo) in its header, then add the calls with a test of the layout.
 
     private readonly IntPtr _perf;
     private readonly List<IntPtr> _gpus;
@@ -167,6 +173,43 @@ internal sealed unsafe class AdlxReader
                 Int(metrics, MemoryClockSlot),
                 power,
                 board.Ok,
+                Int(metrics, FanSlot));
+        }
+        finally
+        {
+            Release(metrics);
+        }
+    }
+
+    /// <summary>
+    /// Everything the GPU detail view takes from ADLX for one GPU: the metrics of the moment (every one a value with its own result code,
+    /// board power and "GPU power" apart). The VRAM type and BIOS version are not read (see the note at the top of this class).
+    /// </summary>
+    public AdlxDetailRaw ReadDetail(int index)
+    {
+        if (index < 0 || index >= _gpus.Count)
+        {
+            var gone = VendorNumber.Failed(14);
+            return new AdlxDetailRaw(gone, gone, gone, gone, gone, gone, gone);
+        }
+
+        var metrics = IntPtr.Zero;
+        var rc = ((delegate* unmanaged<IntPtr, IntPtr, IntPtr*, int>)Slot(_perf, GetCurrentMetricsSlot))(_perf, _gpus[index], &metrics);
+        if (!Succeeded(rc) || metrics == IntPtr.Zero)
+        {
+            var failed = VendorNumber.Failed(rc is 0 or 1 or 2 ? 3 : rc);
+            return new AdlxDetailRaw(failed, failed, failed, failed, failed, failed, failed);
+        }
+
+        try
+        {
+            return new AdlxDetailRaw(
+                Int(metrics, ClockSlot),
+                Int(metrics, MemoryClockSlot),
+                Double(metrics, TemperatureSlot),
+                Double(metrics, HotspotSlot),
+                Double(metrics, PowerSlot),
+                Double(metrics, BoardPowerSlot),
                 Int(metrics, FanSlot));
         }
         finally

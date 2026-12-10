@@ -27,6 +27,12 @@ internal sealed class GpuSampler
     private List<Slot>? _slots;
     private long _mapBuiltAt;
 
+    // Intel (IGCL) is opened on the first detail request for an Intel adapter, not at start: most PCs have no Intel GPU worth a library load.
+    private IgclSession<IgclReader>? _igclSession;
+    private List<IgclDisplayFacts> _displays = [];
+    private long? _displaysAt;
+    private volatile HashSet<string> _intelIds = [];
+
     public GpuSampler(Action<string> log)
     {
         _nvml = NvmlReader.TryOpen(out var nvmlWhy);
@@ -52,6 +58,143 @@ internal sealed class GpuSampler
             return Value.Unsupported<IReadOnlyList<GpuSensorReading>>(Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")");
         }
 
+        var slots = EnsureMap();
+        var readings = new List<GpuSensorReading>(slots.Count);
+        foreach (var slot in slots)
+        {
+            readings.Add(slot.Api == Api.Nvml ? ReadNvml(slot) : ReadAdlx(slot));
+        }
+
+        return Value.Ok<IReadOnlyList<GpuSensorReading>>(readings, Src);
+    }
+
+    /// <summary>
+    /// The extra reads of the GPU detail view (SPEC-1208 3.3) for the ONE GPU the app asked for, by the id the frame reports it under. A GPU
+    /// that is not listed, or whose id two GPUs share, gives a detail that says so in every field: the app is never shown another card's
+    /// numbers. Only reading calls; the library is chosen by the slot (NVML for NVIDIA, ADLX for AMD), never mixed.
+    /// </summary>
+    public GpuDetailReading ReadDetail(string gpuId, int intervalMs)
+    {
+        // The reading's time is when its read STARTED: the values are not newer than that, and a slow read must not make them look newer.
+        var startedUs = MonotonicClock.NowMicroseconds();
+        var noVendorLibrary = _nvml is null && _adlx is null;
+        List<Slot> matches = noVendorLibrary
+            ? []
+            : EnsureMap().Where(s => string.Equals(s.Id, gpuId, StringComparison.Ordinal)).ToList();
+        if (matches.Count == 0)
+        {
+            // Not an NVIDIA or AMD GPU of this PC: an Intel display adapter is read through IGCL, anything else says what it is.
+            var intel = ReadIntel(gpuId, startedUs, intervalMs);
+            if (intel is not null)
+            {
+                return intel;
+            }
+
+            return noVendorLibrary
+                ? GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")", startedUs, intervalMs)
+                : GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Gone, Src, "this GPU is not listed by NVML or ADLX", startedUs, intervalMs);
+        }
+
+        if (matches.Count > 1)
+        {
+            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "more than one GPU has this id; the vendor values are not shown rather than guessed", startedUs, intervalMs);
+        }
+
+        var slot = matches[0];
+        if (slot.Api == Api.Nvml)
+        {
+            var nvml = _nvml!;
+            var live = nvml.ReadLive(slot.Index);
+            var fixedValues = StaticOf(nvml, slot.Index);
+            var extra = nvml.ReadDetailExtra(slot.Index);
+            return GpuDetailMapper.FromNvml(gpuId, live, fixedValues, extra, startedUs, intervalMs);
+        }
+
+        var raw = _adlx!.ReadDetail(slot.Index);
+        return GpuDetailMapper.FromAdlx(gpuId, raw, startedUs, intervalMs);
+    }
+
+    /// <summary>
+    /// Which library the detail of this id comes from, for a detail that could not be read at all (host hung, read threw): "igcl" for an Intel
+    /// display adapter this sampler has seen, "nvml" otherwise (the provider name only says where the reason belongs; no value is attached).
+    /// </summary>
+    public string ProviderFor(string gpuId) => _intelIds.Contains(gpuId) ? GpuDetailMapper.IgclProvider : "nvml";
+
+    /// <summary>
+    /// The detail of an Intel GPU through IGCL, or null when the id is not an Intel hardware display adapter (then the caller says what it is).
+    /// The id is tied to ONE IGCL device by LUID and PCI location (<see cref="IgclMatch"/>); anything short of that shows no Intel value.
+    /// </summary>
+    private GpuDetailReading? ReadIntel(string gpuId, long startedUs, int intervalMs)
+    {
+        var displays = IntelDisplays();
+        var adapter = displays.FirstOrDefault(d => string.Equals(d.LuidText, gpuId, StringComparison.Ordinal));
+        if (adapter is null || adapter.VendorId != IgclAbi.IntelVendorId || adapter.IsSoftware)
+        {
+            return null;
+        }
+
+        var session = _igclSession ??= new IgclSession<IgclReader>(
+            () =>
+            {
+                var opened = IgclReader.TryOpen(out var openWhy, out var openStatus);
+                return (opened, openWhy, openStatus);
+            },
+            r => r.Close(),
+            () => Environment.TickCount64,
+            MapLifetimeMs);
+        var igcl = session.Get(out var why, out var status);
+        if (igcl is null)
+        {
+            return GpuDetailMapper.Unavailable(gpuId, GpuDetailMapper.IgclProvider, status, Src, why, startedUs, intervalMs);
+        }
+
+        var match = IgclMatch.Resolve(gpuId, displays, igcl.Devices);
+        if (!match.Matched)
+        {
+            // A LUID the open library no longer lists means a driver restart or a reset: the library is closed and opened again after the usual wait.
+            if (IgclSession<IgclReader>.IsStale(match))
+            {
+                session.Invalidate("the adapter's LUID is no longer listed");
+            }
+
+            return GpuDetailMapper.Unavailable(gpuId, GpuDetailMapper.IgclProvider, ValueStatus.Unsupported, Src, match.Code + ": " + match.Reason, startedUs, intervalMs);
+        }
+
+        var raw = igcl.ReadDetail(match.DeviceIndex);
+        if (IgclSession<IgclReader>.IsStale(raw))
+        {
+            // DEVICE_LOST: this reading says so honestly; the handles are dropped so the next one starts from a fresh ctlInit.
+            session.Invalidate("device lost");
+        }
+
+        return GpuDetailMapper.FromIgcl(gpuId, raw, startedUs, intervalMs);
+    }
+
+    // The display adapters as IGCL matching needs them, rebuilt at most once a minute (the same life as the vendor slot map).
+    private List<IgclDisplayFacts> IntelDisplays()
+    {
+        var now = Environment.TickCount64;
+        if (_displaysAt is long at && now - at <= MapLifetimeMs)
+        {
+            return _displays;
+        }
+
+        var list = new List<IgclDisplayFacts>();
+        foreach (var a in Dxgi.Enumerate(out _)?.ToList() ?? new List<DxgiAdapter>())
+        {
+            var kmt = Dxgi.QueryKmt(a.LuidLow, a.LuidHigh);
+            var hasPci = kmt is { HasPciAddress: true };
+            list.Add(new IgclDisplayFacts(a.LuidText, a.LuidLow, a.LuidHigh, a.VendorId, a.IsSoftware, hasPci, hasPci ? kmt!.Bus : 0, hasPci ? kmt!.Device : 0, hasPci ? kmt!.Function : 0));
+        }
+
+        _displays = list;
+        _displaysAt = now;
+        _intelIds = list.Where(d => d.VendorId == IgclAbi.IntelVendorId && !d.IsSoftware).Select(d => d.LuidText).ToHashSet(StringComparer.Ordinal);
+        return list;
+    }
+
+    private List<Slot> EnsureMap()
+    {
         var now = Environment.TickCount64;
         if (_slots is null || now - _mapBuiltAt > MapLifetimeMs)
         {
@@ -59,13 +202,7 @@ internal sealed class GpuSampler
             _mapBuiltAt = now;
         }
 
-        var readings = new List<GpuSensorReading>(_slots.Count);
-        foreach (var slot in _slots)
-        {
-            readings.Add(slot.Api == Api.Nvml ? ReadNvml(slot) : ReadAdlx(slot));
-        }
-
-        return Value.Ok<IReadOnlyList<GpuSensorReading>>(readings, Src);
+        return _slots;
     }
 
     private List<Slot> BuildMap()
@@ -79,10 +216,11 @@ internal sealed class GpuSampler
             foreach (var device in _nvml.Devices())
             {
                 var matches = probed
-                    .Where(p => p.Adapter.VendorId == NvidiaVendorId && p.Kmt is { HasPciAddress: true } k && k.Bus == device.Bus && k.Device == device.Device)
+                    .Where(p => p.Adapter.VendorId == NvidiaVendorId && p.Kmt is { HasPciAddress: true } k && k.Bus == device.Bus && k.Device == device.Device
+                        && (device.Function is not uint fn || k.Function == fn))
                     .ToList();
                 var id = matches.Count == 1 ? matches[0].Adapter.LuidText : $"nvml:{device.Index}";
-                slots.Add(new Slot(Api.Nvml, device.Index, device.Name, id, PciBusIds.Format(device.Domain, device.Bus, device.Device)));
+                slots.Add(new Slot(Api.Nvml, device.Index, device.Name, id, PciBusIds.Format(device.Domain, device.Bus, device.Device, device.Function)));
             }
         }
 
@@ -101,7 +239,7 @@ internal sealed class GpuSampler
             {
                 if (adapterOfGpu.TryGetValue(gpu.Index, out var found))
                 {
-                    var pci = found.Kmt is { HasPciAddress: true } k ? PciBusIds.Format(0, k.Bus, k.Device) : null;
+                    var pci = found.Kmt is { HasPciAddress: true } k ? PciBusIds.Format(0, k.Bus, k.Device, k.Function) : null;
                     slots.Add(new Slot(Api.Adlx, gpu.Index, gpu.Name, found.Adapter.LuidText, pci));
                 }
                 else
