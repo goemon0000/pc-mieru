@@ -30,6 +30,7 @@ internal sealed partial class CpuLivePanel
         private bool _ownsPdh;
         private bool _readingThermal;
         private bool _thermalUnavailable;
+        private long _armedDue;
         private IReadOnlyList<CpuLiveValue> _previousZones = [];
         // Created once per run: the deadline checks run every tick and must not allocate a delegate each time.
         private Action? _expirePdh;
@@ -82,6 +83,12 @@ internal sealed partial class CpuLivePanel
             }
 
             var now = _now();
+            if (sender is not null)
+            {
+                // A running WinForms timer repeats by itself: its next fire is one Interval after this one.
+                _armedDue = now + _timer.Interval;
+            }
+
             if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, ExpirePdh, _ownsPdh))
             {
                 _ownsPdh = true;
@@ -106,11 +113,26 @@ internal sealed partial class CpuLivePanel
                 next = Math.Min(next, _thermal.Check(now, _readingThermal, ExpireThermal));
             }
 
-            _timer.Stop();
-            if (!current._manualSampling && next != long.MaxValue)
+            // The timer keeps running between ticks: Stop() would destroy its message window each time.
+            var plan = CpuLiveTimerPlan.Decide(next, _now(), PeriodMs, current._manualSampling, _timer.Enabled, _armedDue);
+            switch (plan.Step)
             {
-                _timer.Interval = (int)Math.Clamp(next - _now(), 1, PeriodMs);
-                _timer.Start();
+                case CpuLiveTimerStep.Stop:
+                    if (_timer.Enabled)
+                    {
+                        _timer.Stop();
+                    }
+
+                    break;
+                case CpuLiveTimerStep.Arm:
+                    _timer.Interval = plan.IntervalMs;
+                    _armedDue = plan.DueMs;
+                    if (!_timer.Enabled)
+                    {
+                        _timer.Start();
+                    }
+
+                    break;
             }
         }
 
