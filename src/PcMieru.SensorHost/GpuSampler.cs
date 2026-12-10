@@ -69,20 +69,22 @@ internal sealed class GpuSampler
     /// </summary>
     public GpuDetailReading ReadDetail(string gpuId, int intervalMs)
     {
+        // The reading's time is when its read STARTED: the values are not newer than that, and a slow read must not make them look newer.
+        var startedUs = MonotonicClock.NowMicroseconds();
         if (_nvml is null && _adlx is null)
         {
-            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")", MonotonicClock.NowMicroseconds(), intervalMs);
+            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")", startedUs, intervalMs);
         }
 
         var matches = EnsureMap().Where(s => string.Equals(s.Id, gpuId, StringComparison.Ordinal)).ToList();
         if (matches.Count == 0)
         {
-            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Gone, Src, "this GPU is not listed by NVML or ADLX", MonotonicClock.NowMicroseconds(), intervalMs);
+            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Gone, Src, "this GPU is not listed by NVML or ADLX", startedUs, intervalMs);
         }
 
         if (matches.Count > 1)
         {
-            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "more than one GPU has this id; the vendor values are not shown rather than guessed", MonotonicClock.NowMicroseconds(), intervalMs);
+            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "more than one GPU has this id; the vendor values are not shown rather than guessed", startedUs, intervalMs);
         }
 
         var slot = matches[0];
@@ -92,11 +94,11 @@ internal sealed class GpuSampler
             var live = nvml.ReadLive(slot.Index);
             var fixedValues = StaticOf(nvml, slot.Index);
             var extra = nvml.ReadDetailExtra(slot.Index);
-            return GpuDetailMapper.FromNvml(gpuId, live, fixedValues, extra, MonotonicClock.NowMicroseconds(), intervalMs);
+            return GpuDetailMapper.FromNvml(gpuId, live, fixedValues, extra, startedUs, intervalMs);
         }
 
         var raw = _adlx!.ReadDetail(slot.Index);
-        return GpuDetailMapper.FromAdlx(gpuId, raw, MonotonicClock.NowMicroseconds(), intervalMs);
+        return GpuDetailMapper.FromAdlx(gpuId, raw, startedUs, intervalMs);
     }
 
     private List<Slot> EnsureMap()

@@ -79,6 +79,13 @@ long lastDetailAtMs = 0;
 
 // 1500 ms, not 2000: frames come on a fixed cadence with a little jitter, and a read that is 2 ms early must not wait a whole extra frame.
 const long DetailMinGapMs = 1500;
+
+// The detail read runs on a worker and the frame waits at most this long for it, so a vendor call that hangs in the detail path costs one late
+// frame, not the base sensors. Once one did not come back, this process reads no more detail (the stuck call may still hold the driver's lock);
+// every later frame says so. If the base read then hangs too, the parent's watchdog replaces this process, and the parent does not ask the
+// replacement for the same detail again (SensorHostClient: circuit breaker).
+const int DetailWaitMs = 2500;
+var detailHung = false;
 do
 {
     // The sampling boundary. The frame says the period that led up to it; a request that came in while we waited starts to count now.
@@ -96,8 +103,11 @@ do
         gpus = Value.Failed<IReadOnlyList<GpuSensorReading>>("sensorhost", "reading the GPU sensors failed (" + ex.GetType().Name + ")");
     }
 
+    // The time of the base reading is taken here, before the detail read: a slow detail read must not make the base sensors look newer.
+    var frameUs = MonotonicClock.NowMicroseconds();
+
     // The GPU detail (SPEC-1208 3.3): only while the app asked for one GPU, only that GPU, and at most every two seconds even when frames
-    // come every second. A hung vendor call here is the same hang as in Sample(): the parent's watchdog replaces this process.
+    // come every second.
     GpuDetailReading? detail = null;
     var wanted = detailTarget.Current;
     if (wanted is null)
@@ -111,14 +121,35 @@ do
         if (changed || nowMs - lastDetailAtMs >= DetailMinGapMs)
         {
             var sinceLast = changed ? 0 : (int)Math.Min(nowMs - lastDetailAtMs, 60_000);
-            try
+            if (detailHung)
             {
-                detail = sampler.ReadDetail(wanted, sinceLast);
+                detail = GpuDetailMapper.Unavailable(wanted, "nvml", ValueStatus.Timeout, "sensorhost", "an earlier detail read did not finish; this host reads no more detail", MonotonicClock.NowMicroseconds(), sinceLast);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            else
             {
-                stderr.WriteLine("sensorhost detail failed: " + ex.GetType().Name);
-                detail = GpuDetailMapper.Unavailable(wanted, "nvml", ValueStatus.Error, "sensorhost", "reading the GPU detail failed (" + ex.GetType().Name + ")", MonotonicClock.NowMicroseconds(), sinceLast);
+                var target = wanted;
+                var read = Task.Run(() =>
+                {
+                    try
+                    {
+                        return sampler.ReadDetail(target, sinceLast);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        stderr.WriteLine("sensorhost detail failed: " + ex.GetType().Name);
+                        return GpuDetailMapper.Unavailable(target, "nvml", ValueStatus.Error, "sensorhost", "reading the GPU detail failed (" + ex.GetType().Name + ")", MonotonicClock.NowMicroseconds(), sinceLast);
+                    }
+                });
+                if (read.Wait(DetailWaitMs))
+                {
+                    detail = read.Result;
+                }
+                else
+                {
+                    detailHung = true;
+                    stderr.WriteLine("sensorhost detail read did not finish in " + DetailWaitMs + " ms");
+                    detail = GpuDetailMapper.Unavailable(target, "nvml", ValueStatus.Timeout, "sensorhost", "the detail read did not finish in time", MonotonicClock.NowMicroseconds(), sinceLast);
+                }
             }
 
             lastDetailId = wanted;
@@ -134,7 +165,7 @@ do
         generation,
         sequence,
         framePeriod,
-        MonotonicClock.NowMicroseconds(),
+        frameUs,
         detail);
     stdout.WriteLine(PcMieruJson.Serialize(frame));
     if (once)
