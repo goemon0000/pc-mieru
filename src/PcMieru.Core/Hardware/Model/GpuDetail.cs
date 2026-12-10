@@ -9,7 +9,7 @@ namespace PcMieru.Core.Hardware.Model;
 /// </summary>
 /// <param name="SchemaVersion">The version of this record (<see cref="CurrentSchemaVersion"/>). A different one is not read.</param>
 /// <param name="GpuId">The id of the reading this detail belongs to (<see cref="GpuSensorReading.Id"/>): the adapter LUID, or "nvml:N" / "adlx:N".</param>
-/// <param name="Provider">"nvml" or "adlx": which library produced the detail. When it changes between two samples the series is cut.</param>
+/// <param name="Provider">"nvml", "adlx" or "igcl": which library produced the detail. When it changes between two samples the series is cut.</param>
 /// <param name="CapturedMonotonicUs">The system-wide monotonic clock in microseconds when the readings were taken (a delayed frame keeps its own time).</param>
 /// <param name="IntervalMs">Milliseconds since the previous detail read of this GPU in this process, or 0 for the first one.</param>
 /// <param name="PcieMaxScope">What <see cref="PcieMaxGeneration"/> and <see cref="PcieMaxWidth"/> are the maximum of: "link" (the device and the slot together), "device" or "unknown".</param>
