@@ -293,21 +293,36 @@ public class McpHardwareHistoryTests
     [Fact]
     public async Task An_observing_call_shares_the_one_observation_slot()
     {
+        // 12-10 CI: with a timed 500 ms observation the second call could come after it had ended (a starved runner). The first
+        // observation now holds the slot until the second call has been answered, so the order does not depend on the clock.
         using var services = McpRun.Services();
+        using var input = new LiveInput();
+        using var sink = new LineSink();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stub = new StubHardwareHistory
         {
             OnObserve = async (q, _, ct) =>
             {
-                await Task.Delay(500, ct);
+                started.TrySetResult();
+                await release.Task.WaitAsync(ct);
                 return Series(q, Point(0, 1, cut: HardwareSegmentCut.Start));
             },
         };
-        var messages = await McpRun.RunWithHardwareHistoryAsync(
-            stub, null, services.Insights, services.Redactor,
-            McpRun.Initialize, McpRun.Initialized,
-            McpRun.Call("one", "get_hardware_history", """{"category":"cpu","deviceId":"cpu","metric":"effectiveClockMhz","observeSec":5}"""),
-            McpRun.Call("two", "list_processes"));
+        var server = new McpServer(services.Insights, services.Redactor, "9.9.9", McpRun.EmptyHistory(), TimeSpan.FromSeconds(45), null,
+            partyView: null, gpuOffered: null, hardwareHistory: stub);
+        var run = server.RunAsync(input, sink, CancellationToken.None);
+        input.Send(McpRun.Initialize);
+        input.Send(McpRun.Initialized);
+        input.Send(McpRun.Call("one", "get_hardware_history", """{"category":"cpu","deviceId":"cpu","metric":"effectiveClockMhz","observeSec":5}"""));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        input.Send(McpRun.Call("two", "list_processes"));
+        await sink.WaitForLinesAsync(2);
+        release.SetResult();
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
 
+        var messages = sink.Messages;
         var results = new[] { McpRun.Reply(messages, "one")["result"]!, McpRun.Reply(messages, "two")["result"]! };
         Assert.Equal(1, results.Count(IsError));
         Assert.Contains("another observation", Text(results.Single(IsError)), StringComparison.Ordinal);
