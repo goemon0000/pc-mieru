@@ -77,6 +77,10 @@ internal sealed class FakeSensorProcess : ISensorProcess
         }
     }
 
+    public Channel<string> DisplayCommands { get; } = Channel.CreateUnbounded<string>();
+
+    public void RequestDisplayProtection(string command) => DisplayCommands.Writer.TryWrite(command);
+
     public bool WaitForExit(int milliseconds) => ExitsOnCloseInput;
 
     public void Kill()
@@ -135,6 +139,8 @@ internal sealed class FakeSensorProcessFactory : ISensorProcessFactory
     }
 
     public void FailNext(Exception ex) => _failures.Enqueue(ex);
+
+    public ISensorProcess StartDisplayProtection() => Start(SensorCadence.SlowMs, 0);
 
     public ISensorProcess Start(int intervalMs, long generation)
     {
