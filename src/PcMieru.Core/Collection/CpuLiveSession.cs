@@ -67,7 +67,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var utc = fileTime > 0 ? DateTimeOffset.FromFileTime(fileTime).ToUniversalTime() : DateTimeOffset.UtcNow;
+            var utc = PdhTimeToUtc(fileTime, TimeZoneInfo.Local);
             var intervalMs = status == Pdh.Success ? IntervalMs(previousFileTime, fileTime) : 0;
             var noBaseline = previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
             uint performanceStatus = Pdh.Success;
@@ -113,6 +113,22 @@ public sealed class CpuLiveSession : ICpuLiveSession
         }
 
         return noBaseline ? Value.NotCollected<double>(source, "baseline") : Value.Ok(0.0, source);
+    }
+
+    /// <summary>
+    /// PdhCollectQueryDataWithTime reports a FILETIME in the machine's local time, not in UTC (measured on a UTC+9
+    /// machine: +9 h from UtcNow; the docs only say "FILETIME"). Reading it as a UTC FILETIME put the sample 9 h
+    /// in the future. Intervals are differences of two such values, so they were never affected.
+    /// </summary>
+    internal static DateTimeOffset PdhTimeToUtc(long fileTime, TimeZoneInfo zone)
+    {
+        if (fileTime <= 0 || fileTime > DateTime.MaxValue.ToFileTimeUtc())
+        {
+            return DateTimeOffset.UtcNow;
+        }
+
+        var local = DateTime.SpecifyKind(DateTime.FromFileTimeUtc(fileTime), DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
     }
 
     internal static double IntervalMs(long previousFileTime, long fileTime)

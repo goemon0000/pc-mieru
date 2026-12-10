@@ -150,6 +150,27 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         Assert.Equal(new object[] { service, locator }, released);
     }
 
+    [Theory]
+    [InlineData(9, "2026-12-10T00:00:00Z")]
+    [InlineData(0, "2026-12-10T09:00:00Z")]
+    [InlineData(-5, "2026-12-10T14:00:00Z")]
+    public void Pdh_collect_time_is_a_local_file_time(int offsetHours, string expectedUtc)
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("fixture", TimeSpan.FromHours(offsetHours), "fixture", "fixture");
+        // The same wall-clock face value that PDH writes when it is 09:00 on the wall clock.
+        var pdh = new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Unspecified).ToFileTimeUtc();
+        Assert.Equal(DateTimeOffset.Parse(expectedUtc), CpuLiveSession.PdhTimeToUtc(pdh, zone));
+        Assert.Equal(TimeSpan.Zero, CpuLiveSession.PdhTimeToUtc(pdh, zone).Offset);
+    }
+
+    [Fact]
+    public void Pdh_collect_time_that_is_missing_or_out_of_range_falls_back_to_now()
+    {
+        var before = DateTimeOffset.UtcNow;
+        Assert.InRange(CpuLiveSession.PdhTimeToUtc(0, TimeZoneInfo.Utc), before, DateTimeOffset.UtcNow);
+        Assert.InRange(CpuLiveSession.PdhTimeToUtc(long.MaxValue, TimeZoneInfo.Utc), before, DateTimeOffset.UtcNow);
+    }
+
     [Fact]
     public void Wmi_enumerator_com_object_is_released_when_the_loop_is_left_early()
     {

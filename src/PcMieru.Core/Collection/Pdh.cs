@@ -30,6 +30,7 @@ internal static unsafe partial class Pdh
 
     [LibraryImport("pdh.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    // The out value is a FILETIME in LOCAL time despite the name (see CpuLiveSession.PdhTimeToUtc).
     public static partial uint PdhCollectQueryDataWithTime(nint query, out long utcFileTime);
 
     [LibraryImport("pdh.dll")]
