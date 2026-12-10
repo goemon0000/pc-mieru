@@ -163,6 +163,7 @@ internal sealed partial class HardwareDetailReader
         var (generation, changed) = Track(HardwareCategory.Gpu, signature);
         var gpus = _options.ForceFakes ? (await _hardware.GetAsync(HardwareCategory.Gpu, ct).ConfigureAwait(false)).Gpus
             : !live && _staticGpus is { } cached ? cached : GpuCollector.Collect(adapters, requireUniquePnp: true);
+        var gpuFactsAt = new DateTimeOffset(_options.Clock());
         if (!gpus.TryGet(out var found))
         {
             return new(_options.Clock(), generation, gpus.Status, []);
@@ -201,7 +202,7 @@ internal sealed partial class HardwareDetailReader
             var rows = new List<HardwareDetailItem>(selected.Rows.Count);
             foreach (var (id, gpu) in selected.Rows)
             {
-                var fields = await GpuLiveFieldsAsync(gpu, usage, vendorBudget.Token).ConfigureAwait(false);
+                var fields = await GpuLiveFieldsAsync(gpu, gpuFactsAt, usage, vendorBudget.Token).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 rows.Add(new(id, "gpu", fields.Fields));
             }
@@ -253,7 +254,8 @@ internal sealed partial class HardwareDetailReader
         return fields;
     }
 
-    private async Task<HardwareDetailFields> GpuLiveFieldsAsync(GpuHardware gpu, GpuDetailMemory? usage, CancellationToken ct)
+    private async Task<HardwareDetailFields> GpuLiveFieldsAsync(GpuHardware gpu, DateTimeOffset gpuFactsAt,
+        GpuDetailMemory? usage, CancellationToken ct)
     {
         var reading = await ReadGpuOnceAsync(gpu, ct).ConfigureAwait(false);
         var detail = reading.Reading;
@@ -269,7 +271,7 @@ internal sealed partial class HardwareDetailReader
         {
             if (windows.IsOk || windows.Status == ValueStatus.Denied)
             {
-                fields.Add(key, windows, now);
+                fields.Add(key, windows, gpuFactsAt);
             }
             else
             {

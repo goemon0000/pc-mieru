@@ -82,7 +82,11 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
         var signature = category == HardwareCategory.Memory ? MemorySignature() : CpuSignature(cpus);
         var (generation, changed) = Track(category, signature);
         _static ??= _options.ForceFakes ? FakeStaticParts.CreateSession() : new StaticPartsSession();
-        var details = await _static.GetAsync(category, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        // The MCP waiter is cancellable. Keep this worker occupied until an already
+        // started native firmware/topology read releases its slot.
+        var details = await _static.GetAsync(category).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
 
         HardwareDetailItem[] items;
         int? nextOffset;
@@ -127,10 +131,14 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
         {
             return new(_options.Clock(), _generation, ValueStatus.Gone, []);
         }
-        if (category == HardwareCategory.Memory && MemorySignature() is { } after && after != signature)
+        if (category == HardwareCategory.Memory)
         {
-            var (newGeneration, _) = Track(category, after);
-            return new(_options.Clock(), newGeneration, ValueStatus.Gone, []);
+            var after = MemorySignature();
+            if (after != signature)
+            {
+                var (newGeneration, _) = Track(category, after);
+                return new(_options.Clock(), newGeneration, ValueStatus.Gone, []);
+            }
         }
 
         return Page(query, generation, items, nextOffset);
