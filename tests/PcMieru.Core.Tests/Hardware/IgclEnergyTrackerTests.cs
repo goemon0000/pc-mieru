@@ -89,12 +89,12 @@ public class IgclEnergyTrackerTests
     }
 
     [Theory]
-    [InlineData(0UL, 1_000_000UL, 5UL, 1_000_000UL, IgclEnergyWindow.TimestampDidNotAdvance)]
-    [InlineData(10UL, 1_000_000UL, 5UL, 2_000_000UL, IgclEnergyWindow.CounterWentBackwards)]
-    [InlineData(0UL, 0UL, 5UL, 199_999UL, IgclEnergyWindow.TooClose)]
-    [InlineData(0UL, 0UL, 5UL, 200_000UL, IgclEnergyWindow.Usable)]
-    [InlineData(0UL, 0UL, 5UL, 60_000_000UL, IgclEnergyWindow.Usable)]
-    [InlineData(0UL, 0UL, 5UL, 60_000_001UL, IgclEnergyWindow.TooOld)]
-    public void TheWindowCheckSaysWhichRuleAPairBreaks(ulong e1, ulong t1, ulong e2, ulong t2, IgclEnergyWindow expected) =>
-        Assert.Equal(expected, IgclUnits.CheckEnergyWindow(e1, t1, e2, t2));
+    [InlineData(0UL, 1_000_000UL, 5UL, 1_000_000UL, (int)IgclEnergyWindow.TimestampDidNotAdvance)]
+    [InlineData(10UL, 1_000_000UL, 5UL, 2_000_000UL, (int)IgclEnergyWindow.CounterWentBackwards)]
+    [InlineData(0UL, 0UL, 5UL, 199_999UL, (int)IgclEnergyWindow.TooClose)]
+    [InlineData(0UL, 0UL, 5UL, 200_000UL, (int)IgclEnergyWindow.Usable)]
+    [InlineData(0UL, 0UL, 5UL, 60_000_000UL, (int)IgclEnergyWindow.Usable)]
+    [InlineData(0UL, 0UL, 5UL, 60_000_001UL, (int)IgclEnergyWindow.TooOld)]
+    public void TheWindowCheckSaysWhichRuleAPairBreaks(ulong e1, ulong t1, ulong e2, ulong t2, int expected) =>
+        Assert.Equal((IgclEnergyWindow)expected, IgclUnits.CheckEnergyWindow(e1, t1, e2, t2));
 }
