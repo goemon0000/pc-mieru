@@ -300,11 +300,18 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
     }
 
     /// <summary>A detail that came with a frame: kept only when it is about the GPU asked for and passes the checks. Only the detail is refused, never the frame.</summary>
-    private void AcceptDetail(SensorFrame frame, SourceOrigin origin)
+    private void AcceptDetail(SensorFrame frame, SourceOrigin origin, string? detailError)
     {
         lock (_detailGate)
         {
             var target = _detailTarget;
+            if (frame.Detail is null && detailError is not null && target is not null)
+            {
+                // A detail came but did not fit this build: only it is dropped, the frame above it was already taken.
+                _detailProblem = detailError;
+                return;
+            }
+
             if (frame.Detail is null || target is null || !string.Equals(frame.Detail.GpuId, target, StringComparison.Ordinal))
             {
                 // No detail on this frame, nobody asked, or it is the answer to the GPU asked for before the last change: nothing to say.
@@ -597,7 +604,7 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
                     continue;
                 }
 
-                var ok = SensorFrameParser.TryParse(line, out var frame, out var error, out var incompatible);
+                var ok = SensorFrameParser.TryParse(line, out var frame, out var error, out var incompatible, out var detailError);
                 lock (_gate)
                 {
                     if (_process != process)
@@ -626,7 +633,7 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
                         frame.MonotonicUs,
                         frame.PeriodMs);
                     _latestOrigin = origin;
-                    AcceptDetail(frame, origin);
+                    AcceptDetail(frame, origin, detailError);
                     _lastFrameAt = _nowMs();
                     _failures = 0;
                     _restarting = false;

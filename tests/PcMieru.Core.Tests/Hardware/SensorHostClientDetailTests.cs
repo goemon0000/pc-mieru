@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Sensors;
 using static PcMieru.Core.Tests.Hardware.GpuDetailFixtures;
@@ -187,6 +188,28 @@ public class SensorHostClientDetailTests : IDisposable
         Assert.Contains("version 9", view.Reason);
         Assert.True(plain.IsOk);
         Assert.Equal(Luid, plain.Data![0].Id);
+    }
+
+    [Fact]
+    public async Task ADetailOfAShapeThisBuildDoesNotKnowDropsOnlyTheDetailAndSaysWhy()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        var sequence = Interlocked.Increment(ref _sequence);
+        var frame = SensorFixtures.Frame(1, sequence, 2000, SensorFixtures.Reading(Luid)) with { Detail = Reading() };
+        var root = (JsonObject)JsonNode.Parse(SensorFixtures.Serialize(frame))!;
+        root["detail"] = new JsonArray(1, 2, 3);
+        _factory.Last.Push(root.ToJsonString());
+        await WaitUntil(() => Framed(client).ReadGpuFramedAsync().GetAwaiter().GetResult().Origin.Frame?.Sequence == sequence, "the frame to be taken");
+
+        var view = await Framed(client).ReadGpuDetailAsync(Luid);
+        var plain = await client.ReadGpuAsync();
+
+        Assert.Null(view.Reading);
+        Assert.Equal(ValueStatus.Error, view.Status);
+        Assert.Contains("could not be read", view.Reason);
+        Assert.True(plain.IsOk);
     }
 
     [Fact]

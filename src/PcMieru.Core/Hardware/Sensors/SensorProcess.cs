@@ -272,13 +272,67 @@ internal static class SensorFrameParser
     /// <summary>A frame for a handful of GPUs is a few KB. Anything near this size is not a frame.</summary>
     public const int MaxLineChars = 256 * 1024;
 
+    /// <summary>
+    /// The frame, with its optional detail read on its own: a detail that does not fit this build's shape (damaged, or written by a newer
+    /// SensorHost) is dropped and named in <paramref name="detailError"/>, and everything else in the line still counts. A line with no detail
+    /// takes the plain path.
+    /// </summary>
+    private static SensorFrame? ParseLeniently(string line, out string? detailError)
+    {
+        detailError = null;
+        if (!line.Contains("\"detail\"", StringComparison.Ordinal))
+        {
+            return PcMieruJson.Deserialize<SensorFrame>(line);
+        }
+
+        if (System.Text.Json.Nodes.JsonNode.Parse(line) is not System.Text.Json.Nodes.JsonObject root)
+        {
+            return null;
+        }
+
+        System.Text.Json.Nodes.JsonNode? detailNode = null;
+        if (root.TryGetPropertyValue("detail", out detailNode))
+        {
+            root.Remove("detail");
+        }
+
+        var frame = System.Text.Json.JsonSerializer.Deserialize(root, PcMieruJson.Info<SensorFrame>());
+        if (frame is null || detailNode is null)
+        {
+            return frame;
+        }
+
+        try
+        {
+            var detail = System.Text.Json.JsonSerializer.Deserialize(detailNode, PcMieruJson.Info<GpuDetailReading>());
+            if (detail is null)
+            {
+                detailError = "the GPU detail of a frame was empty";
+                return frame;
+            }
+
+            return frame with { Detail = detail };
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException or InvalidOperationException or NotSupportedException)
+        {
+            detailError = "the GPU detail of a frame could not be read (a different version of SensorHost?)";
+            return frame;
+        }
+    }
+
     public static bool TryParse(string line, out SensorFrame? frame, out string error) => TryParse(line, out frame, out error, out _);
 
     /// <param name="incompatible">True when the line is a well-formed frame of ANOTHER schema version: a SensorHost that does not belong to
     /// this app. Retrying cannot help, so the client reports it as a standing failure instead of restarting the child again and again.</param>
-    public static bool TryParse(string line, out SensorFrame? frame, out string error, out bool incompatible)
+    public static bool TryParse(string line, out SensorFrame? frame, out string error, out bool incompatible) =>
+        TryParse(line, out frame, out error, out incompatible, out _);
+
+    /// <param name="detailError">Set when the line was a good frame whose GPU detail could not be read (malformed, or a shape of another version).
+    /// The detail is then dropped and the frame is kept: the base sensors never depend on an extra.</param>
+    public static bool TryParse(string line, out SensorFrame? frame, out string error, out bool incompatible, out string? detailError)
     {
         frame = null;
+        detailError = null;
         error = string.Empty;
         incompatible = false;
         if (line.Length > MaxLineChars)
@@ -289,7 +343,7 @@ internal static class SensorFrameParser
 
         try
         {
-            var parsed = PcMieruJson.Deserialize<SensorFrame>(line);
+            var parsed = ParseLeniently(line, out detailError);
             if (parsed is null)
             {
                 error = "the line was empty";

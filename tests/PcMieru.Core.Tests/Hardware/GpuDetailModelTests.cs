@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Sensors;
 using static PcMieru.Core.Tests.Hardware.GpuDetailFixtures;
@@ -26,6 +27,61 @@ public class GpuDetailModelTests
         Assert.Equal(ValueStatus.Error, back.Vbios.Status);
         Assert.Equal(ValueStatus.Unsupported, back.FanMeasuredRpm.Status);
         Assert.Equal(1050, back.FanTargetRpm.Data);
+    }
+
+    private static string LineWithDetailChanged(Action<JsonObject> change)
+    {
+        var frame = SensorFixtures.Frame(1, 7, 2000, SensorFixtures.Reading(Luid)) with { Detail = Reading() };
+        var root = (JsonObject)JsonNode.Parse(SensorFixtures.Serialize(frame))!;
+        change(root);
+        return root.ToJsonString();
+    }
+
+    [Fact]
+    public void ADetailThatIsNotAnObjectDropsOnlyTheDetailAndKeepsTheFrame()
+    {
+        var line = LineWithDetailChanged(root => root["detail"] = "garbage");
+
+        Assert.True(SensorFrameParser.TryParse(line, out var parsed, out var error, out var incompatible, out var detailError), error);
+        Assert.False(incompatible);
+        Assert.Null(parsed!.Detail);
+        Assert.NotNull(detailError);
+        Assert.Equal(7, parsed.Sequence);
+        Assert.Single(parsed.Gpus.Data!);
+    }
+
+    [Fact]
+    public void ADetailWithAFieldOfTheWrongShapeDropsOnlyTheDetailAndKeepsTheFrame()
+    {
+        var line = LineWithDetailChanged(root => root["detail"]!["pcieWidth"] = "wide");
+
+        Assert.True(SensorFrameParser.TryParse(line, out var parsed, out var error, out _, out var detailError), error);
+        Assert.Null(parsed!.Detail);
+        Assert.NotNull(detailError);
+        Assert.Equal(Luid, parsed.Gpus.Data![0].Id);
+    }
+
+    [Fact]
+    public void AGoodDetailParsesWithNoDetailError()
+    {
+        var line = LineWithDetailChanged(_ => { });
+
+        Assert.True(SensorFrameParser.TryParse(line, out var parsed, out var error, out _, out var detailError), error);
+        Assert.Null(detailError);
+        Assert.Equal(Luid, parsed!.Detail!.GpuId);
+    }
+
+    [Fact]
+    public void ABadDetailDoesNotMakeABadFrameGood()
+    {
+        // The leniency is for the detail only: a frame without its sequence is still refused.
+        var line = LineWithDetailChanged(root =>
+        {
+            root["detail"] = "garbage";
+            root["sequence"] = 0;
+        });
+
+        Assert.False(SensorFrameParser.TryParse(line, out _, out _, out _, out _));
     }
 
     [Fact]
