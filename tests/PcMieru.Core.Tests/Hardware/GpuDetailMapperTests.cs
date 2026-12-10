@@ -143,7 +143,8 @@ public class GpuDetailMapperTests
 
         Assert.Equal("adlx", r.Provider);
         Assert.Equal(1400, r.FanMeasuredRpm.Data);
-        Assert.Contains("measured", r.FanMeasuredRpm.Detail);
+        Assert.Contains("reported", r.FanMeasuredRpm.Detail);
+        Assert.Contains("not confirmed", r.FanMeasuredRpm.Detail);
         Assert.Equal(ValueStatus.Unsupported, r.FanTargetPercent.Status);
         Assert.Equal(ValueStatus.Unsupported, r.FanTargetRpm.Status);
     }
@@ -183,23 +184,31 @@ public class GpuDetailMapperTests
     }
 
     [Fact]
-    public void AdlxVersionTextAndVramTypeAreReadAndATooLongTextIsAnError()
+    public void AdlxVersionTextAndVramTypeAreNotReadUntilTheirLayoutIsConfirmed()
     {
         var r = Adlx();
-        var bad = Adlx(OkAdlx() with { VramType = VendorText.Of(new string('x', GpuDetailReading.MaxTextChars + 1)) });
 
-        Assert.Equal("022.001.002.008", r.Vbios.Data);
-        Assert.Equal("GDDR6", r.VramType.Data);
-        Assert.Equal(ValueStatus.Error, bad.VramType.Status);
+        Assert.Null(r.Vbios.Data);
+        Assert.Null(r.VramType.Data);
+        Assert.Equal(ValueStatus.Unsupported, r.Vbios.Status);
+        Assert.Equal(ValueStatus.Unsupported, r.VramType.Status);
+        Assert.Contains("adlx-abi-unconfirmed", r.Vbios.Detail);
+        Assert.Contains("adlx-abi-unconfirmed", r.VramType.Detail);
+    }
+
+    [Fact]
+    public void AdlxGpuPowerDoesNotClaimToBeTheChipOrTheBoard()
+    {
+        var r = Adlx();
+
+        Assert.Contains("not known", r.GpuPowerWatts.Detail);
     }
 
     [Fact]
     public void ADriverThatDoesNotKnowAnAdlxFunctionLeavesOnlyThatFieldUnsupported()
     {
-        var r = Adlx(OkAdlx() with { BiosVersion = VendorText.Missing, VramType = VendorText.Missing, BoardPowerW = VendorNumber.Missing });
+        var r = Adlx(OkAdlx() with { BoardPowerW = VendorNumber.Missing });
 
-        Assert.Equal(ValueStatus.Unsupported, r.Vbios.Status);
-        Assert.Equal(ValueStatus.Unsupported, r.VramType.Status);
         Assert.Equal(ValueStatus.Unsupported, r.BoardPowerWatts.Status);
         Assert.Equal(150, r.GpuPowerWatts.Data);
     }

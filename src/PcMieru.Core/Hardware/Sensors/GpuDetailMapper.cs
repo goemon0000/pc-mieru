@@ -13,9 +13,7 @@ internal sealed record AdlxDetailRaw(
     VendorNumber HotspotC,
     VendorNumber GpuPowerW,
     VendorNumber BoardPowerW,
-    VendorNumber FanRpm,
-    VendorText BiosVersion,
-    VendorText VramType);
+    VendorNumber FanRpm);
 
 /// <summary>
 /// Turns one GPU's vendor numbers into a <see cref="GpuDetailReading"/>. The rules are the sensor frame's: a reading that did not happen is
@@ -64,13 +62,16 @@ internal static class GpuDetailMapper
         const VendorApi A = VendorApi.Adlx;
         const string None = "adlx";
         const string NoLink = "ADLX gives the PCIe bus type only, not the link generation or width";
+        // IADLXGPU::VRAMType and ::BIOSInfo are not read: their vtable slots could not be confirmed against a pinned ADLX SDK, and a wrong slot
+        // is an access violation that would end SensorHost. Re-enable only after checking the declaration order of IADLXGPU in that SDK.
+        const string AbiUnconfirmed = "adlx-abi-unconfirmed: the ADLX call for this text is not made until its layout is confirmed";
         return new GpuDetailReading(
             GpuDetailReading.CurrentSchemaVersion,
             gpuId,
             AdlxProvider,
             capturedMonotonicUs,
             intervalMs,
-            BoundedText(A, raw.BiosVersion, "adlx:IADLXGPU::BIOSInfo"),
+            Value.Unsupported<string>(None, AbiUnconfirmed),
             Value.Unsupported<int>(None, NoLink),
             Value.Unsupported<int>(None, NoLink),
             Value.Unsupported<int>(None, NoLink),
@@ -79,13 +80,13 @@ internal static class GpuDetailMapper
             Value.Unsupported<int>(None, NoLink),
             SensorMapping.Number(A, raw.GraphicsMhz.Number, raw.GraphicsMhz.Code, "adlx:GPUClockSpeed", 0, 10_000),
             SensorMapping.Number(A, raw.MemoryMhz.Number, raw.MemoryMhz.Code, "adlx:GPUVRAMClockSpeed", 0, 50_000),
-            BoundedText(A, raw.VramType, "adlx:IADLXGPU::VRAMType"),
+            Value.Unsupported<string>(None, AbiUnconfirmed),
             Value.Unsupported<long>(None, "memory use is read from the Windows counters for AMD GPUs"),
             Value.Unsupported<long>(None, "memory size is read from the Windows counters for AMD GPUs"),
             Value.Unsupported<double>(None, "ADLX gives the measured fan speed in rpm only, not a target"),
             Value.Unsupported<double>(None, "ADLX gives the measured fan speed in rpm only, not a target"),
-            SensorMapping.NumberNote(A, raw.FanRpm.Number, raw.FanRpm.Code, "adlx:GPUFanSpeed", 0, 30_000, "measured"),
-            SensorMapping.NumberNote(A, raw.GpuPowerW.Number, raw.GpuPowerW.Code, GpuPowerSource.DriverReport, 0, 2000, "the AMD driver's GPU power value; it may not be what the chip draws"),
+            SensorMapping.NumberNote(A, raw.FanRpm.Number, raw.FanRpm.Code, "adlx:GPUFanSpeed", 0, 30_000, "reported by the AMD driver in rpm (ADLX); not confirmed as a measurement"),
+            SensorMapping.NumberNote(A, raw.GpuPowerW.Number, raw.GpuPowerW.Code, GpuPowerSource.DriverReport, 0, 2000, "the AMD driver's GPU power value; whether it is the chip's or the board's is not known"),
             SensorMapping.NumberNote(A, raw.BoardPowerW.Number, raw.BoardPowerW.Code, "adlx:GPUTotalBoardPower", 0, 2000, "power of the whole board"),
             Value.Unsupported<double>(None, "ADLX monitoring does not give the power limit"),
             SensorMapping.Number(A, raw.TemperatureC.Number, raw.TemperatureC.Code, "adlx:GPUTemperature", -50, 150),

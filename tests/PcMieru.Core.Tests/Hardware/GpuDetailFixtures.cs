@@ -74,9 +74,7 @@ internal static class GpuDetailFixtures
             HotspotC: VendorNumber.Of(72),
             GpuPowerW: VendorNumber.Of(150),
             BoardPowerW: VendorNumber.Of(210),
-            FanRpm: VendorNumber.Of(1400),
-            BiosVersion: VendorText.Of("022.001.002.008"),
-            VramType: VendorText.Of("GDDR6"));
+            FanRpm: VendorNumber.Of(1400));
 
     public static GpuDetailItem Item(GpuDetailReading reading, string key) => GpuDetailFields.Items(reading).Single(i => i.Key == key);
 }

@@ -4,7 +4,6 @@
 // (checked against AMD's public ADLX headers by the original) and read-only calls only.
 
 using System.Runtime.InteropServices;
-using System.Text;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Sensors;
 
@@ -47,14 +46,13 @@ internal sealed unsafe class AdlxReader
     private const int BoardPowerSlot = 10;
     private const int FanSlot = 11;
 
-    // IADLXGPU slots for the detail view, counted from the SDK's declaration order (3 VendorId, 4 ASICFamilyType, 5 Type, 6 IsExternal,
-    // 7 Name, 8 DriverPath, 9 PNPString, 10 HasDesktops, 11 TotalVRAM, 12 VRAMType, 13 BIOSInfo). UNVERIFIED against the SDK headers.
-    private const int VramTypeSlot = 12;
-    private const int BiosInfoSlot = 13;
+    // IADLXGPU::VRAMType and ::BIOSInfo are deliberately NOT called. Counting the SDK's declaration order gives slots 12 and 13 (3 VendorId,
+    // 4 ASICFamilyType, 5 Type, 6 IsExternal, 7 Name, 8 DriverPath, 9 PNPString, 10 HasDesktops, 11 TotalVRAM), but that count could not be
+    // checked against a pinned ADLX SDK tag, and a wrong slot is an access violation that ends this process. Before re-enabling: pin the SDK tag,
+    // check the order of IADLXGPU (and the argument lists of VRAMType and BIOSInfo) in its header, then add the calls with a test of the layout.
 
     private readonly IntPtr _perf;
     private readonly List<IntPtr> _gpus;
-    private readonly Dictionary<int, (VendorText Bios, VendorText VramType)> _info = [];
 
     private AdlxReader(IntPtr perf, List<IntPtr> gpus, List<AdlxGpu> described, string? loadedFrom)
     {
@@ -185,24 +183,22 @@ internal sealed unsafe class AdlxReader
 
     /// <summary>
     /// Everything the GPU detail view takes from ADLX for one GPU: the metrics of the moment (every one a value with its own result code,
-    /// board power and "GPU power" apart) and the two text facts that do not change (VRAM type, BIOS version), read once per GPU.
+    /// board power and "GPU power" apart). The VRAM type and BIOS version are not read (see the note at the top of this class).
     /// </summary>
     public AdlxDetailRaw ReadDetail(int index)
     {
         if (index < 0 || index >= _gpus.Count)
         {
             var gone = VendorNumber.Failed(14);
-            var goneText = VendorText.Failed(14);
-            return new AdlxDetailRaw(gone, gone, gone, gone, gone, gone, gone, goneText, goneText);
+            return new AdlxDetailRaw(gone, gone, gone, gone, gone, gone, gone);
         }
 
-        var (bios, vram) = StaticInfo(index);
         var metrics = IntPtr.Zero;
         var rc = ((delegate* unmanaged<IntPtr, IntPtr, IntPtr*, int>)Slot(_perf, GetCurrentMetricsSlot))(_perf, _gpus[index], &metrics);
         if (!Succeeded(rc) || metrics == IntPtr.Zero)
         {
             var failed = VendorNumber.Failed(rc is 0 or 1 or 2 ? 3 : rc);
-            return new AdlxDetailRaw(failed, failed, failed, failed, failed, failed, failed, bios, vram);
+            return new AdlxDetailRaw(failed, failed, failed, failed, failed, failed, failed);
         }
 
         try
@@ -214,73 +210,12 @@ internal sealed unsafe class AdlxReader
                 Double(metrics, HotspotSlot),
                 Double(metrics, PowerSlot),
                 Double(metrics, BoardPowerSlot),
-                Int(metrics, FanSlot),
-                bios,
-                vram);
+                Int(metrics, FanSlot));
         }
         finally
         {
             Release(metrics);
         }
-    }
-
-    /// <summary>
-    /// VRAM type and BIOS version, read once per GPU (a failure is kept too: the unverified slots are not asked again every two seconds).
-    /// IADLXGPU::VRAMType(const char**) and ::BIOSInfo(const char** partNumber, const char** version, const char** date) are called through
-    /// the same three-pointer form, so a mix-up of the two argument counts cannot write through a pointer that is not ours. The strings
-    /// belong to the GPU object and are copied, never freed.
-    /// </summary>
-    private (VendorText Bios, VendorText VramType) StaticInfo(int index)
-    {
-        if (_info.TryGetValue(index, out var cached))
-        {
-            return cached;
-        }
-
-        var gpu = _gpus[index];
-        byte* a = null, b = null, c = null;
-        var vramRc = ((delegate* unmanaged<IntPtr, byte**, byte**, byte**, int>)Slot(gpu, VramTypeSlot))(gpu, &a, &b, &c);
-        var vram = DecodeString(vramRc, a);
-
-        a = b = c = null;
-        var biosRc = ((delegate* unmanaged<IntPtr, byte**, byte**, byte**, int>)Slot(gpu, BiosInfoSlot))(gpu, &a, &b, &c);
-        var bios = DecodeString(biosRc, b);
-
-        var read = (bios, vram);
-        _info[index] = read;
-        return read;
-    }
-
-    /// <summary>
-    /// A vendor string as a text, or a failure. A null pointer, a pointer below 4 GB (what a uint written into the wrong slot looks like), a
-    /// string with no end within the longest text, or one with control characters is not a reading.
-    /// </summary>
-    private static VendorText DecodeString(int rc, byte* pointer)
-    {
-        if (!Succeeded(rc))
-        {
-            return VendorText.Failed(rc);
-        }
-
-        if ((ulong)pointer < 0x1_0000_0000UL)
-        {
-            return VendorText.Failed(3);
-        }
-
-        var length = 0;
-        while (length <= GpuDetailReading.MaxTextChars && pointer[length] != 0)
-        {
-            if (pointer[length] < 0x20 || pointer[length] == 0x7F)
-            {
-                return VendorText.Failed(3);
-            }
-
-            length++;
-        }
-
-        return length > GpuDetailReading.MaxTextChars
-            ? VendorText.Failed(3)
-            : VendorText.Of(Encoding.UTF8.GetString(pointer, length));
     }
 
     private static void* Slot(IntPtr obj, int index) => (*(void***)obj)[index];
