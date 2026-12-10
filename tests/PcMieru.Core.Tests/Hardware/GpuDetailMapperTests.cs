@@ -55,6 +55,8 @@ public class GpuDetailMapperTests
         Assert.Equal(1050, r.FanTargetRpm.Data);
         Assert.Contains("target", r.FanTargetPercent.Detail);
         Assert.Contains("target", r.FanTargetRpm.Detail);
+        Assert.Contains("fan 0", r.FanTargetPercent.Detail);
+        Assert.Contains("fan 0", r.FanTargetRpm.Detail);
         Assert.Equal(ValueStatus.Unsupported, r.FanMeasuredRpm.Status);
     }
 
