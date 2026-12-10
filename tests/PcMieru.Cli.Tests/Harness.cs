@@ -5,6 +5,7 @@ using PcMieru.Checks;
 using PcMieru.Checks.Build;
 using PcMieru.Cli.Mcp;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Reporting;
 using PcMieru.Party.View;
 
 namespace PcMieru.Cli.Tests;
@@ -298,6 +299,28 @@ internal static class McpRun
     {
         using var services = Services();
         var messages = await RunWithPartyAsync(party, services.Insights, services.Redactor, InitializeWith("2025-06-18"), Initialized, Call("c", "get_parts_life", arguments));
+        return Reply(messages, "c")["result"]!;
+    }
+
+    /// <summary>One server with the given hardware history (and the redactor its tool applies; null: the real one), the fake machine, an empty check history.</summary>
+    public static async Task<List<JsonNode>> RunWithHardwareHistoryAsync(IReadOnlyHardwareHistory hardwareHistory, IRedactor? historyRedactor, IReadOnlyInsights insights, IRedactor redactor, params string[] lines)
+    {
+        var sink = new LineSink();
+        var server = new McpServer(insights, redactor, "9.9.9", EmptyHistory(), TimeSpan.FromSeconds(45), historyRedactor, partyView: null, gpuOffered: null, hardwareHistory: hardwareHistory);
+        await server.RunAsync(new StringReader(string.Join("\n", lines) + "\n"), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+        return sink.Messages;
+    }
+
+    /// <summary>Initialize, then one get_hardware_history call against the given history; returns the call result object.</summary>
+    public static async Task<JsonNode> HardwareHistoryToolAsync(
+        IReadOnlyHardwareHistory hardwareHistory,
+        string arguments,
+        bool redact = true,
+        IRedactor? historyRedactor = null,
+        string version = "2025-06-18")
+    {
+        using var services = Services(redact);
+        var messages = await RunWithHardwareHistoryAsync(hardwareHistory, historyRedactor, services.Insights, services.Redactor, InitializeWith(version), Initialized, Call("c", "get_hardware_history", arguments));
         return Reply(messages, "c")["result"]!;
     }
 
