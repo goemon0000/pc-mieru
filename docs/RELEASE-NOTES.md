@@ -4,6 +4,38 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.1
+
+0.7.0 の変更を含みます。
+
+**パーツの詳細が見られるようになりました。**
+
+- CPU・メモリ・マザーボード・GPU の詳細を、PCミエルの画面と MCP で見られます。値を読めないときは、0 で埋めずに「取得できません」と理由を出します。CPU の動く値は、その画面を開いている間だけ読みます。
+- GPU の詳細（ドライバー、PCIe の世代と幅、クロック、VRAM の使用量、ファン、電力、温度など）を読めます。NVIDIA は NVML、AMD は ADLX、Intel は IGCL の公式ライブラリを使い、PCミエルがカーネルドライバーを入れたり、MSR・SMBus・物理メモリを直接読んだりすることはありません。
+- 表示の保護（HDCP・PlayReady）の診断が加わりました。診断するだけで、設定は変えません。環境によっては「判定できません」と出ます。
+- MCP に `get_hardware_details`・`get_display_protection`・`get_hardware_history` が加わりました。どれも読むだけで、常に伏せ字です。シリアル番号・UUID・資産タグは出しません。
+
+**確かめた範囲**
+
+- 実機での試験は、RTX 5070 を 1 枚積んだ PC（NVIDIA）で行いました（2026-12-10）。AMD・Intel の GPU、同じ型番の GPU を複数積んだ PC、外付け GPU、MST ハブ・ドックにつないだ表示は、実機では確かめていません。
+- 手元の PC では、CPU の実効クロックなど、取り方を確かめられない値は「取得できません」と表示されます。推測した値は出しません。
+
+### English
+
+Includes the changes of 0.7.0.
+
+**Parts details are added.**
+
+- PC Mieru and MCP show details of the CPU, memory, motherboard and GPU. A value that cannot be read is shown as unavailable with the reason, never filled with 0. The live CPU values are read only while their page is open.
+- GPU details (driver, PCIe generation and width, clocks, VRAM use, fan, power, temperature and more) are read through the vendor's own libraries: NVML for NVIDIA, ADLX for AMD, IGCL for Intel. PC Mieru installs no kernel driver and reads no MSR, SMBus or physical memory.
+- A diagnosis of display protection (HDCP and PlayReady) is added. It only diagnoses and changes no setting. On some setups it answers "cannot tell".
+- MCP gains `get_hardware_details`, `get_display_protection` and `get_hardware_history`. All only read, and always redact. They never output serial numbers, UUIDs or asset tags.
+
+**What was checked**
+
+- The real-machine trial ran on a PC with one RTX 5070 (NVIDIA) (2026-12-10). AMD and Intel GPUs, PCs with several GPUs of the same model, external GPUs, and displays behind MST hubs or docks were not tried on real machines.
+- On the trial PC, values whose reading method could not be confirmed, such as the CPU effective clock, are shown as unavailable. No guessed value is shown.
+
 ## 0.7.0
 
 0.6.1 の変更を含みます。
