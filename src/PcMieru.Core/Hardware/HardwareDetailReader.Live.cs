@@ -194,7 +194,7 @@ internal sealed partial class HardwareDetailReader
             {
                 vendor = Value.Missing<IReadOnlyList<GpuSensorReading>>(ValueStatus.Timeout, "sensorhost");
             }
-            gpus = _options.ForceFakes ? gpus : GpuSensorMerge.Apply(gpus, vendor);
+            gpus = _options.ForceFakes ? gpus : PcMieru.Core.Hardware.Sensors.GpuSensorMerge.Apply(gpus, vendor);
             if (vendor.IsOk || _options.ForceFakes || vendor.Status == ValueStatus.Unsupported)
             {
                 _staticGpus = gpus;
@@ -312,8 +312,8 @@ internal sealed partial class HardwareDetailReader
         };
         if (maxScope is not null && detail is not null)
         {
-            AddVendor("pcieMaxGeneration", detail.PcieMaxGeneration with { Detail = maxScope });
-            AddVendor("pcieMaxWidthLanes", detail.PcieMaxWidth with { Detail = maxScope });
+            AddVendor<int>("pcieMaxGeneration", detail.PcieMaxGeneration with { Detail = maxScope });
+            AddVendor<int>("pcieMaxWidthLanes", detail.PcieMaxWidth with { Detail = maxScope });
         }
         else
         {
@@ -327,8 +327,8 @@ internal sealed partial class HardwareDetailReader
         var memory = usage?.For(gpu.Luid.Data);
         fields.Add("dedicatedUsedBytes", memory?.Dedicated ?? Value.Unsupported<long>("pdh"), usage?.TakenAtUtc);
         fields.Add("sharedUsedBytes", memory?.Shared ?? Value.Unsupported<long>("pdh"), usage?.TakenAtUtc);
-        AddVendor("vendorUsedBytes", detail?.MemoryUsedBytes is { } used ? used with { Detail = "vendorDeviceScope" } : null);
-        AddVendor("vendorTotalBytes", detail?.MemoryTotalBytes is { } total ? total with { Detail = "vendorDeviceScope" } : null);
+        AddVendor<long>("vendorUsedBytes", detail?.MemoryUsedBytes is { } used ? used with { Detail = "vendorDeviceScope" } : null);
+        AddVendor<long>("vendorTotalBytes", detail?.MemoryTotalBytes is { } total ? total with { Detail = "vendorDeviceScope" } : null);
         AddVendor("fanTargetPercent", detail?.FanTargetPercent);
         AddVendor("fanTargetRpm", detail?.FanTargetRpm);
         fields.Add("fanActualPercent", Value.Unsupported<double>("sensorhost", "fanActualUnavailable"));
@@ -365,7 +365,7 @@ internal sealed partial class HardwareDetailReader
                 {
                     return new(null, initial.Gpus.Status, "", initial.Origin);
                 }
-                id = GpuSensorMerge.FindId(gpu.Luid.Data, gpu.Details?.PciLocation.Data, available);
+                id = PcMieru.Core.Hardware.Sensors.GpuSensorMerge.FindId(gpu.Luid.Data, gpu.Details?.PciLocation.Data, available);
             }
 
             if (id is null)
