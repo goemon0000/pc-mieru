@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
+using PcMieru.Wire;
 namespace PcMieru.Core.Reporting;
 
 /// <summary>What <see cref="HardwareHistoryStore.Append"/> did with a reading.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<HardwareAppendOutcome>))]
 public enum HardwareAppendOutcome
 {
     /// <summary>The reading became a new point.</summary>

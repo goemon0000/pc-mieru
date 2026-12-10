@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
+using PcMieru.Wire;
 namespace PcMieru.Core.Reporting;
 
 /// <summary>The two kinds of part whose live values keep a history (SPEC-1208 §5.2).</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<HardwareHistoryCategory>))]
 public enum HardwareHistoryCategory
 {
     Cpu,
@@ -98,6 +101,7 @@ public sealed record HardwareLiveSample(string TopologyGeneration, IReadOnlyDict
 public sealed record HardwareTopology(string Generation, IReadOnlyList<string> DeviceIds);
 
 /// <summary>Why a series starts a new segment at a point. Differences are never taken across a cut.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<HardwareSegmentCut>))]
 public enum HardwareSegmentCut
 {
     /// <summary>The first point of the series.</summary>

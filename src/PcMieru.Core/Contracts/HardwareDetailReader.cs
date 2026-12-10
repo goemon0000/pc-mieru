@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using PcMieru.Wire;
 using System.Text.Json.Nodes;
 using PcMieru.Core.Hardware.Model;
 
@@ -9,6 +11,7 @@ public interface IReadOnlyHardwareDetails
     Task<HardwareDetailPage> ReadAsync(HardwareDetailQuery query, CancellationToken ct = default);
 }
 
+[JsonConverter(typeof(CamelCaseEnumConverter<HardwareDetailView>))]
 public enum HardwareDetailView { Static, Live }
 
 public sealed record HardwareDetailQuery(
