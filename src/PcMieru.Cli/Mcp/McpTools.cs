@@ -205,7 +205,7 @@ internal sealed class McpTools
             new(
                 "get_hardware_history",
                 "Hardware history",
-                "The live values of one CPU or GPU metric this MCP session has already observed (through get_hardware_details with view=live, or an earlier observeSec), as a series of points oldest first, at most 120 seconds back and 60 points. "
+                "The live values of one CPU or GPU metric this MCP session has already observed (recorded only while an observeSec above 0 call of this tool observes the series; get_hardware_details does not record into it), as a series of points oldest first, at most 120 seconds back and 60 points. "
                 + "category (cpu or gpu), deviceId (an id this session gave: cpu, or a GPU id from the live view) and metric are required. "
                 + "CPU metrics: effectiveClockMhz, packagePowerWatts. GPU metrics: graphicsClockMhz, memoryClockMhz, dedicatedUsedBytes, fanTargetRpm, fanActualRpm, powerWatts, temperatureCelsius, hotspotCelsius. "
                 + "windowSec (default 120) is how far back, limit (default 30) how many of the newest points. observeSec 0 (default) samples nothing and returns what is there; 1 to 30 observes this one series for that long (one point every two seconds) and then returns its newest points. "

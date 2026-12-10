@@ -24,6 +24,9 @@ internal sealed class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
         "OTHER", "HD15", "SVIDEO", "COMPOSITE_VIDEO", "COMPONENT_VIDEO", "DVI", "HDMI", "LVDS", "D_JPN",
         "SDI", "DISPLAYPORT_EXTERNAL", "DISPLAYPORT_EMBEDDED", "UDI_EXTERNAL", "UDI_EMBEDDED", "SDTVDONGLE",
         "MIRACAST", "INDIRECT_WIRED", "INDIRECT_VIRTUAL", "DISPLAYPORT_USB_TUNNEL", "INTERNAL",
+        // Core's Technology() answers UNKNOWN for a value it does not map, and the GUI shows it as it is. Keep it ok here
+        // too, so MCP does not read the same Core value as "API unavailable".
+        "UNKNOWN",
     ];
 
     private static readonly string[] ReasonCodes =
@@ -157,7 +160,9 @@ internal sealed class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
             ValueStatus.Denied => "accessDenied",
             ValueStatus.Timeout => "deadlineExceeded",
             ValueStatus.Gone => "topologyChanged",
-            ValueStatus.Unsupported or ValueStatus.NotCollected => "apiUnavailable",
+            ValueStatus.Unsupported => "apiUnavailable",
+            // SPEC-1208 3.1: notCollected is out of range / omitted, not an unavailable API, so it carries the status only.
+            ValueStatus.NotCollected => null,
             ValueStatus.Error => "driverStatus",
             _ => null,
         }));

@@ -179,6 +179,33 @@ public class McpDisplayProtectionTests
     }
 
     [Fact]
+    public async Task An_unknown_technology_stays_ok_and_a_not_collected_field_carries_no_detail()
+    {
+        // Core's Technology() returns UNKNOWN for a value it does not map and the GUI shows it, so MCP keeps it ok (SPEC-1208 5.3).
+        // SPEC-1208 3.1: notCollected means out of range / omitted, so it must not be told as apiUnavailable.
+        var report = Report();
+        report.Displays[0] = report.Displays[0] with
+        {
+            OutputTechnology = Value.Ok("UNKNOWN", Private),
+            ConnectorType = Value.Ok("UNKNOWN", Private),
+            HdcpCapability = Value.NotCollected<bool>(Private, Private),
+            HdcpActual = Value.Unsupported<bool>(Private, Private),
+        };
+        var response = await CallAsync(new Reader(_ => Task.FromResult(report)), McpRun.Call("c", Tool));
+        var row = Data(response)["displays"]![0]!;
+        Assert.Equal("ok", (string?)row["outputTechnology"]!["status"]);
+        Assert.Equal("UNKNOWN", (string?)row["outputTechnology"]!["value"]);
+        Assert.Equal("ok", (string?)row["connectorType"]!["status"]);
+        Assert.Equal("UNKNOWN", (string?)row["connectorType"]!["value"]);
+        Assert.Null(row["connectorType"]!["detail"]);
+        Assert.Equal("notCollected", (string?)row["hdcpCapability"]!["status"]);
+        Assert.Null(row["hdcpCapability"]!["detail"]);
+        Assert.Equal("unsupported", (string?)row["hdcpActual"]!["status"]);
+        Assert.Equal("apiUnavailable", (string?)row["hdcpActual"]!["detail"]);
+        AssertPrivateDataAbsent(response);
+    }
+
+    [Fact]
     public async Task A_route_timeout_preserves_the_baseline_but_a_baseline_timeout_is_an_error()
     {
         var report = Report();
