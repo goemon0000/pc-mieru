@@ -31,9 +31,14 @@ internal static class HardwareDetailsTool
         }
         """)!.AsObject();
 
-    public static async Task<JsonNode?> RunAsync(IReadOnlyHardwareDetails? reader, JsonNode? args, CancellationToken ct)
+    public static Func<CancellationToken, Task<JsonNode?>> Prepare(IReadOnlyHardwareDetails? reader, JsonNode? args)
     {
         var query = Parse(args);
+        return ct => RunAsync(reader, query, ct);
+    }
+
+    private static async Task<JsonNode?> RunAsync(IReadOnlyHardwareDetails? reader, HardwareDetailQuery query, CancellationToken ct)
+    {
         if (reader is null)
         {
             throw new ToolException("hardware details are unavailable in this session");
@@ -44,7 +49,7 @@ internal static class HardwareDetailsTool
         {
             throw new ToolException(query.DeviceId is not null
                 ? "gone: deviceId is unavailable in this topology or view; request the current list without deviceId"
-                : "gone: hardware topology changed during the read; request the current list from offset 0");
+                : "gone: hardware topology changed; request the current list from offset 0");
         }
         if (page.ItemsState == ValueStatus.Timeout && page.Items.Count == 0)
         {

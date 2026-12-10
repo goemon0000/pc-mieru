@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using PcMieru.Cli.Mcp;
@@ -59,9 +60,25 @@ public class McpHardwareDetailsTests
         var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Request("tools", "tools/list"));
         var tool = McpRun.Reply(messages, "tools")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == Tool)!;
         Assert.True((bool)tool["annotations"]!["readOnlyHint"]!);
-        Assert.True(JsonNode.DeepEquals(HardwareDetailsTool.InputSchema(), tool["inputSchema"]));
-        Assert.Equal("category", (string?)tool["inputSchema"]!["required"]![0]);
-        Assert.False((bool)tool["inputSchema"]!["additionalProperties"]!);
+        var expectedSchema = JsonNode.Parse("""
+            {
+              "type":"object",
+              "properties":{
+                "category":{"type":"string","enum":["cpu","memory","board","gpu"]},
+                "view":{"type":"string","enum":["static","live"],"default":"static"},
+                "deviceId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$"},
+                "offset":{"type":"integer","minimum":0,"maximum":4096,"default":0},
+                "limit":{"type":"integer","minimum":1,"maximum":32,"default":8}
+              },
+              "required":["category"],
+              "additionalProperties":false,
+              "allOf":[
+                {"if":{"required":["view"],"properties":{"view":{"const":"live"}}},"then":{"properties":{"category":{"enum":["cpu","gpu"]}}}},
+                {"if":{"required":["deviceId"]},"then":{"not":{"anyOf":[{"required":["offset"]},{"required":["limit"]}]}}}
+              ]
+            }
+            """);
+        Assert.True(JsonNode.DeepEquals(expectedSchema, tool["inputSchema"]), tool["inputSchema"]!.ToJsonString());
     }
 
     [Fact]
@@ -104,6 +121,56 @@ public class McpHardwareDetailsTests
         Assert.Contains("gone", (string)foreign["content"]![0]!["text"]!, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_topology_change_rejects_continuations_until_the_list_restarts()
+    {
+        using var services = McpRun.Services();
+        using var input = new LiveInput();
+        using var sink = new LineSink();
+        var reader = services.OpenHardwareDetails();
+        var run = new McpServer(services.Insights, services.Redactor, "test", McpRun.EmptyHistory(), new NoPartyView(), reader)
+            .RunAsync(input, sink, CancellationToken.None);
+        const string start = """{"category":"memory","limit":2}""";
+        const string continuation = """{"category":"memory","offset":2,"limit":2}""";
+        input.Send(McpRun.Initialize);
+        input.Send(McpRun.Call("first", Tool, start));
+        await sink.WaitForLinesAsync(2);
+        var first = Data(McpRun.Reply(sink.Messages, "first"));
+        Assert.Equal(2, (int)first["nextOffset"]!);
+
+        // Simulate a different previous hardware signature without changing the host's inventory.
+        var track = typeof(HardwareDetailReader).GetMethod("Track", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        track.Invoke(reader, [HardwareCategory.Memory, "previous-memory-layout"]);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var id = $"stale-{i}";
+            input.Send(McpRun.Call(id, Tool, continuation));
+            await sink.WaitForLinesAsync(3 + i);
+            var stale = McpRun.Reply(sink.Messages, id);
+            Assert.True((bool)stale["result"]!["isError"]!);
+            Assert.Contains("gone:", ContentText(stale), StringComparison.Ordinal);
+            Assert.Contains("offset 0", ContentText(stale), StringComparison.Ordinal);
+            Assert.Null(stale["result"]!["structuredContent"]);
+        }
+
+        input.Send(McpRun.Call("restart", Tool, start));
+        await sink.WaitForLinesAsync(5);
+        var restart = Data(McpRun.Reply(sink.Messages, "restart"));
+        Assert.True((long)restart["topologyGeneration"]! > (long)first["topologyGeneration"]!);
+        Assert.Equal(2, (int)restart["nextOffset"]!);
+        Assert.NotEqual((string?)first["items"]![0]!["deviceId"], (string?)restart["items"]![0]!["deviceId"]);
+
+        input.Send(McpRun.Call("next", Tool, continuation));
+        await sink.WaitForLinesAsync(6);
+        var next = Data(McpRun.Reply(sink.Messages, "next"));
+        Assert.Equal((long)restart["topologyGeneration"]!, (long)next["topologyGeneration"]!);
+        Assert.NotEqual((string?)restart["items"]![0]!["deviceId"], (string?)next["items"]![0]!["deviceId"]);
+        Assert.Null(next["nextOffset"]);
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
     [Theory]
     [InlineData("cpu", "static", "cpuSocket", "cpuidBaseMhz")]
     [InlineData("cpu", "live", "cpuAggregate", "packagePowerWatts")]
@@ -123,6 +190,14 @@ public class McpHardwareDetailsTests
         Assert.Equal(kind, (string?)item["kind"]);
         var measurement = item["fields"]![field]!;
         Assert.NotNull(measurement["reading"]!["source"]);
+        if (category == "gpu" && view == "static")
+        {
+            var vramType = item["fields"]!["vramType"]!["reading"]!;
+            Assert.Equal("unsupported", (string?)vramType["status"]);
+            Assert.Equal("sensorhost", (string?)vramType["source"]);
+            Assert.Equal("liveOnly", (string?)vramType["detail"]);
+            Assert.Null(vramType["value"]);
+        }
         if (field == "packagePowerWatts")
         {
             Assert.Equal(0d, (double)measurement["reading"]!["value"]!);
@@ -265,13 +340,21 @@ public class McpHardwareDetailsTests
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         input.Send(McpRun.Call("busy", Tool, """{"category":"cpu"}"""));
         await sink.WaitForLinesAsync(2);
-        Assert.True((bool)McpRun.Reply(sink.Messages, "busy")["result"]!["isError"]!);
+        var busy = McpRun.Reply(sink.Messages, "busy");
+        Assert.True((bool)busy["result"]!["isError"]!);
+        Assert.Contains("call again", ContentText(busy), StringComparison.Ordinal);
+
+        input.Send(McpRun.Call("invalid", Tool, """{"category":"cpu","offset":4097}"""));
+        await sink.WaitForLinesAsync(3);
+        var invalid = McpRun.Reply(sink.Messages, "invalid");
+        Assert.True((bool)invalid["result"]!["isError"]!);
+        Assert.Equal("argument 'offset' must be from 0 to 4096", ContentText(invalid));
         Assert.Equal(0, reader.Calls);
 
         release.SetResult();
-        await sink.WaitForLinesAsync(3);
-        input.Send(McpRun.Call("retry", Tool, """{"category":"cpu"}"""));
         await sink.WaitForLinesAsync(4);
+        input.Send(McpRun.Call("retry", Tool, """{"category":"cpu"}"""));
+        await sink.WaitForLinesAsync(5);
         Assert.Empty(Data(McpRun.Reply(sink.Messages, "retry"))["items"]!.AsArray());
         input.Finish();
         await run.WaitAsync(TimeSpan.FromSeconds(15));

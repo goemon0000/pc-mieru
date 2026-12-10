@@ -81,6 +81,10 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
         var cpus = category == HardwareCategory.Cpu ? ReadLogicalCpus() : [];
         var signature = category == HardwareCategory.Memory ? MemorySignature() : CpuSignature(cpus);
         var (generation, changed) = Track(category, signature);
+        if (changed && query.Offset > 0)
+        {
+            return new(_options.Clock(), generation, ValueStatus.Gone, []);
+        }
         _static ??= _options.ForceFakes ? FakeStaticParts.CreateSession() : new StaticPartsSession();
         ct.ThrowIfCancellationRequested();
         // The MCP waiter is cancellable. Keep this worker occupied until an already
@@ -98,7 +102,7 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
                 return new(_options.Clock(), generation, missing.Status, []);
             }
 
-            var selected = Select(query, generation, changed, slots, s => s.Id);
+            var selected = Select(query, generation, slots, s => s.Id);
             items = Map(selected.Rows, "memorySlot", s => HardwareDetailFields.StaticParts(category, details, s));
             nextOffset = selected.NextOffset;
         }
@@ -112,7 +116,7 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
             }
 
             var sockets = Enumerable.Range(0, packages ?? 1).ToArray();
-            var selected = Select(query, generation, changed, sockets, i => "static:" + i);
+            var selected = Select(query, generation, sockets, i => "static:" + i);
             items = Map(selected.Rows, category == HardwareCategory.Cpu ? "cpuSocket" : "board", _ =>
             {
                 var fields = HardwareDetailFields.StaticParts(category, details, unmappedSocket: packages > 1);
@@ -239,7 +243,7 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
             query.DeviceId is not null && items.Length == 0 ? ValueStatus.Gone : ValueStatus.Ok, items, nextOffset);
     }
 
-    private (IReadOnlyList<(string Id, T Row)> Rows, int? NextOffset) Select<T>(HardwareDetailQuery query, long generation, bool changed,
+    private (IReadOnlyList<(string Id, T Row)> Rows, int? NextOffset) Select<T>(HardwareDetailQuery query, long generation,
         IReadOnlyList<T> rows, Func<T, string> rawKey)
     {
         string Id(T row) => Convert.ToHexString(HMACSHA256.HashData(_idSecret,
@@ -248,7 +252,7 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
         {
             return (rows.Select(row => (Id: Id(row), Row: row)).Where(pair => pair.Id == requested).ToArray(), null);
         }
-        var offset = changed ? 0 : query.Offset;
+        var offset = query.Offset;
         return (rows.Skip(offset).Take(query.Limit).Select(row => (Id(row), row)).ToArray(),
             offset + query.Limit < rows.Count ? offset + query.Limit : null);
     }

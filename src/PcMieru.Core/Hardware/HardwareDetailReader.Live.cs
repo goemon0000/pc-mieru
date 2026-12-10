@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
@@ -14,8 +15,12 @@ internal sealed partial class HardwareDetailReader
     {
         var cpus = ReadLogicalCpus();
         var (generation, changed) = Track(HardwareCategory.Cpu, CpuSignature(cpus));
+        if (changed && query.Offset > 0)
+        {
+            return new(_options.Clock(), generation, ValueStatus.Gone, []);
+        }
         var targets = new LogicalCpu?[] { null }.Concat(cpus).ToArray();
-        var selected = Select(query, generation, changed, targets,
+        var selected = Select(query, generation, targets,
             c => c is null ? "cpu:aggregate" : FormattableString.Invariant($"cpu:logical:{c.Group}:{c.Number}"));
         if (selected.Rows.Count == 0)
         {
@@ -161,6 +166,10 @@ internal sealed partial class HardwareDetailReader
         var adapters = scan?.Adapters.Where(a => !a.IsSoftware).OrderBy(a => a.LuidText, StringComparer.Ordinal).ToArray() ?? [];
         var signature = GpuSignature(adapters);
         var (generation, changed) = Track(HardwareCategory.Gpu, signature);
+        if (changed && query.Offset > 0)
+        {
+            return new(_options.Clock(), generation, ValueStatus.Gone, []);
+        }
         var gpus = _options.ForceFakes ? (await _hardware.GetAsync(HardwareCategory.Gpu, ct).ConfigureAwait(false)).Gpus
             : !live && _staticGpus is { } cached ? cached : GpuCollector.Collect(adapters, requireUniquePnp: true);
         var gpuFactsAt = new DateTimeOffset(_options.Clock());
@@ -169,7 +178,7 @@ internal sealed partial class HardwareDetailReader
             return new(_options.Clock(), generation, gpus.Status, []);
         }
 
-        var selected = Select(query, generation, changed, found, g => g.Luid.Data ?? string.Empty);
+        var selected = Select(query, generation, found, g => g.Luid.Data ?? string.Empty);
         if (!live && _staticGpus is null && selected.Rows.Count > 0)
         {
             // The existing base frame supplies VBIOS and static vendor metadata. Only the live
@@ -190,19 +199,33 @@ internal sealed partial class HardwareDetailReader
             {
                 _staticGpus = gpus;
             }
-            selected = Select(query, generation, changed, gpus.Data!, g => g.Luid.Data ?? string.Empty);
+            selected = Select(query, generation, gpus.Data!, g => g.Luid.Data ?? string.Empty);
         }
 
         HardwareDetailItem[] items;
         if (live && selected.Rows.Count > 0)
         {
             var usage = _options.ForceFakes ? null : GpuDetailMemory.Read(ct);
+            var vendorTime = TimeSpan.FromSeconds(5.5);
+            var vendorStart = Stopwatch.GetTimestamp();
             using var vendorBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            vendorBudget.CancelAfter(TimeSpan.FromSeconds(5.5));
+            vendorBudget.CancelAfter(vendorTime);
             var rows = new List<HardwareDetailItem>(selected.Rows.Count);
-            foreach (var (id, gpu) in selected.Rows)
+            for (var i = 0; i < selected.Rows.Count; i++)
             {
-                var fields = await GpuLiveFieldsAsync(gpu, gpuFactsAt, usage, vendorBudget.Token).ConfigureAwait(false);
+                var (id, gpu) = selected.Rows[i];
+                using var perGpuBudget = CancellationTokenSource.CreateLinkedTokenSource(vendorBudget.Token);
+                // Reuse time saved by earlier reads without letting one GPU consume the whole page budget.
+                var remaining = vendorTime - Stopwatch.GetElapsedTime(vendorStart);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    perGpuBudget.Cancel();
+                }
+                else
+                {
+                    perGpuBudget.CancelAfter(remaining / (selected.Rows.Count - i));
+                }
+                var fields = await GpuLiveFieldsAsync(gpu, gpuFactsAt, usage, perGpuBudget.Token).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 rows.Add(new(id, "gpu", fields.Fields));
             }
@@ -248,7 +271,7 @@ internal sealed partial class HardwareDetailReader
         fields.Add("vbios", gpu.Vbios);
         fields.Add("dedicatedBytes", gpu.DedicatedBytes);
         fields.Add("sharedBytes", gpu.SharedBytes);
-        fields.Add("vramType", Value.Unsupported<string>("sensorhost"));
+        fields.Add("vramType", Value.Unsupported<string>("sensorhost", "liveOnly"));
         fields.Add("pcieMaxGeneration", gpu.Details?.PcieMaxGeneration ?? Value.Unsupported<int>("setupapi"));
         fields.Add("pcieMaxWidthLanes", gpu.Details?.PcieMaxWidth ?? Value.Unsupported<int>("setupapi"));
         return fields;

@@ -15,7 +15,14 @@ internal sealed record McpTool(
     string Description,
     JsonObject InputSchema,
     bool Observes,
-    Func<JsonNode?, CancellationToken, Task<JsonNode?>> Run);
+    Func<JsonNode?, Func<CancellationToken, Task<JsonNode?>>> Prepare)
+{
+    public McpTool(string name, string title, string description, JsonObject inputSchema, bool observes,
+        Func<JsonNode?, CancellationToken, Task<JsonNode?>> run)
+        : this(name, title, description, inputSchema, observes, args => ct => run(args, ct))
+    {
+    }
+}
 
 /// <summary>
 /// The read-only tools. This file and the rest of Mcp/ see <see cref="IReadOnlyInsights"/>, <see cref="IReadOnlyCheckHistory"/>,
@@ -115,7 +122,7 @@ internal sealed class McpTools
                 "Detailed CPU, memory, motherboard and GPU information. Static is the default; live takes one observation of CPU or GPU. Page the list or select a deviceId from this connection. Always redacted.",
                 HardwareDetailsTool.InputSchema(),
                 true,
-                (args, ct) => HardwareDetailsTool.RunAsync(hardwareDetails, args, ct)),
+                args => HardwareDetailsTool.Prepare(hardwareDetails, args)),
             new(
                 "get_storage_health",
                 "Storage health",

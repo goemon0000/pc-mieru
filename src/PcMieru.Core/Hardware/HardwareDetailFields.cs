@@ -185,7 +185,7 @@ internal sealed partial class HardwareDetailFields
         "mapping" or "baseline" or "invalidSample" or "counterMissing" or "packageMissing" or "nominal"
             or "socketMappingUnavailable" or "dtsUnavailable" or "instantaneousClock" or "currentMultiplier"
             or "spdUnavailable" or "deviceMaximum" or "linkMaximum" or "vendorDeviceScope"
-            or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing" => detail,
+            or "liveOnly" or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing" => detail,
         _ => status switch
         {
             ValueStatus.Ok => null,

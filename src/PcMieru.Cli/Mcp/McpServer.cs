@@ -371,6 +371,11 @@ public sealed class McpServer
         }
         try
         {
+            if (details)
+            {
+                source.Token.ThrowIfCancellationRequested();
+            }
+            var run = tool.Prepare(p["arguments"]);
             if (tool.Observes)
             {
                 gateTaken = await _observing.WaitAsync(0, source.Token).ConfigureAwait(false);
@@ -382,18 +387,14 @@ public sealed class McpServer
 
             if (!details)
             {
-                var data = await tool.Run(p["arguments"], source.Token).ConfigureAwait(false);
+                var data = await run(source.Token).ConfigureAwait(false);
                 return JsonRpc.Result(id, ToolSuccess(data));
             }
 
-            if (p.TryGetPropertyValue("arguments", out var arguments) && arguments is null)
-            {
-                return Error("arguments must be an object with a category");
-            }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(source.Token);
             var startedAt = Stopwatch.GetTimestamp();
             deadline.CancelAfter(HardwareDetailsTool.Timeout);
-            var detail = await tool.Run(arguments, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+            var detail = await run(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
             var result = JsonRpc.Result(id, ToolSuccess(detail, details: true));
             var fits = FitsDetailEnvelope(result);
             deadline.Token.ThrowIfCancellationRequested();
