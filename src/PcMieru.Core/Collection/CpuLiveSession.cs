@@ -181,7 +181,8 @@ public sealed class CpuLiveSession : ICpuLiveSession
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                _reader = new PdhArrayReader(_readArray);
+                // One reader and its pinned buffer for the life of the session; Dispose lets go of it.
+                _reader ??= new PdhArrayReader(_readArray);
             }
 
             _query = query;
