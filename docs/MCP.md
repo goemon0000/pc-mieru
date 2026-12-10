@@ -75,7 +75,7 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 
 ツールの引数で伏せ字を外すことはできません（そういう引数がそもそもありません）。外した状態では、コマンドライン・ユーザー名・PC 名・シリアル・MAC・IP などがそのまま AI に渡ります。
 
-## ツール（9 つ・すべて読み取りのみ）
+## ツール（10 つ・すべて読み取りのみ）
 
 | ツール | 引数 | 返すもの |
 |---|---|---|
@@ -83,6 +83,7 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 | `list_processes` | `sort`（cpu / mem / io / gpu / name・既定 cpu）、`top`（1〜200）、`filter`（名前の部分一致・128 文字まで） | プロセスの一覧 |
 | `get_process` | `pid`（必須・0〜4294967295） | 1 つのプロセスの数値と詳細（パス・所有者・製品名・会社・署名・関連サービス・既知プロセスの説明）。コマンドラインは既定で伏せる |
 | `get_hardware` | `category`（all / cpu / memory / board / gpu / storage / network / display / audio / usb / battery / os） | 部品の情報。値ごとに状態（ok / unsupported / denied …）と出どころを持つ。取れない値を 0 にしない |
+| `get_hardware_history` | `category`（cpu / gpu・必須）、`deviceId`（必須・この MCP セッションが付けた 64 文字までの id）、`metric`（必須。cpu: effectiveClockMhz / packagePowerWatts、gpu: graphicsClockMhz / memoryClockMhz / dedicatedUsedBytes / fanTargetRpm / fanActualRpm / powerWatts / temperatureCelsius / hotspotCelsius）、`windowSec`（1〜120・既定 120）、`limit`（1〜60・既定 30）、`observeSec`（0〜30・既定 0） | **この MCP セッションの中で既に観測した**生の値の並び（`pcm-hardware-history/1`・古い順・常に伏せ字）。`observeSec` が 0 なら新しく測らずに手元の点を返し、1 以上ならその秒数だけ 2 秒おきにその系列を観測してから返す。点は 2 分・60 個まで、全体で 32 系列・1 MiB まで。取れなかった点はそのまま点として返し、0 で埋めたり補間したりしない。途切れ（5 秒超）と出どころの変化は別の区間（`segment` / `cut`）。観測の前後で構成が変わった系列は `gone`。何も無ければ `notCollected` と理由。64 KiB を超える答えは切らずに `isError`（`limit`・`windowSec` を小さくする） |
 | `get_storage_health` | なし | ドライブごとの健康（温度・使用率・予備領域・書き込み量など）。読めないものは `denied` / `unsupported` のまま |
 | `diagnose` | `duration`（1〜30 秒・既定 5） | その時間だけ観測し、観察（根拠つき）と上位プロセスを返す |
 | `get_report` | `duration`（0〜30 秒・既定 5） | GUI・CLI の `pcmi report` と同じ診断レポート（伏せ字つき） |
@@ -134,7 +135,7 @@ PC の確認（システム・CPU・メモリ・ストレージ・GPU）が保�
 | 1 回の結果の大きさ | 1,000,000 文字まで。超えたら `isError`（`top`・`limit`・`filter` などで減らす）を返す |
 | バッチ | 1〜16 件。空・17 件以上は `-32600` |
 | 1 回の呼び出し | 45 秒で打ち切り、`isError`（時間切れ）を返す |
-| 同時に走る観測 | 1 つ。観測を伴うツール（`get_system_summary`・`list_processes`・`get_process`・`diagnose`・`get_report`）を重ねて呼ぶと、後の呼び出しは「別の観測が走っています」という `isError` を返す。観測を伴わない `get_hardware`・`get_storage_health`・`get_check_history`・`get_parts_life` は止まらない |
+| 同時に走る観測 | 1 つ。観測を伴うツール（`get_system_summary`・`list_processes`・`get_process`・`diagnose`・`get_report`・`get_hardware_history`）を重ねて呼ぶと、後の呼び出しは「別の観測が走っています」という `isError` を返す。観測を伴わない `get_hardware`・`get_storage_health`・`get_check_history`・`get_parts_life` は止まらない |
 | キャンセル | `notifications/cancelled`（`requestId`）で、走っている呼び出しを止める。止めた呼び出しには返事を返さない。キャンセルが呼び出しの直後の行でも取りこぼさない |
 | 終了 | クライアントが stdin を閉じると、走っている呼び出しの返事を書いてから終わる |
 | プロトコルの版 | `2025-06-18`・`2025-03-26`・`2024-11-05`。相手が挙げた版が対応表にあればそれを、無ければ `2025-06-18` を返す。`title`・`annotations`・`structuredContent` はそれを定義した版にだけ付ける |
