@@ -119,6 +119,38 @@ public class MeasureTests
     }
 
     [Fact]
+    public void The_gc_diagnostic_is_one_json_line_that_is_not_a_mark()
+    {
+        var lines = new List<string>();
+        var marks = new MeasureMarks(lines.Add, () => T0);
+
+        marks.GcState(3, "PerformancePage");
+
+        var line = Assert.Single(lines);
+        using var json = JsonDocument.Parse(line);
+        var root = json.RootElement;
+        Assert.Equal("gc", root.GetProperty("mark").GetString());
+        Assert.Equal(3, root.GetProperty("page").GetInt32());
+        Assert.Equal("PerformancePage", root.GetProperty("name").GetString());
+        Assert.True(root.GetProperty("committed").GetInt64() > 0);
+        Assert.Equal(3, root.GetProperty("collections").GetArrayLength());
+        Assert.True(root.GetProperty("allocated").GetInt64() > 0);
+        var generations = root.GetProperty("generations");
+        Assert.Equal(5, generations.GetArrayLength());
+        foreach (var generation in generations.EnumerateArray())
+        {
+            Assert.True(generation.GetProperty("size_after").GetInt64() >= 0);
+            Assert.True(generation.GetProperty("fragmentation_after").GetInt64() >= 0);
+        }
+
+        // It is not one of the two marks: they still come, in order, once each.
+        Assert.Empty(marks.Written);
+        Assert.False(marks.Complete);
+        marks.Painted(hasRows: true, hasCpuValues: true);
+        Assert.Equal(new[] { "first_list", "cpu_list" }, marks.Written.ToArray());
+    }
+
+    [Fact]
     public void The_cpu_mark_never_comes_before_the_rows_and_each_mark_is_written_once()
     {
         var lines = new List<string>();

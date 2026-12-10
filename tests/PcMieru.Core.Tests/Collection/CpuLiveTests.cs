@@ -151,6 +151,66 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData(9, "2026-12-10T00:00:00Z")]
+    [InlineData(0, "2026-12-10T09:00:00Z")]
+    [InlineData(-5, "2026-12-10T14:00:00Z")]
+    public void Pdh_collect_time_is_a_local_file_time(int offsetHours, string expectedUtc)
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("fixture", TimeSpan.FromHours(offsetHours), "fixture", "fixture");
+        // The same wall-clock face value that PDH writes when it is 09:00 on the wall clock.
+        var pdh = new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Unspecified).ToFileTimeUtc();
+        var result = CpuLiveSession.PdhTimeToUtc(pdh, zone, DateTimeOffset.Parse("2026-12-10T12:00:00Z"));
+        Assert.Equal(DateTimeOffset.Parse(expectedUtc), result);
+        Assert.Equal(TimeSpan.Zero, result.Offset);
+    }
+
+    [Fact]
+    public void Pdh_collect_time_uses_the_offset_in_force_when_the_sample_was_taken()
+    {
+        // US Pacific: clocks go back at 2026-11-01 09:00Z, so wall-clock 01:30 happens twice.
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");
+        var pdh = new DateTime(2026, 11, 1, 1, 30, 0, DateTimeKind.Unspecified).ToFileTimeUtc();
+        Assert.Equal(DateTimeOffset.Parse("2026-11-01T08:30:00Z"),
+            CpuLiveSession.PdhTimeToUtc(pdh, zone, DateTimeOffset.Parse("2026-11-01T08:30:01Z")));
+        Assert.Equal(DateTimeOffset.Parse("2026-11-01T09:30:00Z"),
+            CpuLiveSession.PdhTimeToUtc(pdh, zone, DateTimeOffset.Parse("2026-11-01T09:30:01Z")));
+        // Summer and winter days of the same zone differ by the saving hour.
+        var summer = new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Unspecified).ToFileTimeUtc();
+        Assert.Equal(DateTimeOffset.Parse("2026-07-01T19:00:00Z"),
+            CpuLiveSession.PdhTimeToUtc(summer, zone, DateTimeOffset.Parse("2026-07-01T19:00:01Z")));
+    }
+
+    [Fact]
+    public void Pdh_collect_time_that_is_missing_or_out_of_range_falls_back_to_now()
+    {
+        var now = DateTimeOffset.Parse("2026-12-10T00:00:00Z");
+        Assert.Equal(now, CpuLiveSession.PdhTimeToUtc(0, TimeZoneInfo.Utc, now));
+        Assert.Equal(now, CpuLiveSession.PdhTimeToUtc(long.MaxValue, TimeZoneInfo.Utc, now));
+        // The last representable instant, in a zone behind UTC, is past the end once the offset is taken off.
+        var west = TimeZoneInfo.CreateCustomTimeZone("f", TimeSpan.FromHours(-5), "f", "f");
+        Assert.Equal(now, CpuLiveSession.PdhTimeToUtc(DateTime.MaxValue.ToFileTimeUtc(), west, now));
+    }
+
+    [Fact]
+    public void Wmi_enumerator_com_object_is_released_when_the_loop_is_left_early()
+    {
+        using var stop = new CancellationTokenSource();
+        var underlying = new object();
+        var adapter = new AdapterEnumerator(underlying, stop);
+        var service = new EnumeratingService(adapter);
+        var released = new List<object>();
+        Assert.ThrowsAny<OperationCanceledException>(() => CpuThermalZones.Read(stop.Token, () => new EnumeratingLocator(service), value =>
+        {
+            if (value is not null)
+            {
+                released.Add(value);
+            }
+        }));
+        Assert.Single(released, item => item is CpuThermalZones.FinalRelease final && ReferenceEquals(final.Target, underlying));
+        Assert.Equal(1, adapter.Moves);
+    }
+
+    [Theory]
     [InlineData(0x00040004u, "WBEM_S_TIMEDOUT", ValueStatus.Timeout)]
     [InlineData(0x80041032u, "WBEM_E_CALL_CANCELLED", ValueStatus.Error)]
     [InlineData(0x80041069u, "WBEM_E_TIMED_OUT", ValueStatus.Timeout)]
@@ -254,6 +314,107 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         output.WriteLine($"Package power {Show(next.PackagePowerWatts.Measurement)}");
     }
 
+    [Fact]
+    public void Unique_values_keep_the_rows_that_appear_once_in_order_and_the_buffers_can_be_reused()
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var unique = new Dictionary<string, PdhValue>(StringComparer.OrdinalIgnoreCase);
+        CpuLiveRules.UniqueValues([new("0,1", 1, 0), new("0,0", 2, 0), new("x", 3, 0), new("X", 4, 0), new("_Total", 5, 0)], counts, unique);
+        Assert.Equal(new[] { "0,1", "0,0", "_Total" }, unique.Keys.ToArray());
+
+        // The previous sample's rows must not survive into the next one.
+        CpuLiveRules.UniqueValues([new("0,2", 6, 0)], counts, unique);
+        Assert.Equal(new[] { "0,2" }, unique.Keys.ToArray());
+        Assert.Equal(new[] { "0,1", "0,0", "_Total" }, CpuLiveRules.UniqueValues(
+            [new("0,1", 1, 0), new("0,0", 2, 0), new("x", 3, 0), new("X", 4, 0), new("_Total", 5, 0)]).Keys.ToArray());
+    }
+
+    [Fact]
+    public void A_published_sample_does_not_change_when_the_session_reads_the_next_one()
+    {
+        var calls = 0;
+        var query = new SteppingPdhQuery();
+        using var session = new CpuLiveSession(() => query, (nint counter, uint format, ref uint size, out uint count, nint buffer) =>
+        {
+            count = 0;
+            if (counter != 1)
+            {
+                size = 0;
+                return Pdh.Success;
+            }
+
+            var step = Volatile.Read(ref calls);
+            (string Name, double Value)[] rows = [("0,0", 100 + step), ("0,2", 1), ("0,1", 200 + step), ("0,2", 2), ("_Total", 150 + step)];
+            var names = (int)(rows.Length * PdhArray.ItemSize);
+            for (var index = 0; index < rows.Length; index++)
+            {
+                var row = rows[index];
+                var item = (int)(index * PdhArray.ItemSize);
+                System.Runtime.InteropServices.Marshal.WriteIntPtr(buffer, item, buffer + names);
+                System.Runtime.InteropServices.Marshal.WriteInt32(buffer, item + 8, 0);
+                System.Runtime.InteropServices.Marshal.WriteInt64(buffer, item + 16, BitConverter.DoubleToInt64Bits(row.Value));
+                var text = row.Name + "\0";
+                System.Runtime.InteropServices.Marshal.Copy(text.ToCharArray(), 0, buffer + names, text.Length);
+                names += text.Length * sizeof(char);
+            }
+
+            size = (uint)names;
+            count = (uint)rows.Length;
+            return Pdh.Success;
+        });
+
+        Interlocked.Increment(ref calls);
+        _ = session.Sample(); // the first sample has no baseline
+        Interlocked.Increment(ref calls);
+        var first = session.Sample();
+        Interlocked.Increment(ref calls);
+        var second = session.Sample();
+
+        // Duplicated names are dropped, the total row is not an instance, and the order is the order of the rows.
+        Assert.Equal(new[] { "0,0", "0,1" }, first.InstanceClocks.Select(item => item.PdhInstance).ToArray());
+        Assert.Equal(new[] { "0,0", "0,1" }, second.InstanceClocks.Select(item => item.PdhInstance).ToArray());
+        // The first sample still holds its own values after the buffers were rewritten for the second.
+        Assert.Equal(new[] { 102.0, 202.0 }, first.InstanceClocks.Select(item => item.PerformancePercent.Measurement.Data).ToArray());
+        Assert.Equal(new[] { 103.0, 203.0 }, second.InstanceClocks.Select(item => item.PerformancePercent.Measurement.Data).ToArray());
+        Assert.NotSame(first.InstanceClocks, second.InstanceClocks);
+        Assert.NotSame(first.InstanceClocks[0], second.InstanceClocks[0]);
+        // What does not change between samples is created once.
+        Assert.Same(first.InstanceClocks[0].PdhInstance, second.InstanceClocks[0].PdhInstance);
+        Assert.Same(first.InstanceClocks[0].PerformancePercent.TargetId, second.InstanceClocks[0].PerformancePercent.TargetId);
+        Assert.Equal("pdh:processor:0,1", second.InstanceClocks[1].PerformancePercent.TargetId);
+    }
+
+    private sealed class SteppingPdhQuery : ITimedPdhQuery
+    {
+        private static readonly long Start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).ToFileTimeUtc();
+        private int _adds;
+        private int _collects;
+        public bool IsOpen => true;
+        public uint OpenStatus => 0;
+
+        public nint Add(string englishPath, out uint status)
+        {
+            status = 0;
+            return ++_adds;
+        }
+
+        public uint Collect(out long localFileTime)
+        {
+            localFileTime = Start + _collects * TimeSpan.TicksPerSecond * 2;
+            return Collect();
+        }
+
+        public uint Collect()
+        {
+            _collects++;
+            return 0;
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
     private static string Show(Value<double> value) => value.IsOk ? $"{value.Data:F2} ({value.Source})" : $"{value.Status}: {value.Detail}";
     private static Dictionary<string, PdhValue> Rows(params PdhValue[] rows) => CpuLiveRules.UniqueValues(rows);
 
@@ -277,9 +438,9 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
             return Adds;
         }
 
-        public uint Collect(out long utcFileTime)
+        public uint Collect(out long localFileTime)
         {
-            utcFileTime = DateTimeOffset.UtcNow.ToFileTime();
+            localFileTime = DateTimeOffset.UtcNow.ToFileTime();
             return Collect();
         }
 
@@ -311,5 +472,40 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
             Queries++;
             return [];
         }
+    }
+
+    private sealed class EnumeratingLocator(EnumeratingService service)
+    {
+        public EnumeratingService ConnectServer(string server, string scope) => service;
+    }
+
+    private sealed class EnumeratingService(System.Collections.IEnumerator enumerator)
+    {
+        public System.Collections.IEnumerable ExecQuery(string query, string dialect, int flags) => new Items(enumerator);
+
+        private sealed class Items(System.Collections.IEnumerator enumerator) : System.Collections.IEnumerable
+        {
+            public System.Collections.IEnumerator GetEnumerator() => enumerator;
+        }
+    }
+
+    // Like the framework's COM enumerator view: a managed enumerator that wraps the native one.
+    private sealed class AdapterEnumerator(object underlying, CancellationTokenSource stop)
+        : System.Collections.IEnumerator, System.Runtime.InteropServices.ICustomAdapter
+    {
+        public int Moves { get; private set; }
+
+        public object Current => new object();
+
+        public bool MoveNext()
+        {
+            Moves++;
+            stop.Cancel();
+            return true;
+        }
+
+        public void Reset() => throw new NotSupportedException();
+
+        public object GetUnderlyingObject() => underlying;
     }
 }

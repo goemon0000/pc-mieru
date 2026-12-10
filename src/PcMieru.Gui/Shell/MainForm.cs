@@ -246,6 +246,8 @@ internal sealed class MainForm : Form
         page.Visible = true;
         page.BringToFront();
         page.OnActivated();
+        // --measure only: what the GC holds at each page switch (a diagnostic line next to the marks; nothing when not measuring).
+        _context.Measure?.GcState(index, page.GetType().Name);
     }
 
     protected override void OnHandleCreated(EventArgs e)

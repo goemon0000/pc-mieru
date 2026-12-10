@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace PcMieru.Core.Collection;
 
 internal static class CpuLiveRules
@@ -7,10 +9,35 @@ internal static class CpuLiveRules
 
     internal const string PerformanceSource = @"PDH:\Processor Information(*)\% Processor Performance";
 
-    internal static Dictionary<string, PdhValue> UniqueValues(IReadOnlyList<PdhValue> rows) =>
-        rows.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
-            .Where(group => group.Count() == 1)
-            .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
+    internal static Dictionary<string, PdhValue> UniqueValues(IReadOnlyList<PdhValue> rows)
+    {
+        var unique = new Dictionary<string, PdhValue>(StringComparer.OrdinalIgnoreCase);
+        UniqueValues(rows, new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase), unique);
+        return unique;
+    }
+
+    /// <summary>
+    /// The same rule with buffers the caller keeps between samples: a name that appears once (ignoring case) is kept,
+    /// in the order the rows came. <paramref name="counts"/> and <paramref name="unique"/> are cleared first.
+    /// </summary>
+    internal static void UniqueValues(IReadOnlyList<PdhValue> rows, Dictionary<string, int> counts, Dictionary<string, PdhValue> unique)
+    {
+        counts.Clear();
+        unique.Clear();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            CollectionsMarshal.GetValueRefOrAddDefault(counts, rows[i].Name, out _)++;
+        }
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (counts[row.Name] == 1)
+            {
+                unique.Add(row.Name, row);
+            }
+        }
+    }
 
     // The PerfLib example enumerates names but supplies no mapping from the node-local index
     // to a PROCESSOR_NUMBER. Matching name sets cannot establish that correspondence.
@@ -20,28 +47,46 @@ internal static class CpuLiveRules
         : state;
 
     internal static InstanceCpuClock[] InstanceClocks(
-        IReadOnlyDictionary<string, PdhValue> performance,
-        Value<double> state, DateTimeOffset utc, double intervalMs)
+        Dictionary<string, PdhValue> performance,
+        Value<double> state, DateTimeOffset utc, double intervalMs,
+        IReadOnlyDictionary<string, string>? targets = null)
     {
         if (performance.Count == 0)
         {
             return [];
         }
 
-        var estimate = Value.Unsupported<double>(ClockSource, "mapping");
-        return [.. performance.Values
-            .Where(row => !row.Name.EndsWith("_Total", StringComparison.OrdinalIgnoreCase))
-            .Select(row =>
+        var wanted = 0;
+        foreach (var row in performance.Values)
+        {
+            if (!row.Name.EndsWith("_Total", StringComparison.OrdinalIgnoreCase))
             {
-                var percent = state.IsOk && intervalMs > 0
-                    && row.IsValid && double.IsFinite(row.Value) && row.Value >= 0
-                    ? Value.Ok(row.Value, PerformanceSource)
-                    : state.IsOk ? Value.Failed<double>(PerformanceSource, "invalidSample")
-                    : state with { Source = PerformanceSource };
-                var target = "pdh:processor:" + row.Name;
-                return new InstanceCpuClock(row.Name, new(target, utc, intervalMs, estimate),
-                    new(target, utc, intervalMs, percent));
-            })];
+                wanted++;
+            }
+        }
+
+        var estimate = Value.Unsupported<double>(ClockSource, "mapping");
+        var clocks = new InstanceCpuClock[wanted];
+        var next = 0;
+        foreach (var row in performance.Values)
+        {
+            if (row.Name.EndsWith("_Total", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var percent = state.IsOk && intervalMs > 0
+                && row.IsValid && double.IsFinite(row.Value) && row.Value >= 0
+                ? Value.Ok(row.Value, PerformanceSource)
+                : state.IsOk ? Value.Failed<double>(PerformanceSource, "invalidSample")
+                : state with { Source = PerformanceSource };
+            // The target text of an instance does not change, so the session hands the same string every sample.
+            var target = targets is not null && targets.TryGetValue(row.Name, out var known) ? known : "pdh:processor:" + row.Name;
+            clocks[next++] = new InstanceCpuClock(row.Name, new(target, utc, intervalMs, estimate),
+                new(target, utc, intervalMs, percent));
+        }
+
+        return clocks;
     }
 
     internal static Value<double> Estimate(

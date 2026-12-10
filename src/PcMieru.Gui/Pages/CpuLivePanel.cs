@@ -8,6 +8,7 @@ internal sealed partial class CpuLivePanel : Panel
     private readonly Func<ICpuLiveSession> _open;
     private readonly Func<long> _now;
     private readonly bool _manualSampling;
+    private readonly bool _ownThermalSession;
     private readonly Func<CancellationToken, CpuLiveRead, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? _readThermal;
     private readonly WrapLabel _rows = new() { Name = "cpuLiveRows", UseMnemonic = false };
     private readonly WrapLabel _notes = new() { UseMnemonic = false };
@@ -15,6 +16,15 @@ internal sealed partial class CpuLivePanel : Panel
     private CpuLiveSample? _latest;
     private (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? _thermal;
     private ValueStatus _pdhStatus = ValueStatus.NotCollected;
+    // What the rows were last formatted from. The same inputs give the same text, so nothing is formatted again.
+    private bool _rendered;
+    private CpuLiveSample? _renderedLatest;
+    private ValueStatus _renderedStatus;
+    private CpuLiveValue? _renderedThermalState;
+    private IReadOnlyList<CpuLiveValue>? _renderedZones;
+    internal static int FormatPasses;
+    // Keeps the text of each row it built, so that a sample changes only the rows that changed.
+    private readonly CpuLiveRowFormatter _formatter = new();
 
     public CpuLivePanel(GuiContext context, int padding,
         Func<CancellationToken, CpuLiveRead, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? readThermal = null,
@@ -26,9 +36,12 @@ internal sealed partial class CpuLivePanel : Panel
         var fakes = context.Services.Options.ForceFakes;
         _open = context.CpuLiveSessionFactory ?? (fakes
             ? static () => new FakeSession() : static () => new CpuLiveSession());
+        // The product reads through a WMI connection that each sampling run makes once and closes at its end;
+        // a reader that is passed in (a test) or a fixture keeps its own way of reading.
+        _ownThermalSession = readThermal is null && context.CpuThermalReader is null && !fakes;
         _readThermal = readThermal ?? (context.CpuThermalReader is { } fixture
             ? (token, read) => CpuLiveRead.Call(read, token, () => fixture(token))
-            : fakes ? null : CpuThermalZones.Read);
+            : null);
         Name = "perfCpuLive";
         Dock = DockStyle.Bottom;
         SetStyle(ControlStyles.Selectable, true);
@@ -54,7 +67,8 @@ internal sealed partial class CpuLivePanel : Panel
         {
             // The worker posts via this handle, even before the panel first receives focus.
             _ = Handle;
-            _run = new SamplingRun(this, _open, _readThermal);
+            var connection = _ownThermalSession ? new CpuThermalZones.Session() : null;
+            _run = new SamplingRun(this, _open, connection is null ? _readThermal : connection.Read, connection);
             _run.Start();
         }
         else
@@ -78,16 +92,36 @@ internal sealed partial class CpuLivePanel : Panel
     public void ApplyLanguage()
     {
         AccessibleName = Strings.Get("gui.perf.live.details");
-        _notes.Text = FormatNotes();
+        var notes = FormatNotes();
+        if (_notes.Text != notes)
+        {
+            _notes.Text = notes;
+        }
+
+        // The texts depend on the language, which is not one of the inputs below.
+        _rendered = false;
+        _formatter.Reset();
         RenderPoint();
     }
 
-    private void RenderPoint()
+    internal void RenderPoint()
     {
-        var text = FormatValues(_latest, _pdhStatus, _thermal);
-        if (_rows.Text != text)
+        var thermalState = _thermal?.State;
+        var zones = _thermal?.Zones;
+        if (_rendered && ReferenceEquals(_renderedLatest, _latest) && _renderedStatus == _pdhStatus
+            && ReferenceEquals(_renderedThermalState, thermalState) && ReferenceEquals(_renderedZones, zones))
         {
-            _rows.Text = text;
+            return;
+        }
+
+        (_rendered, _renderedLatest, _renderedStatus, _renderedThermalState, _renderedZones) =
+            (true, _latest, _pdhStatus, thermalState, zones);
+        FormatPasses++;
+        var text = _formatter.Format(_latest, _pdhStatus, _thermal);
+        // The builder is compared with what is shown, so an unchanged text makes no string at all.
+        if (!text.Equals(_rows.Text.AsSpan()))
+        {
+            _rows.Text = text.ToString();
         }
     }
 
@@ -143,80 +177,8 @@ internal sealed partial class CpuLivePanel : Panel
         string.Format(CultureInfo.CurrentCulture, Strings.Get(key), args);
 
     private static string FormatValues(CpuLiveSample? point, ValueStatus pdhStatus,
-        (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? thermal)
-    {
-        static string Number(double n) => n.ToString("0.#", CultureInfo.CurrentCulture);
-        var pending = Value.NotCollected<double>("none", "baseline");
-        var pdh = pdhStatus == ValueStatus.NotCollected ? pending : Value.Missing<double>(pdhStatus, "PDH");
-
-        string Display(Value<double> value, string unit, string? reason = null)
-        {
-            if (value.TryGet(out var number))
-            {
-                return Number(number) + " " + unit;
-            }
-
-            var status = value.Status switch
-            {
-                ValueStatus.Unsupported => "gui.perf.live.unsupported",
-                ValueStatus.Denied => "gui.perf.live.denied",
-                ValueStatus.Timeout => "gui.perf.live.timeout",
-                ValueStatus.Gone => "gui.perf.live.gone",
-                ValueStatus.Error => "gui.perf.live.error",
-                _ => "gui.perf.live.notCollected",
-            };
-            var detail = reason ?? value.Detail;
-            return detail is "instantaneousClock" or "currentMultiplier" or "dtsUnavailable" or "mapping" or "nominal"
-                or "invalidSample" or "baseline" or "counterMissing" or "instanceMissing" or "packageMissing" or "zoneMissing" or "zoneUnits" or "zoneClassMissing"
-                ? FormatText("gui.perf.live.withReason", Strings.Get(status), Strings.Get("gui.perf.live." + detail))
-                : Strings.Get(status);
-        }
-
-        var celsius = Strings.Get("gui.perf.live.celsius");
-        var zones = thermal?.Zones ?? point?.ThermalZones ?? [];
-        var zoneText = zones.Count == 0 ? Display(thermal?.State.Measurement ?? point?.ThermalZoneState.Measurement ?? pending, celsius)
-            : string.Join("  ", zones.Select(zone => FormatText("gui.perf.live.zone", zone.TargetId[CpuThermalZones.TargetPrefix.Length..],
-                Display(zone.Measurement, celsius))));
-        var rows = new List<string>
-        {
-            FormatText("gui.perf.live.row", Strings.Get("gui.perf.live.power"), Display(point?.PackagePowerWatts.Measurement ?? pdh, "W")),
-            FormatText("gui.perf.live.row", Strings.Get("gui.perf.live.thermal"), zoneText),
-            "",
-        };
-        var clocks = point?.Clocks ?? [];
-        if (clocks.Count == 0)
-        {
-            rows.Add(FormatText("gui.perf.live.row", Strings.Get("gui.perf.live.estimate"), Display(point?.ClockState.Measurement ?? pdh, "MHz")));
-        }
-        else
-        {
-            rows.Add(Strings.Get("gui.perf.live.estimate"));
-            var hybrid = clocks.Select(clock => clock.EfficiencyClass).Distinct().Count() > 1;
-            foreach (var core in clocks.GroupBy(clock => clock.Core).OrderBy(core => core.Key))
-            {
-                var label = FormatText("gui.perf.live.physicalCore", Number(core.Key));
-                if (hybrid)
-                {
-                    label += " " + FormatText("gui.perf.live.efficiency", Number(core.First().EfficiencyClass));
-                }
-
-                var values = core.Select(clock => FormatText("gui.perf.live.logicalCpu", Number(clock.Group), Number(clock.Number),
-                    Display(clock.ClockMhz.Measurement, "MHz") + (clock.ClockMhz.Quality == "estimated" ? " " + Strings.Get("gui.perf.live.estimated") : "")));
-                rows.Add(FormatText("gui.perf.live.row", label, string.Join("  ", values)));
-            }
-        }
-
-        if (point?.InstanceClocks is { Count: > 0 } instances)
-        {
-            rows.Add(Strings.Get("gui.perf.live.instances"));
-            foreach (var instance in instances)
-            {
-                rows.Add(FormatText("gui.perf.live.row", instance.PdhInstance, Display(instance.PerformancePercent.Measurement, "%")));
-            }
-        }
-
-        return string.Join(Environment.NewLine, rows);
-    }
+        (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? thermal) =>
+        new CpuLiveRowFormatter().Format(point, pdhStatus, thermal).ToString();
 
     private static string FormatNotes()
     {
