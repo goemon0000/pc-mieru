@@ -7,9 +7,10 @@ namespace PcMieru.SensorHost;
 /// Reads Intel GPUs through ControlLib.dll (IGCL), which Intel's graphics driver installs in the Windows system directory. Every structure,
 /// size, version, enum value and function signature used here is copied from Intel's public header at the commit pinned in <see cref="IgclAbi"/>
 /// and nothing else (the layouts are in IgclAbi.cs and tested against literals); a value the header does not document is not called.
-/// Only reading calls are made (enumerate, get properties, get state, get energy counter, get limits): no set, no overclock, no fan or power control.
+/// Only reading calls are made (enumerate, get properties, get state, get limits): no set, no overclock, no fan or power control.
 /// The library is loaded from <c>&lt;system directory&gt;\ControlLib.dll</c> by its full path and from nowhere else (<see cref="IgclPath.Resolve"/>),
-/// ctlInit gets flags 0 (no Level Zero, see <see cref="IgclAbi.InitFlags"/>), and the library is never freed: ControlLib may keep threads of its own.
+/// ctlInit gets the Level Zero flag the header says telemetry usually needs (see <see cref="IgclAbi.InitFlags"/>), every handle ctlInit gave is given back with
+/// ctlClose when a stage fails or the session finds it stale, and the library is never freed: ControlLib may keep threads of its own.
 /// A call that is not exported by this driver, or answers an error, is one value that says so; it never ends the other values.
 /// </summary>
 internal sealed unsafe partial class IgclReader
@@ -18,14 +19,13 @@ internal sealed unsafe partial class IgclReader
     // (and beside it), never in the app's folder or on PATH.
     private const uint LoadFlags = 0x00000800 | 0x00000100;
 
-    private readonly IntPtr _api;
+    private long _apiValue;
     private readonly IntPtr[] _devices;
     private readonly Exports _fn;
-    private readonly IgclEnergyTracker _energy = new();
 
     private IgclReader(IntPtr api, IntPtr[] devices, Exports fn, List<IgclDeviceFacts> facts, string loadedFrom)
     {
-        _api = api;
+        _apiValue = (long)api;
         _devices = devices;
         _fn = fn;
         Devices = facts;
@@ -40,6 +40,7 @@ internal sealed unsafe partial class IgclReader
     /// <summary>The functions of the library the app calls, looked up by exact name. Zero means this driver does not export it.</summary>
     private sealed record Exports(
         IntPtr Init,
+        IntPtr Close,
         IntPtr EnumerateDevices,
         IntPtr GetDeviceProperties,
         IntPtr PciGetProperties,
@@ -86,6 +87,7 @@ internal sealed unsafe partial class IgclReader
 
         var fn = new Exports(
             Export(library, "ctlInit"),
+            Export(library, "ctlClose"),
             Export(library, "ctlEnumerateDevices"),
             Export(library, "ctlGetDeviceProperties"),
             Export(library, "ctlPciGetProperties"),
@@ -104,9 +106,9 @@ internal sealed unsafe partial class IgclReader
             Export(library, "ctlEnumMemoryModules"),
             Export(library, "ctlMemoryGetProperties"),
             Export(library, "ctlMemoryGetState"));
-        if (fn.Init == IntPtr.Zero || fn.EnumerateDevices == IntPtr.Zero || fn.GetDeviceProperties == IntPtr.Zero)
+        if (fn.Init == IntPtr.Zero || fn.Close == IntPtr.Zero || fn.EnumerateDevices == IntPtr.Zero || fn.GetDeviceProperties == IntPtr.Zero)
         {
-            reason = "ControlLib.dll does not export ctlInit, ctlEnumerateDevices and ctlGetDeviceProperties";
+            reason = "ControlLib.dll does not export ctlInit, ctlClose, ctlEnumerateDevices and ctlGetDeviceProperties";
             return null;
         }
 
@@ -117,13 +119,51 @@ internal sealed unsafe partial class IgclReader
         init.Flags = IgclAbi.InitFlags;
         var api = IntPtr.Zero;
         var rc = ((delegate* unmanaged<CtlInitArgs*, IntPtr*, int>)fn.Init)(&init, &api);
-        if (!IgclResult.IsSuccess(rc) || api == IntPtr.Zero)
+
+        // ALREADY_INITIALIZED with a handle is a library that kept an earlier init of ours (a retry after a failed open that was not closed): the
+        // handle is used. Any other failure leaves no handle to close (ctlInit gave none), and the reason is shown with the Level Zero flag named.
+        var initialized = (IgclResult.IsSuccess(rc) || rc == IgclResult.AlreadyInitialized) && api != IntPtr.Zero;
+        if (!initialized)
         {
-            reason = "ControlLib.dll did not start: " + SensorMapping.Describe(VendorApi.Igcl, rc);
-            status = SensorMapping.StatusOf(VendorApi.Igcl, rc) == ValueStatus.Ok ? ValueStatus.Error : SensorMapping.StatusOf(VendorApi.Igcl, rc);
+            reason = "ControlLib.dll did not start (with Level Zero): " + SensorMapping.Describe(VendorApi.Igcl, rc);
+            var failed = SensorMapping.StatusOf(VendorApi.Igcl, rc);
+            status = failed == ValueStatus.Ok ? ValueStatus.Error : failed;
             return null;
         }
 
+        // From here on a handle is open: every failure path closes it (ctlClose) so a retry a minute later does not leak or stick on "already initialized".
+        var reader = Build(fn, api, gate.Path, out reason, out status);
+        if (reader is null)
+        {
+            CloseApi(fn, api);
+        }
+
+        return reader;
+    }
+
+    /// <summary>ctlClose of the API handle. The result is not used: a close that fails leaves nothing more the app can do, and the library stays loaded.</summary>
+    private static void CloseApi(Exports fn, IntPtr api)
+    {
+        if (fn.Close != IntPtr.Zero && api != IntPtr.Zero)
+        {
+            _ = ((delegate* unmanaged<IntPtr, int>)fn.Close)(api);
+        }
+    }
+
+    /// <summary>Gives the API handle back (ctlClose) when the session decides the library is stale (device lost, or its LUIDs changed). Safe to call twice.</summary>
+    public void Close()
+    {
+        var api = Interlocked.Exchange(ref _apiValue, 0);
+        if (api != 0)
+        {
+            CloseApi(_fn, (IntPtr)api);
+        }
+    }
+
+    private static IgclReader? Build(Exports fn, IntPtr api, string path, out string reason, out ValueStatus status)
+    {
+        status = ValueStatus.Unsupported;
+        int rc;
         // The handles: ask for the count, then for at most our own cap of them, and never read past what the driver gave back.
         uint total = 0;
         rc = ((delegate* unmanaged<IntPtr, uint*, IntPtr*, int>)fn.EnumerateDevices)(api, &total, null);
@@ -216,14 +256,14 @@ internal sealed unsafe partial class IgclReader
         }
 
         reason = string.Empty;
-        return new IgclReader(api, handles, fn, facts, gate.Path);
+        return new IgclReader(api, handles, fn, facts, path);
     }
 
     /// <summary>
     /// Everything the GPU detail view takes from IGCL for one device: each value is its own call group and its own result, so one that fails
     /// (an error, a function this driver lacks, a kind the GPU does not have) does not end the others.
     /// </summary>
-    public IgclDetailRaw ReadDetail(int deviceIndex, string gpuId)
+    public IgclDetailRaw ReadDetail(int deviceIndex)
     {
         if (deviceIndex < 0 || deviceIndex >= _devices.Length || _devices[deviceIndex] == IntPtr.Zero)
         {
@@ -234,7 +274,7 @@ internal sealed unsafe partial class IgclReader
         var device = _devices[deviceIndex];
         var link = ReadLink(device, out var maxGeneration, out var maxWidth);
         var (gpuMhz, memoryMhz) = ReadClocks(device);
-        var (power, limit) = ReadPower(device, gpuId);
+        var (power, limit) = ReadPower(device);
         var (vram, used, total) = ReadMemory(device);
         return new IgclDetailRaw(
             link.Generation,
@@ -473,9 +513,11 @@ internal sealed unsafe partial class IgclReader
         return IgclResult.IsSuccess(src) ? VendorNumber.Of(speed) : VendorNumber.Failed(src);
     }
 
-    // The power of the device is read only when IGCL lists exactly one power domain: the header does not say which domain is the chip's or the
-    // board's, so with more than one nothing is picked or summed.
-    private (VendorNumber Power, VendorNumber Limit) ReadPower(IntPtr device, string gpuId)
+    // The sustained power limit is read only when IGCL lists exactly one power domain: the header does not say which domain is the chip's or the
+    // board's, so with more than one nothing is picked or summed. The ENERGY COUNTER is not read at all: its power would be shown as the GPU's power
+    // and the scope of the domain is not confirmed (SPEC 3.3: chip and board are not substituted for each other), so the mapper does not use it
+    // and the call is not made. IgclEnergyTracker and IgclUnits.TryWattsFromEnergy stay, tested, for the day the scope is confirmed on hardware.
+    private (VendorNumber Power, VendorNumber Limit) ReadPower(IntPtr device)
     {
         var handles = new IntPtr[IgclAbi.MaxHandlesPerKind];
         var rc = Handles(_fn.EnumPowerDomains, device, handles, out var count);
@@ -497,47 +539,30 @@ internal sealed unsafe partial class IgclReader
             return (many, many);
         }
 
-        VendorNumber power;
-        if (_fn.PowerGetEnergyCounter == IntPtr.Zero)
-        {
-            power = VendorNumber.Missing;
-        }
-        else
-        {
-            var counter = default(CtlPowerEnergyCounter);
-            counter.Size = IgclAbi.EnergyCounterSize;
-            counter.Version = IgclAbi.StructVersion;
-            var erc = ((delegate* unmanaged<IntPtr, CtlPowerEnergyCounter*, int>)_fn.PowerGetEnergyCounter)(handles[0], &counter);
-            if (IgclResult.IsSuccess(erc))
-            {
-                power = _energy.Update(gpuId, counter.Energy, counter.Timestamp);
-            }
-            else
-            {
-                _energy.Forget(gpuId);
-                power = VendorNumber.Failed(erc);
-            }
-        }
-
-        VendorNumber limit;
+        var power = VendorNumber.Failed(IgclResult.ValueUnknown);
         if (_fn.PowerGetLimits == IntPtr.Zero)
         {
-            limit = VendorNumber.Missing;
-        }
-        else
-        {
-            var limits = default(CtlPowerLimits);
-            limits.Size = IgclAbi.PowerLimitsSize;
-            limits.Version = IgclAbi.StructVersion;
-            var lrc = ((delegate* unmanaged<IntPtr, CtlPowerLimits*, int>)_fn.PowerGetLimits)(handles[0], &limits);
-            limit = !IgclResult.IsSuccess(lrc)
-                ? VendorNumber.Failed(lrc)
-                : limits.SustainedEnabled != 0 && IgclUnits.TryWattsFromMilliwatts(limits.SustainedPowerMilliwatts, out var watts)
-                    ? VendorNumber.Of(watts)
-                    : VendorNumber.Failed(IgclResult.ValueUnknown);
+            return (power, VendorNumber.Missing);
         }
 
-        return (power, limit);
+        var limits = default(CtlPowerLimits);
+        limits.Size = IgclAbi.PowerLimitsSize;
+        limits.Version = IgclAbi.StructVersion;
+        var lrc = ((delegate* unmanaged<IntPtr, CtlPowerLimits*, int>)_fn.PowerGetLimits)(handles[0], &limits);
+        if (!IgclResult.IsSuccess(lrc))
+        {
+            return (power, VendorNumber.Failed(lrc));
+        }
+
+        // Disabled is its own answer (there is no limit to show); an enabled limit the driver gives as a number that is not usable is "not known".
+        if (limits.SustainedEnabled == 0)
+        {
+            return (power, VendorNumber.Failed(IgclResult.LimitDisabled));
+        }
+
+        return (power, IgclUnits.TryWattsFromMilliwatts(limits.SustainedPowerMilliwatts, out var watts)
+            ? VendorNumber.Of(watts)
+            : VendorNumber.Failed(IgclResult.ValueUnknown));
     }
 
     // Video memory is the one module whose location is the device. Shared system memory is not VRAM; two device modules are not summed or guessed.
