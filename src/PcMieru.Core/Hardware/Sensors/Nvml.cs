@@ -11,7 +11,7 @@ using System.Runtime.InteropServices;
 namespace PcMieru.Core.Hardware.Sensors;
 
 /// <summary>A GPU as NVML lists it. The PCI position is what joins it to the display adapter Windows lists.</summary>
-internal sealed record NvmlDevice(int Index, string Name, uint Domain, uint Bus, uint Device);
+internal sealed record NvmlDevice(int Index, string Name, uint Domain, uint Bus, uint Device, uint? Function = null);
 
 /// <summary>
 /// One NVML device by the handle the library gave for it. A handle is only meaningful for the reader that produced it. Index is where the
@@ -225,7 +225,9 @@ internal sealed unsafe class NvmlReader
                 continue;
             }
 
-            list.Add(new NvmlDevice((int)i, text, *(uint*)(pci + 16), *(uint*)(pci + 20), *(uint*)(pci + 24)));
+            uint domain = *(uint*)(pci + 16), bus = *(uint*)(pci + 20), device = *(uint*)(pci + 24);
+            var busId = Marshal.PtrToStringUTF8((IntPtr)(pci + 36)) ?? string.Empty;
+            list.Add(new NvmlDevice((int)i, text, domain, bus, device, FunctionOf(busId, domain, bus, device)));
         }
 
         return list;

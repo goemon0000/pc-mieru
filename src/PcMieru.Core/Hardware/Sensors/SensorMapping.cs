@@ -248,9 +248,66 @@ internal static partial class PciBusIds
         return true;
     }
 
+    /// <summary>"0000:01:00.0" when the function is known, else the same text as the three-number form.</summary>
+    public static string Format(uint domain, uint bus, uint device, uint? function) =>
+        function is uint f
+            ? string.Create(CultureInfo.InvariantCulture, $"{domain:x4}:{bus:x2}:{device:x2}.{f:x}")
+            : Format(domain, bus, device);
+
+    /// <summary>
+    /// Reads the bus id text with its domain and, when the text carries one, its function ("0000:01:00" has none, "0000:01:00.0" has 0).
+    /// A function that is not 0 to 7 makes the whole text unreadable.
+    /// </summary>
+    public static bool TryParseAddress(string? text, out uint domain, out uint bus, out uint device, out uint? function)
+    {
+        domain = bus = device = 0;
+        function = null;
+        if (text is null)
+        {
+            return false;
+        }
+
+        var m = FullBusId().Match(text);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        domain = uint.Parse(m.Groups["dom"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        bus = uint.Parse(m.Groups["bus"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        device = uint.Parse(m.Groups["dev"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        function = m.Groups["fn"].Success ? uint.Parse(m.Groups["fn"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) : null;
+        return true;
+    }
+
+    /// <summary>Like <see cref="TryParseLocation"/>, and gives the function when the location text names one.</summary>
+    public static bool TryParseLocationAddress(string? text, out uint bus, out uint device, out uint? function)
+    {
+        bus = device = 0;
+        function = null;
+        if (text is null)
+        {
+            return false;
+        }
+
+        var m = Location().Match(text);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        bus = uint.Parse(m.Groups["bus"].Value, CultureInfo.InvariantCulture);
+        device = uint.Parse(m.Groups["dev"].Value, CultureInfo.InvariantCulture);
+        function = m.Groups["fn"].Success ? uint.Parse(m.Groups["fn"].Value, CultureInfo.InvariantCulture) : null;
+        return true;
+    }
+
     [GeneratedRegex(@"^[0-9a-fA-F]{4}:(?<bus>[0-9a-fA-F]{2}):(?<dev>[0-9a-fA-F]{2})$")]
     private static partial Regex BusId();
 
-    [GeneratedRegex(@"^bus (?<bus>\d{1,10}), device (?<dev>\d{1,10})(, function \d{1,10})?$")]
+    [GeneratedRegex(@"^(?<dom>[0-9a-fA-F]{4,8}):(?<bus>[0-9a-fA-F]{2}):(?<dev>[0-9a-fA-F]{2})(\.(?<fn>[0-7]))?$")]
+    private static partial Regex FullBusId();
+
+    [GeneratedRegex(@"^bus (?<bus>\d{1,10}), device (?<dev>\d{1,10})(, function (?<fn>\d{1,10}))?$")]
     private static partial Regex Location();
 }

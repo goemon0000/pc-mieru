@@ -179,9 +179,14 @@ internal static class GpuSensorMerge
             }
         }
 
-        if (PciBusIds.TryParseLocation(pciLocation, out var bus, out var device))
+        if (PciBusIds.TryParseLocationAddress(pciLocation, out var bus, out var device, out var function))
         {
-            var byBus = readings.Where(r => PciBusIds.TryParse(r.Extras?.PciBusId, out var b, out var d) && b == bus && d == device).ToList();
+            // Domain, bus, device AND function. The display adapter list gives no domain (D3DKMT knows none), so only a reading in domain 0 can be
+            // told to be the same device; a function that is known on both sides must be equal. A reading whose text carries no function (an older
+            // SensorHost) is compared on bus and device alone, and the caller still needs exactly one match.
+            var byBus = readings.Where(r =>
+                PciBusIds.TryParseAddress(r.Extras?.PciBusId, out var dom, out var b, out var d, out var f)
+                && dom == 0 && b == bus && d == device && (f is null || function is null || f == function)).ToList();
             if (byBus.Count == 1)
             {
                 return byBus[0];

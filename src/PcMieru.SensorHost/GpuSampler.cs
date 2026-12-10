@@ -124,10 +124,11 @@ internal sealed class GpuSampler
             foreach (var device in _nvml.Devices())
             {
                 var matches = probed
-                    .Where(p => p.Adapter.VendorId == NvidiaVendorId && p.Kmt is { HasPciAddress: true } k && k.Bus == device.Bus && k.Device == device.Device)
+                    .Where(p => p.Adapter.VendorId == NvidiaVendorId && p.Kmt is { HasPciAddress: true } k && k.Bus == device.Bus && k.Device == device.Device
+                        && (device.Function is not uint fn || k.Function == fn))
                     .ToList();
                 var id = matches.Count == 1 ? matches[0].Adapter.LuidText : $"nvml:{device.Index}";
-                slots.Add(new Slot(Api.Nvml, device.Index, device.Name, id, PciBusIds.Format(device.Domain, device.Bus, device.Device)));
+                slots.Add(new Slot(Api.Nvml, device.Index, device.Name, id, PciBusIds.Format(device.Domain, device.Bus, device.Device, device.Function)));
             }
         }
 
@@ -146,7 +147,7 @@ internal sealed class GpuSampler
             {
                 if (adapterOfGpu.TryGetValue(gpu.Index, out var found))
                 {
-                    var pci = found.Kmt is { HasPciAddress: true } k ? PciBusIds.Format(0, k.Bus, k.Device) : null;
+                    var pci = found.Kmt is { HasPciAddress: true } k ? PciBusIds.Format(0, k.Bus, k.Device, k.Function) : null;
                     slots.Add(new Slot(Api.Adlx, gpu.Index, gpu.Name, found.Adapter.LuidText, pci));
                 }
                 else

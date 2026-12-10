@@ -397,6 +397,41 @@ public class GpuDetailSessionTests
         Assert.Null(GpuSensorMerge.FindId(null, null, byBus));
     }
 
+    [Fact]
+    public void FindIdMatchesTheFunctionToo()
+    {
+        var two = new[]
+        {
+            SensorFixtures.Reading("nvml:0", extras: SensorFixtures.Extras(pciBusId: "0000:01:00.0")),
+            SensorFixtures.Reading("nvml:1", extras: SensorFixtures.Extras(pciBusId: "0000:01:00.1")),
+        };
+
+        Assert.Equal("nvml:0", GpuSensorMerge.FindId(null, "bus 1, device 0, function 0", two));
+        Assert.Equal("nvml:1", GpuSensorMerge.FindId(null, "bus 1, device 0, function 1", two));
+        Assert.Null(GpuSensorMerge.FindId(null, "bus 1, device 0, function 2", two));
+    }
+
+    [Fact]
+    public void FindIdDoesNotTakeAReadingInAnotherPciDomain()
+    {
+        var other = new[] { SensorFixtures.Reading("nvml:0", extras: SensorFixtures.Extras(pciBusId: "0001:01:00.0")) };
+
+        // The adapter list knows no domain, so a card in domain 1 cannot be told to be the one at "bus 1, device 0".
+        Assert.Null(GpuSensorMerge.FindId(null, "bus 1, device 0, function 0", other));
+    }
+
+    [Fact]
+    public void FindIdWithTwoReadingsThatDifferOnlyInDomainStillNeedsExactlyOneMatch()
+    {
+        var two = new[]
+        {
+            SensorFixtures.Reading("nvml:0", extras: SensorFixtures.Extras(pciBusId: "0000:01:00.0")),
+            SensorFixtures.Reading("nvml:1", extras: SensorFixtures.Extras(pciBusId: "0001:01:00.0")),
+        };
+
+        Assert.Equal("nvml:0", GpuSensorMerge.FindId(null, "bus 1, device 0, function 0", two));
+    }
+
     private sealed class ScriptedDetailClient : IFramedSensorClient
     {
         public Value<IReadOnlyList<GpuSensorReading>> Gpus { get; set; } = Value.Unsupported<IReadOnlyList<GpuSensorReading>>("test", "none");
