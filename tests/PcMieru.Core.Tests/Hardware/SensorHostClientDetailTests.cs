@@ -237,27 +237,109 @@ public class SensorHostClientDetailTests : IDisposable
         Assert.Equal(new string?[] { Luid, "nvml:1" }, _factory.Last.DetailTargets.ToArray());
     }
 
-    [Fact]
-    public async Task AfterARestartTheNewHostIsToldAgainAndTheOldDetailIsGone()
+    private async Task RestartAfterExit(SensorHostClient client)
     {
-        var client = NewClient();
-        await Start(client);
-        Framed(client).SetGpuDetail(Luid);
-        await Send(client, Reading());
-
         _factory.Last.HasExited = true;
         _factory.Last.ExitCode = 3;
         Advance(0.5);
         client.Tick();
         Advance(1.1);
         client.Tick();
-        Assert.Equal(2, _factory.StartAttempts);
+        await WaitUntil(() => _factory.StartAttempts >= 2, "the second host to be launched");
+    }
 
-        await WaitUntil(() => _factory.Last.DetailTargets.Count > 0, "the new host to be told");
-        Assert.Equal(new string?[] { Luid }, _factory.Last.DetailTargets.ToArray());
-        Assert.Equal(Luid, client.DetailTarget);
+    [Fact]
+    public async Task AHostThatFailsWhileADetailIsActiveIsNotToldTheSameTargetAgain()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, Reading());
+
+        await RestartAfterExit(client);
+        await Send(client, null); // the new host's first frame
+
+        Assert.Equal(2, _factory.StartAttempts);
+        Assert.True(client.IsDetailDisabled(Luid));
+        Assert.Equal(Luid, client.DetailTarget); // the view still believes it is subscribed; it is told why there is no detail
+        Assert.DoesNotContain(Luid, _factory.Last.DetailTargets.ToArray());
         var view = await Framed(client).ReadGpuDetailAsync(Luid);
-        Assert.Null(view.Reading); // the first host's numbers are not shown for the second
+        Assert.Null(view.Reading);
+        Assert.Equal(ValueStatus.Error, view.Status);
+        Assert.Contains("detail-disabled-after-host-restart", view.Reason);
+    }
+
+    [Fact]
+    public async Task ASilentHostWhileADetailIsActiveTripsTheBreakerToo()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, Reading());
+
+        Advance(7); // frames stop (a detail read that never returns): the watchdog replaces the host
+        client.Tick();
+        Advance(1.1);
+        client.Tick();
+
+        Assert.Equal(2, _factory.StartAttempts);
+        Assert.True(client.IsDetailDisabled(Luid));
+        Assert.DoesNotContain(Luid, _factory.Last.DetailTargets.ToArray());
+    }
+
+    [Fact]
+    public async Task SelectingTheSwitchedOffGpuAgainStillSendsNothing()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await RestartAfterExit(client);
+
+        Framed(client).SetGpuDetail(null);
+        Framed(client).SetGpuDetail(Luid);
+
+        Assert.True(client.IsDetailDisabled(Luid));
+        Assert.DoesNotContain(Luid, _factory.Last.DetailTargets.ToArray());
+    }
+
+    [Fact]
+    public async Task AnotherGpuStillGetsItsDetailAfterTheBreakerTripped()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await RestartAfterExit(client);
+
+        Framed(client).SetGpuDetail("nvml:1");
+
+        Assert.False(client.IsDetailDisabled("nvml:1"));
+        Assert.Contains("nvml:1", _factory.Last.DetailTargets.ToArray());
+    }
+
+    [Fact]
+    public async Task AHostThatFailsWithNoDetailActiveDoesNotTripTheBreaker()
+    {
+        var client = NewClient();
+        await Start(client);
+        await RestartAfterExit(client);
+
+        Framed(client).SetGpuDetail(Luid);
+
+        Assert.False(client.IsDetailDisabled(Luid));
+        Assert.Equal(new string?[] { Luid }, _factory.Last.DetailTargets.ToArray());
+    }
+
+    [Fact]
+    public async Task AFailureAfterTheDetailWasEndedDoesNotTripTheBreaker()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        Framed(client).SetGpuDetail(null);
+
+        await RestartAfterExit(client);
+
+        Assert.False(client.IsDetailDisabled(Luid));
     }
 
     [Fact]

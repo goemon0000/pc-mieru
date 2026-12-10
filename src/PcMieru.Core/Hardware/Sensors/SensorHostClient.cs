@@ -76,6 +76,14 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
     private long _detailAt = -1;
     private string? _detailProblem;
 
+    // Circuit breaker for the detail: a host that died or stalled while a detail target was active may have been brought down by that very
+    // detail read (a vendor call that hangs or crashes), and asking the next host for the same GPU would loop restart -> crash. The first such
+    // failure puts the target here for the rest of this client's life; it is not pushed to any later host and its detail says why.
+    private readonly HashSet<string> _detailBlocked = new(StringComparer.Ordinal);
+
+    /// <summary>The reason shown in place of the detail of a GPU whose detail was switched off after a host restart.</summary>
+    internal const string DetailDisabledReason = "detail-disabled-after-host-restart: SensorHost stopped while the detail of this GPU was being read, so it is not asked again until the app is restarted";
+
     /// <param name="exePath">PCMieru.SensorHost.exe. By default the one next to the running program.</param>
     public SensorHostClient(string? exePath = null)
         : this(new SystemSensorProcessFactory(exePath ?? SystemSensorProcessFactory.DefaultPath()), SensorHostOptions.Default)
@@ -218,11 +226,29 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
         }
     }
 
+    /// <summary>True when the detail of this GPU was switched off after a host restart. For tests and the status line.</summary>
+    internal bool IsDetailDisabled(string gpuId)
+    {
+        lock (_detailGate)
+        {
+            return _detailBlocked.Contains(gpuId);
+        }
+    }
+
     async Task<GpuDetailView> IFramedSensorClient.ReadGpuDetailAsync(string gpuId, CancellationToken ct)
     {
         // The same ask as a plain read: it starts SensorHost if needed, counts as "somebody is looking" for the idle stop, and never waits
         // on a native call (only on the arrival of a frame, bounded by FirstReadingWait).
         var view = await ReadFramedAsync(ct).ConfigureAwait(false);
+        lock (_detailGate)
+        {
+            if (_detailBlocked.Contains(gpuId))
+            {
+                // Said before anything else: a host that is down because of this detail must not hide the reason behind "restarting".
+                return new GpuDetailView(null, ValueStatus.Error, DetailDisabledReason, view.Origin);
+            }
+        }
+
         if (view.Gpus.Status != ValueStatus.Ok)
         {
             return new GpuDetailView(null, view.Gpus.Status, view.Gpus.Detail ?? "SensorHost gave no GPU reading", view.Origin);
@@ -263,7 +289,9 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
     {
         try
         {
-            _process?.SetDetailTarget(_detailTarget);
+            // A target the breaker has switched off is not sent to any host (the running one is told "off").
+            var target = _detailTarget is { } wanted && _detailBlocked.Contains(wanted) ? null : _detailTarget;
+            _process?.SetDetailTarget(target);
         }
         catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or IOException)
         {
@@ -551,7 +579,7 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
         lock (_detailGate)
         {
             ClearDetailLocked();
-            if (_detailTarget is not null)
+            if (_detailTarget is { } wanted && !_detailBlocked.Contains(wanted))
             {
                 PushDetailLocked();
             }
@@ -656,6 +684,13 @@ public sealed class SensorHostClient : ISensorClient, IFramedSensorClient, ISens
         _gap = failure ? SourceGap.HostRestart : SourceGap.NotStarted;
         lock (_detailGate)
         {
+            // A child that was told a detail target and then failed (exit, silence) is taken to have failed because of it: the first time, that
+            // target is switched off for good. A standing version mismatch and a polite idle stop are not failures of the detail.
+            if (failure && process is not null && _incompatible is null && _detailTarget is { } active)
+            {
+                _detailBlocked.Add(active);
+            }
+
             ClearDetailLocked(); // the subscription stays; what the stopped child gave does not
         }
 
