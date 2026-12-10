@@ -40,6 +40,7 @@ using var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encodi
 using var stderr = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
 
 var cadence = new SensorCadence(intervalMs);
+var detailTarget = new GpuDetailTarget();
 if (!once)
 {
     // Lines from the parent are period requests; the parent closing our input is the "you may stop" signal. Exit the whole process: the
@@ -50,7 +51,11 @@ if (!once)
         {
             while (Console.In.ReadLine() is { } line)
             {
-                _ = cadence.TryRequest(line);
+                // A period line ("1000"/"2000") or a GPU detail request ("detail <id>" / "detail off"); each ignores the other's lines.
+                if (!cadence.TryRequest(line))
+                {
+                    _ = detailTarget.TryRequest(line);
+                }
             }
         }
         catch (IOException)
@@ -69,6 +74,11 @@ if (!once)
 var sampler = new GpuSampler(line => stderr.WriteLine("sensorhost " + line));
 var next = Environment.TickCount64;
 long sequence = 0;
+string? lastDetailId = null;
+long lastDetailAtMs = 0;
+
+// 1500 ms, not 2000: frames come on a fixed cadence with a little jitter, and a read that is 2 ms early must not wait a whole extra frame.
+const long DetailMinGapMs = 1500;
 do
 {
     // The sampling boundary. The frame says the period that led up to it; a request that came in while we waited starts to count now.
@@ -86,6 +96,36 @@ do
         gpus = Value.Failed<IReadOnlyList<GpuSensorReading>>("sensorhost", "reading the GPU sensors failed (" + ex.GetType().Name + ")");
     }
 
+    // The GPU detail (SPEC-1208 3.3): only while the app asked for one GPU, only that GPU, and at most every two seconds even when frames
+    // come every second. A hung vendor call here is the same hang as in Sample(): the parent's watchdog replaces this process.
+    GpuDetailReading? detail = null;
+    var wanted = detailTarget.Current;
+    if (wanted is null)
+    {
+        lastDetailId = null;
+    }
+    else
+    {
+        var nowMs = Environment.TickCount64;
+        var changed = !string.Equals(wanted, lastDetailId, StringComparison.Ordinal);
+        if (changed || nowMs - lastDetailAtMs >= DetailMinGapMs)
+        {
+            var sinceLast = changed ? 0 : (int)Math.Min(nowMs - lastDetailAtMs, 60_000);
+            try
+            {
+                detail = sampler.ReadDetail(wanted, sinceLast);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                stderr.WriteLine("sensorhost detail failed: " + ex.GetType().Name);
+                detail = GpuDetailMapper.Unavailable(wanted, "nvml", ValueStatus.Error, "sensorhost", "reading the GPU detail failed (" + ex.GetType().Name + ")", MonotonicClock.NowMicroseconds(), sinceLast);
+            }
+
+            lastDetailId = wanted;
+            lastDetailAtMs = nowMs;
+        }
+    }
+
     sequence++;
     var frame = new SensorFrame(
         SensorFrame.CurrentSchemaVersion,
@@ -94,7 +134,8 @@ do
         generation,
         sequence,
         framePeriod,
-        MonotonicClock.NowMicroseconds());
+        MonotonicClock.NowMicroseconds(),
+        detail);
     stdout.WriteLine(PcMieruJson.Serialize(frame));
     if (once)
     {

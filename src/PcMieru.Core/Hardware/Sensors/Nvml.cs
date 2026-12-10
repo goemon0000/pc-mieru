@@ -56,6 +56,21 @@ internal sealed record NvmlStatic(
     VendorNumber PowerLimitDefaultW,
     VendorNumber TemperatureSlowdownC);
 
+/// <summary>The two reads only the GPU detail view needs (SPEC-1208 3.3). The fan speed in rpm is a TARGET (what the driver asks of the fan), not a measurement.</summary>
+internal sealed record NvmlDetailExtra(VendorNumber FanTargetRpm, VendorNumber PcieDeviceMaxGeneration);
+
+/// <summary>
+/// nvmlFanSpeedInfo_t of nvml.h: version, fan index, speed. The version word is the struct's size in the low bits and its version number
+/// (1) in bits 24 and up, so a driver that does not know this layout answers "argument version mismatch" and never writes past the buffer.
+/// </summary>
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+internal struct NvmlFanSpeedInfo
+{
+    public uint Version;
+    public uint Fan;
+    public uint Speed;
+}
+
 /// <summary>
 /// Reads NVIDIA GPUs through nvml.dll, which the NVIDIA driver installs. No administrator rights are needed. Only reading functions are
 /// called: nothing here can change a clock, a power limit or a fan. The functions beyond the basic six are optional (older drivers lack
@@ -85,6 +100,11 @@ internal sealed unsafe class NvmlReader
     private readonly delegate* unmanaged<IntPtr, uint*, int> _pcieMaxWidth;
     private readonly delegate* unmanaged<IntPtr, byte*, uint, int> _vbios;
     private readonly delegate* unmanaged<byte*, uint, int> _driverVersion;
+    private readonly delegate* unmanaged<IntPtr, NvmlFanSpeedInfo*, int> _fanSpeedRpm;
+    private readonly delegate* unmanaged<IntPtr, uint*, int> _pcieDeviceMaxGeneration;
+
+    /// <summary>NVML_STRUCT_VERSION(FanSpeedInfo, 1): sizeof(nvmlFanSpeedInfo_v1_t) | (1 &lt;&lt; 24). Pinned by a test against the real struct size.</summary>
+    internal const uint FanSpeedInfoVersion1 = 12u | (1u << 24);
 
     private NvmlReader(IntPtr lib, out int initResult)
     {
@@ -113,6 +133,8 @@ internal sealed unsafe class NvmlReader
         _pcieMaxWidth = (delegate* unmanaged<IntPtr, uint*, int>)Optional(lib, "nvmlDeviceGetMaxPcieLinkWidth");
         _vbios = (delegate* unmanaged<IntPtr, byte*, uint, int>)Optional(lib, "nvmlDeviceGetVbiosVersion");
         _driverVersion = (delegate* unmanaged<byte*, uint, int>)Optional(lib, "nvmlSystemGetDriverVersion");
+        _fanSpeedRpm = (delegate* unmanaged<IntPtr, NvmlFanSpeedInfo*, int>)Optional(lib, "nvmlDeviceGetFanSpeedRPM");
+        _pcieDeviceMaxGeneration = (delegate* unmanaged<IntPtr, uint*, int>)Optional(lib, "nvmlDeviceGetGpuMaxPcieLinkGeneration");
         var init = (delegate* unmanaged<int>)NativeLibrary.GetExport(lib, "nvmlInit_v2");
         initResult = init();
     }
@@ -355,6 +377,35 @@ internal sealed unsafe class NvmlReader
             max,
             Uint(_defaultLimit, h, 1000.0),
             WithArgument(_temperatureThreshold, h, 1)); // NVML_TEMPERATURE_THRESHOLD_SLOWDOWN
+    }
+
+    /// <summary>
+    /// The detail view's own reads: the fan speed in rpm (a target) and the device's own PCIe generation maximum. A function this driver
+    /// does not export gives "missing function", and a driver that does not know the fan struct's version gives its own result code.
+    /// </summary>
+    public NvmlDetailExtra ReadDetailExtra(int index)
+    {
+        IntPtr h;
+        var rc = _handle((uint)index, &h);
+        if (rc != 0)
+        {
+            var failed = VendorNumber.Failed(rc);
+            return new NvmlDetailExtra(failed, failed);
+        }
+
+        VendorNumber rpm;
+        if (_fanSpeedRpm == null)
+        {
+            rpm = VendorNumber.Missing;
+        }
+        else
+        {
+            var info = new NvmlFanSpeedInfo { Version = FanSpeedInfoVersion1, Fan = 0, Speed = 0 };
+            var r = _fanSpeedRpm(h, &info);
+            rpm = r == 0 ? VendorNumber.Of(info.Speed) : VendorNumber.Failed(r);
+        }
+
+        return new NvmlDetailExtra(rpm, Uint(_pcieDeviceMaxGeneration, h));
     }
 
     public NvmlLive ReadLive(int index)

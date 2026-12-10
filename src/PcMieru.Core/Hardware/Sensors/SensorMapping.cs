@@ -34,6 +34,7 @@ internal static class SensorMapping
     private const int NvmlGpuLost = 15;
     private const int NvmlFunctionNotFound = 13;
     private const int NvmlFreqNotSupported = 24;
+    private const int NvmlArgumentVersionMismatch = 25;
 
     // ADLX_RESULT
     private const int AdlxNotFound = 9;
@@ -46,7 +47,7 @@ internal static class SensorMapping
         FunctionMissing => ValueStatus.Unsupported,
         _ when api == VendorApi.Nvml => code switch
         {
-            NvmlNotSupported or NvmlNotFound or NvmlFunctionNotFound or NvmlFreqNotSupported => ValueStatus.Unsupported,
+            NvmlNotSupported or NvmlNotFound or NvmlFunctionNotFound or NvmlFreqNotSupported or NvmlArgumentVersionMismatch => ValueStatus.Unsupported,
             NvmlNoPermission => ValueStatus.Denied,
             NvmlTimeout => ValueStatus.Timeout,
             NvmlGpuLost => ValueStatus.Gone,
@@ -76,6 +77,7 @@ internal static class SensorMapping
                 NvmlGpuLost => "the GPU fell off the bus",
                 NvmlFunctionNotFound => "function not found",
                 NvmlFreqNotSupported => "not supported by this GPU",
+                NvmlArgumentVersionMismatch => "this driver does not know the structure version the app uses",
                 _ => null,
             }
             : code switch

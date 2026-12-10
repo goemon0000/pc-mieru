@@ -52,6 +52,55 @@ internal sealed class GpuSampler
             return Value.Unsupported<IReadOnlyList<GpuSensorReading>>(Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")");
         }
 
+        var slots = EnsureMap();
+        var readings = new List<GpuSensorReading>(slots.Count);
+        foreach (var slot in slots)
+        {
+            readings.Add(slot.Api == Api.Nvml ? ReadNvml(slot) : ReadAdlx(slot));
+        }
+
+        return Value.Ok<IReadOnlyList<GpuSensorReading>>(readings, Src);
+    }
+
+    /// <summary>
+    /// The extra reads of the GPU detail view (SPEC-1208 3.3) for the ONE GPU the app asked for, by the id the frame reports it under. A GPU
+    /// that is not listed, or whose id two GPUs share, gives a detail that says so in every field: the app is never shown another card's
+    /// numbers. Only reading calls; the library is chosen by the slot (NVML for NVIDIA, ADLX for AMD), never mixed.
+    /// </summary>
+    public GpuDetailReading ReadDetail(string gpuId, int intervalMs)
+    {
+        if (_nvml is null && _adlx is null)
+        {
+            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")", MonotonicClock.NowMicroseconds(), intervalMs);
+        }
+
+        var matches = EnsureMap().Where(s => string.Equals(s.Id, gpuId, StringComparison.Ordinal)).ToList();
+        if (matches.Count == 0)
+        {
+            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Gone, Src, "this GPU is not listed by NVML or ADLX", MonotonicClock.NowMicroseconds(), intervalMs);
+        }
+
+        if (matches.Count > 1)
+        {
+            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "more than one GPU has this id; the vendor values are not shown rather than guessed", MonotonicClock.NowMicroseconds(), intervalMs);
+        }
+
+        var slot = matches[0];
+        if (slot.Api == Api.Nvml)
+        {
+            var nvml = _nvml!;
+            var live = nvml.ReadLive(slot.Index);
+            var fixedValues = StaticOf(nvml, slot.Index);
+            var extra = nvml.ReadDetailExtra(slot.Index);
+            return GpuDetailMapper.FromNvml(gpuId, live, fixedValues, extra, MonotonicClock.NowMicroseconds(), intervalMs);
+        }
+
+        var raw = _adlx!.ReadDetail(slot.Index);
+        return GpuDetailMapper.FromAdlx(gpuId, raw, MonotonicClock.NowMicroseconds(), intervalMs);
+    }
+
+    private List<Slot> EnsureMap()
+    {
         var now = Environment.TickCount64;
         if (_slots is null || now - _mapBuiltAt > MapLifetimeMs)
         {
@@ -59,13 +108,7 @@ internal sealed class GpuSampler
             _mapBuiltAt = now;
         }
 
-        var readings = new List<GpuSensorReading>(_slots.Count);
-        foreach (var slot in _slots)
-        {
-            readings.Add(slot.Api == Api.Nvml ? ReadNvml(slot) : ReadAdlx(slot));
-        }
-
-        return Value.Ok<IReadOnlyList<GpuSensorReading>>(readings, Src);
+        return _slots;
     }
 
     private List<Slot> BuildMap()
