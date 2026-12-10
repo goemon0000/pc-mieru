@@ -391,7 +391,7 @@ internal static class BoardCollector
         }
     }
 
-    private static Value<bool> UefiBoot()
+    internal static Value<bool> UefiBoot()
     {
         const string source = "winapi:GetFirmwareType";
         if (!Kernel32.GetFirmwareType(out var type))

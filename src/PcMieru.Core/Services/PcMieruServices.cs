@@ -151,6 +151,9 @@ public sealed class PcMieruServices : IDisposable
 
     public IReadOnlyInsights Insights => _registry.Get<IReadOnlyInsights>();
 
+    /// <summary>Creates a reader with its own topology, IDs and caches for the lifetime of one MCP connection.</summary>
+    public IReadOnlyHardwareDetails OpenHardwareDetails() => new HardwareDetailReader(Hardware, Sensors, Options);
+
     /// <summary>Types (interface names) still served by a Fake.</summary>
     public IReadOnlyList<string> FakeAreas =>
         _registry.All.OfType<IFakeImplementation>().Select(f => f.GetType().Name).Distinct().Order().ToArray();

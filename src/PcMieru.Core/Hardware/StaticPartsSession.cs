@@ -62,6 +62,14 @@ public sealed class StaticPartsSession
         }
     }
 
+    internal void Invalidate(HardwareCategory category)
+    {
+        lock (_gate)
+        {
+            _cache.Reads.Remove(category);
+        }
+    }
+
     private static StaticPartDetails Collect(HardwareCategory category, Value<SmbiosTable> firmware) => category switch
     {
         HardwareCategory.Cpu => CpuStaticDetails.Read(firmware),
