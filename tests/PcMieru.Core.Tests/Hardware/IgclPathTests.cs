@@ -66,4 +66,58 @@ public class IgclPathTests
         Assert.False(IgclPath.IsTrusted(path, systemDirectory, out var reason));
         Assert.StartsWith("igcl-path-refused", reason);
     }
+
+    [Fact]
+    public void WhenTheLibraryIsThereTheGateGivesTheTrustedPathAndNothingElse()
+    {
+        string? looked = null;
+        var gate = IgclPath.Resolve(System32, p => { looked = p; return true; });
+        Assert.True(gate.Allowed);
+        Assert.Equal(IgclGateOutcome.Ok, gate.Outcome);
+        Assert.Equal(@"C:\WINDOWS\system32\ControlLib.dll", gate.Path);
+        Assert.Equal(gate.Path, looked);
+    }
+
+    [Fact]
+    public void WithoutAnIntelDriverTheLibraryIsAbsentWithAReasonAndNothingIsLoaded()
+    {
+        var gate = IgclPath.Resolve(System32, _ => false);
+        Assert.False(gate.Allowed);
+        Assert.Equal(IgclGateOutcome.Absent, gate.Outcome);
+        Assert.Equal(string.Empty, gate.Path);
+        Assert.Equal("ControlLib.dll was not found (no Intel driver)", gate.Reason);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(@"..\system32")]
+    [InlineData(@"\server\share")]
+    public void AnUnexpectedSystemDirectoryIsRefusedWithoutLookingAtTheDisk(string? systemDirectory)
+    {
+        var looked = false;
+        var gate = IgclPath.Resolve(systemDirectory, _ => { looked = true; return true; });
+        Assert.Equal(IgclGateOutcome.Refused, gate.Outcome);
+        Assert.StartsWith("igcl-path-refused", gate.Reason);
+        Assert.Equal(string.Empty, gate.Path);
+        Assert.False(looked);
+    }
+
+    [Fact]
+    public void AThirtyTwoBitProcessIsRefusedBecauseTheLayoutsAreForSixtyFourBit()
+    {
+        var gate = IgclPath.Resolve(System32, _ => true, is64BitProcess: false);
+        Assert.Equal(IgclGateOutcome.Refused, gate.Outcome);
+        Assert.StartsWith("igcl-abi-unconfirmed", gate.Reason);
+    }
+
+    [Theory]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(IOException))]
+    public void APermissionOrDiskErrorWhileLookingIsRefusedNotTakenForAbsent(Type error)
+    {
+        var gate = IgclPath.Resolve(System32, _ => throw (Exception)Activator.CreateInstance(error)!);
+        Assert.Equal(IgclGateOutcome.Refused, gate.Outcome);
+        Assert.Contains("could not be looked at", gate.Reason);
+    }
 }
