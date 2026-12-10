@@ -1,4 +1,5 @@
 using PcMieru.Core.Hardware;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Management;
 using PcMieru.Core.Reporting;
 using PcMieru.Core.Collection;
@@ -153,6 +154,9 @@ public sealed class PcMieruServices : IDisposable
 
     /// <summary>Creates a reader with its own topology, IDs and caches for the lifetime of one MCP connection.</summary>
     public IReadOnlyHardwareDetails OpenHardwareDetails() => new HardwareDetailReader(Hardware, Sensors, Options);
+
+    /// <summary>Exposes the same on-demand diagnostic used by the GUI, without the sensor control surface.</summary>
+    public IReadOnlyDisplayProtection OpenDisplayProtection() => new DisplayProtectionReader(Sensors as SensorHostClient);
 
     /// <summary>Types (interface names) still served by a Fake.</summary>
     public IReadOnlyList<string> FakeAreas =>
