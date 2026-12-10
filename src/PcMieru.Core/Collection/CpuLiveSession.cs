@@ -23,6 +23,13 @@ public sealed class CpuLiveSession : ICpuLiveSession
     private uint _energyAddStatus;
     private long _previousFileTime;
     private bool _disposed;
+    private const int MaxInstanceNames = 1024;
+    // Buffers for the rows of one sample, kept for the life of the session (used only under _gate).
+    private readonly List<PdhValue> _rows = [];
+    private readonly Dictionary<string, int> _counts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PdhValue> _unique = new(StringComparer.OrdinalIgnoreCase);
+    // Instance name -> the target text built from it.
+    private readonly Dictionary<string, string> _targets = new(StringComparer.OrdinalIgnoreCase);
 
     public CpuLiveSession() : this(static () => new PdhQuery()) { }
 
@@ -72,11 +79,12 @@ public sealed class CpuLiveSession : ICpuLiveSession
             var noBaseline = previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
             uint performanceStatus = Pdh.Success;
             var performance = status == Pdh.Success && _performance != 0
-                ? ReadRows(_performance, cancellationToken, read, out performanceStatus) : [];
+                ? ReadRows(_performance, cancellationToken, read, out performanceStatus) : NoRows();
             cancellationToken.ThrowIfCancellationRequested();
             var state = ClockReadingState(_query.IsOpen ? _clockAddStatus : Pdh.Success,
                 status, performanceStatus, noBaseline);
-            var instances = CpuLiveRules.InstanceClocks(performance, state, utc, intervalMs);
+            // The rows are the session's buffers, rewritten by the next sample: the sample gets its own records here.
+            var instances = CpuLiveRules.InstanceClocks(performance, state, utc, intervalMs, _targets);
             if (status != Pdh.Success)
             {
                 _previousFileTime = 0;
@@ -187,13 +195,23 @@ public sealed class CpuLiveSession : ICpuLiveSession
         }
     }
 
+    private Dictionary<string, PdhValue> NoRows()
+    {
+        _unique.Clear();
+        return _unique;
+    }
+
+    /// <summary>
+    /// The rows of one sample, in buffers the session keeps: they are valid until the next call and the caller
+    /// must copy what it publishes. Instance names and their target texts are created once per instance.
+    /// </summary>
     private Dictionary<string, PdhValue> ReadRows(nint counter, CancellationToken token, CpuLiveRead? read, out uint status)
     {
-        var rows = new List<PdhValue>();
+        _rows.Clear();
         status = Pdh.NoInstance;
         if (counter == 0 || _reader is null)
         {
-            return [];
+            return NoRows();
         }
 
         _reader.Read(counter, token, read);
@@ -202,11 +220,31 @@ public sealed class CpuLiveSession : ICpuLiveSession
         {
             if (PdhArray.TryGetItem(_reader.Bytes, _reader.BaseAddress, i, _reader.Count, out var name, out var value, out var cstatus))
             {
-                rows.Add(new PdhValue(name.ToString(), value, cstatus));
+                _rows.Add(new PdhValue(InstanceName(name), value, cstatus));
             }
         }
 
-        return CpuLiveRules.UniqueValues(rows);
+        CpuLiveRules.UniqueValues(_rows, _counts, _unique);
+        return _unique;
+    }
+
+    private string InstanceName(ReadOnlySpan<char> name)
+    {
+        var lookup = _targets.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.TryGetValue(name, out var known, out _))
+        {
+            return known;
+        }
+
+        // Instances come and go with hot-plug; do not let a long session collect names without end.
+        if (_targets.Count >= MaxInstanceNames)
+        {
+            _targets.Clear();
+        }
+
+        var text = name.ToString();
+        _targets[text] = "pdh:processor:" + text;
+        return text;
     }
 
     private Value<double> ReadPower(uint queryStatus, double intervalMs, bool noBaseline, CancellationToken token, CpuLiveRead? read)
