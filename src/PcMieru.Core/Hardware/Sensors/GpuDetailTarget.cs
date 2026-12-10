@@ -118,7 +118,7 @@ internal static class GpuDetailCheck
             return "the GPU detail came without a capture time or period";
         }
 
-        if (detail.Provider is not ("nvml" or "adlx"))
+        if (detail.Provider is not ("nvml" or "adlx" or "igcl"))
         {
             return "the GPU detail did not say which library it came from";
         }

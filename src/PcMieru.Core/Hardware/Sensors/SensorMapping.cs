@@ -56,6 +56,9 @@ internal static class SensorMapping
         },
         _ when api == VendorApi.Igcl => code switch
         {
+            IgclResult.NoneListed or IgclResult.MoreThanOneListed or IgclResult.SharedSystemMemory or IgclResult.ValueUnknown => ValueStatus.Unsupported,
+            IgclResult.NeedsTwoSamples => ValueStatus.NotCollected,
+            IgclResult.PowerWindowRejected => ValueStatus.Error,
             IgclResult.UnsupportedVersion or IgclResult.UnsupportedFeature or IgclResult.InvalidSize or IgclResult.UnsupportedSize
                 or IgclResult.DataNotFound or IgclResult.NotImplemented or IgclResult.NotAvailable or IgclResult.ZeLoader
                 or IgclResult.PlatformNotSupported or IgclResult.RestrictedApplication => ValueStatus.Unsupported,
@@ -94,6 +97,12 @@ internal static class SensorMapping
             },
             VendorApi.Igcl => code switch
             {
+                IgclResult.NoneListed => "the driver lists none",
+                IgclResult.MoreThanOneListed => "the driver lists more than one, and which one is meant is not known",
+                IgclResult.NeedsTwoSamples => "a power needs two readings; waiting for the second",
+                IgclResult.SharedSystemMemory => "this is shared system memory, not video memory",
+                IgclResult.PowerWindowRejected => "the two energy readings could not be turned into a power (counter reset, or too close or too far apart)",
+                IgclResult.ValueUnknown => "the driver says this value is not known",
                 IgclResult.DeviceLost => "the device was lost, reset or removed",
                 IgclResult.InsufficientPermissions => "no permission",
                 IgclResult.NotAvailable => "not available",
@@ -120,6 +129,12 @@ internal static class SensorMapping
         };
         var vendor = api switch { VendorApi.Nvml => "NVML", VendorApi.Igcl => "IGCL", _ => "ADLX" };
         // IGCL codes are written in hex like the header does (0x40000006); the other two vendors use small decimals.
+        if (api == VendorApi.Igcl && code < 0 && name is not null)
+        {
+            // This app's own codes (IgclResult.NoneListed and the like) are not Intel's: no "result 0xfffffffe" for them.
+            return $"IGCL: {name}";
+        }
+
         var shown = api == VendorApi.Igcl ? "0x" + code.ToString("x8", CultureInfo.InvariantCulture) : code.ToString(CultureInfo.InvariantCulture);
         return name is null ? $"{vendor} result {shown}" : $"{vendor} result {shown} ({name})";
     }

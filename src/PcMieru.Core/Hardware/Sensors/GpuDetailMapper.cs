@@ -16,6 +16,26 @@ internal sealed record AdlxDetailRaw(
     VendorNumber FanRpm);
 
 /// <summary>
+/// What IGCL gave for the detail view of one GPU, as raw numbers with their result codes (SensorHost fills it, <see cref="GpuDetailMapper.FromIgcl"/>
+/// maps it, so the mapping is tested without Intel's driver). Power is already in watts (energy counter delta, or the sustained limit in
+/// milliwatts divided by 1000); a code of this app (<see cref="IgclResult.NoneListed"/> and the like) says why a value is missing.
+/// </summary>
+internal sealed record IgclDetailRaw(
+    VendorNumber PcieGeneration,
+    VendorNumber PcieWidth,
+    VendorNumber PcieMaxGeneration,
+    VendorNumber PcieMaxWidth,
+    VendorNumber GpuMhz,
+    VendorNumber MemoryMhz,
+    VendorNumber TemperatureC,
+    VendorNumber FanRpm,
+    VendorNumber GpuPowerW,
+    VendorNumber PowerLimitW,
+    VendorText VramType,
+    VendorNumber MemoryUsedBytes,
+    VendorNumber MemoryTotalBytes);
+
+/// <summary>
 /// Turns one GPU's vendor numbers into a <see cref="GpuDetailReading"/>. The rules are the sensor frame's: a reading that did not happen is
 /// Unsupported/Denied/Timeout/Error with the reason, an impossible number is an Error, and nothing is replaced by zero. Each vendor value
 /// goes into the field that says what it is: a TARGET fan speed never lands in the measured field, board power, chip power and the limit are
@@ -25,6 +45,7 @@ internal static class GpuDetailMapper
 {
     private const string NvmlProvider = "nvml";
     private const string AdlxProvider = "adlx";
+    private const string IgclProvider = "igcl";
 
     public static GpuDetailReading FromNvml(string gpuId, NvmlLive live, NvmlStatic fixedValues, NvmlDetailExtra extra, long capturedMonotonicUs, int intervalMs)
     {
@@ -93,6 +114,57 @@ internal static class GpuDetailMapper
             SensorMapping.Number(A, raw.HotspotC.Number, raw.HotspotC.Code, "adlx:GPUHotspotTemperature", -50, 200));
     }
 
+    /// <summary>
+    /// IGCL's detail. Every number comes from a call whose structure is pinned to Intel's header (see <see cref="IgclAbi"/>); a value IGCL
+    /// does not document stays Unsupported with a reason that says so, and a driver's own "not known" (a negative number) is Unsupported too,
+    /// never shown as a number.
+    /// </summary>
+    public static GpuDetailReading FromIgcl(string gpuId, IgclDetailRaw raw, long capturedMonotonicUs, int intervalMs)
+    {
+        const VendorApi A = VendorApi.Igcl;
+        const string None = "igcl";
+        // ctl_device_adapter_properties_t has no VBIOS text in the structures this app pins; no other call for it is made until it is confirmed
+        // on Intel hardware (a wrong layout is an access violation that would end SensorHost).
+        const string AbiUnconfirmed = "igcl-abi-unconfirmed: no IGCL call for this text is made until its layout is confirmed on Intel hardware";
+        const string NoTarget = "IGCL gives one fan speed; it is not read as a target";
+        const string FanNote = "fan 0 only (a card with more fans is not read for them); the header does not say whether this is measured or the requested speed";
+        static VendorNumber Known(VendorNumber n) => n.Ok && n.Number < 0 ? VendorNumber.Failed(IgclResult.ValueUnknown) : n;
+
+        var pcieGeneration = Known(raw.PcieGeneration);
+        var pcieWidth = Known(raw.PcieWidth);
+        var pcieMaxGeneration = Known(raw.PcieMaxGeneration);
+        var pcieMaxWidth = Known(raw.PcieMaxWidth);
+        var gpuMhz = Known(raw.GpuMhz);
+        var memoryMhz = Known(raw.MemoryMhz);
+        var fanRpm = Known(raw.FanRpm);
+        return new GpuDetailReading(
+            GpuDetailReading.CurrentSchemaVersion,
+            gpuId,
+            IgclProvider,
+            capturedMonotonicUs,
+            intervalMs,
+            Value.Unsupported<string>(None, AbiUnconfirmed),
+            SensorMapping.Integer(A, pcieGeneration.Number, pcieGeneration.Code, "igcl:ctlPciGetState", 1, 7),
+            SensorMapping.Integer(A, pcieWidth.Number, pcieWidth.Code, "igcl:ctlPciGetState", 1, 32),
+            SensorMapping.Integer(A, pcieMaxGeneration.Number, pcieMaxGeneration.Code, "igcl:ctlPciGetProperties", 1, 7),
+            SensorMapping.Integer(A, pcieMaxWidth.Number, pcieMaxWidth.Code, "igcl:ctlPciGetProperties", 1, 32),
+            GpuDetailReading.ScopeDevice,
+            SensorMapping.Integer(A, pcieMaxGeneration.Number, pcieMaxGeneration.Code, "igcl:ctlPciGetProperties", 1, 7),
+            SensorMapping.Number(A, gpuMhz.Number, gpuMhz.Code, "igcl:ctlFrequencyGetState(gpu)", 0, 10_000),
+            SensorMapping.Number(A, memoryMhz.Number, memoryMhz.Code, "igcl:ctlFrequencyGetState(memory)", 0, 50_000),
+            SensorMapping.Text(A, raw.VramType.Text, raw.VramType.Code, "igcl:ctlMemoryGetProperties"),
+            SensorMapping.Bytes(A, raw.MemoryUsedBytes.Number, raw.MemoryUsedBytes.Code, "igcl:ctlMemoryGetState"),
+            SensorMapping.Bytes(A, raw.MemoryTotalBytes.Number, raw.MemoryTotalBytes.Code, "igcl:ctlMemoryGetState"),
+            Value.Unsupported<double>(None, NoTarget),
+            Value.Unsupported<double>(None, NoTarget),
+            SensorMapping.NumberNote(A, fanRpm.Number, fanRpm.Code, "igcl:ctlFanGetState", 0, 30_000, FanNote),
+            SensorMapping.NumberNote(A, raw.GpuPowerW.Number, raw.GpuPowerW.Code, "igcl:ctlPowerGetEnergyCounter", 0, 2000, "from the energy counter of the one power domain IGCL lists; the header does not say whether that is the chip or the board"),
+            Value.Unsupported<double>(None, "IGCL does not say that its power domain is the whole board"),
+            SensorMapping.NumberNote(A, raw.PowerLimitW.Number, raw.PowerLimitW.Code, "igcl:ctlPowerGetLimits", 0, 2000, "the sustained limit of the one power domain IGCL lists, when it is enabled"),
+            SensorMapping.NumberNote(A, raw.TemperatureC.Number, raw.TemperatureC.Code, "igcl:ctlTemperatureGetState", -50, 150, "the GPU's own sensor (the highest, when there are several)"),
+            Value.Unsupported<double>(None, "the app reads IGCL's GPU temperature sensor only; no hotspot is claimed"));
+    }
+
     /// <summary>A detail for a GPU the library cannot read at all (not listed, library missing): every field says the same reason, in the same place.</summary>
     public static GpuDetailReading Unavailable(string gpuId, string provider, ValueStatus status, string source, string reason, long capturedMonotonicUs, int intervalMs)
     {
@@ -100,7 +172,7 @@ internal static class GpuDetailMapper
         return new GpuDetailReading(
             GpuDetailReading.CurrentSchemaVersion,
             gpuId,
-            provider is NvmlProvider or AdlxProvider ? provider : NvmlProvider,
+            provider is NvmlProvider or AdlxProvider or IgclProvider ? provider : NvmlProvider,
             capturedMonotonicUs,
             intervalMs,
             Gone<string>(),

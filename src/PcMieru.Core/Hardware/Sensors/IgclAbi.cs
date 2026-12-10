@@ -131,6 +131,27 @@ internal static class IgclResult
     public const int Unknown = 0x4000FFFF;
     public const int RestrictedApplication = 0x40010002;
 
+    // Codes of THIS app, not of Intel: the header's result codes are all positive (0x4....), so a negative number is never one of them.
+    // -1 is SensorMapping.FunctionMissing (the export is not in the driver).
+
+    /// <summary>The enumeration returned no handle of this kind (for example no power domain).</summary>
+    public const int NoneListed = -2;
+
+    /// <summary>More than one handle of a kind that only makes sense once (several memory modules, several power domains): not summed, not guessed.</summary>
+    public const int MoreThanOneListed = -3;
+
+    /// <summary>A power needs two energy readings; this is the first.</summary>
+    public const int NeedsTwoSamples = -4;
+
+    /// <summary>The memory module is shared system memory, which is not VRAM.</summary>
+    public const int SharedSystemMemory = -5;
+
+    /// <summary>Two energy readings that cannot be turned into a power (a counter reset, or readings too close together or too far apart).</summary>
+    public const int PowerWindowRejected = -6;
+
+    /// <summary>The driver answered, and its answer is "not known" (a negative clock, a link of -1, a memory type of UNKNOWN).</summary>
+    public const int ValueUnknown = -7;
+
     /// <summary>A call is a success only on exactly 0. The header also has 1 ("still open by another caller"), which a read never returns and is not trusted.</summary>
     public static bool IsSuccess(int code) => code == Success;
 }

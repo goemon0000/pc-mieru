@@ -19,35 +19,45 @@ internal static class IgclUnits
     /// </summary>
     public static bool TryWattsFromEnergy(ulong energy1Microjoules, ulong time1Microseconds, ulong energy2Microjoules, ulong time2Microseconds, out double watts, out string reason)
     {
+        var window = CheckEnergyWindow(energy1Microjoules, time1Microseconds, energy2Microjoules, time2Microseconds);
         watts = double.NaN;
-        reason = string.Empty;
+        reason = window switch
+        {
+            IgclEnergyWindow.Usable => string.Empty,
+            IgclEnergyWindow.TimestampDidNotAdvance => "the energy counter's timestamp did not advance",
+            IgclEnergyWindow.CounterWentBackwards => "the energy counter went backwards (it was reset)",
+            IgclEnergyWindow.TooClose => "the two energy readings are too close together to give a power",
+            _ => "the previous energy reading is too old; a new window has started",
+        };
+        if (window != IgclEnergyWindow.Usable)
+        {
+            return false;
+        }
+
+        watts = (double)(energy2Microjoules - energy1Microjoules) / (time2Microseconds - time1Microseconds);
+        return true;
+    }
+
+    /// <summary>Whether two energy readings make one usable window, and if not why (the tracker keeps the old reading only for <see cref="IgclEnergyWindow.TooClose"/>).</summary>
+    public static IgclEnergyWindow CheckEnergyWindow(ulong energy1Microjoules, ulong time1Microseconds, ulong energy2Microjoules, ulong time2Microseconds)
+    {
         if (time2Microseconds <= time1Microseconds)
         {
-            reason = "the energy counter's timestamp did not advance";
-            return false;
+            return IgclEnergyWindow.TimestampDidNotAdvance;
         }
 
         if (energy2Microjoules < energy1Microjoules)
         {
-            reason = "the energy counter went backwards (it was reset)";
-            return false;
+            return IgclEnergyWindow.CounterWentBackwards;
         }
 
         var window = time2Microseconds - time1Microseconds;
         if (window < (ulong)MinEnergyWindowUs)
         {
-            reason = "the two energy readings are too close together to give a power";
-            return false;
+            return IgclEnergyWindow.TooClose;
         }
 
-        if (window > (ulong)MaxEnergyWindowUs)
-        {
-            reason = "the previous energy reading is too old; a new window has started";
-            return false;
-        }
-
-        watts = (double)(energy2Microjoules - energy1Microjoules) / window;
-        return true;
+        return window > (ulong)MaxEnergyWindowUs ? IgclEnergyWindow.TooOld : IgclEnergyWindow.Usable;
     }
 
     /// <summary>ctl_power_limits_t gives limits in milliwatts. A negative number is not a limit; 0 is "none" and is not shown as 0 W.</summary>
@@ -105,4 +115,14 @@ internal static class IgclUnits
         number = value;
         return value >= 1 && value <= max;
     }
+}
+
+/// <summary>What two energy readings make together.</summary>
+internal enum IgclEnergyWindow
+{
+    Usable,
+    TimestampDidNotAdvance,
+    CounterWentBackwards,
+    TooClose,
+    TooOld,
 }
