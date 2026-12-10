@@ -31,11 +31,14 @@ internal sealed record IgclDisplayFacts(
     uint Function);
 
 /// <summary>The outcome of tying a display adapter id to one IGCL device. A refusal says why and carries a short reason code.</summary>
-internal sealed record IgclMatchResult(bool Matched, int DeviceIndex, string Code, string Reason)
+internal sealed record IgclMatchResult(bool Matched, int DeviceIndex, string Code, string Reason, bool LuidNotListed = false)
 {
     public static IgclMatchResult Yes(int index) => new(true, index, "matched", "matched by LUID and PCI location");
 
     public static IgclMatchResult No(string code, string reason) => new(false, -1, code, reason);
+
+    /// <summary>The open IGCL lists no device with the adapter's LUID: after a driver restart the library is stale and is opened again.</summary>
+    public static IgclMatchResult NoLuid(string reason) => new(false, -1, "igcl-identity-unconfirmed", reason, true);
 }
 
 /// <summary>
@@ -88,7 +91,7 @@ internal static class IgclMatch
             .ToList();
         if (sameLuid.Count == 0)
         {
-            return IgclMatchResult.No("igcl-identity-unconfirmed", "IGCL does not list a device with this adapter's LUID");
+            return IgclMatchResult.NoLuid("IGCL does not list a device with this adapter's LUID");
         }
 
         if (sameLuid.Count > 1)

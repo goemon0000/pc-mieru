@@ -46,6 +46,19 @@ public class IgclMatchTests
     }
 
     [Fact]
+    public void OnlyAMissingLuidIsMarkedAsAStaleLibrary()
+    {
+        // The driver restarted: the adapter has a new LUID that the open library does not list. That, and only that, says "reopen".
+        var gone = IgclMatch.Resolve(IntelIgpu.LuidText, [IntelIgpu, NvidiaCard], [Device(0, 0x7777, 0, 2)]);
+        Assert.False(gone.Matched);
+        Assert.True(gone.LuidNotListed);
+
+        var twice = IgclMatch.Resolve(IntelIgpu.LuidText, [IntelIgpu, NvidiaCard], [Device(0, 0x1a2b3, 0, 2), Device(1, 0x1a2b3, 0, 2)]);
+        Assert.False(twice.Matched);
+        Assert.False(twice.LuidNotListed);
+    }
+
+    [Fact]
     public void ASoftwareAdapterIsNotAnIntelGpu()
     {
         var soft = Display(0x55, Intel, 0, 2, software: true);
