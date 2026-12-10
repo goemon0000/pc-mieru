@@ -27,6 +27,15 @@ internal sealed class GpuSampler
     private List<Slot>? _slots;
     private long _mapBuiltAt;
 
+    // Intel (IGCL) is opened on the first detail request for an Intel adapter, not at start: most PCs have no Intel GPU worth a library load.
+    private IgclReader? _igcl;
+    private string _igclFailure = string.Empty;
+    private ValueStatus _igclFailureStatus = ValueStatus.Unsupported;
+    private long? _igclTriedAt;
+    private List<IgclDisplayFacts> _displays = [];
+    private long? _displaysAt;
+    private volatile HashSet<string> _intelIds = [];
+
     public GpuSampler(Action<string> log)
     {
         _nvml = NvmlReader.TryOpen(out var nvmlWhy);
@@ -71,15 +80,22 @@ internal sealed class GpuSampler
     {
         // The reading's time is when its read STARTED: the values are not newer than that, and a slow read must not make them look newer.
         var startedUs = MonotonicClock.NowMicroseconds();
-        if (_nvml is null && _adlx is null)
-        {
-            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")", startedUs, intervalMs);
-        }
-
-        var matches = EnsureMap().Where(s => string.Equals(s.Id, gpuId, StringComparison.Ordinal)).ToList();
+        var noVendorLibrary = _nvml is null && _adlx is null;
+        List<Slot> matches = noVendorLibrary
+            ? []
+            : EnsureMap().Where(s => string.Equals(s.Id, gpuId, StringComparison.Ordinal)).ToList();
         if (matches.Count == 0)
         {
-            return GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Gone, Src, "this GPU is not listed by NVML or ADLX", startedUs, intervalMs);
+            // Not an NVIDIA or AMD GPU of this PC: an Intel display adapter is read through IGCL, anything else says what it is.
+            var intel = ReadIntel(gpuId, startedUs, intervalMs);
+            if (intel is not null)
+            {
+                return intel;
+            }
+
+            return noVendorLibrary
+                ? GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Unsupported, Src, "no NVIDIA or AMD vendor library on this PC (" + _missingReason + ")", startedUs, intervalMs)
+                : GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Gone, Src, "this GPU is not listed by NVML or ADLX", startedUs, intervalMs);
         }
 
         if (matches.Count > 1)
@@ -99,6 +115,93 @@ internal sealed class GpuSampler
 
         var raw = _adlx!.ReadDetail(slot.Index);
         return GpuDetailMapper.FromAdlx(gpuId, raw, startedUs, intervalMs);
+    }
+
+    /// <summary>
+    /// Which library the detail of this id comes from, for a detail that could not be read at all (host hung, read threw): "igcl" for an Intel
+    /// display adapter this sampler has seen, "nvml" otherwise (the provider name only says where the reason belongs; no value is attached).
+    /// </summary>
+    public string ProviderFor(string gpuId) => _intelIds.Contains(gpuId) ? GpuDetailMapper.IgclProvider : "nvml";
+
+    /// <summary>
+    /// The detail of an Intel GPU through IGCL, or null when the id is not an Intel hardware display adapter (then the caller says what it is).
+    /// The id is tied to ONE IGCL device by LUID and PCI location (<see cref="IgclMatch"/>); anything short of that shows no Intel value.
+    /// </summary>
+    private GpuDetailReading? ReadIntel(string gpuId, long startedUs, int intervalMs)
+    {
+        var displays = IntelDisplays();
+        var adapter = displays.FirstOrDefault(d => string.Equals(d.LuidText, gpuId, StringComparison.Ordinal));
+        if (adapter is null || adapter.VendorId != IgclAbi.IntelVendorId || adapter.IsSoftware)
+        {
+            return null;
+        }
+
+        var igcl = OpenIgcl(out var why, out var status);
+        if (igcl is null)
+        {
+            return GpuDetailMapper.Unavailable(gpuId, GpuDetailMapper.IgclProvider, status, Src, why, startedUs, intervalMs);
+        }
+
+        var match = IgclMatch.Resolve(gpuId, displays, igcl.Devices);
+        if (!match.Matched)
+        {
+            return GpuDetailMapper.Unavailable(gpuId, GpuDetailMapper.IgclProvider, ValueStatus.Unsupported, Src, match.Code + ": " + match.Reason, startedUs, intervalMs);
+        }
+
+        var raw = igcl.ReadDetail(match.DeviceIndex, gpuId);
+        return GpuDetailMapper.FromIgcl(gpuId, raw, startedUs, intervalMs);
+    }
+
+    // The display adapters as IGCL matching needs them, rebuilt at most once a minute (the same life as the vendor slot map).
+    private List<IgclDisplayFacts> IntelDisplays()
+    {
+        var now = Environment.TickCount64;
+        if (_displaysAt is long at && now - at <= MapLifetimeMs)
+        {
+            return _displays;
+        }
+
+        var list = new List<IgclDisplayFacts>();
+        foreach (var a in Dxgi.Enumerate(out _)?.ToList() ?? new List<DxgiAdapter>())
+        {
+            var kmt = Dxgi.QueryKmt(a.LuidLow, a.LuidHigh);
+            var hasPci = kmt is { HasPciAddress: true };
+            list.Add(new IgclDisplayFacts(a.LuidText, a.LuidLow, a.LuidHigh, a.VendorId, a.IsSoftware, hasPci, hasPci ? kmt!.Bus : 0, hasPci ? kmt!.Device : 0, hasPci ? kmt!.Function : 0));
+        }
+
+        _displays = list;
+        _displaysAt = now;
+        _intelIds = list.Where(d => d.VendorId == IgclAbi.IntelVendorId && !d.IsSoftware).Select(d => d.LuidText).ToHashSet(StringComparer.Ordinal);
+        return list;
+    }
+
+    // Opened on first need and kept. A failure is remembered with its reason and tried again after a minute (a driver installed meanwhile).
+    private IgclReader? OpenIgcl(out string reason, out ValueStatus status)
+    {
+        if (_igcl is not null)
+        {
+            reason = string.Empty;
+            status = ValueStatus.Ok;
+            return _igcl;
+        }
+
+        var now = Environment.TickCount64;
+        if (_igclTriedAt is long at && now - at <= MapLifetimeMs)
+        {
+            reason = _igclFailure;
+            status = _igclFailureStatus;
+            return null;
+        }
+
+        _igclTriedAt = now;
+        _igcl = IgclReader.TryOpen(out reason, out status);
+        if (_igcl is null)
+        {
+            _igclFailure = reason;
+            _igclFailureStatus = status;
+        }
+
+        return _igcl;
     }
 
     private List<Slot> EnsureMap()

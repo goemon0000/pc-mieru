@@ -123,7 +123,7 @@ do
             var sinceLast = changed ? 0 : (int)Math.Min(nowMs - lastDetailAtMs, 60_000);
             if (detailHung)
             {
-                detail = GpuDetailMapper.Unavailable(wanted, "nvml", ValueStatus.Timeout, "sensorhost", "an earlier detail read did not finish; this host reads no more detail", MonotonicClock.NowMicroseconds(), sinceLast);
+                detail = GpuDetailMapper.Unavailable(wanted, sampler.ProviderFor(wanted), ValueStatus.Timeout, "sensorhost", "an earlier detail read did not finish; this host reads no more detail", MonotonicClock.NowMicroseconds(), sinceLast);
             }
             else
             {
@@ -137,7 +137,7 @@ do
                     catch (Exception ex) when (ex is not OutOfMemoryException)
                     {
                         stderr.WriteLine("sensorhost detail failed: " + ex.GetType().Name);
-                        return GpuDetailMapper.Unavailable(target, "nvml", ValueStatus.Error, "sensorhost", "reading the GPU detail failed (" + ex.GetType().Name + ")", MonotonicClock.NowMicroseconds(), sinceLast);
+                        return GpuDetailMapper.Unavailable(target, sampler.ProviderFor(target), ValueStatus.Error, "sensorhost", "reading the GPU detail failed (" + ex.GetType().Name + ")", MonotonicClock.NowMicroseconds(), sinceLast);
                     }
                 });
                 if (read.Wait(DetailWaitMs))
@@ -148,7 +148,7 @@ do
                 {
                     detailHung = true;
                     stderr.WriteLine("sensorhost detail read did not finish in " + DetailWaitMs + " ms");
-                    detail = GpuDetailMapper.Unavailable(target, "nvml", ValueStatus.Timeout, "sensorhost", "the detail read did not finish in time", MonotonicClock.NowMicroseconds(), sinceLast);
+                    detail = GpuDetailMapper.Unavailable(target, sampler.ProviderFor(target), ValueStatus.Timeout, "sensorhost", "the detail read did not finish in time", MonotonicClock.NowMicroseconds(), sinceLast);
                 }
             }
 
