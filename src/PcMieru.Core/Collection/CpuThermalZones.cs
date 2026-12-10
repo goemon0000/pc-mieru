@@ -143,6 +143,13 @@ public static class CpuThermalZones
             {
                 release(enumerator);
             }
+
+            // For a scripting COM collection the framework's enumerator is a managed view over the IEnumVARIANT.
+            // Leaving here early (cancel, timeout) would hand that reference to the finalizer.
+            if (enumerator is ICustomAdapter adapter)
+            {
+                release(adapter.GetUnderlyingObject());
+            }
         }
     }
 

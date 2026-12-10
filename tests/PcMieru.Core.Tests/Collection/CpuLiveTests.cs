@@ -150,6 +150,25 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         Assert.Equal(new object[] { service, locator }, released);
     }
 
+    [Fact]
+    public void Wmi_enumerator_com_object_is_released_when_the_loop_is_left_early()
+    {
+        using var stop = new CancellationTokenSource();
+        var underlying = new object();
+        var adapter = new AdapterEnumerator(underlying, stop);
+        var service = new EnumeratingService(adapter);
+        var released = new List<object>();
+        Assert.ThrowsAny<OperationCanceledException>(() => CpuThermalZones.Read(stop.Token, () => new EnumeratingLocator(service), value =>
+        {
+            if (value is not null)
+            {
+                released.Add(value);
+            }
+        }));
+        Assert.Single(released, item => ReferenceEquals(item, underlying));
+        Assert.Equal(1, adapter.Moves);
+    }
+
     [Theory]
     [InlineData(0x00040004u, "WBEM_S_TIMEDOUT", ValueStatus.Timeout)]
     [InlineData(0x80041032u, "WBEM_E_CALL_CANCELLED", ValueStatus.Error)]
@@ -311,5 +330,40 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
             Queries++;
             return [];
         }
+    }
+
+    private sealed class EnumeratingLocator(EnumeratingService service)
+    {
+        public EnumeratingService ConnectServer(string server, string scope) => service;
+    }
+
+    private sealed class EnumeratingService(System.Collections.IEnumerator enumerator)
+    {
+        public System.Collections.IEnumerable ExecQuery(string query, string dialect, int flags) => new Items(enumerator);
+
+        private sealed class Items(System.Collections.IEnumerator enumerator) : System.Collections.IEnumerable
+        {
+            public System.Collections.IEnumerator GetEnumerator() => enumerator;
+        }
+    }
+
+    // Like the framework's COM enumerator view: a managed enumerator that wraps the native one.
+    private sealed class AdapterEnumerator(object underlying, CancellationTokenSource stop)
+        : System.Collections.IEnumerator, System.Runtime.InteropServices.ICustomAdapter
+    {
+        public int Moves { get; private set; }
+
+        public object Current => new object();
+
+        public bool MoveNext()
+        {
+            Moves++;
+            stop.Cancel();
+            return true;
+        }
+
+        public void Reset() => throw new NotSupportedException();
+
+        public object GetUnderlyingObject() => underlying;
     }
 }
