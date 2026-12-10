@@ -236,7 +236,15 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
         }
     }
 
-    async Task<GpuDetailView> IFramedSensorClient.ReadGpuDetailAsync(string gpuId, CancellationToken ct)
+    Task<GpuDetailView> IFramedSensorClient.ReadGpuDetailAsync(string gpuId, CancellationToken ct) =>
+        ReadGpuDetailAsync(gpuId, allowUnsupportedBase: false, ct);
+
+    // IGCL detail is identified directly by DXGI LUID. The independent NVML/ADLX base
+    // frame can be unsupported on an Intel-only PC, while still carrying valid detail.
+    internal Task<GpuDetailView> ReadIntelGpuDetailAsync(string gpuId, CancellationToken ct) =>
+        ReadGpuDetailAsync(gpuId, allowUnsupportedBase: true, ct);
+
+    private async Task<GpuDetailView> ReadGpuDetailAsync(string gpuId, bool allowUnsupportedBase, CancellationToken ct)
     {
         // The same ask as a plain read: it starts SensorHost if needed, counts as "somebody is looking" for the idle stop, and never waits
         // on a native call (only on the arrival of a frame, bounded by FirstReadingWait).
@@ -250,7 +258,8 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
             }
         }
 
-        if (view.Gpus.Status != ValueStatus.Ok)
+        if (view.Gpus.Status != ValueStatus.Ok
+            && !(allowUnsupportedBase && view.Gpus.Status == ValueStatus.Unsupported && view.Origin.Frame is not null))
         {
             return new GpuDetailView(null, view.Gpus.Status, view.Gpus.Detail ?? "SensorHost gave no GPU reading", view.Origin);
         }

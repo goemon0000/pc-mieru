@@ -16,11 +16,14 @@ internal static class GpuCollector
 
     private sealed record PnpAdapter(DeviceNode Node, uint VendorId, uint DeviceId, uint? Bus, uint? Device, uint? Function);
 
-    public static Value<IReadOnlyList<GpuHardware>> Collect()
+    public static Value<IReadOnlyList<GpuHardware>> Collect() => Collect(null, requireUniquePnp: false);
+
+    internal static Value<IReadOnlyList<GpuHardware>> Collect(IReadOnlyList<DxgiAdapter>? knownAdapters, bool requireUniquePnp)
     {
         try
         {
-            var adapters = Native.Dxgi.Enumerate(out var hr);
+            var hr = 0;
+            var adapters = knownAdapters ?? Native.Dxgi.Enumerate(out hr);
             if (adapters is null)
             {
                 return Value.Failed<IReadOnlyList<GpuHardware>>(Src, $"DXGI factory failed (HRESULT 0x{hr:X8})");
@@ -35,7 +38,8 @@ internal static class GpuCollector
             var probed = chosen.Select(a => (Adapter: a, Kmt: Native.Dxgi.QueryKmt(a.LuidLow, a.LuidHigh))).ToList();
             // Hyper-V, WSL and remote sessions list the same card again as a virtual copy with no PCI address. Show the real one only.
             var visible = probed.Where(p => p.Kmt is null || p.Kmt.HasPciAddress || !probed.Any(o => o.Kmt is { HasPciAddress: true } && SameCard(o.Adapter, p.Adapter))).ToList();
-            var list = visible.Select(p => Build(p.Adapter, p.Kmt, pnp, used)).ToList();
+            var list = visible.Select(p => Build(p.Adapter, p.Kmt, pnp, used, requireUniquePnp,
+                !requireUniquePnp || visible.Count(o => o.Adapter.VendorId == p.Adapter.VendorId && o.Adapter.DeviceId == p.Adapter.DeviceId) == 1)).ToList();
             return Value.Ok<IReadOnlyList<GpuHardware>>(list, "composite:gpu");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -87,9 +91,10 @@ internal static class GpuCollector
     private static bool SameCard(DxgiAdapter x, DxgiAdapter y) =>
         x.VendorId == y.VendorId && x.DeviceId == y.DeviceId && x.SubsystemId == y.SubsystemId && x.Revision == y.Revision;
 
-    private static GpuHardware Build(DxgiAdapter a, KmtAdapterInfo? kmt, List<PnpAdapter> pnp, HashSet<uint> used)
+    private static GpuHardware Build(DxgiAdapter a, KmtAdapterInfo? kmt, List<PnpAdapter> pnp, HashSet<uint> used,
+        bool requireUniquePnp, bool uniqueAdapter)
     {
-        var match = Match(a, kmt, pnp, used);
+        var match = requireUniquePnp ? MatchUnique(a, kmt, pnp, uniqueAdapter) : Match(a, kmt, pnp, used);
         if (match is not null)
         {
             used.Add(match.Node.DevInst);
@@ -142,6 +147,20 @@ internal static class GpuCollector
             pci?.CurrentWidth ?? Value.Unsupported<int>("setupapi:DEVPKEY_PciDevice_CurrentLinkWidth", "no PCI node found for this adapter"),
             Value.Unsupported<double>("vendor-api", "the power limit comes from the vendor API (NVML/ADLX) in the sensor host"),
             details);
+    }
+
+    private static PnpAdapter? MatchUnique(DxgiAdapter adapter, KmtAdapterInfo? kmt, List<PnpAdapter> pnp, bool uniqueAdapter)
+    {
+        if (adapter.IsSoftware)
+        {
+            return null;
+        }
+
+        var sameModel = pnp.Where(p => p.VendorId == adapter.VendorId && p.DeviceId == adapter.DeviceId);
+        var matches = kmt is { HasPciAddress: true }
+            ? sameModel.Where(p => p.Bus == kmt.Bus && p.Device == kmt.Device && p.Function == kmt.Function).Take(2).ToArray()
+            : uniqueAdapter ? sameModel.Take(2).ToArray() : [];
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     private static PnpAdapter? Match(DxgiAdapter a, KmtAdapterInfo? kmt, List<PnpAdapter> pnp, HashSet<uint> used)

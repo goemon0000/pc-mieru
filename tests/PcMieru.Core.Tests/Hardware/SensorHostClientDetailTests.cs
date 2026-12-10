@@ -143,6 +143,27 @@ public class SensorHostClientDetailTests : IDisposable
     }
 
     [Fact]
+    public async Task TheIgclRequestCanReadAnIntelOnlyFrameWithoutChangingTheExistingReader()
+    {
+        var client = NewClient();
+        Framed(client).SetGpuDetail(Luid);
+        var read = client.ReadIntelGpuDetailAsync(Luid, CancellationToken.None);
+        await WaitUntil(() => _factory.Started.Count > 0, "the process to be launched");
+        var sequence = Interlocked.Increment(ref _sequence);
+        var frame = SensorFixtures.Frame(1, sequence, 2000, SensorFixtures.Reading(Luid)) with
+        {
+            Gpus = Value.Unsupported<IReadOnlyList<GpuSensorReading>>("sensorhost"),
+            Detail = Reading(provider: "igcl"),
+        };
+        _factory.Last.Push(SensorFixtures.Serialize(frame));
+
+        var detail = await read;
+        Assert.Equal(ValueStatus.Ok, detail.Status);
+        Assert.Equal("igcl", detail.Reading!.Provider);
+        Assert.Equal(ValueStatus.Unsupported, (await Framed(client).ReadGpuDetailAsync(Luid)).Status);
+    }
+
+    [Fact]
     public async Task AskingForAnotherGpuThanTheSubscribedOneGivesNoReading()
     {
         var client = NewClient();
