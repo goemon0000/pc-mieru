@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using PcMieru.Checks;
 using PcMieru.Core;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Party.View;
 
@@ -44,9 +45,10 @@ internal sealed class McpTools
     /// </param>
     /// <param name="partyView">The Parts Life save, for reading only (<see cref="PartyViewReader"/>). The tool never opens the game or its window.</param>
     /// <param name="hardwareDetails">The connection's read-only parts reader.</param>
+    /// <param name="displayProtection">The on-demand display protection reader.</param>
     public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
-        IReadOnlyHardwareDetails? hardwareDetails = null)
-        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
+        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection)
     {
     }
 
@@ -55,8 +57,9 @@ internal sealed class McpTools
     /// true since 0.7.0); only a test assembly can pass anything else. There is no switch for it in the environment, the registry or an argument.
     /// </param>
     internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
-        bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null)
+        bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
     {
+        var displayTool = new DisplayProtectionTool(displayProtection);
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
         var offeredEnum = string.Join(",", offeredKinds.Select(static k => "\"" + k.ToString().ToLowerInvariant() + "\""));
@@ -123,6 +126,13 @@ internal sealed class McpTools
                 HardwareDetailsTool.InputSchema(),
                 true,
                 args => HardwareDetailsTool.Prepare(hardwareDetails, args)),
+            new(
+                DisplayProtectionTool.Name,
+                "Display protection",
+                "Observe HDCP evidence on up to 16 current display routes and report PC-wide PlayReady hardware DRM capability. A displayId from this connection selects one route. Always redacted.",
+                DisplayProtectionTool.InputSchema(),
+                true,
+                displayTool.Prepare),
             new(
                 "get_storage_health",
                 "Storage health",

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PcMieru.Checks;
 using PcMieru.Core;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Reporting;
 using PcMieru.Party.View;
 
@@ -46,8 +47,9 @@ public sealed class McpServer
     private volatile bool _initialized;
 
     public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, IReadOnlyPartyView partyView,
-        IReadOnlyHardwareDetails? hardwareDetails = null)
-        : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView, hardwareDetails: hardwareDetails)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
+        : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView,
+            hardwareDetails: hardwareDetails, displayProtection: displayProtection)
     {
     }
 
@@ -59,7 +61,7 @@ public sealed class McpServer
     /// </summary>
     internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout,
         IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null, bool? gpuOffered = null,
-        IReadOnlyHardwareDetails? hardwareDetails = null)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
@@ -68,8 +70,8 @@ public sealed class McpServer
         var view = partyView ?? new NoPartyView();
 
         // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer or withhold gpu to see either surface.
-        _tools = gpuOffered is { } offered ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails)
-            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails);
+        _tools = gpuOffered is { } offered ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection)
+            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
@@ -123,7 +125,7 @@ public sealed class McpServer
                                 var response = await HandleAsync(request, ct, call).ConfigureAwait(false);
                                 if (response is not null)
                                 {
-                                    await WriteAsync(output, response).ConfigureAwait(false);
+                                    await WriteAsync(output, response, call?.SerializedDisplayResponse).ConfigureAwait(false);
                                 }
                             }
                             finally
@@ -315,6 +317,8 @@ public sealed class McpServer
         public CancellationTokenSource Source { get; } = source;
 
         public bool Registered { get; } = registered;
+
+        public string? SerializedDisplayResponse { get; set; }
     }
 
     private InflightCall BeginCall(JsonNode id, CancellationToken ct)
@@ -361,19 +365,28 @@ public sealed class McpServer
         var source = call.Source;
         var gateTaken = false;
         var details = tool.Name == HardwareDetailsTool.Name;
-        var errorRedactor = details ? _alwaysRedactor : _redactor;
+        var display = tool.Name == DisplayProtectionTool.Name;
+        var bounded = details || display;
+        var errorRedactor = bounded ? _alwaysRedactor : _redactor;
+        var displayStartedAt = display ? Stopwatch.GetTimestamp() : 0;
         JsonObject Error(string text)
         {
             var response = JsonRpc.Result(id, ToolError(text, errorRedactor));
-            return details && !FitsDetailEnvelope(response)
-                ? JsonRpc.Error(null, JsonRpc.InvalidParams, "request id is too large for a hardware details response")
+            return bounded && !FitsBoundedEnvelope(response)
+                ? JsonRpc.Error(null, JsonRpc.InvalidParams, display
+                    ? "request id is too large for a display protection response"
+                    : "request id is too large for a hardware details response")
                 : response;
         }
         try
         {
-            if (details)
+            if (bounded)
             {
                 source.Token.ThrowIfCancellationRequested();
+            }
+            if (display && p.TryGetPropertyValue("arguments", out var arguments) && arguments is null)
+            {
+                throw new ToolException("arguments must be an object");
             }
             var run = tool.Prepare(p["arguments"]);
             if (tool.Observes)
@@ -385,24 +398,40 @@ public sealed class McpServer
                 }
             }
 
-            if (!details)
+            if (!bounded)
             {
                 var data = await run(source.Token).ConfigureAwait(false);
                 return JsonRpc.Result(id, ToolSuccess(data));
             }
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(source.Token);
-            var startedAt = Stopwatch.GetTimestamp();
-            deadline.CancelAfter(HardwareDetailsTool.Timeout);
-            var detail = await run(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
-            var result = JsonRpc.Result(id, ToolSuccess(detail, details: true));
-            var fits = FitsDetailEnvelope(result);
-            deadline.Token.ThrowIfCancellationRequested();
-            if (Stopwatch.GetElapsedTime(startedAt) >= HardwareDetailsTool.Timeout)
+            var startedAt = display ? displayStartedAt : Stopwatch.GetTimestamp();
+            var timeout = display ? DisplayProtectionTool.Timeout : HardwareDetailsTool.Timeout;
+            var remaining = display ? timeout - Stopwatch.GetElapsedTime(startedAt) : timeout;
+            if (remaining <= TimeSpan.Zero)
             {
-                return Error("hardware observation timed out; call again or request a smaller page");
+                return Error(DisplayProtectionTool.TimeoutError);
             }
-            return fits ? result : Error(DetailSizeError);
+            deadline.CancelAfter(remaining);
+            var detail = await run(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+            var result = JsonRpc.Result(id, ToolSuccess(detail, details, display));
+            var serialized = display ? result.ToJsonString(PcMieruJson.Compact) : null;
+            var fits = serialized is null ? FitsBoundedEnvelope(result) : FitsBoundedEnvelope(serialized);
+            deadline.Token.ThrowIfCancellationRequested();
+            if (Stopwatch.GetElapsedTime(startedAt) >= timeout)
+            {
+                return Error(display ? DisplayProtectionTool.TimeoutError : "hardware observation timed out; call again or request a smaller page");
+            }
+            if (!fits)
+            {
+                return Error(display ? DisplayProtectionTool.SizeError : DetailSizeError);
+            }
+            if (started is not null && serialized is not null)
+            {
+                // Write the same line that was serialized and checked before the display deadline.
+                started.SerializedDisplayResponse = serialized;
+            }
+            return result;
         }
         catch (ToolException ex)
         {
@@ -415,11 +444,13 @@ public sealed class McpServer
                 return null;
             }
 
-            return Error("the call took too long and was stopped");
+            return Error(display && !source.IsCancellationRequested
+                ? DisplayProtectionTool.TimeoutError : "the call took too long and was stopped");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return Error(details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
+            return Error(display ? "display protection could not be read; call again"
+                : details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
         }
         finally
         {
@@ -437,14 +468,25 @@ public sealed class McpServer
 
     private const string DetailSizeError = "hardware details are too large; use a lower limit or select a deviceId from a smaller page";
 
-    private static bool FitsDetailEnvelope(JsonObject response) =>
-        Encoding.UTF8.GetByteCount(response.ToJsonString(PcMieruJson.Compact)) <= HardwareDetailsTool.MaxEnvelopeBytes;
+    private static bool FitsBoundedEnvelope(JsonObject response) =>
+        FitsBoundedEnvelope(response.ToJsonString(PcMieruJson.Compact));
 
-    private JsonObject ToolSuccess(JsonNode? data, bool details = false)
+    private static bool FitsBoundedEnvelope(string response) =>
+        Encoding.UTF8.GetByteCount(response) <= HardwareDetailsTool.MaxEnvelopeBytes;
+
+    private JsonObject ToolSuccess(JsonNode? data, bool details = false, bool display = false)
     {
-        var redacted = (details && data is JsonObject page
-            ? RedactDetail(page) : _redactor.RedactJson(data)) ?? new JsonObject();
+        var redacted = (data switch
+        {
+            JsonObject page when details => RedactDetail(page),
+            JsonObject page when display => DisplayProtectionTool.Redact(page, _alwaysRedactor),
+            _ => _redactor.RedactJson(data),
+        }) ?? new JsonObject();
         var text = redacted.ToJsonString(PcMieruJson.Compact);
+        if (display && Encoding.UTF8.GetByteCount(text) > DisplayProtectionTool.MaxContentBytes)
+        {
+            return ToolError(DisplayProtectionTool.SizeError, _alwaysRedactor);
+        }
         if (details && Encoding.UTF8.GetByteCount(text) > HardwareDetailsTool.MaxContentBytes)
         {
             return ToolError(DetailSizeError, _alwaysRedactor);
@@ -518,9 +560,9 @@ public sealed class McpServer
             ["isError"] = true,
         };
 
-    private async Task WriteAsync(TextWriter output, JsonNode message)
+    private async Task WriteAsync(TextWriter output, JsonNode message, string? serialized = null)
     {
-        var line = message.ToJsonString(PcMieruJson.Compact);
+        var line = serialized ?? message.ToJsonString(PcMieruJson.Compact);
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {

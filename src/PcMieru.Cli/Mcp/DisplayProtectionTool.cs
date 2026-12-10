@@ -1,0 +1,218 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using PcMieru.Core;
+using PcMieru.Core.Hardware.Display;
+
+namespace PcMieru.Cli.Mcp;
+
+internal sealed class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
+{
+    public const string Name = "get_display_protection";
+    public const int MaxContentBytes = 48 * 1024;
+    public const string SizeError = "display protection response is too large; select one displayId";
+    public const string TimeoutError = "display protection observation timed out; call again";
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
+
+    private const int MaxDisplays = 16;
+    private readonly Guid _session = Guid.NewGuid();
+
+    private static readonly string[] Technologies =
+    [
+        "OTHER", "HD15", "SVIDEO", "COMPOSITE_VIDEO", "COMPONENT_VIDEO", "DVI", "HDMI", "LVDS", "D_JPN",
+        "SDI", "DISPLAYPORT_EXTERNAL", "DISPLAYPORT_EMBEDDED", "UDI_EXTERNAL", "UDI_EMBEDDED", "SDTVDONGLE",
+        "MIRACAST", "INDIRECT_WIRED", "INDIRECT_VIRTUAL", "DISPLAYPORT_USB_TUNNEL", "INTERNAL",
+    ];
+
+    private static readonly string[] ReasonCodes =
+    [
+        "hdcpActive", "connectorLacksHdcp", "hdcpInactive", "ambiguousOutput", "topologyChanged",
+        "authenticationFailed", "driverStatus", "apiUnavailable", "accessDenied", "deadlineExceeded",
+        "conflictingEvidence",
+    ];
+
+    public static JsonObject InputSchema() => JsonNode.Parse("""
+        {
+          "type":"object",
+          "properties":{"displayId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$"}},
+          "additionalProperties":false
+        }
+        """)!.AsObject();
+
+    public Func<CancellationToken, Task<JsonNode?>> Prepare(JsonNode? arguments)
+    {
+        if (arguments is JsonObject obj)
+        {
+            if (obj.Any(pair => pair.Key != "displayId"))
+            {
+                throw new ToolException("unknown argument; only displayId is supported");
+            }
+            if (obj.TryGetPropertyValue("displayId", out var id) && id is null)
+            {
+                throw new ToolException("argument 'displayId' must be a string");
+            }
+        }
+
+        var displayId = new ToolArgs(arguments, "displayId").Text("displayId", 64);
+        if (displayId is not null && (displayId.Length == 0 || displayId.Any(c => c is < '!' or > '~')))
+        {
+            throw new ToolException("argument 'displayId' must be a non-empty ASCII ID from the current list");
+        }
+        return ct => RunAsync(displayId, ct);
+    }
+
+    private async Task<JsonNode?> RunAsync(string? displayId, CancellationToken ct)
+    {
+        if (reader is null)
+        {
+            throw new ToolException("display protection is unavailable in this session");
+        }
+
+        var report = await reader.ReadAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (report.DisplaysState == ValueStatus.Gone ||
+            report.Displays.Any(row => row.ReasonCodes.Contains("topologyChanged", StringComparer.Ordinal)))
+        {
+            throw new ToolException("gone: topologyChanged; request the current list without displayId");
+        }
+        if (report.DisplaysState == ValueStatus.Timeout && report.Displays.Length == 0)
+        {
+            throw new ToolException(TimeoutError);
+        }
+
+        var displays = new List<DisplayProtectionResultRow>();
+        for (var i = 0; i < Math.Min(report.Displays.Length, MaxDisplays); i++)
+        {
+            var row = report.Displays[i];
+            // Fold the Core ID and generation into a new ID for this connection. A return to a
+            // previous topology cannot revive an ID and neither the pipe identifier nor its ordinal is exposed.
+            var identity = FormattableString.Invariant($"{_session:N}:{report.TopologyGeneration}:{row.DisplayId}");
+            var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+            if (displayId is null || string.Equals(displayId, id, StringComparison.Ordinal))
+            {
+                displays.Add(Project(row, id, i + 1));
+            }
+        }
+
+        if (displayId is not null && displays.Count == 0)
+        {
+            if (report.DisplaysState != ValueStatus.Ok)
+            {
+                throw new ToolException("displayId could not be resolved; call again without displayId");
+            }
+            throw new ToolException("gone: displayId is unavailable; request the current list without displayId");
+        }
+
+        var omittedCount = report.OmittedCount + Math.Max(0, report.Displays.Length - MaxDisplays);
+        var result = new DisplayProtectionResult(report.TakenAtUtc, report.TopologyGeneration, report.DisplaysState,
+            displays.ToArray(), SafeValue(report.PlayReadyHardwareDrm, "PlayReadyStatics.CheckSupportedHardware(HardwareDRM)",
+                report.PlayReadyHardwareDrm.Detail == DisplayProtectionReport.UnverifiedPlayReady ? "unverifiedDesktopSupport" : null),
+            omittedCount);
+        return JsonSerializer.SerializeToNode(result, DisplayProtectionToolJson.Default.DisplayProtectionResult);
+    }
+
+    private static DisplayProtectionResultRow Project(DisplayProtectionRow row, string id, int ordinal)
+    {
+        var reasons = row.ReasonCodes.Intersect(ReasonCodes, StringComparer.Ordinal).ToArray();
+        var verdict = row.Verdict is "supported" or "unsupported" ? row.Verdict : "indeterminate";
+        if (reasons.Length == 0)
+        {
+            reasons = ["apiUnavailable"];
+            verdict = "indeterminate";
+        }
+
+        var output = SafeTechnology(row.OutputTechnology, "QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS)");
+        var connector = SafeTechnology(row.ConnectorType, "OPM_GET_CONNECTOR_TYPE", connector: true);
+        if (output.IsOk && connector.IsOk && output.Data != connector.Data)
+        {
+            connector = connector with { Detail = "connectorDiffersFromOutputTechnology" };
+        }
+
+        return new(id, FormattableString.Invariant($"Screen {ordinal}"), output, connector,
+            SafeValue(row.HdcpCapability, "OPM_GET_SUPPORTED_PROTECTION_TYPES"),
+            SafeValue(row.HdcpActual, "OPM_GET_ACTUAL_PROTECTION_LEVEL(HDCP)"), verdict, reasons);
+    }
+
+    private static Value<string> SafeTechnology(Value<string> value, string source, bool connector = false)
+    {
+        if (value.IsOk && (value.Data is not { } name ||
+            !(Technologies.Contains(name, StringComparer.Ordinal) || (connector && name == "RESERVED"))))
+        {
+            return Value.Unsupported<string>(source, "apiUnavailable");
+        }
+        return SafeValue(value, source);
+    }
+
+    // Keep field statuses and booleans but discard free-form driver diagnostics before applying the common redactor.
+    private static Value<T> SafeValue<T>(Value<T> value, string source, string? detail = null) =>
+        new(value.IsOk ? value.Data : default, value.Status, source, detail ?? (value.Status switch
+        {
+            ValueStatus.Denied => "accessDenied",
+            ValueStatus.Timeout => "deadlineExceeded",
+            ValueStatus.Gone => "topologyChanged",
+            ValueStatus.Unsupported or ValueStatus.NotCollected => "apiUnavailable",
+            ValueStatus.Error => "driverStatus",
+            _ => null,
+        }));
+
+    public static JsonNode? Redact(JsonObject data, IRedactor redactor)
+    {
+        var redacted = redactor.RedactJson(data.DeepClone());
+        if (redacted is not JsonObject copy)
+        {
+            return redacted;
+        }
+
+        // Fixed wire tokens can happen to match a host or user name. Only the projected constants
+        // and generated IDs are restored here, never a string from the driver or from the request.
+        copy["schemaVersion"] = data["schemaVersion"]!.DeepClone();
+        copy["displaysState"] = data["displaysState"]!.DeepClone();
+        copy["takenAtUtc"] = data["takenAtUtc"]!.DeepClone();
+        RestoreReading(data["playReadyHardwareDrm"]!, copy["playReadyHardwareDrm"]!);
+        var original = data["displays"]!.AsArray();
+        var target = copy["displays"]!.AsArray();
+        for (var i = 0; i < original.Count; i++)
+        {
+            foreach (var key in new[] { "displayId", "label", "verdict", "reasonCodes" })
+            {
+                target[i]![key] = original[i]![key]!.DeepClone();
+            }
+            foreach (var key in new[] { "outputTechnology", "connectorType", "hdcpCapability", "hdcpActual" })
+            {
+                RestoreReading(original[i]![key]!, target[i]![key]!);
+            }
+        }
+        return copy;
+
+        static void RestoreReading(JsonNode original, JsonNode copy)
+        {
+            foreach (var key in new[] { "value", "status", "source" })
+            {
+                if (original[key] is { } token)
+                {
+                    copy[key] = token.DeepClone();
+                }
+            }
+        }
+    }
+}
+
+internal sealed record DisplayProtectionResult(
+    DateTime TakenAtUtc, long TopologyGeneration, ValueStatus DisplaysState, DisplayProtectionResultRow[] Displays,
+    Value<bool> PlayReadyHardwareDrm, int OmittedCount)
+{
+    public string SchemaVersion => "pcm-display-protection/1";
+    public bool Redacted => true;
+}
+
+internal sealed record DisplayProtectionResultRow(
+    string DisplayId, string Label, Value<string> OutputTechnology, Value<string> ConnectorType,
+    Value<bool> HdcpCapability, Value<bool> HdcpActual, string Verdict, string[] ReasonCodes);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(DisplayProtectionResult))]
+[JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(bool))]
+internal partial class DisplayProtectionToolJson : JsonSerializerContext;
