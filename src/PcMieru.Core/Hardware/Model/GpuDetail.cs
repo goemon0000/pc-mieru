@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using PcMieru.Wire;
+
 namespace PcMieru.Core.Hardware.Model;
 
 /// <summary>
@@ -54,6 +57,7 @@ public sealed record GpuDetailReading(
 }
 
 /// <summary>The unit a <see cref="GpuDetailItem"/> is shown in. The page picks the number format; the model does not format.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<GpuDetailUnit>))]
 public enum GpuDetailUnit
 {
     Text,

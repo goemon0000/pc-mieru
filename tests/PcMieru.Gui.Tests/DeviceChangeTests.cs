@@ -152,8 +152,11 @@ public class DeviceChangeTests
                 {
                     node.EnsureVisible();
                     page.Tree.SelectedNode = node;
+                    // The GPU page also shows a live block (SPEC-1208 3.3, 6). Those rows are readings taken while the view is open, not part of the
+                    // collected model, so the text copy never carries them: compare only the rows that come from the model.
                     yield return Enumerable.Range(0, page.LineCount).Select(page.RowAt)
-                        .OfType<PartsRow>().Select(row => row.Label).Order().ToArray();
+                        .OfType<PartsRow>().Where(row => !row.Key.StartsWith(GpuLiveRows.KeyPrefix, StringComparison.Ordinal))
+                        .Select(row => row.Label).Order().ToArray();
                     foreach (var child in CollectLabels(node.Nodes))
                     {
                         yield return child;
