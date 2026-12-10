@@ -14,6 +14,7 @@ internal enum VendorApi
 {
     Nvml,
     Adlx,
+    Igcl,
 }
 
 /// <summary>
@@ -53,6 +54,16 @@ internal static class SensorMapping
             NvmlGpuLost => ValueStatus.Gone,
             _ => ValueStatus.Error,
         },
+        _ when api == VendorApi.Igcl => code switch
+        {
+            IgclResult.UnsupportedVersion or IgclResult.UnsupportedFeature or IgclResult.InvalidSize or IgclResult.UnsupportedSize
+                or IgclResult.DataNotFound or IgclResult.NotImplemented or IgclResult.NotAvailable or IgclResult.ZeLoader
+                or IgclResult.PlatformNotSupported or IgclResult.RestrictedApplication => ValueStatus.Unsupported,
+            IgclResult.InsufficientPermissions => ValueStatus.Denied,
+            IgclResult.WaitTimeout => ValueStatus.Timeout,
+            IgclResult.DeviceLost => ValueStatus.Gone,
+            _ => ValueStatus.Error,
+        },
         _ => code switch
         {
             AdlxNotSupported or AdlxNotFound or AdlxGpuInactive => ValueStatus.Unsupported,
@@ -67,8 +78,9 @@ internal static class SensorMapping
             return "this driver does not provide the function";
         }
 
-        var name = api == VendorApi.Nvml
-            ? code switch
+        var name = api switch
+        {
+            VendorApi.Nvml => code switch
             {
                 NvmlNotSupported => "not supported by this GPU",
                 NvmlNoPermission => "no permission",
@@ -79,16 +91,37 @@ internal static class SensorMapping
                 NvmlFreqNotSupported => "not supported by this GPU",
                 NvmlArgumentVersionMismatch => "this driver does not know the structure version the app uses",
                 _ => null,
-            }
-            : code switch
+            },
+            VendorApi.Igcl => code switch
+            {
+                IgclResult.DeviceLost => "the device was lost, reset or removed",
+                IgclResult.InsufficientPermissions => "no permission",
+                IgclResult.NotAvailable => "not available",
+                IgclResult.UnsupportedVersion => "this driver does not know the structure version the app uses",
+                IgclResult.UnsupportedFeature => "not supported by this GPU",
+                IgclResult.InvalidSize => "this driver does not accept the structure size the app uses",
+                IgclResult.UnsupportedSize => "this driver does not accept the structure size the app uses",
+                IgclResult.DataNotFound => "no data",
+                IgclResult.NotImplemented => "not implemented by this driver",
+                IgclResult.ZeLoader => "the Level Zero loader was not found",
+                IgclResult.WaitTimeout => "timed out",
+                IgclResult.PlatformNotSupported => "platform not supported",
+                IgclResult.DeviceUnavailable => "the device is unavailable now (loading, low power state or recovery)",
+                IgclResult.RestrictedApplication => "the driver does not allow this application",
+                _ => null,
+            },
+            _ => code switch
             {
                 AdlxNotSupported => "not supported by this GPU",
                 AdlxNotFound => "not found",
                 AdlxGpuInactive => "the GPU is inactive",
                 _ => null,
-            };
-        var vendor = api == VendorApi.Nvml ? "NVML" : "ADLX";
-        return name is null ? $"{vendor} result {code}" : $"{vendor} result {code} ({name})";
+            },
+        };
+        var vendor = api switch { VendorApi.Nvml => "NVML", VendorApi.Igcl => "IGCL", _ => "ADLX" };
+        // IGCL codes are written in hex like the header does (0x40000006); the other two vendors use small decimals.
+        var shown = api == VendorApi.Igcl ? "0x" + code.ToString("x8", CultureInfo.InvariantCulture) : code.ToString(CultureInfo.InvariantCulture);
+        return name is null ? $"{vendor} result {shown}" : $"{vendor} result {shown} ({name})";
     }
 
     /// <summary>A measured number. Out-of-range and non-finite values are reported as errors instead of being shown.</summary>
