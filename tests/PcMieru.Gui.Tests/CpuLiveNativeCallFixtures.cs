@@ -599,9 +599,9 @@ public partial class DataAndPagesTests
             return _adds;
         }
 
-        public uint Collect(out long utcFileTime)
+        public uint Collect(out long localFileTime)
         {
-            utcFileTime = collectTime?.Invoke() ?? DateTimeOffset.UtcNow.ToFileTime();
+            localFileTime = collectTime?.Invoke() ?? DateTimeOffset.UtcNow.ToFileTime();
             return Collect();
         }
 

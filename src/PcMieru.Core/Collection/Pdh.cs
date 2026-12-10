@@ -31,7 +31,7 @@ internal static unsafe partial class Pdh
     [LibraryImport("pdh.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     // The out value is a FILETIME in LOCAL time despite the name (see CpuLiveSession.PdhTimeToUtc).
-    public static partial uint PdhCollectQueryDataWithTime(nint query, out long utcFileTime);
+    public static partial uint PdhCollectQueryDataWithTime(nint query, out long localFileTime);
 
     [LibraryImport("pdh.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -178,7 +178,7 @@ internal interface IPdhQuery : IDisposable
 internal interface ITimedPdhQuery : IPdhQuery
 {
     uint OpenStatus { get; }
-    uint Collect(out long utcFileTime);
+    uint Collect(out long localFileTime);
 }
 
 /// <summary>A PDH query that stays open between ticks (rates need two collections).</summary>
@@ -209,7 +209,7 @@ internal sealed class PdhQuery : ITimedPdhQuery
 
     public uint Collect() => Pdh.PdhCollectQueryData(_query);
 
-    public uint Collect(out long utcFileTime) => Pdh.PdhCollectQueryDataWithTime(_query, out utcFileTime);
+    public uint Collect(out long localFileTime) => Pdh.PdhCollectQueryDataWithTime(_query, out localFileTime);
 
     public void Dispose()
     {
