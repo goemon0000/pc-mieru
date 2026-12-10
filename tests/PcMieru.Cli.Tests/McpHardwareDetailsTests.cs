@@ -1,0 +1,325 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using PcMieru.Cli.Mcp;
+using PcMieru.Core.Hardware;
+using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Reporting;
+using PcMieru.Party.View;
+
+namespace PcMieru.Cli.Tests;
+
+public class McpHardwareDetailsTests
+{
+    private const string Tool = "get_hardware_details";
+    private static readonly DateTimeOffset Stamp = new(2026, 12, 10, 1, 2, 3, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"category":null}""")]
+    [InlineData("""{"category":true}""")]
+    [InlineData("""{"category":"all"}""")]
+    [InlineData("""{"category":"CPU"}""")]
+    [InlineData("""{"category":"gpu","view":"other"}""")]
+    [InlineData("""{"category":"gpu","view":1}""")]
+    [InlineData("""{"category":"gpu","view":null}""")]
+    [InlineData("""{"category":"memory","view":"live"}""")]
+    [InlineData("""{"category":"board","view":"live"}""")]
+    [InlineData("""{"category":"cpu","offset":-1}""")]
+    [InlineData("""{"category":"cpu","offset":4097}""")]
+    [InlineData("""{"category":"cpu","offset":1.5}""")]
+    [InlineData("""{"category":"cpu","limit":0}""")]
+    [InlineData("""{"category":"cpu","limit":33}""")]
+    [InlineData("""{"category":"cpu","limit":"8"}""")]
+    [InlineData("""{"category":"cpu","limit":null}""")]
+    [InlineData("""{"category":"cpu","deviceId":false}""")]
+    [InlineData("""{"category":"cpu","deviceId":""}""")]
+    [InlineData("""{"category":"cpu","deviceId":"\u3042"}""")]
+    [InlineData("""{"category":"cpu","deviceId":"abc","offset":0}""")]
+    [InlineData("""{"category":"cpu","deviceId":"abc","limit":8}""")]
+    [InlineData("""{"category":"gpu","confirmed":true}""")]
+    [InlineData("""{"category":"gpu","redact":false}""")]
+    public async Task Invalid_arguments_do_not_reach_the_reader(string arguments)
+    {
+        var reader = new Reader((_, _) => throw new InvalidOperationException("invalid arguments reached the reader"));
+        var result = (await CallAsync(arguments, reader))["result"]!;
+        Assert.True((bool)result["isError"]!);
+        Assert.Equal(0, reader.Calls);
+    }
+
+    [Fact]
+    public async Task Defaults_bounds_and_schema_are_fixed()
+    {
+        var reader = new Reader((_, _) => Task.FromResult(EmptyPage()));
+        await CallAsync("""{"category":"cpu"}""", reader);
+        Assert.Equal(new HardwareDetailQuery(HardwareCategory.Cpu, HardwareDetailView.Static, null, 0, 8), reader.LastQuery);
+        await CallAsync("""{"category":"gpu","view":"live","offset":4096,"limit":32}""", reader);
+        Assert.Equal(new HardwareDetailQuery(HardwareCategory.Gpu, HardwareDetailView.Live, null, 4096, 32), reader.LastQuery);
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Request("tools", "tools/list"));
+        var tool = McpRun.Reply(messages, "tools")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == Tool)!;
+        Assert.True((bool)tool["annotations"]!["readOnlyHint"]!);
+        Assert.True(JsonNode.DeepEquals(HardwareDetailsTool.InputSchema(), tool["inputSchema"]));
+        Assert.Equal("category", (string?)tool["inputSchema"]!["required"]![0]);
+        Assert.False((bool)tool["inputSchema"]!["additionalProperties"]!);
+    }
+
+    [Fact]
+    public async Task One_session_pages_slots_and_resolves_its_own_ids_only()
+    {
+        using var services = McpRun.Services();
+        using var input = new LiveInput();
+        using var sink = new LineSink();
+        var run = new McpServer(services.Insights, services.Redactor, "test", McpRun.EmptyHistory(), new NoPartyView(), services.OpenHardwareDetails())
+            .RunAsync(input, sink, CancellationToken.None);
+        input.Send(McpRun.Initialize);
+        input.Send(McpRun.Call("first", Tool, """{"category":"memory","limit":2}"""));
+        await sink.WaitForLinesAsync(2);
+        var first = Data(McpRun.Reply(sink.Messages, "first"));
+        var firstId = (string)first["items"]![0]!["deviceId"]!;
+        Assert.Matches("^[0-9A-F]{64}$", firstId);
+        Assert.Equal(2, (int)first["nextOffset"]!);
+        Assert.Equal("ok", (string?)first["itemsState"]);
+        var empty = first["items"]![0]!["fields"]!;
+        Assert.False((bool)empty["memoryOccupied"]!["reading"]!["value"]!);
+        Assert.Equal(0L, (long)empty["capacityBytes"]!["reading"]!["value"]!);
+        Assert.Null(empty["spdTimings"]!["reading"]!["value"]);
+        Assert.Equal("unsupported", (string?)empty["spdTimings"]!["reading"]!["status"]);
+
+        input.Send(McpRun.Call("second", Tool, """{"category":"memory","offset":2,"limit":2}"""));
+        await sink.WaitForLinesAsync(3);
+        var second = Data(McpRun.Reply(sink.Messages, "second"));
+        Assert.Equal((long)first["topologyGeneration"]!, (long)second["topologyGeneration"]!);
+        Assert.NotEqual(firstId, (string?)second["items"]![0]!["deviceId"]);
+        Assert.Null(second["nextOffset"]);
+
+        var byId = $$"""{"category":"memory","deviceId":"{{firstId}}"}""";
+        input.Send(McpRun.Call("byId", Tool, byId));
+        await sink.WaitForLinesAsync(4);
+        Assert.True(JsonNode.DeepEquals(first["items"]![0], Data(McpRun.Reply(sink.Messages, "byId"))["items"]![0]));
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+        var foreign = (await CallAsync(byId))["result"]!;
+        Assert.True((bool)foreign["isError"]!);
+        Assert.Contains("gone", (string)foreign["content"]![0]!["text"]!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("cpu", "static", "cpuSocket", "cpuidBaseMhz")]
+    [InlineData("cpu", "live", "cpuAggregate", "packagePowerWatts")]
+    [InlineData("gpu", "static", "gpu", "dedicatedBytes")]
+    [InlineData("gpu", "live", "gpu", "fanActualRpm")]
+    [InlineData("board", "static", "board", "uefiBoot")]
+    public async Task Static_and_live_responses_keep_values_and_missing_states(string category, string view, string kind, string field)
+    {
+        var data = Data(await CallAsync($$"""{"category":"{{category}}","view":"{{view}}","limit":1}"""));
+        Assert.Equal("pcm-hardware-detail/1", (string?)data["schemaVersion"]);
+        Assert.True((bool)data["redacted"]!);
+        Assert.Equal(category, (string?)data["category"]);
+        Assert.Equal(view, (string?)data["view"]);
+        Assert.NotNull(data["takenAtUtc"]);
+        Assert.Equal("ok", (string?)data["itemsState"]);
+        var item = Assert.Single(data["items"]!.AsArray())!;
+        Assert.Equal(kind, (string?)item["kind"]);
+        var measurement = item["fields"]![field]!;
+        Assert.NotNull(measurement["reading"]!["source"]);
+        if (field == "packagePowerWatts")
+        {
+            Assert.Equal(0d, (double)measurement["reading"]!["value"]!);
+            Assert.Equal(2000d, (double)measurement["intervalMs"]!);
+            Assert.NotNull(measurement["takenAtUtc"]);
+        }
+        if (field == "fanActualRpm")
+        {
+            Assert.Equal("unsupported", (string?)measurement["reading"]!["status"]);
+            Assert.Null(measurement["reading"]!["value"]);
+        }
+    }
+
+    [Fact]
+    public async Task Projection_and_always_on_redactor_remove_private_data_before_both_outputs()
+    {
+        var details = new StaticPartDetails(
+        [
+            StaticPartField.From("product", Value.Ok("Model owned by Alice on MYHOST", "smbios:type2")),
+            StaticPartField.From("serialNumber", Value.Ok("SERIAL-ONLY", "smbios:type2")),
+            StaticPartField.From("uuid", Value.Ok("DIRECT-UUID", "smbios:type2")),
+            StaticPartField.From("assetTag", Value.Ok("PRIVATE-ASSET", "smbios:type2")),
+            StaticPartField.From("revision", Value.Ok(@"PCI\VEN_1234&DEV_5678\DEVICE-PNP", "smbios:type2")),
+            StaticPartField.From("biosVendor", Value.Ok(@"C:\Windows\PRIVATE-PATH", "smbios:type0")),
+            StaticPartField.From("manufacturer", Value.Ok("9c3544d5-b81d-450d-81b3-f667e4b4be13", "smbios:type2")),
+            StaticPartField.From("biosDate", Value.Denied<string>("foreign:PRIVATE-SOURCE", "PRIVATE-ERROR")),
+            StaticPartField.From("biosVersion", Value.Ok("1.2.3.4", "smbios:type0")),
+        ], []);
+        var fields = HardwareDetailFields.StaticParts(HardwareCategory.Board, details).Fields;
+        var reader = new Reader((_, _) => Task.FromResult(Page(fields)));
+        var always = new SimpleRedactor(new RedactionContext("Alice", "MYHOST", @"C:\Users\Alice"), true);
+        var reply = await CallAsync("""{"category":"board"}""", reader, always);
+        var data = Data(reply);
+        var json = data.ToJsonString();
+        foreach (var secret in new[] { "Alice", "MYHOST", "SERIAL-ONLY", "DIRECT-UUID", "PRIVATE-ASSET", "DEVICE-PNP",
+            "PRIVATE-PATH", "PRIVATE-SOURCE", "PRIVATE-ERROR", "9c3544d5-b81d-450d-81b3-f667e4b4be13" })
+        {
+            Assert.DoesNotContain(secret, json, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Contains("1.2.3.4", json, StringComparison.Ordinal);
+        Assert.Equal("Model owned by <user> on <host>", (string?)data["items"]![0]!["fields"]!["product"]!["reading"]!["value"]);
+        Assert.Equal("denied", (string?)data["items"]![0]!["fields"]!["biosDate"]!["reading"]!["status"]);
+    }
+
+    [Fact]
+    public async Task A_model_name_does_not_appear_in_an_error_when_the_reader_throws()
+    {
+        var reader = new Reader((_, _) => throw new IOException(@"C:\private\DO-NOT-PRINT"));
+        var result = (await CallAsync("""{"category":"board"}""", reader))["result"]!;
+        Assert.True((bool)result["isError"]!);
+        Assert.DoesNotContain("DO-NOT-PRINT", result.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Size_limits_count_utf8_and_redaction_expansion_and_the_full_envelope()
+    {
+        var unicode = new string('\u754c', 34_000);
+        var expansion = string.Concat(Enumerable.Repeat("Alice ", 15_000));
+        var escaped = new string('"', 45_000);
+        var always = new SimpleRedactor(new RedactionContext("Alice", "MYHOST", ""), true);
+        foreach (var text in new[] { unicode, expansion, escaped })
+        {
+            var reader = new Reader((_, _) => Task.FromResult(TextPage(text)));
+            var reply = await CallAsync("""{"category":"memory"}""", reader, always);
+            var result = reply["result"]!;
+            Assert.True((bool)result["isError"]!);
+            Assert.Contains("lower limit", (string)result["content"]![0]!["text"]!, StringComparison.Ordinal);
+            Assert.Null(result["structuredContent"]);
+        }
+
+        var smallReader = new Reader((_, _) => Task.FromResult(TextPage(new string('\u754c', 30_000))));
+        var accepted = await CallAsync("""{"category":"memory"}""", smallReader, always);
+        _ = Data(accepted);
+        Assert.InRange(Encoding.UTF8.GetByteCount(ContentText(accepted)), 90_000, 96 * 1024);
+        Assert.InRange(Encoding.UTF8.GetByteCount(accepted.ToJsonString(PcMieruJson.Compact)), 180_000, 256 * 1024);
+    }
+
+    [Theory]
+    [InlineData("static")]
+    [InlineData("live")]
+    public async Task Hardware_details_shares_the_observation_slot_and_honors_cancellation(string view)
+    {
+        using var services = McpRun.Services();
+        using var input = new LiveInput();
+        using var sink = new LineSink();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new Reader(async (_, ct) =>
+        {
+            entered.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+                return EmptyPage();
+            }
+            finally
+            {
+                cancelled.TrySetResult();
+            }
+        });
+        var run = new McpServer(services.Insights, services.Redactor, "test", McpRun.EmptyHistory(), new NoPartyView(), reader)
+            .RunAsync(input, sink, CancellationToken.None);
+        input.Send(McpRun.Initialize);
+        input.Send(McpRun.Call("detail", Tool, $$"""{"category":"cpu","view":"{{view}}"}"""));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        input.Send(McpRun.Call("busy", "list_processes"));
+        await sink.WaitForLinesAsync(2);
+        var busy = McpRun.Reply(sink.Messages, "busy");
+        Assert.True((bool)busy["result"]!["isError"]!);
+        Assert.Contains("call again", ContentText(busy), StringComparison.Ordinal);
+        input.Send("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"detail"}}""");
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.DoesNotContain(sink.Messages, n => (string?)n["id"] == "detail");
+    }
+
+    [Fact]
+    public async Task An_existing_observation_blocks_details_and_the_next_details_call_can_succeed()
+    {
+        using var services = McpRun.Services();
+        using var input = new LiveInput();
+        using var sink = new LineSink();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var insights = new StubInsights(services.Insights)
+        {
+            OnList = async (_, ct) =>
+            {
+                entered.SetResult();
+                await release.Task.WaitAsync(ct);
+                return Samples.List();
+            },
+        };
+        var reader = new Reader((_, _) => Task.FromResult(EmptyPage()));
+        var run = new McpServer(insights, services.Redactor, "test", McpRun.EmptyHistory(), new NoPartyView(), reader)
+            .RunAsync(input, sink, CancellationToken.None);
+        input.Send(McpRun.Initialize);
+        input.Send(McpRun.Call("existing", "list_processes"));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        input.Send(McpRun.Call("busy", Tool, """{"category":"cpu"}"""));
+        await sink.WaitForLinesAsync(2);
+        Assert.True((bool)McpRun.Reply(sink.Messages, "busy")["result"]!["isError"]!);
+        Assert.Equal(0, reader.Calls);
+
+        release.SetResult();
+        await sink.WaitForLinesAsync(3);
+        input.Send(McpRun.Call("retry", Tool, """{"category":"cpu"}"""));
+        await sink.WaitForLinesAsync(4);
+        Assert.Empty(Data(McpRun.Reply(sink.Messages, "retry"))["items"]!.AsArray());
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
+    private static async Task<JsonNode> CallAsync(string arguments, IReadOnlyHardwareDetails? reader = null, IRedactor? always = null)
+    {
+        using var services = McpRun.Services(redact: false);
+        using var input = new StringReader(McpRun.Initialize + "\n" + McpRun.Call("c", Tool, arguments) + "\n");
+        using var sink = new LineSink();
+        var server = new McpServer(services.Insights, services.Redactor, "test", McpRun.EmptyHistory(), TimeSpan.FromSeconds(45),
+            historyRedactor: always, hardwareDetails: reader ?? services.OpenHardwareDetails());
+        await server.RunAsync(input, sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        return McpRun.Reply(sink.Messages, "c");
+    }
+
+    private static string ContentText(JsonNode reply) => (string)reply["result"]!["content"]![0]!["text"]!;
+
+    private static JsonNode Data(JsonNode reply)
+    {
+        var result = reply["result"]!;
+        Assert.False((bool)result["isError"]!, result.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(ContentText(reply)), result["structuredContent"]));
+        return result["structuredContent"]!;
+    }
+
+    private static HardwareDetailPage EmptyPage() => new(Stamp, 1, ValueStatus.Ok, []);
+
+    private static HardwareDetailPage Page(JsonObject fields) =>
+        new(Stamp, 1, ValueStatus.Ok, [new(new string('A', 64), "board", fields)]);
+
+    private static HardwareDetailPage TextPage(string text)
+    {
+        var fields = new HardwareDetailFields();
+        fields.Add("product", Value.Ok(text, "fake"));
+        return Page(fields.Fields);
+    }
+
+    private sealed class Reader(Func<HardwareDetailQuery, CancellationToken, Task<HardwareDetailPage>> read) : IReadOnlyHardwareDetails
+    {
+        public int Calls { get; private set; }
+        public HardwareDetailQuery? LastQuery { get; private set; }
+
+        public Task<HardwareDetailPage> ReadAsync(HardwareDetailQuery query, CancellationToken ct)
+        {
+            Calls++;
+            LastQuery = query;
+            return read(query, ct);
+        }
+    }
+}
