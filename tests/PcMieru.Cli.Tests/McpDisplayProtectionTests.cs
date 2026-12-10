@@ -136,8 +136,17 @@ public class McpDisplayProtectionTests
         Assert.True((bool)stale["result"]!["isError"]!);
         Assert.Contains("gone", Text(stale), StringComparison.Ordinal);
         Assert.DoesNotContain(id, Text(stale), StringComparison.Ordinal);
-        input.Send(McpRun.Call("current", Tool));
+
+        report = report with { Detail = "deadlineExceeded" };
+        input.Send(McpRun.Call("incomplete", Tool, arguments));
         await sink.WaitForLinesAsync(6);
+        var incomplete = McpRun.Reply(sink.Messages, "incomplete");
+        Assert.True((bool)incomplete["result"]!["isError"]!);
+        Assert.Contains("timed out", Text(incomplete), StringComparison.Ordinal);
+
+        report = report with { Detail = null };
+        input.Send(McpRun.Call("current", Tool));
+        await sink.WaitForLinesAsync(7);
         var now = Data(McpRun.Reply(sink.Messages, "current"));
         Assert.Equal(3L, (long)now["topologyGeneration"]!);
         Assert.NotEqual(id, (string?)now["displays"]![1]!["displayId"]);

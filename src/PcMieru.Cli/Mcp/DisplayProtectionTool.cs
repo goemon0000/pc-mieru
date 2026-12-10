@@ -98,6 +98,11 @@ internal sealed class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
 
         if (displayId is not null && displays.Count == 0)
         {
+            // A baseline from a stalled read can carry IDs from before the connector mapping was confirmed.
+            if (report.Detail == "deadlineExceeded")
+            {
+                throw new ToolException(TimeoutError);
+            }
             if (report.DisplaysState != ValueStatus.Ok)
             {
                 throw new ToolException("displayId could not be resolved; call again without displayId");
