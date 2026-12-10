@@ -571,7 +571,7 @@ public class McpCheckHistoryTests
         });
         var input = new LiveInput();
         var sink = new LineSink();
-        var run = new McpServer(services.Insights, services.Redactor, "9.9.9", stub, new NoPartyView()).RunAsync(input, sink, CancellationToken.None);
+        var run = new McpServer(services.Insights, services.Redactor, "9.9.9", stub, new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
         input.Send(McpRun.Initialize);
         input.Send(McpRun.Call("slow", ToolName));
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10));

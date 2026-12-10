@@ -3,6 +3,7 @@ using PcMieru.Checks;
 using PcMieru.Core;
 using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Reporting;
 using PcMieru.Party.View;
 
 namespace PcMieru.Cli.Mcp;
@@ -27,9 +28,9 @@ internal sealed record McpTool(
 
 /// <summary>
 /// The read-only tools. This file and the rest of Mcp/ see <see cref="IReadOnlyInsights"/>, <see cref="IReadOnlyCheckHistory"/>,
-/// <see cref="IReadOnlyHardwareDetails"/> and <see cref="IReadOnlyPartyView"/>: no process control, no services, no Helper, nothing that saves or
-/// moves a check result or the game's save (a test greps the sources and pins the constructor). Descriptions are fixed text; names found
-/// on the PC only ever travel inside the JSON results.
+/// <see cref="IReadOnlyHardwareDetails"/>, <see cref="IReadOnlyHardwareHistory"/> and <see cref="IReadOnlyPartyView"/>: no process control, no
+/// services, no Helper, nothing that saves or moves a check result or the game's save (a test greps the sources and pins the constructor).
+/// Descriptions are fixed text; names found on the PC only ever travel inside the JSON results.
 /// </summary>
 internal sealed class McpTools
 {
@@ -37,18 +38,27 @@ internal sealed class McpTools
     public const int MaxTop = 200;
     public const int MaxDurationSec = 30;
 
+    /// <summary>The limits of <c>get_hardware_history</c> (SPEC-1208 §5.2): the window and observation in seconds, the points per answer.</summary>
+    public const int MaxHistoryWindowSec = 120;
+    public const int MaxHistoryLimit = 60;
+    public const int DefaultHistoryLimit = 30;
+    public const int MaxHistoryObserveSec = 30;
+
+    private static readonly string HistoryMetricEnum = string.Join(",", HardwareHistoryMetrics.All.Select(static m => "\"" + m + "\""));
+
     /// <param name="insights">What may be asked about the PC.</param>
     /// <param name="history">The saved checks, for reading only (from <c>CheckHistory.OpenReadOnly</c>).</param>
     /// <param name="historyRedactor">
-    /// Applied to what <c>get_check_history</c> returns, on top of the server's own redactor. A check result is meant to be shared, so it
-    /// stays redacted even when the server was started with redaction off.
+    /// Applied to what <c>get_check_history</c> and <c>get_hardware_history</c> return, on top of the server's own redactor. A check result
+    /// and a history of live values are meant to be shared, so they stay redacted even when the server was started with redaction off.
     /// </param>
     /// <param name="partyView">The Parts Life save, for reading only (<see cref="PartyViewReader"/>). The tool never opens the game or its window.</param>
     /// <param name="hardwareDetails">The connection's read-only parts reader.</param>
     /// <param name="displayProtection">The on-demand display protection reader.</param>
+    /// <param name="hardwareHistory">The live values this session has already observed, for reading and bounded observing only (SPEC-1208 §5.2); null is a history with nothing in it.</param>
     public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
-        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
-        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null, IReadOnlyHardwareHistory? hardwareHistory = null)
+        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, hardwareHistory)
     {
     }
 
@@ -57,9 +67,11 @@ internal sealed class McpTools
     /// true since 0.7.0); only a test assembly can pass anything else. There is no switch for it in the environment, the registry or an argument.
     /// </param>
     internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
-        bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
+        bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
+        IReadOnlyHardwareHistory? hardwareHistory = null)
     {
         var displayTool = new DisplayProtectionTool(displayProtection);
+        var liveHistory = hardwareHistory ?? new NoHardwareHistory();
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
         var offeredEnum = string.Join(",", offeredKinds.Select(static k => "\"" + k.ToString().ToLowerInvariant() + "\""));
@@ -190,6 +202,24 @@ internal sealed class McpTools
                     _ = new ToolArgs(args);
                     return PartyViewJson.ToNode(await partyView.ReadAsync(ct).ConfigureAwait(false));
                 }),
+            new(
+                "get_hardware_history",
+                "Hardware history",
+                "The live values of one CPU or GPU metric this MCP session has already observed (through get_hardware_details with view=live, or an earlier observeSec), as a series of points oldest first, at most 120 seconds back and 60 points. "
+                + "category (cpu or gpu), deviceId (an id this session gave: cpu, or a GPU id from the live view) and metric are required. "
+                + "CPU metrics: effectiveClockMhz, packagePowerWatts. GPU metrics: graphicsClockMhz, memoryClockMhz, dedicatedUsedBytes, fanTargetRpm, fanActualRpm, powerWatts, temperatureCelsius, hotspotCelsius. "
+                + "windowSec (default 120) is how far back, limit (default 30) how many of the newest points. observeSec 0 (default) samples nothing and returns what is there; 1 to 30 observes this one series for that long (one point every two seconds) and then returns its newest points. "
+                + "Points keep their status (a value that was not collected is a point without a value); a gap, a change of source or a restart of the sensor child starts a new segment, and no difference should be taken across one. A device that is no longer in the current configuration answers gone. Reads the memory of this process only: nothing is written and nothing is kept after the server ends.",
+                Schema("""
+                    {"category":{"type":"string","enum":["cpu","gpu"],"description":"The kind of part"},
+                     "deviceId":{"type":"string","maxLength":64,"description":"The id of the device as this session names it"},
+                     "metric":{"type":"string","enum":[METRICS],"description":"The metric of the series"},
+                     "windowSec":{"type":"integer","minimum":1,"maximum":120,"default":120,"description":"Seconds back from now"},
+                     "limit":{"type":"integer","minimum":1,"maximum":60,"default":30,"description":"The newest points to return"},
+                     "observeSec":{"type":"integer","minimum":0,"maximum":30,"default":0,"description":"Seconds to observe this series first (0: none)"}}
+                    """.Replace("METRICS", HistoryMetricEnum, StringComparison.Ordinal), "category", "deviceId", "metric"),
+                true,
+                (args, ct) => HardwareHistoryAsync(liveHistory, historyRedactor, args, ct)),
         ];
     }
 
@@ -267,6 +297,58 @@ internal sealed class McpTools
         {
             // Anything else from the history (a fault of the reader, an I/O error with a path in its message) would reach the server's catch-all
             // and be redacted only by the server's own setting. This tool's text is always redacted.
+            throw new ToolException(redactor.RedactText(ex.GetType().Name + ": " + ex.Message));
+        }
+    }
+
+    /// <summary>
+    /// <c>get_hardware_history</c> (SPEC-1208 §5.2). The three names are required and checked against the fixed lists before anything is read;
+    /// the numbers are refused, not clamped, outside their ranges. With observeSec the history observes the one series (it holds the server's
+    /// observation slot like the other observing tools, so two observations never run at once) and then reads it; without, it only reads.
+    /// The answer is the fixed shape of <see cref="HardwareHistoryJson"/>, always redacted, and never more than
+    /// <see cref="HardwareHistoryJson.MaxContentBytes"/> of UTF-8: a larger one is refused with the arguments that make it smaller, so that no
+    /// point is ever cut in the middle. Everything returned, error text included, goes through <paramref name="redactor"/>.
+    /// </summary>
+    private static async Task<JsonNode?> HardwareHistoryAsync(IReadOnlyHardwareHistory hardwareHistory, IRedactor redactor, JsonNode? args, CancellationToken ct)
+    {
+        var a = new ToolArgs(args, "category", "deviceId", "metric", "windowSec", "limit", "observeSec");
+        var category = a.Enum<HardwareHistoryCategory>("category") ?? throw new ToolException("argument 'category' is required: cpu or gpu");
+        var deviceId = a.Text("deviceId", HardwareDeviceId.MaxChars) ?? throw new ToolException("argument 'deviceId' is required: the id of the device as this session names it");
+        if (!HardwareDeviceId.IsValid(deviceId))
+        {
+            throw new ToolException("argument 'deviceId' must be 1 to 64 ASCII letters, digits, ':', '_', '.' or '-'");
+        }
+
+        var metric = a.Text("metric", HardwareHistoryMetrics.MaxMetricChars) ?? throw new ToolException("argument 'metric' is required");
+        if (!HardwareHistoryMetrics.IsAllowed(category, metric))
+        {
+            var allowed = string.Join(", ", HardwareHistoryMetrics.For(category));
+            throw new ToolException($"argument 'metric' must be one of {allowed} for category {category.ToString().ToLowerInvariant()}");
+        }
+
+        var windowSec = (int)(a.Integer("windowSec", 1, MaxHistoryWindowSec) ?? MaxHistoryWindowSec);
+        var limit = (int)(a.Integer("limit", 1, MaxHistoryLimit) ?? DefaultHistoryLimit);
+        var observeSec = (int)(a.Integer("observeSec", 0, MaxHistoryObserveSec) ?? 0);
+        var query = new HardwareHistoryQuery(new HardwareSeriesKey(category, deviceId, metric), TimeSpan.FromSeconds(windowSec), limit);
+        try
+        {
+            var series = observeSec > 0
+                ? await hardwareHistory.ObserveAsync(query, TimeSpan.FromSeconds(observeSec), ct).ConfigureAwait(false)
+                : await hardwareHistory.ReadAsync(query, ct).ConfigureAwait(false);
+            var node = redactor.RedactJson(HardwareHistoryJson.ToNode(series));
+            var bytes = node is null ? 0 : HardwareHistoryJson.Utf8Bytes(node);
+            if (bytes > HardwareHistoryJson.MaxContentBytes)
+            {
+                // The shape is fixed and the points are whole or absent: the only way to a smaller answer is fewer points.
+                throw new ToolException($"the answer would be {bytes} bytes, more than the {HardwareHistoryJson.MaxContentBytes} this tool returns; ask again with a smaller 'limit' (it was {limit}) or a shorter 'windowSec' (it was {windowSec})");
+            }
+
+            return node;
+        }
+        catch (Exception ex) when (ex is not (ToolException or OperationCanceledException or OutOfMemoryException))
+        {
+            // A fault of the live source or the store would reach the server's catch-all and be redacted only by the server's own setting.
+            // This tool's text is always redacted, and never carries the text of a driver or Windows error.
             throw new ToolException(redactor.RedactText(ex.GetType().Name + ": " + ex.Message));
         }
     }

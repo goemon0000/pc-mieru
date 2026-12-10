@@ -2,6 +2,7 @@ using System.Reflection;
 using PcMieru.Checks;
 using PcMieru.Checks.Build;
 using PcMieru.Core;
+using PcMieru.Core.Reporting;
 using PcMieru.Party.View;
 
 namespace PcMieru.Cli;
@@ -106,6 +107,13 @@ public sealed class CliContext : IDisposable
     /// </summary>
     public IReadOnlyPartyView OpenPartyView() =>
         _env.PartyRoamingRoot is { } root ? new PartyViewReader(new PcMieru.Party.Import.ImportPaths(root)) : PartyViewReader.ForCurrentUser();
+
+    /// <summary>
+    /// The history of live values for the MCP server (SPEC-1208 §5.2), made empty for this process: it fills only with what the session
+    /// observes through the server's own tools, and ends with the process. Opening it reads nothing; the services decide whether the live
+    /// readings behind it are real or sample data.
+    /// </summary>
+    public IReadOnlyHardwareHistory OpenHardwareHistory(PcMieruServices services) => HardwareHistory.Open(services);
 
     /// <summary>The maker of the configuration code: the one a test gave, else the one that reads this PC (made now; making it reads nothing).</summary>
     public IBuildCodeProvider BuildCodeProvider => _env.BuildCodeProvider ?? BuildCodeProviders.Windows();

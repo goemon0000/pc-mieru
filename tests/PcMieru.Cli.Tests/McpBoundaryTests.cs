@@ -2,6 +2,7 @@ using System.Reflection;
 using PcMieru.Checks;
 using PcMieru.Cli.Mcp;
 using PcMieru.Core.Hardware.Display;
+using PcMieru.Core.Reporting;
 using PcMieru.Party.Game;
 using PcMieru.Party.Import;
 using PcMieru.Party.View;
@@ -142,7 +143,7 @@ public class McpBoundaryTests
     {
         var constructor = Assert.Single(typeof(McpServer).GetConstructors());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory)],
             constructor.GetParameters().Select(p => p.ParameterType).ToArray());
 
         // The test constructor adds only timing, redaction and the GPU feature gate to the read-only dependencies.
@@ -150,11 +151,76 @@ public class McpBoundaryTests
         Assert.Equal(2, all.Length);
         var wider = all.Single(c => c.GetParameters().Length > constructor.GetParameters().Length);
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory)],
             wider.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection)],
+            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory)],
             Assert.Single(typeof(McpTools).GetConstructors()).GetParameters().Select(p => p.ParameterType).ToArray());
+    }
+
+    /// <summary>What may record into, feed or hold the hardware history: the server is given the read interface and nothing of these.</summary>
+    private static readonly Type[] HardwareHistoryWriters =
+    [
+        typeof(IHardwareHistoryRecorder),
+        typeof(HardwareHistoryStore),
+        typeof(HardwareHistory),
+        typeof(IHardwareLiveSource),
+        typeof(IHardwareLiveSubscription),
+        typeof(HardwareLiveSource),
+    ];
+
+    private static readonly string[] ForbiddenForHardwareHistory =
+    [
+        "HardwareHistoryStore",
+        "IHardwareHistoryRecorder",
+        "IHardwareLiveSource",
+        "IHardwareLiveSubscription",
+        "HardwareLiveSource",
+        "HardwareHistory.Open",
+        ".Record(",
+    ];
+
+    [Fact]
+    public void The_hardware_history_the_server_takes_can_only_be_read_or_observed()
+    {
+        Assert.Equal(["ObserveAsync", "ReadAsync"], typeof(IReadOnlyHardwareHistory).GetMethods().Select(m => m.Name).Order().ToArray());
+        Assert.Empty(typeof(IReadOnlyHardwareHistory).GetProperties());
+        Assert.False(typeof(IReadOnlyHardwareHistory).IsAssignableFrom(typeof(IHardwareHistoryRecorder)));
+        Assert.False(typeof(IHardwareHistoryRecorder).IsAssignableFrom(typeof(IReadOnlyHardwareHistory)));
+        Assert.False(typeof(IReadOnlyHardwareHistory).IsAssignableFrom(typeof(HardwareHistoryStore)));
+
+        var mcp = typeof(McpServer).Assembly.GetTypes().Where(t => t.Namespace == "PcMieru.Cli.Mcp").ToArray();
+        Assert.Contains(typeof(NoHardwareHistory), mcp);
+        foreach (var type in mcp)
+        {
+            var held = type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                .Select(f => f.FieldType)
+                .Concat(type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).Select(p => p.PropertyType))
+                .Concat(type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).SelectMany(c => c.GetParameters()).Select(p => p.ParameterType))
+                .Concat(type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).SelectMany(m => m.GetParameters()).Select(p => p.ParameterType));
+            foreach (var heldType in held)
+            {
+                foreach (var writer in HardwareHistoryWriters)
+                {
+                    Assert.False(writer.IsAssignableFrom(heldType), $"{type.Name} holds or takes {heldType.Name}, which reaches {writer.Name}");
+                }
+            }
+        }
+
+        var dir = Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Mcp");
+        foreach (var file in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(file);
+            foreach (var word in ForbiddenForHardwareHistory)
+            {
+                Assert.False(text.Contains(word, StringComparison.Ordinal), $"{Path.GetFileName(file)} mentions {word}");
+            }
+        }
+
+        // The command opens the history through the context (made empty for this process) and hands the server the read interface.
+        var command = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Commands", "McpCommand.cs"));
+        Assert.Contains("context.OpenHardwareHistory(", command, StringComparison.Ordinal);
+        Assert.Equal(typeof(IReadOnlyHardwareHistory), typeof(CliContext).GetMethod("OpenHardwareHistory")!.ReturnType);
     }
 
     [Fact]
@@ -210,19 +276,24 @@ public class McpBoundaryTests
     }
 
     [Fact]
-    public void The_eleven_tools_are_the_ones_listed_and_each_is_marked_read_only()
+    public void The_twelve_tools_are_the_ones_listed_and_each_is_marked_read_only()
     {
         using var services = McpRun.Services();
-        var tools = new McpTools(services.Insights, McpRun.EmptyHistory(), services.Redactor, new NoPartyView()).All;
+        var tools = new McpTools(services.Insights, McpRun.EmptyHistory(), services.Redactor, new NoPartyView(), hardwareHistory: new NoHardwareHistory()).All;
         Assert.Equal(
-            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "list_processes"],
+            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_hardware_history", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "list_processes"],
             tools.Select(t => t.Name).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(11, tools.Count);
+        Assert.Equal(12, tools.Count);
         Assert.True(tools.Single(t => t.Name == "get_hardware_details").Observes);
         Assert.True(tools.Single(t => t.Name == "get_display_protection").Observes);
         var partyLife = tools.Single(t => t.Name == "get_parts_life");
         Assert.False(partyLife.Observes);
         Assert.Contains("never changes the save", partyLife.Description, StringComparison.Ordinal);
+
+        // The history tool may observe (it shares the one observation slot), reads this process's memory only and says so.
+        var hardwareHistory = tools.Single(t => t.Name == "get_hardware_history");
+        Assert.True(hardwareHistory.Observes);
+        Assert.Contains("nothing is written", hardwareHistory.Description, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -268,6 +339,7 @@ public class McpBoundaryTests
     {
         var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Commands", "McpCommand.cs"));
         Assert.Contains("context.OpenHistory()", text, StringComparison.Ordinal);
+        Assert.Contains("context.OpenHardwareHistory(", text, StringComparison.Ordinal);
         foreach (var word in ForbiddenForChecks)
         {
             Assert.False(text.Contains(word, StringComparison.Ordinal), $"McpCommand.cs mentions {word}");

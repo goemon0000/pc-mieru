@@ -47,31 +47,34 @@ public sealed class McpServer
     private volatile bool _initialized;
 
     public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, IReadOnlyPartyView partyView,
-        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null, IReadOnlyHardwareHistory? hardwareHistory = null)
         : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView,
-            hardwareDetails: hardwareDetails, displayProtection: displayProtection)
+            hardwareDetails: hardwareDetails, displayProtection: displayProtection, hardwareHistory: hardwareHistory)
     {
     }
 
     /// <summary>
     /// The timeout is a knob for tests only; the public constructor fixes it at 45 seconds. <paramref name="historyRedactor"/> is a test's
-    /// stand-in for the always-on redactor of the check history (null: the real one, for this user and this PC).
+    /// stand-in for the always-on redactor of the check history and the hardware history (null: the real one, for this user and this PC).
     /// <paramref name="partyView"/> null (tests that do not ask for the game) is a view with no save, never the real one of this user.
     /// <paramref name="gpuOffered"/> null is the product (the gate in CheckFeatures); a test may pass true or false to see either surface.
+    /// <paramref name="hardwareHistory"/> null (tests that do not ask for live values) is a history with nothing in it, never the real one.
     /// </summary>
     internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout,
         IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null, bool? gpuOffered = null,
-        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
+        IReadOnlyHardwareHistory? hardwareHistory = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
         _version = version;
         _alwaysRedactor = historyRedactor ?? new SimpleRedactor(RedactionContext.FromEnvironment(), true);
         var view = partyView ?? new NoPartyView();
+        var liveHistory = hardwareHistory ?? new NoHardwareHistory();
 
         // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer or withhold gpu to see either surface.
-        _tools = gpuOffered is { } offered ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection)
-            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection);
+        _tools = gpuOffered is { } offered ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory)
+            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
