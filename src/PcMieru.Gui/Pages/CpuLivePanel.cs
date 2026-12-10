@@ -15,6 +15,13 @@ internal sealed partial class CpuLivePanel : Panel
     private CpuLiveSample? _latest;
     private (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)? _thermal;
     private ValueStatus _pdhStatus = ValueStatus.NotCollected;
+    // What the rows were last formatted from. The same inputs give the same text, so nothing is formatted again.
+    private bool _rendered;
+    private CpuLiveSample? _renderedLatest;
+    private ValueStatus _renderedStatus;
+    private CpuLiveValue? _renderedThermalState;
+    private IReadOnlyList<CpuLiveValue>? _renderedZones;
+    internal static int FormatPasses;
 
     public CpuLivePanel(GuiContext context, int padding,
         Func<CancellationToken, CpuLiveRead, (CpuLiveValue State, IReadOnlyList<CpuLiveValue> Zones)>? readThermal = null,
@@ -78,12 +85,30 @@ internal sealed partial class CpuLivePanel : Panel
     public void ApplyLanguage()
     {
         AccessibleName = Strings.Get("gui.perf.live.details");
-        _notes.Text = FormatNotes();
+        var notes = FormatNotes();
+        if (_notes.Text != notes)
+        {
+            _notes.Text = notes;
+        }
+
+        // The texts depend on the language, which is not one of the inputs below.
+        _rendered = false;
         RenderPoint();
     }
 
-    private void RenderPoint()
+    internal void RenderPoint()
     {
+        var thermalState = _thermal?.State;
+        var zones = _thermal?.Zones;
+        if (_rendered && ReferenceEquals(_renderedLatest, _latest) && _renderedStatus == _pdhStatus
+            && ReferenceEquals(_renderedThermalState, thermalState) && ReferenceEquals(_renderedZones, zones))
+        {
+            return;
+        }
+
+        (_rendered, _renderedLatest, _renderedStatus, _renderedThermalState, _renderedZones) =
+            (true, _latest, _pdhStatus, thermalState, zones);
+        FormatPasses++;
         var text = FormatValues(_latest, _pdhStatus, _thermal);
         if (_rows.Text != text)
         {
