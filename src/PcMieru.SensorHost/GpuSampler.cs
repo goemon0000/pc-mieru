@@ -28,10 +28,7 @@ internal sealed class GpuSampler
     private long _mapBuiltAt;
 
     // Intel (IGCL) is opened on the first detail request for an Intel adapter, not at start: most PCs have no Intel GPU worth a library load.
-    private IgclReader? _igcl;
-    private string _igclFailure = string.Empty;
-    private ValueStatus _igclFailureStatus = ValueStatus.Unsupported;
-    private long? _igclTriedAt;
+    private IgclSession<IgclReader>? _igclSession;
     private List<IgclDisplayFacts> _displays = [];
     private long? _displaysAt;
     private volatile HashSet<string> _intelIds = [];
@@ -136,7 +133,16 @@ internal sealed class GpuSampler
             return null;
         }
 
-        var igcl = OpenIgcl(out var why, out var status);
+        var session = _igclSession ??= new IgclSession<IgclReader>(
+            () =>
+            {
+                var opened = IgclReader.TryOpen(out var openWhy, out var openStatus);
+                return (opened, openWhy, openStatus);
+            },
+            r => r.Close(),
+            () => Environment.TickCount64,
+            MapLifetimeMs);
+        var igcl = session.Get(out var why, out var status);
         if (igcl is null)
         {
             return GpuDetailMapper.Unavailable(gpuId, GpuDetailMapper.IgclProvider, status, Src, why, startedUs, intervalMs);
@@ -145,10 +151,22 @@ internal sealed class GpuSampler
         var match = IgclMatch.Resolve(gpuId, displays, igcl.Devices);
         if (!match.Matched)
         {
+            // A LUID the open library no longer lists means a driver restart or a reset: the library is closed and opened again after the usual wait.
+            if (IgclSession<IgclReader>.IsStale(match))
+            {
+                session.Invalidate("the adapter's LUID is no longer listed");
+            }
+
             return GpuDetailMapper.Unavailable(gpuId, GpuDetailMapper.IgclProvider, ValueStatus.Unsupported, Src, match.Code + ": " + match.Reason, startedUs, intervalMs);
         }
 
-        var raw = igcl.ReadDetail(match.DeviceIndex, gpuId);
+        var raw = igcl.ReadDetail(match.DeviceIndex);
+        if (IgclSession<IgclReader>.IsStale(raw))
+        {
+            // DEVICE_LOST: this reading says so honestly; the handles are dropped so the next one starts from a fresh ctlInit.
+            session.Invalidate("device lost");
+        }
+
         return GpuDetailMapper.FromIgcl(gpuId, raw, startedUs, intervalMs);
     }
 
@@ -173,35 +191,6 @@ internal sealed class GpuSampler
         _displaysAt = now;
         _intelIds = list.Where(d => d.VendorId == IgclAbi.IntelVendorId && !d.IsSoftware).Select(d => d.LuidText).ToHashSet(StringComparer.Ordinal);
         return list;
-    }
-
-    // Opened on first need and kept. A failure is remembered with its reason and tried again after a minute (a driver installed meanwhile).
-    private IgclReader? OpenIgcl(out string reason, out ValueStatus status)
-    {
-        if (_igcl is not null)
-        {
-            reason = string.Empty;
-            status = ValueStatus.Ok;
-            return _igcl;
-        }
-
-        var now = Environment.TickCount64;
-        if (_igclTriedAt is long at && now - at <= MapLifetimeMs)
-        {
-            reason = _igclFailure;
-            status = _igclFailureStatus;
-            return null;
-        }
-
-        _igclTriedAt = now;
-        _igcl = IgclReader.TryOpen(out reason, out status);
-        if (_igcl is null)
-        {
-            _igclFailure = reason;
-            _igclFailureStatus = status;
-        }
-
-        return _igcl;
     }
 
     private List<Slot> EnsureMap()
