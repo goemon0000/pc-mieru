@@ -10,6 +10,7 @@ public class McpServerTests
     private static readonly string[] ToolNames =
     [
         "get_system_summary", "list_processes", "get_process", "get_hardware", "get_storage_health", "diagnose", "get_report", "get_check_history", "get_parts_life", "get_hardware_details",
+        "get_display_protection",
     ];
 
     [Fact]
@@ -93,7 +94,7 @@ public class McpServerTests
     }
 
     [Fact]
-    public async Task Tools_list_has_the_ten_tools_each_marked_read_only()
+    public async Task Tools_list_has_the_eleven_tools_each_marked_read_only()
     {
         var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
         var tools = McpRun.Reply(messages, "t")["result"]!["tools"]!.AsArray();

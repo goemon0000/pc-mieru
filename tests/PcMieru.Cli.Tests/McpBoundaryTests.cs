@@ -1,6 +1,7 @@
 using System.Reflection;
 using PcMieru.Checks;
 using PcMieru.Cli.Mcp;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Party.Game;
 using PcMieru.Party.Import;
 using PcMieru.Party.View;
@@ -29,6 +30,9 @@ public class McpBoundaryTests
         "IHardwareProvider",
         "IStorageHealthProvider",
         "ISensorClient",
+        "SensorHostClient",
+        "SetProtectionLevel",
+        "ConfigureProtectedOutput",
         "PcMieru.Wire",
         "PcMieru.Core.Management",
         "PcMieru.Core.Collection",
@@ -138,18 +142,18 @@ public class McpBoundaryTests
     {
         var constructor = Assert.Single(typeof(McpServer).GetConstructors());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection)],
             constructor.GetParameters().Select(p => p.ParameterType).ToArray());
 
         // The test constructor adds only timing, redaction and the GPU feature gate to the read-only dependencies.
         var all = typeof(McpServer).GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.Equal(2, all.Length);
-        var wider = all.Single(c => c.GetParameters().Length > 6);
+        var wider = all.Single(c => c.GetParameters().Length > constructor.GetParameters().Length);
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection)],
             wider.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails)],
+            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection)],
             Assert.Single(typeof(McpTools).GetConstructors()).GetParameters().Select(p => p.ParameterType).ToArray());
     }
 
@@ -206,15 +210,16 @@ public class McpBoundaryTests
     }
 
     [Fact]
-    public void The_ten_tools_are_the_ones_listed_and_each_is_marked_read_only()
+    public void The_eleven_tools_are_the_ones_listed_and_each_is_marked_read_only()
     {
         using var services = McpRun.Services();
         var tools = new McpTools(services.Insights, McpRun.EmptyHistory(), services.Redactor, new NoPartyView()).All;
         Assert.Equal(
-            ["diagnose", "get_check_history", "get_hardware", "get_hardware_details", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "list_processes"],
+            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "list_processes"],
             tools.Select(t => t.Name).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(10, tools.Count);
+        Assert.Equal(11, tools.Count);
         Assert.True(tools.Single(t => t.Name == "get_hardware_details").Observes);
+        Assert.True(tools.Single(t => t.Name == "get_display_protection").Observes);
         var partyLife = tools.Single(t => t.Name == "get_parts_life");
         Assert.False(partyLife.Observes);
         Assert.Contains("never changes the save", partyLife.Description, StringComparison.Ordinal);
@@ -342,11 +347,34 @@ public class McpBoundaryTests
     }
 
     [Fact]
+    public void The_display_protection_interface_exposes_one_read_on_the_Core_diagnostic()
+    {
+        var reader = typeof(IReadOnlyDisplayProtection);
+        Assert.Empty(reader.GetInterfaces());
+        Assert.Empty(reader.GetProperties());
+        var read = Assert.Single(reader.GetMethods());
+        Assert.Equal("ReadAsync", read.Name);
+        Assert.Equal(typeof(Task<DisplayProtectionReport>), read.ReturnType);
+        Assert.Equal(typeof(CancellationToken), Assert.Single(read.GetParameters()).ParameterType);
+
+        var path = Path.Combine(RepoRoot(), "src", "PcMieru.Core", "Hardware", "Display", "DisplayProtectionReader.cs");
+        var code = CodeOf(File.ReadAllText(path));
+        Assert.Contains(".ReadDisplayProtectionAsync(cancellationToken)", code, StringComparison.Ordinal);
+        foreach (var word in ForbiddenInReader.Concat(ForbiddenForChecks).Concat(ForbiddenForParty)
+            .Concat(["IHelperClient", "IProcessControl", "SetProtectionLevel", "ConfigureProtectedOutput",
+                "Configure(", "CliApp", "PcMieru.Gui", "Process.Start", "Subscribe"]))
+        {
+            Assert.DoesNotContain(word, code, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void Only_the_McpCommand_wires_the_server_and_it_hands_over_Insights_and_Redactor()
     {
         var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Commands", "McpCommand.cs"));
         Assert.Contains("new McpServer(services.Insights, services.Redactor,", text, StringComparison.Ordinal);
         Assert.Contains("services.OpenHardwareDetails()", text, StringComparison.Ordinal);
+        Assert.Contains("services.OpenDisplayProtection()", text, StringComparison.Ordinal);
         var others = Directory.GetFiles(Path.Combine(RepoRoot(), "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .Where(f => !f.EndsWith("McpCommand.cs", StringComparison.Ordinal) && !f.Contains(Path.DirectorySeparatorChar + "Mcp" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
@@ -368,13 +396,15 @@ public class McpBoundaryTests
         Assert.Equal(McpRun.Reply(plain, "t")["result"]!.ToJsonString(), McpRun.Reply(other, "t")["result"]!.ToJsonString());
     }
 
-    [Fact]
-    public async Task Hardware_details_through_the_command_creates_no_check_or_party_files()
+    [Theory]
+    [InlineData("get_hardware_details", """{"category":"memory"}""")]
+    [InlineData("get_display_protection", "{}")]
+    public async Task Hardware_details_and_display_protection_through_the_command_create_no_check_or_party_files(string tool, string arguments)
     {
         using var folder = new TempFolder(create: true);
         var sink = new LineSink();
         using var input = new StringReader(McpRun.Initialize + "\n" +
-            McpRun.Call("parts", "get_hardware_details", """{"category":"memory"}""") + "\n");
+            McpRun.Call("parts", tool, arguments) + "\n");
         using var error = new StringWriter();
         var env = new CliEnvironment(input, sink, error, o => CliRun.Services(o),
             Checks: new CliChecks(folder.Path, LegacyDirectory: null), PartyRoamingRoot: folder.Path);
@@ -384,6 +414,10 @@ public class McpBoundaryTests
         var result = McpRun.Reply(sink.Messages, "parts")["result"]!;
         Assert.False((bool)result["isError"]!);
         Assert.True((bool)result["structuredContent"]!["redacted"]!);
+        if (tool == "get_display_protection")
+        {
+            Assert.Equal("unsupported", (string?)result["structuredContent"]!["displaysState"]);
+        }
         Assert.Empty(Directory.EnumerateFileSystemEntries(folder.Path));
     }
 
