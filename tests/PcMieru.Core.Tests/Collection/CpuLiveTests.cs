@@ -159,16 +159,36 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         var zone = TimeZoneInfo.CreateCustomTimeZone("fixture", TimeSpan.FromHours(offsetHours), "fixture", "fixture");
         // The same wall-clock face value that PDH writes when it is 09:00 on the wall clock.
         var pdh = new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Unspecified).ToFileTimeUtc();
-        Assert.Equal(DateTimeOffset.Parse(expectedUtc), CpuLiveSession.PdhTimeToUtc(pdh, zone));
-        Assert.Equal(TimeSpan.Zero, CpuLiveSession.PdhTimeToUtc(pdh, zone).Offset);
+        var result = CpuLiveSession.PdhTimeToUtc(pdh, zone, DateTimeOffset.Parse("2026-12-10T12:00:00Z"));
+        Assert.Equal(DateTimeOffset.Parse(expectedUtc), result);
+        Assert.Equal(TimeSpan.Zero, result.Offset);
+    }
+
+    [Fact]
+    public void Pdh_collect_time_uses_the_offset_in_force_when_the_sample_was_taken()
+    {
+        // US Pacific: clocks go back at 2026-11-01 09:00Z, so wall-clock 01:30 happens twice.
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");
+        var pdh = new DateTime(2026, 11, 1, 1, 30, 0, DateTimeKind.Unspecified).ToFileTimeUtc();
+        Assert.Equal(DateTimeOffset.Parse("2026-11-01T08:30:00Z"),
+            CpuLiveSession.PdhTimeToUtc(pdh, zone, DateTimeOffset.Parse("2026-11-01T08:30:01Z")));
+        Assert.Equal(DateTimeOffset.Parse("2026-11-01T09:30:00Z"),
+            CpuLiveSession.PdhTimeToUtc(pdh, zone, DateTimeOffset.Parse("2026-11-01T09:30:01Z")));
+        // Summer and winter days of the same zone differ by the saving hour.
+        var summer = new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Unspecified).ToFileTimeUtc();
+        Assert.Equal(DateTimeOffset.Parse("2026-07-01T19:00:00Z"),
+            CpuLiveSession.PdhTimeToUtc(summer, zone, DateTimeOffset.Parse("2026-07-01T19:00:01Z")));
     }
 
     [Fact]
     public void Pdh_collect_time_that_is_missing_or_out_of_range_falls_back_to_now()
     {
-        var before = DateTimeOffset.UtcNow;
-        Assert.InRange(CpuLiveSession.PdhTimeToUtc(0, TimeZoneInfo.Utc), before, DateTimeOffset.UtcNow);
-        Assert.InRange(CpuLiveSession.PdhTimeToUtc(long.MaxValue, TimeZoneInfo.Utc), before, DateTimeOffset.UtcNow);
+        var now = DateTimeOffset.Parse("2026-12-10T00:00:00Z");
+        Assert.Equal(now, CpuLiveSession.PdhTimeToUtc(0, TimeZoneInfo.Utc, now));
+        Assert.Equal(now, CpuLiveSession.PdhTimeToUtc(long.MaxValue, TimeZoneInfo.Utc, now));
+        // The last representable instant, in a zone behind UTC, is past the end once the offset is taken off.
+        var west = TimeZoneInfo.CreateCustomTimeZone("f", TimeSpan.FromHours(-5), "f", "f");
+        Assert.Equal(now, CpuLiveSession.PdhTimeToUtc(DateTime.MaxValue.ToFileTimeUtc(), west, now));
     }
 
     [Fact]
@@ -317,9 +337,9 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
             return Adds;
         }
 
-        public uint Collect(out long utcFileTime)
+        public uint Collect(out long localFileTime)
         {
-            utcFileTime = DateTimeOffset.UtcNow.ToFileTime();
+            localFileTime = DateTimeOffset.UtcNow.ToFileTime();
             return Collect();
         }
 

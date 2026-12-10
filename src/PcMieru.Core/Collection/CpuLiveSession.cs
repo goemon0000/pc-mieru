@@ -67,7 +67,7 @@ public sealed class CpuLiveSession : ICpuLiveSession
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var utc = PdhTimeToUtc(fileTime, TimeZoneInfo.Local);
+            var utc = PdhTimeToUtc(fileTime, TimeZoneInfo.Local, DateTimeOffset.UtcNow);
             var intervalMs = status == Pdh.Success ? IntervalMs(previousFileTime, fileTime) : 0;
             var noBaseline = previousFileTime <= 0 || (status == Pdh.Success && intervalMs == 0);
             uint performanceStatus = Pdh.Success;
@@ -118,18 +118,25 @@ public sealed class CpuLiveSession : ICpuLiveSession
     /// <summary>
     /// PdhCollectQueryDataWithTime reports a FILETIME in the machine's local time, not in UTC (measured on a UTC+9
     /// machine: +9 h from UtcNow; the docs only say "FILETIME"). Reading it as a UTC FILETIME put the sample 9 h
-    /// in the future. Intervals are differences of two such values, so they were never affected.
+    /// in the future. The sample was just taken, so the zone's offset at <paramref name="now"/> is the one that
+    /// applies (this also avoids the ambiguous hour when clocks go back). Across a daylight-saving switch the
+    /// local value jumps, so <see cref="IntervalMs"/> is affected: +1 h is above its upper limit and -1 h is
+    /// not after the previous value; both give no interval, i.e. one sample without a baseline.
     /// </summary>
-    internal static DateTimeOffset PdhTimeToUtc(long fileTime, TimeZoneInfo zone)
+    internal static DateTimeOffset PdhTimeToUtc(long fileTime, TimeZoneInfo zone, DateTimeOffset now)
     {
         if (fileTime <= 0 || fileTime > DateTime.MaxValue.ToFileTimeUtc())
         {
-            return DateTimeOffset.UtcNow;
+            return now.ToUniversalTime();
         }
 
-        var local = DateTime.SpecifyKind(DateTime.FromFileTimeUtc(fileTime), DateTimeKind.Unspecified);
-        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
+        var ticks = fileTime + FileTimeEpochTicks - zone.GetUtcOffset(now).Ticks;
+        return ticks >= 0 && ticks <= DateTime.MaxValue.Ticks
+            ? new DateTimeOffset(ticks, TimeSpan.Zero)
+            : now.ToUniversalTime();
     }
+
+    private static readonly long FileTimeEpochTicks = DateTime.FromFileTimeUtc(0).Ticks;
 
     internal static double IntervalMs(long previousFileTime, long fileTime)
     {
