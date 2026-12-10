@@ -17,6 +17,8 @@ public sealed partial class SensorHostClient
     private Guid _displaySession;
     private long _displaySessionEpoch = -1;
     private long _displayStampedEpoch = -1;
+    // The listing of the run in flight, so the caller-side deadline (300 ms after the run's own) can still hand it back with timeouts.
+    private (DisplayProtectionReport Report, string? Token, long Epoch)? _displayBaseline;
 
     /// <summary>One on-demand diagnostic. Concurrent callers share the acquisition. Cancelling a wait detaches that caller.</summary>
     public async Task<DisplayProtectionReport> ReadDisplayProtectionAsync(CancellationToken cancellationToken = default)
@@ -31,9 +33,25 @@ public sealed partial class SensorHostClient
         }
         catch (TimeoutException)
         {
-            return DisplayProtection.Empty(ValueStatus.Timeout, "deadlineExceeded");
+            (DisplayProtectionReport Report, string? Token, long Epoch)? kept;
+            lock (_gate)
+            {
+                kept = _displayBaseline;
+            }
+
+            return kept is { } baseline
+                ? StampDisplayTopology(TimedOutListing(baseline.Report), baseline.Token, baseline.Epoch)
+                : DisplayProtection.Empty(ValueStatus.Timeout, "deadlineExceeded");
         }
     }
+
+    private static DisplayProtectionReport TimedOutListing(DisplayProtectionReport baseline) =>
+        baseline with
+        {
+            Detail = "deadlineExceeded",
+            Displays = baseline.Displays.Select(row => DisplayProtection.Missing(row, ValueStatus.Timeout,
+                "deadlineExceeded", "SensorHost exceeded the route or diagnostic deadline")).ToArray(),
+        };
 
     /// <summary>Invalidate an in-flight result and any previous display IDs after a display or desktop change.</summary>
     public void InvalidateDisplayProtection() => Interlocked.Increment(ref _displayEpoch);
@@ -147,6 +165,14 @@ public sealed partial class SensorHostClient
                     case DisplayProtectionProtocol.Baseline:
                         baseline = message.Report;
                         topology = message.TopologyToken;
+                        if (baseline is not null)
+                        {
+                            lock (_gate)
+                            {
+                                _displayBaseline = (baseline, topology, epoch);
+                            }
+                        }
+
                         break;
                     case DisplayProtectionProtocol.BeginRoute:
                         deadline.BeginRoute(message.Tick);
@@ -165,12 +191,7 @@ public sealed partial class SensorHostClient
             timedOut = true;
             var report = baseline is null
                 ? DisplayProtection.Empty(ValueStatus.Timeout, "deadlineExceeded")
-                : baseline with
-                {
-                    Detail = "deadlineExceeded",
-                    Displays = baseline.Displays.Select(row => DisplayProtection.Missing(row, ValueStatus.Timeout,
-                        "deadlineExceeded", "SensorHost exceeded the route or diagnostic deadline")).ToArray(),
-                };
+                : TimedOutListing(baseline);
             return StampDisplayTopology(report, topology, epoch);
         }
         catch (Exception ex) when (ex is FileNotFoundException or NotSupportedException or Win32Exception or
@@ -189,6 +210,7 @@ public sealed partial class SensorHostClient
             lock (_gate)
             {
                 _displayExchange = null;
+                _displayBaseline = null;
                 exchange.Writer.TryComplete();
                 if (process is not null && _process == process && (_displayOnly || !done))
                 {
