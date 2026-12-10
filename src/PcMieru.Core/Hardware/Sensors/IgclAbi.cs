@@ -32,11 +32,14 @@ internal static class IgclAbi
     public const uint AppVersion = (1u << 16) | 1u;
 
     /// <summary>
-    /// ctl_init_args_t.flags. 0 on purpose: CTL_INIT_FLAG_USE_LEVEL_ZERO (bit 0) is documented as "usually required for telemetry, performance and
-    /// frequency related APIs", but it makes ControlLib load the Level Zero loader (ze_loader) itself, by a search this app cannot pin to a
-    /// trusted folder. Without it some calls may answer an error; that error is shown with its code and never replaced by a guess.
+    /// ctl_init_args_t.flags = CTL_INIT_FLAG_USE_LEVEL_ZERO (bit 0). The pinned header says of it: "Use Level0 or not. This is usually required for
+    /// telemetry, performance, frequency related APIs", and Intel's telemetry sample passes it, so it is set (it was 0 before the stage-5 review).
+    /// The flag makes ControlLib itself load Intel's Level Zero loader; that search is ControlLib's own (this app cannot pin it) and is the
+    /// vendor-sanctioned path. The app still loads ControlLib.dll only by its absolute system-directory path. IGSC_FUL (bit 1, firmware update) is not set.
+    /// If ctlInit fails with the flag (for example CTL_RESULT_ERROR_ZE_LOADER, no Level Zero on this PC), nothing is read and the reason says so: the app
+    /// does not retry without the flag and never fills a value in. Whether every call answers on real Intel hardware is still to be confirmed there.
     /// </summary>
-    public const uint InitFlags = 0;
+    public const uint InitFlags = 1;
 
     /// <summary>ctl_init_args_t.Version, as the sample sets it.</summary>
     public const byte InitArgsVersion = 0;
@@ -151,6 +154,9 @@ internal static class IgclResult
 
     /// <summary>The driver answered, and its answer is "not known" (a negative clock, a link of -1, a memory type of UNKNOWN).</summary>
     public const int ValueUnknown = -7;
+
+    /// <summary>The power limit was read and the driver says the sustained limit is not enabled: there is no limit to show (not the same as "not known").</summary>
+    public const int LimitDisabled = -8;
 
     /// <summary>A call is a success only on exactly 0. The header also has 1 ("still open by another caller"), which a read never returns and is not trusted.</summary>
     public static bool IsSuccess(int code) => code == Success;

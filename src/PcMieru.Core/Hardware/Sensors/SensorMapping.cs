@@ -56,7 +56,7 @@ internal static class SensorMapping
         },
         _ when api == VendorApi.Igcl => code switch
         {
-            IgclResult.NoneListed or IgclResult.MoreThanOneListed or IgclResult.SharedSystemMemory or IgclResult.ValueUnknown => ValueStatus.Unsupported,
+            IgclResult.NoneListed or IgclResult.MoreThanOneListed or IgclResult.SharedSystemMemory or IgclResult.ValueUnknown or IgclResult.LimitDisabled => ValueStatus.Unsupported,
             IgclResult.NeedsTwoSamples => ValueStatus.NotCollected,
             IgclResult.PowerWindowRejected => ValueStatus.Error,
             IgclResult.UnsupportedVersion or IgclResult.UnsupportedFeature or IgclResult.InvalidSize or IgclResult.UnsupportedSize
@@ -103,6 +103,7 @@ internal static class SensorMapping
                 IgclResult.SharedSystemMemory => "this is shared system memory, not video memory",
                 IgclResult.PowerWindowRejected => "the two energy readings could not be turned into a power (counter reset, or too close or too far apart)",
                 IgclResult.ValueUnknown => "the driver says this value is not known",
+                IgclResult.LimitDisabled => "the driver says the sustained power limit is disabled",
                 IgclResult.DeviceLost => "the device was lost, reset or removed",
                 IgclResult.InsufficientPermissions => "no permission",
                 IgclResult.NotAvailable => "not available",

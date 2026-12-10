@@ -129,11 +129,16 @@ internal static class GpuDetailMapper
         const string NoTarget = "IGCL gives one fan speed; it is not read as a target";
         const string FanNote = "fan 0 only (a card with more fans is not read for them); the header calls it the current speed of the fan (-1 means it cannot be measured)";
         static VendorNumber Known(VendorNumber n) => n.Ok && n.Number < 0 ? VendorNumber.Failed(IgclResult.ValueUnknown) : n;
+        // A link generation or width of 0 (or less) is the driver saying "not known", not a link of nothing: Unknown, never an out-of-range error.
+        static VendorNumber KnownLink(VendorNumber n) => n.Ok && n.Number <= 0 ? VendorNumber.Failed(IgclResult.ValueUnknown) : n;
+        // The header does not say whether the one power domain is the chip or the whole board, and the spec forbids substituting one for the other:
+        // the power is not shown, and the energy counter is not read for it (the reason below).
+        const string PowerScope = "igcl-power-scope-unconfirmed: IGCL does not say whether its power domain is the chip or the whole board, so no power is shown as the GPU power";
 
-        var pcieGeneration = Known(raw.PcieGeneration);
-        var pcieWidth = Known(raw.PcieWidth);
-        var pcieMaxGeneration = Known(raw.PcieMaxGeneration);
-        var pcieMaxWidth = Known(raw.PcieMaxWidth);
+        var pcieGeneration = KnownLink(raw.PcieGeneration);
+        var pcieWidth = KnownLink(raw.PcieWidth);
+        var pcieMaxGeneration = KnownLink(raw.PcieMaxGeneration);
+        var pcieMaxWidth = KnownLink(raw.PcieMaxWidth);
         var gpuMhz = Known(raw.GpuMhz);
         var memoryMhz = Known(raw.MemoryMhz);
         var fanRpm = Known(raw.FanRpm);
@@ -158,9 +163,9 @@ internal static class GpuDetailMapper
             Value.Unsupported<double>(None, NoTarget),
             Value.Unsupported<double>(None, NoTarget),
             SensorMapping.NumberNote(A, fanRpm.Number, fanRpm.Code, "igcl:ctlFanGetState", 0, 30_000, FanNote),
-            SensorMapping.NumberNote(A, raw.GpuPowerW.Number, raw.GpuPowerW.Code, "igcl:ctlPowerGetEnergyCounter", 0, 2000, "from the energy counter of the one power domain IGCL lists; the header does not say whether that is the chip or the board"),
+            Value.Unsupported<double>(None, PowerScope),
             Value.Unsupported<double>(None, "IGCL does not say that its power domain is the whole board"),
-            SensorMapping.NumberNote(A, raw.PowerLimitW.Number, raw.PowerLimitW.Code, "igcl:ctlPowerGetLimits", 0, 2000, "the sustained limit of the one power domain IGCL lists, when it is enabled"),
+            SensorMapping.NumberNote(A, raw.PowerLimitW.Number, raw.PowerLimitW.Code, "igcl:ctlPowerGetLimits", 0, 2000, "the sustained limit of the one power domain IGCL lists, when it is enabled (which part of the board that domain is, is not confirmed)"),
             SensorMapping.NumberNote(A, raw.TemperatureC.Number, raw.TemperatureC.Code, "igcl:ctlTemperatureGetState", -50, 150, "the GPU's own sensor (the highest, when there are several)"),
             Value.Unsupported<double>(None, "the app reads IGCL's GPU temperature sensor only; no hotspot is claimed"));
     }

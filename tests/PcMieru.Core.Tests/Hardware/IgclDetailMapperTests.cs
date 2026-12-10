@@ -47,7 +47,9 @@ public class IgclDetailMapperTests
         Assert.Equal(8L << 30, r.MemoryTotalBytes.Data);
         Assert.Equal(54, r.TemperatureC.Data);
         Assert.Equal(1300, r.FanMeasuredRpm.Data);
-        Assert.Equal(38.5, r.GpuPowerWatts.Data);
+        // EXPECTATION CHANGED (review F4): the power of the one IGCL domain is not shown as the GPU power (chip or board is not confirmed), whatever the reader gave.
+        Assert.Equal(ValueStatus.Unsupported, r.GpuPowerWatts.Status);
+        Assert.StartsWith("igcl-power-scope-unconfirmed", r.GpuPowerWatts.Detail);
         Assert.Equal(190, r.PowerLimitWatts.Data);
         Assert.Equal("igcl:ctlPciGetState", r.PcieGeneration.Source);
         Assert.Equal("igcl:ctlPciGetProperties", r.PcieMaxGeneration.Source);
@@ -155,11 +157,10 @@ public class IgclDetailMapperTests
     [Fact]
     public void ImplausibleNumbersAreErrorsNotValues()
     {
-        var raw = OkRaw() with { TemperatureC = VendorNumber.Of(900), GpuMhz = VendorNumber.Of(1e9), GpuPowerW = VendorNumber.Of(double.NaN), PcieWidth = VendorNumber.Of(99) };
+        var raw = OkRaw() with { TemperatureC = VendorNumber.Of(900), GpuMhz = VendorNumber.Of(1e9), PcieWidth = VendorNumber.Of(99) };
         var r = Map(raw);
         Assert.Equal(ValueStatus.Error, r.TemperatureC.Status);
         Assert.Equal(ValueStatus.Error, r.GpuClockMhz.Status);
-        Assert.Equal(ValueStatus.Error, r.GpuPowerWatts.Status);
         Assert.Equal(ValueStatus.Error, r.PcieWidth.Status);
     }
 
@@ -186,7 +187,6 @@ public class IgclDetailMapperTests
         {
             MemoryUsedBytes = VendorNumber.Failed(IgclResult.MoreThanOneListed),
             MemoryTotalBytes = VendorNumber.Failed(IgclResult.MoreThanOneListed),
-            GpuPowerW = VendorNumber.Failed(IgclResult.MoreThanOneListed),
             PowerLimitW = VendorNumber.Failed(IgclResult.MoreThanOneListed),
             VramType = VendorText.Failed(IgclResult.MoreThanOneListed),
         };
@@ -195,34 +195,66 @@ public class IgclDetailMapperTests
         Assert.Equal(ValueStatus.Unsupported, r.GpuPowerWatts.Status);
         Assert.Equal(ValueStatus.Unsupported, r.PowerLimitWatts.Status);
         Assert.Equal(ValueStatus.Unsupported, r.VramType.Status);
-        Assert.Contains("more than one", r.GpuPowerWatts.Detail);
+        Assert.Contains("more than one", r.PowerLimitWatts.Detail);
     }
 
     [Fact]
     public void AGpuWithNoFanOrPowerDomainSaysNoneIsListed()
     {
-        var raw = OkRaw() with { FanRpm = VendorNumber.Failed(IgclResult.NoneListed), GpuPowerW = VendorNumber.Failed(IgclResult.NoneListed) };
+        var raw = OkRaw() with { FanRpm = VendorNumber.Failed(IgclResult.NoneListed), PowerLimitW = VendorNumber.Failed(IgclResult.NoneListed) };
         var r = Map(raw);
         Assert.Equal(ValueStatus.Unsupported, r.FanMeasuredRpm.Status);
         Assert.Equal(ValueStatus.Unsupported, r.GpuPowerWatts.Status);
         Assert.Contains("lists none", r.FanMeasuredRpm.Detail);
     }
 
+    // EXPECTATION CHANGED (review F4): this test used to expect NotCollected / Error / a watts value from the energy counter. The one IGCL power domain
+    // is not confirmed to be the chip or the board, so no power is shown as the GPU power, whatever the reader reports.
     [Fact]
-    public void ThePowerOfTheFirstReadingIsNotCollectedYetAndAResetCounterIsAnError()
+    public void NoPowerIsShownAsTheGpuPowerWhateverTheReaderReports()
     {
-        var first = Map(OkRaw() with { GpuPowerW = VendorNumber.Failed(IgclResult.NeedsTwoSamples) });
-        Assert.Equal(ValueStatus.NotCollected, first.GpuPowerWatts.Status);
-        Assert.Contains("second", first.GpuPowerWatts.Detail);
+        foreach (var power in new[] { VendorNumber.Of(38.5), VendorNumber.Failed(IgclResult.NeedsTwoSamples), VendorNumber.Failed(IgclResult.PowerWindowRejected), VendorNumber.Missing })
+        {
+            var r = Map(OkRaw() with { GpuPowerW = power });
+            Assert.Equal(ValueStatus.Unsupported, r.GpuPowerWatts.Status);
+            Assert.StartsWith("igcl-power-scope-unconfirmed", r.GpuPowerWatts.Detail);
+        }
+    }
 
-        var reset = Map(OkRaw() with { GpuPowerW = VendorNumber.Failed(IgclResult.PowerWindowRejected) });
-        Assert.Equal(ValueStatus.Error, reset.GpuPowerWatts.Status);
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void APcieLinkOfZeroOrLessIsUnknownNotAnOutOfRangeError(int value)
+    {
+        var raw = OkRaw() with
+        {
+            PcieGeneration = VendorNumber.Of(value),
+            PcieWidth = VendorNumber.Of(value),
+            PcieMaxGeneration = VendorNumber.Of(value),
+            PcieMaxWidth = VendorNumber.Of(value),
+        };
+        var r = Map(raw);
+        Assert.Equal(ValueStatus.Unsupported, r.PcieGeneration.Status);
+        Assert.Equal(ValueStatus.Unsupported, r.PcieWidth.Status);
+        Assert.Equal(ValueStatus.Unsupported, r.PcieMaxGeneration.Status);
+        Assert.Equal(ValueStatus.Unsupported, r.PcieMaxWidth.Status);
+        Assert.Contains("not known", r.PcieWidth.Detail);
+        Assert.Equal(ValueStatus.Error, Map(OkRaw() with { PcieWidth = VendorNumber.Of(99) }).PcieWidth.Status);
+    }
+
+    [Fact]
+    public void ADisabledSustainedLimitSaysDisabledNotUnknown()
+    {
+        var r = Map(OkRaw() with { PowerLimitW = VendorNumber.Failed(IgclResult.LimitDisabled) });
+        Assert.Equal(ValueStatus.Unsupported, r.PowerLimitWatts.Status);
+        Assert.Contains("disabled", r.PowerLimitWatts.Detail);
+        Assert.DoesNotContain("not known", r.PowerLimitWatts.Detail);
     }
 
     [Fact]
     public void ThisAppsOwnCodesAreNeverWrittenAsAnIntelResult()
     {
-        foreach (var code in new[] { IgclResult.NoneListed, IgclResult.MoreThanOneListed, IgclResult.NeedsTwoSamples, IgclResult.SharedSystemMemory, IgclResult.PowerWindowRejected, IgclResult.ValueUnknown })
+        foreach (var code in new[] { IgclResult.NoneListed, IgclResult.MoreThanOneListed, IgclResult.NeedsTwoSamples, IgclResult.SharedSystemMemory, IgclResult.PowerWindowRejected, IgclResult.ValueUnknown, IgclResult.LimitDisabled })
         {
             var text = SensorMapping.Describe(VendorApi.Igcl, code);
             Assert.StartsWith("IGCL: ", text);
@@ -237,7 +269,7 @@ public class IgclDetailMapperTests
         var raw = OkRaw() with
         {
             MemoryUsedBytes = VendorNumber.Failed(IgclResult.SharedSystemMemory),
-            GpuPowerW = VendorNumber.Failed(IgclResult.NeedsTwoSamples),
+            PowerLimitW = VendorNumber.Failed(IgclResult.LimitDisabled),
             FanRpm = VendorNumber.Failed(IgclResult.InsufficientPermissions),
         };
         var detail = Map(raw);
@@ -251,7 +283,10 @@ public class IgclDetailMapperTests
         Assert.Equal(3, back.PcieGeneration.Data);
         Assert.Equal("GDDR6", back.VramType.Data);
         Assert.Equal(ValueStatus.Unsupported, back.MemoryUsedBytes.Status);
-        Assert.Equal(ValueStatus.NotCollected, back.GpuPowerWatts.Status);
+        Assert.Equal(ValueStatus.Unsupported, back.GpuPowerWatts.Status);
+        Assert.StartsWith("igcl-power-scope-unconfirmed", back.GpuPowerWatts.Detail);
+        Assert.Equal(ValueStatus.Unsupported, back.PowerLimitWatts.Status);
+        Assert.Contains("disabled", back.PowerLimitWatts.Detail);
         Assert.Equal(ValueStatus.Denied, back.FanMeasuredRpm.Status);
         Assert.Contains("0x40000006", back.FanMeasuredRpm.Detail);
         Assert.Equal(detail.Vbios.Detail, back.Vbios.Detail);

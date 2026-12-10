@@ -23,8 +23,8 @@ public class IgclAbiTests
     {
         // CTL_MAKE_VERSION(1, 1) = (1 << 16) | 1.
         Assert.Equal(0x00010001u, IgclAbi.AppVersion);
-        // 0: CTL_INIT_FLAG_USE_LEVEL_ZERO (bit 0) would make ControlLib search for ze_loader on its own.
-        Assert.Equal(0u, IgclAbi.InitFlags);
+        // EXPECTATION CHANGED (review F3): was 0. The header says CTL_INIT_FLAG_USE_LEVEL_ZERO (bit 0) is "usually required for telemetry", and Intel's sample sets it. Only bit 0.
+        Assert.Equal(1u, IgclAbi.InitFlags);
         Assert.Equal((byte)0, IgclAbi.InitArgsVersion);
         Assert.Equal((byte)2, IgclAbi.DevicePropertiesVersion);
         Assert.Equal((byte)0, IgclAbi.StructVersion);
@@ -205,6 +205,7 @@ public class IgclAbiTests
     [InlineData(0x40000027, ValueStatus.Error)]
     [InlineData(0x4000FFFF, ValueStatus.Error)]
     [InlineData(1, ValueStatus.Error)]
+    [InlineData(-8, ValueStatus.Unsupported)]
     public void IgclResultCodesBecomeStatuses(int code, ValueStatus expected) =>
         Assert.Equal(expected, SensorMapping.StatusOf(VendorApi.Igcl, code));
 
