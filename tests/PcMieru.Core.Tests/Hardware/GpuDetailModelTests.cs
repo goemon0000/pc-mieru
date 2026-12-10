@@ -290,8 +290,12 @@ public class GpuDetailModelTests
     public void TheFanSpeedStructIsTwelveBytesAndItsVersionWordSaysSo()
     {
         // nvmlFanSpeedInfo_v1_t: version, fan, speed (three 32-bit words). A wrong size would make the driver refuse it or write past it.
+        // Both numbers are written out on purpose: a test that recomputes them with the same formula as the code cannot catch a wrong formula.
         Assert.Equal(12, Marshal.SizeOf<NvmlFanSpeedInfo>());
-        Assert.Equal(12u | (1u << 24), NvmlReader.FanSpeedInfoVersion1);
+        Assert.Equal(0, (int)Marshal.OffsetOf<NvmlFanSpeedInfo>(nameof(NvmlFanSpeedInfo.Version)));
+        Assert.Equal(4, (int)Marshal.OffsetOf<NvmlFanSpeedInfo>(nameof(NvmlFanSpeedInfo.Fan)));
+        Assert.Equal(8, (int)Marshal.OffsetOf<NvmlFanSpeedInfo>(nameof(NvmlFanSpeedInfo.Speed)));
+        Assert.Equal(0x0100000Cu, NvmlReader.FanSpeedInfoVersion1);
     }
 
     [Fact]

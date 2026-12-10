@@ -200,7 +200,7 @@ public class GpuDetailUiTests
             Select(page, GpuNode);
             Assert.Equal(GpuNode, page.LiveGpuNode);
             Assert.True(Ui.PumpUntil(() => rig.Context.FakeGpuDetail?.Subscribed == FakeGpuDetailClient.GpuId));
-            Ui.PumpUntil(() => LiveRow(page, "pcieWidth")?.Status == ValueStatus.Ok);
+            Assert.True(Ui.PumpUntil(() => LiveRow(page, "pcieWidth")?.Status == ValueStatus.Ok));
             var live = Enumerable.Range(0, page.LineCount).Select(page.RowAt).OfType<PartsRow>()
                 .Where(r => r.Key.StartsWith(GpuLiveRows.KeyPrefix, StringComparison.Ordinal)).ToList();
             Assert.Equal(GpuDetailFields.Keys.Select(k => GpuLiveRows.KeyPrefix + k), live.Select(r => r.Key));
@@ -279,7 +279,7 @@ public class GpuDetailUiTests
     private static void Select(HardwarePage page, string id)
     {
         page.Tree.SelectedNode = page.Tree.Nodes.Cast<TreeNode>().Single(n => ((PartsNode)n.Tag!).Id == id);
-        Ui.PumpUntil(() => page.Tree.SelectedNode is { Tag: PartsNode node } && node.Id == id, 2_000);
+        Assert.True(Ui.PumpUntil(() => page.Tree.SelectedNode is { Tag: PartsNode node } && node.Id == id, 2_000));
     }
 
     private static PartsRow? LiveRow(HardwarePage page, string key) =>
