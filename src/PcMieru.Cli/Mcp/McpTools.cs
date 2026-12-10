@@ -18,8 +18,8 @@ internal sealed record McpTool(
     Func<JsonNode?, CancellationToken, Task<JsonNode?>> Run);
 
 /// <summary>
-/// The nine read-only tools. This file and the rest of Mcp/ see <see cref="IReadOnlyInsights"/>, <see cref="IReadOnlyCheckHistory"/> and
-/// <see cref="IReadOnlyPartyView"/> and nothing else: no process control, no services, no Helper, nothing that saves or
+/// The read-only tools. This file and the rest of Mcp/ see <see cref="IReadOnlyInsights"/>, <see cref="IReadOnlyCheckHistory"/>,
+/// <see cref="IReadOnlyHardwareDetails"/> and <see cref="IReadOnlyPartyView"/>: no process control, no services, no Helper, nothing that saves or
 /// moves a check result or the game's save (a test greps the sources and pins the constructor). Descriptions are fixed text; names found
 /// on the PC only ever travel inside the JSON results.
 /// </summary>
@@ -36,8 +36,10 @@ internal sealed class McpTools
     /// stays redacted even when the server was started with redaction off.
     /// </param>
     /// <param name="partyView">The Parts Life save, for reading only (<see cref="PartyViewReader"/>). The tool never opens the game or its window.</param>
-    public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView)
-        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen)
+    /// <param name="hardwareDetails">The connection's read-only parts reader.</param>
+    public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
+        IReadOnlyHardwareDetails? hardwareDetails = null)
+        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails)
     {
     }
 
@@ -45,7 +47,8 @@ internal sealed class McpTools
     /// Whether <c>get_check_history</c> names gpu among the kinds it takes (DESIGN-D §2). The product passes the gate (<see cref="CheckFeatures.GpuLoadOpen"/>,
     /// true since 0.7.0); only a test assembly can pass anything else. There is no switch for it in the environment, the registry or an argument.
     /// </param>
-    internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView, bool gpuOffered)
+    internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
+        bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null)
     {
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -106,6 +109,13 @@ internal sealed class McpTools
                     var a = new ToolArgs(args, "category");
                     return PcMieruJson.ToNode(await insights.GetHardwareAsync(a.Enum<HardwareCategory>("category") ?? HardwareCategory.All, ct).ConfigureAwait(false));
                 }),
+            new(
+                HardwareDetailsTool.Name,
+                "Hardware details",
+                "Detailed CPU, memory, motherboard and GPU information. Static is the default; live takes one observation of CPU or GPU. Page the list or select a deviceId from this connection. Always redacted.",
+                HardwareDetailsTool.InputSchema(),
+                true,
+                (args, ct) => HardwareDetailsTool.RunAsync(hardwareDetails, args, ct)),
             new(
                 "get_storage_health",
                 "Storage health",

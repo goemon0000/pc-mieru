@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PcMieru.Checks;
@@ -33,6 +35,7 @@ public sealed class McpServer
 
     private readonly TimeSpan _callTimeout;
     private readonly IRedactor _redactor;
+    private readonly IRedactor _alwaysRedactor;
     private readonly string _version;
     private readonly McpTools _tools;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -42,8 +45,9 @@ public sealed class McpServer
     private volatile string _protocol = SupportedVersions[0];
     private volatile bool _initialized;
 
-    public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, IReadOnlyPartyView partyView)
-        : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView)
+    public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, IReadOnlyPartyView partyView,
+        IReadOnlyHardwareDetails? hardwareDetails = null)
+        : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView, hardwareDetails: hardwareDetails)
     {
     }
 
@@ -53,16 +57,19 @@ public sealed class McpServer
     /// <paramref name="partyView"/> null (tests that do not ask for the game) is a view with no save, never the real one of this user.
     /// <paramref name="gpuOffered"/> null is the product (the gate in CheckFeatures); a test may pass true or false to see either surface.
     /// </summary>
-    internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout, IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null, bool? gpuOffered = null)
+    internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout,
+        IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null, bool? gpuOffered = null,
+        IReadOnlyHardwareDetails? hardwareDetails = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
         _version = version;
-        var redactorOfHistory = historyRedactor ?? new SimpleRedactor(RedactionContext.FromEnvironment(), true);
+        _alwaysRedactor = historyRedactor ?? new SimpleRedactor(RedactionContext.FromEnvironment(), true);
         var view = partyView ?? new NoPartyView();
 
         // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer or withhold gpu to see either surface.
-        _tools = gpuOffered is { } offered ? new McpTools(insights, history, redactorOfHistory, view, offered) : new McpTools(insights, history, redactorOfHistory, view);
+        _tools = gpuOffered is { } offered ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails)
+            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
@@ -353,6 +360,15 @@ public sealed class McpServer
         var key = call.Key;
         var source = call.Source;
         var gateTaken = false;
+        var details = tool.Name == HardwareDetailsTool.Name;
+        var errorRedactor = details ? _alwaysRedactor : _redactor;
+        JsonObject Error(string text)
+        {
+            var response = JsonRpc.Result(id, ToolError(text, errorRedactor));
+            return details && !FitsDetailEnvelope(response)
+                ? JsonRpc.Error(null, JsonRpc.InvalidParams, "request id is too large for a hardware details response")
+                : response;
+        }
         try
         {
             if (tool.Observes)
@@ -360,16 +376,36 @@ public sealed class McpServer
                 gateTaken = await _observing.WaitAsync(0, source.Token).ConfigureAwait(false);
                 if (!gateTaken)
                 {
-                    return JsonRpc.Result(id, ToolError("another observation is already running; call again when it has finished"));
+                    return Error("another observation is already running; call again when it has finished");
                 }
             }
 
-            var data = await tool.Run(p["arguments"], source.Token).ConfigureAwait(false);
-            return JsonRpc.Result(id, ToolSuccess(data));
+            if (!details)
+            {
+                var data = await tool.Run(p["arguments"], source.Token).ConfigureAwait(false);
+                return JsonRpc.Result(id, ToolSuccess(data));
+            }
+
+            if (p.TryGetPropertyValue("arguments", out var arguments) && arguments is null)
+            {
+                return Error("arguments must be an object with a category");
+            }
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(source.Token);
+            var startedAt = Stopwatch.GetTimestamp();
+            deadline.CancelAfter(HardwareDetailsTool.Timeout);
+            var detail = await tool.Run(arguments, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+            var result = JsonRpc.Result(id, ToolSuccess(detail, details: true));
+            var fits = FitsDetailEnvelope(result);
+            deadline.Token.ThrowIfCancellationRequested();
+            if (Stopwatch.GetElapsedTime(startedAt) >= HardwareDetailsTool.Timeout)
+            {
+                return Error("hardware observation timed out; call again or request a smaller page");
+            }
+            return fits ? result : Error(DetailSizeError);
         }
         catch (ToolException ex)
         {
-            return JsonRpc.Result(id, ToolError(ex.Message));
+            return Error(ex.Message);
         }
         catch (OperationCanceledException)
         {
@@ -378,11 +414,11 @@ public sealed class McpServer
                 return null;
             }
 
-            return JsonRpc.Result(id, ToolError("the call took too long and was stopped"));
+            return Error("the call took too long and was stopped");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return JsonRpc.Result(id, ToolError(ex.GetType().Name + ": " + ex.Message));
+            return Error(details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
         }
         finally
         {
@@ -398,10 +434,20 @@ public sealed class McpServer
         }
     }
 
-    private JsonObject ToolSuccess(JsonNode? data)
+    private const string DetailSizeError = "hardware details are too large; use a lower limit or select a deviceId from a smaller page";
+
+    private static bool FitsDetailEnvelope(JsonObject response) =>
+        Encoding.UTF8.GetByteCount(response.ToJsonString(PcMieruJson.Compact)) <= HardwareDetailsTool.MaxEnvelopeBytes;
+
+    private JsonObject ToolSuccess(JsonNode? data, bool details = false)
     {
-        var redacted = _redactor.RedactJson(data) ?? new JsonObject();
+        var redacted = (details && data is JsonObject page
+            ? RedactDetail(page) : _redactor.RedactJson(data)) ?? new JsonObject();
         var text = redacted.ToJsonString(PcMieruJson.Compact);
+        if (details && Encoding.UTF8.GetByteCount(text) > HardwareDetailsTool.MaxContentBytes)
+        {
+            return ToolError(DetailSizeError, _alwaysRedactor);
+        }
         if (text.Length > MaxResultChars)
         {
             return ToolError("the result is too large to return; ask for less (a lower `limit` or `top`, or a narrower `kind` or `filter`, where the tool has one)");
@@ -420,10 +466,54 @@ public sealed class McpServer
         return result;
     }
 
-    private JsonObject ToolError(string message) =>
+    private JsonNode? RedactDetail(JsonObject page)
+    {
+        // The redactor also masks usernames that happen to be words like "cpu" or "ok".
+        // Wire enums, generated IDs and fixed source/reason keys are not strings read from the PC.
+        var redacted = _alwaysRedactor.RedactJson(page.DeepClone());
+        if (redacted is not JsonObject copy)
+        {
+            return redacted;
+        }
+        foreach (var name in new[] { "schemaVersion", "category", "view", "itemsState" })
+        {
+            copy[name] = page[name]?.DeepClone();
+        }
+        var originalItems = page["items"]!.AsArray();
+        var copiedItems = copy["items"]!.AsArray();
+        for (var i = 0; i < originalItems.Count; i++)
+        {
+            var original = originalItems[i]!.AsObject();
+            var target = copiedItems[i]!.AsObject();
+            target["deviceId"] = original["deviceId"]!.DeepClone();
+            target["kind"] = original["kind"]!.DeepClone();
+            foreach (var (key, field) in original["fields"]!.AsObject())
+            {
+                var targetField = target["fields"]?[key];
+                if (field?["reading"] is not JsonObject reading || targetField?["reading"] is not JsonObject targetReading)
+                {
+                    continue;
+                }
+                foreach (var name in new[] { "status", "source", "detail" })
+                {
+                    if (reading.TryGetPropertyValue(name, out var token))
+                    {
+                        targetReading[name] = token?.DeepClone();
+                    }
+                }
+                if (field["quality"] is { } quality)
+                {
+                    targetField["quality"] = quality.DeepClone();
+                }
+            }
+        }
+        return copy;
+    }
+
+    private JsonObject ToolError(string message, IRedactor? redactor = null) =>
         new()
         {
-            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = _redactor.RedactText(message) }),
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = (redactor ?? _redactor).RedactText(message) }),
             ["isError"] = true,
         };
 
