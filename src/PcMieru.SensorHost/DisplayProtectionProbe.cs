@@ -121,10 +121,10 @@ internal static class DisplayProtectionProbe
                 "DisplayConfig: no unique local source, target and device path (clone, indirect or unavailable output)");
         }
 
-        var (monitor, detail) = DisplayProtectionDesktop.Map(path);
+        var (monitor, detail, mappingStatus) = DisplayProtectionDesktop.Map(path);
         if (monitor == 0)
         {
-            return DisplayProtection.Missing(row, ValueStatus.Unsupported, "ambiguousOutput", detail);
+            return DisplayProtection.Missing(row, mappingStatus, mappingStatus == ValueStatus.Denied ? "accessDenied" : "ambiguousOutput", detail);
         }
 
         if (Environment.TickCount64 >= deadline)

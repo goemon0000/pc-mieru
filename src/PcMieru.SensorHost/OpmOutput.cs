@@ -187,7 +187,11 @@ internal static unsafe class OpmOutput
         }
 
         var kind = connector.Value.Map(ConnectorType);
-        if (kind.IsOk && kind.Data != row.OutputTechnology.Data)
+        if (kind.IsOk && kind.Data == "UNKNOWN")
+        {
+            kind = Value.Unsupported<string>(DisplayProtection.Connector, $"Unknown OPM connector 0x{connector.Value.Data:X8}");
+        }
+        else if (kind.IsOk && kind.Data != row.OutputTechnology.Data)
         {
             kind = kind with { Detail = "The OPM physical connector differs from the DisplayConfig path technology" };
         }
@@ -313,13 +317,21 @@ internal static unsafe class OpmOutput
         return $"OPM status 0x{flags:X8} {string.Join(", ", names)}".TrimEnd();
     }
 
-    private static string ConnectorType(uint value) => value switch
+    private static string ConnectorType(uint value)
     {
-        // OPM Connector Type Flags. Do not apply the COPP internal bit to OPM semantics.
-        14 => "RESERVED",
-        <= 15 or uint.MaxValue => DisplayProtection.Technology(unchecked((int)value)),
-        _ => $"OPM connector 0x{value:X8}",
-    };
+        if (value == uint.MaxValue)
+        {
+            return "OTHER"; // OPM_CONNECTOR_TYPE_OTHER
+        }
+
+        // OPM Connector Type Flags says to ignore the COPP-only INTERNAL bit.
+        return (value & 0x7FFFFFFF) switch
+        {
+            14 => "RESERVED",
+            var type when type <= 15 => DisplayProtection.Technology((int)type),
+            _ => "UNKNOWN",
+        };
+    }
 
     private static DisplayProtectionRow FromFailure(DisplayProtectionRow row, string api, int hr)
     {

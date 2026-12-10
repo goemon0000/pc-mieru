@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using PcMieru.Core;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Native;
 
 namespace PcMieru.SensorHost;
@@ -44,7 +46,7 @@ internal static unsafe class DisplayProtectionDesktop
             : null;
     }
 
-    public static (nint Monitor, string Evidence) Map(ProtectionPath path)
+    public static (nint Monitor, string Evidence, ValueStatus Status) Map(ProtectionPath path)
     {
         // MONITORINFOEXW (winuser.h), matched on its GDI identifier. Pseudo-monitors
         // or more than one matching handle cannot identify a physical output.
@@ -68,31 +70,29 @@ internal static unsafe class DisplayProtectionDesktop
                 return true;
             }, 0) || infoFailed || count != 1)
         {
-            return (0, $"EnumDisplayMonitors/GetMonitorInfoW: unique GDI monitor not verified ({count} matches)");
+            return (0, $"EnumDisplayMonitors/GetMonitorInfoW: unique GDI monitor not verified ({count} matches)", ValueStatus.Unsupported);
         }
 
         var adapter = new GdiAdapter();
         if (path.GdiName is not { Length: > 0 and < 32 } name)
         {
-            return (0, "DisplayConfigGetDeviceInfo: no usable GDI source name");
+            return (0, "DisplayConfigGetDeviceInfo: no usable GDI source name", ValueStatus.Unsupported);
         }
 
         name.AsSpan().CopyTo(new Span<char>(adapter.DeviceName, 32));
         var status = D3DKMTOpenAdapterFromGdiDisplayName(&adapter);
         if (status != 0)
         {
-            return (0, $"D3DKMTOpenAdapterFromGdiDisplayName: NTSTATUS 0x{status:X8}");
+            return (0, $"D3DKMTOpenAdapterFromGdiDisplayName: NTSTATUS 0x{status:X8}",
+                status == unchecked((int)0xC0000022) ? ValueStatus.Denied : ValueStatus.Error); // STATUS_ACCESS_DENIED
         }
 
         var close = new D3dKmt.CloseAdapter { Adapter = adapter.Handle };
         _ = D3dKmt.D3DKMTCloseAdapter(ref close);
-        return DisplayProtectionMapping(path, adapter, match);
+        return DisplayProtection.MatchesSource(path, adapter.LuidLow, adapter.LuidHigh, adapter.SourceId)
+            ? (match, "DisplayConfig/GetMonitorInfoW/D3DKMTOpenAdapterFromGdiDisplayName: one matching source", ValueStatus.Ok)
+            : (0, "D3DKMTOpenAdapterFromGdiDisplayName: adapter LUID or source ID does not match DisplayConfig", ValueStatus.Unsupported);
     }
-
-    private static (nint Monitor, string Evidence) DisplayProtectionMapping(ProtectionPath path, GdiAdapter adapter, nint match) =>
-        PcMieru.Core.Hardware.Display.DisplayProtection.MatchesSource(path, adapter.LuidLow, adapter.LuidHigh, adapter.SourceId)
-            ? (match, "DisplayConfig/GetMonitorInfoW/D3DKMTOpenAdapterFromGdiDisplayName: one matching source")
-            : (0, "D3DKMTOpenAdapterFromGdiDisplayName: adapter LUID or source ID does not match DisplayConfig");
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MonitorInfo
