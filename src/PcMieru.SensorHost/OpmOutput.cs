@@ -85,9 +85,9 @@ internal static unsafe class OpmOutput
 
     private static DisplayProtectionRow Query(nint output, DisplayProtectionRow row, long deadline)
     {
-        var table = *(nint**)output;
-        var start = (delegate* unmanaged[Stdcall]<nint, byte*, nint*, uint*, int>)table[StartInitializationSlot];
-        var finish = (delegate* unmanaged[Stdcall]<nint, byte*, int>)table[FinishInitializationSlot];
+        var vtbl = *(nint**)output;
+        var start = (delegate* unmanaged[Stdcall]<nint, byte*, nint*, uint*, int>)vtbl[StartInitializationSlot];
+        var finish = (delegate* unmanaged[Stdcall]<nint, byte*, int>)vtbl[FinishInitializationSlot];
         Span<byte> initialization = stackalloc byte[NonceSize + MacSize + 2 * sizeof(uint)];
         byte[]? encrypted = null;
         nint certificate = 0;
@@ -186,32 +186,37 @@ internal static unsafe class OpmOutput
                 $"{authentication.Value.Source}: {authentication.Value.Detail}");
         }
 
-        var kind = connector.Value.Map(ConnectorType);
+        var kind = connector.Value.Map(ConnectorType) with { Detail = connector.Value.Detail };
         if (kind.IsOk && kind.Data == "UNKNOWN")
         {
-            kind = Value.Unsupported<string>(DisplayProtection.Connector, $"Unknown OPM connector 0x{connector.Value.Data:X8}");
+            kind = Value.Unsupported<string>(DisplayProtection.Connector,
+                AppendDetail(kind.Detail, $"Unknown OPM connector 0x{connector.Value.Data:X8}"));
         }
         else if (kind.IsOk && kind.Data != row.OutputTechnology.Data)
         {
-            kind = kind with { Detail = "The OPM physical connector differs from the DisplayConfig path technology" };
+            kind = kind with { Detail = AppendDetail(kind.Detail, "The OPM physical connector differs from the DisplayConfig path technology") };
         }
 
         var hasHdcp = capability.Value.Map(bits => (bits & Hdcp) != 0);
         if (hasHdcp.IsOk)
         {
-            hasHdcp = hasHdcp with { Detail = $"Protection flags 0x{capability.Value.Data:X8}" };
+            hasHdcp = hasHdcp with { Detail = AppendDetail(capability.Value.Detail, $"Protection flags 0x{capability.Value.Data:X8}") };
         }
 
-        var active = actual.Value.Map(level => level == 1); // OPM_HDCP_ON
+        var active = actual.Value.Map(level => level == 1) with { Detail = actual.Value.Detail }; // OPM_HDCP_ON
         var reason = readings.FirstOrDefault(r => r.Reason is not null and not "apiUnavailable").Reason;
         if (actual.Value.IsOk && actual.Value.Data > 1) // OPM_HDCP_OFF = 0, OPM_HDCP_ON = 1
         {
-            active = Value.Unsupported<bool>(DisplayProtection.Actual, $"Unrecognized protection level {actual.Value.Data}");
+            active = Value.Unsupported<bool>(DisplayProtection.Actual,
+                AppendDetail(active.Detail, $"Unrecognized protection level {actual.Value.Data}"));
             reason ??= "driverStatus";
         }
 
         return DisplayProtection.WithEvidence(row, kind, hasHdcp, active, reason);
     }
+
+    private static string AppendDetail(string? existing, string detail) =>
+        existing is null ? detail : $"{existing}. {detail}";
 
     private static Reading ReadNext(nint output, ReadOnlySpan<byte> key, ref uint sequence, Guid query, string api,
         Reading previous, long deadline) =>
@@ -223,7 +228,8 @@ internal static unsafe class OpmOutput
     private static Reading ReadInformation(nint output, ReadOnlySpan<byte> key, ref uint sequence, Guid query, string api, long deadline)
     {
         CheckDeadline(deadline);
-        var read = (delegate* unmanaged[Stdcall]<nint, byte*, byte*, int>)(*(nint**)output)[GetInformationSlot];
+        var vtbl = *(nint**)output;
+        var read = (delegate* unmanaged[Stdcall]<nint, byte*, byte*, int>)vtbl[GetInformationSlot];
         Span<byte> request = stackalloc byte[RequestSize];
         Span<byte> response = stackalloc byte[ResponseSize];
         request.Clear();
@@ -291,18 +297,17 @@ internal static unsafe class OpmOutput
             return Invalid("response nonce mismatch");
         }
 
+        // The documented reserved fields should be zero. An authenticated nonzero value is diagnostic detail.
+        var reservedDetail = BinaryPrimitives.ReadUInt64LittleEndian(info[(NonceSize + 2 * sizeof(uint))..]) == 0
+            ? null : "OPM_STANDARD_INFORMATION reserved fields are nonzero";
         var flags = BinaryPrimitives.ReadUInt32LittleEndian(info[NonceSize..]);
         if (flags != 0) // OPM_STATUS_NORMAL
         {
-            return new Reading(Value.Failed<uint>(api, StatusFlags(flags)), "driverStatus", true);
+            return new Reading(Value.Failed<uint>(api, AppendDetail(reservedDetail, StatusFlags(flags))), "driverStatus", true);
         }
 
-        if (BinaryPrimitives.ReadUInt64LittleEndian(info[(NonceSize + 2 * sizeof(uint))..]) != 0)
-        {
-            return Invalid("OPM_STANDARD_INFORMATION reserved fields are nonzero");
-        }
-
-        return new Reading(Value.Ok(BinaryPrimitives.ReadUInt32LittleEndian(info[(NonceSize + sizeof(uint))..]), api));
+        var value = Value.Ok(BinaryPrimitives.ReadUInt32LittleEndian(info[(NonceSize + sizeof(uint))..]), api);
+        return new Reading(value with { Detail = reservedDetail });
 
         Reading Invalid(string detail) => new(Value.Unsupported<uint>(api, detail), "authenticationFailed", true);
     }
@@ -339,10 +344,10 @@ internal static unsafe class OpmOutput
         return DisplayProtection.Missing(row, status, reason, $"{api}: HRESULT 0x{hr:X8}");
     }
 
-    private static (ValueStatus Status, string Reason) HResult(int hr) => unchecked((uint)hr) switch
+    internal static (ValueStatus Status, string Reason) HResult(int hr) => unchecked((uint)hr) switch
     {
-        0x80070005 or 0xC026251B => (ValueStatus.Denied, "accessDenied"), // E_ACCESSDENIED / SESSION_TYPE_CHANGE_IN_PROGRESS
-        0xC026251A => (ValueStatus.Gone, "topologyChanged"), // VIDEO_OUTPUT_NO_LONGER_EXISTS
+        0x80070005 => (ValueStatus.Denied, "accessDenied"), // E_ACCESSDENIED
+        0xC026251A or 0xC026251B => (ValueStatus.Gone, "topologyChanged"), // VIDEO_OUTPUT_NO_LONGER_EXISTS / SESSION_TYPE_CHANGE_IN_PROGRESS
         0xC0262503 or 0xC026250E => (ValueStatus.Unsupported, "authenticationFailed"), // INVALID_ENCRYPTED_PARAMETERS / INVALID_CERTIFICATE_LENGTH
         0x80004001 or 0xC0262500 or 0xC0262505 or 0xC0262513 or 0xC026251D or 0xC026251F =>
             (ValueStatus.Unsupported, "apiUnavailable"), // E_NOTIMPL / unsupported OPM output or request

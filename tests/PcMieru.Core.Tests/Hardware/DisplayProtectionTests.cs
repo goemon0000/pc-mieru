@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Native;
 using PcMieru.Core.Hardware.Sensors;
@@ -80,6 +81,8 @@ public class DisplayProtectionTests
 
     [Theory]
     [InlineData("valid", ValueStatus.Ok, null)]
+    // Reserved fields should be zero, but an authenticated nonzero value is only diagnostic detail.
+    [InlineData("reserved", ValueStatus.Ok, null)]
     [InlineData("omac", ValueStatus.Unsupported, "authenticationFailed")]
     [InlineData("nonce", ValueStatus.Unsupported, "authenticationFailed")]
     [InlineData("length", ValueStatus.Unsupported, "authenticationFailed")]
@@ -102,6 +105,11 @@ public class DisplayProtectionTests
             response[20] ^= 1; // A valid MAC on somebody else's response.
         }
 
+        if (change == "reserved")
+        {
+            response[44] = 1;
+        }
+
         OpmOutput.ComputeMac(key, response.AsSpan(16), response.AsSpan(0, 16));
         if (change == "omac")
         {
@@ -114,7 +122,18 @@ public class DisplayProtectionTests
         if (status == ValueStatus.Ok)
         {
             Assert.Equal(1u, reading.Value.Data);
+            Assert.False(reading.Stop);
+            Assert.Equal(change == "reserved" ? "OPM_STANDARD_INFORMATION reserved fields are nonzero" : null, reading.Value.Detail);
         }
+    }
+
+    [Theory]
+    [InlineData(0xC026251Bu, ValueStatus.Gone, "topologyChanged")]
+    [InlineData(0xC026251Au, ValueStatus.Gone, "topologyChanged")]
+    [InlineData(0x80070005u, ValueStatus.Denied, "accessDenied")]
+    public void OPM_session_transition_requires_a_new_check(uint hr, ValueStatus status, string reason)
+    {
+        Assert.Equal((status, reason), OpmOutput.HResult(unchecked((int)hr)));
     }
 
     [Fact]
@@ -132,9 +151,17 @@ public class DisplayProtectionTests
         var source = string.Join("\n", sourceFiles.Select(name => File.ReadAllText(Path.Combine(directory, name))));
         Assert.DoesNotMatch(@"(?i)\b(?:Configure|ConfigureProtectedOutput|SetProtectionLevel|OPM_SET_\w+|SetDisplayConfig|ResetHardwareDRMDisabled)\s*(?:\(|=|\b)", source);
         var opm = File.ReadAllText(Path.Combine(directory, "OpmOutput.cs"));
-        var slots = System.Text.RegularExpressions.Regex.Matches(opm, @"const int (\w+Slot) = (\d+);")
+        var slots = Regex.Matches(opm, @"const int (\w+Slot) = (\d+);")
             .Select(match => $"{match.Groups[1].Value}={match.Groups[2].Value}").ToArray();
         Assert.Equal(new[] { "StartInitializationSlot=3", "FinishInitializationSlot=4", "GetInformationSlot=5" }, slots);
+
+        // Every vtable pointer acquisition must use the checked local. Its only uses are the three calls.
+        const string pointerCast = @"\(\s*nint\s*\*\s*\*\s*\)";
+        Assert.Equal(2, Regex.Matches(opm, pointerCast).Count);
+        Assert.Equal(2, Regex.Matches(opm, @"\bvar\s+vtbl\s*=\s*\*\s*" + pointerCast + @"\s*output\s*;").Count);
+        var accesses = Regex.Matches(opm, @"\bvtbl\b(?:\s*\[([^\]]*)\])?")
+            .Select(match => match.Groups[1].Value.Trim()).ToArray();
+        Assert.Equal(new[] { "", "StartInitializationSlot", "FinishInitializationSlot", "", "GetInformationSlot" }, accesses);
     }
 
     [Fact]
@@ -225,6 +252,29 @@ public class DisplayProtectionTests
         Assert.False(child.IsDisposed);
         child.EndOutput();
         await gpu;
+    }
+
+    [Theory]
+    [InlineData("""{"displays":[{"outputTechnology":{"status":1},"reasonCodes":[]}]}""")]
+    [InlineData("""{"displays":[{"outputTechnology":{"status":"ok","value":null},"reasonCodes":[]}]}""")]
+    [InlineData("""{"displays":null}""")]
+    [InlineData("""{"displays":[{"reasonCodes":null}]}""")]
+    [InlineData("""{"displays":[null]}""")]
+    public async Task A_malformed_diagnostic_frame_is_discarded_without_stopping_sensor_frames(string malformedReport)
+    {
+        var factory = new FakeSensorProcessFactory();
+        using var client = CreateClient(factory);
+        var gpu = client.ReadGpuAsync();
+        var pending = client.ReadDisplayProtectionAsync();
+        var (child, request) = await NextRequest(factory, 1);
+        var badFrame = $$"""{"request":{{request}},"tick":{{Environment.TickCount64}},"kind":"done","report":{{malformedReport}} }""";
+        child.Push(DisplayProtectionProtocol.Prefix + badFrame);
+        child.Push(SensorFixtures.FrameLine(SensorFixtures.Reading("luid_a")));
+        Reply(child, request, DisplayProtectionProtocol.Done, Report, "token-A");
+
+        Assert.True((await gpu).IsOk);
+        Assert.Equal(Row.DisplayId, Assert.Single((await pending).Displays).DisplayId);
+        Assert.Single(factory.Started);
     }
 
     private static SensorHostClient CreateClient(FakeSensorProcessFactory factory) =>

@@ -44,17 +44,26 @@ internal static class DisplayProtectionProtocol
 
     public static DisplayProtectionMessage? Parse(string line)
     {
-        if (line.Length > 48 * 1024)
+        if (line.Length > 48 * 1024 || !line.StartsWith(Prefix, StringComparison.Ordinal))
         {
             return null;
         }
 
         try
         {
-            return JsonSerializer.Deserialize(line[Prefix.Length..], DisplayProtectionPipeJson.Default.DisplayProtectionMessage);
+            var message = JsonSerializer.Deserialize(line[Prefix.Length..], DisplayProtectionPipeJson.Default.DisplayProtectionMessage);
+            if (message?.Report is { } report &&
+                (report.Displays is null || report.Displays.Any(row => row?.ReasonCodes is null)))
+            {
+                return null;
+            }
+
+            return message;
         }
-        catch (Exception ex) when (ex is JsonException or FormatException)
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or
+            ArgumentException or NotSupportedException)
         {
+            // Malformed diagnostic frames must not interrupt the multiplexed sensor stream.
             return null;
         }
     }
