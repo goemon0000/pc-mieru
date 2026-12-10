@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using PcMieru.Core.Hardware.Sensors;
+using PcMieru.Core.Contracts;
 
 namespace PcMieru.SensorHost;
 
