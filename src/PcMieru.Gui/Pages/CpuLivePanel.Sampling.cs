@@ -31,6 +31,12 @@ internal sealed partial class CpuLivePanel
         private bool _readingThermal;
         private bool _thermalUnavailable;
         private IReadOnlyList<CpuLiveValue> _previousZones = [];
+        // Created once per run: the deadline checks run every tick and must not allocate a delegate each time.
+        private Action? _expirePdh;
+        private Action? _expireThermal;
+
+        private Action ExpirePdh => _expirePdh ??= ExpirePdhCore;
+        private Action ExpireThermal => _expireThermal ??= SetThermalTimeout;
 
         public void Start()
         {
@@ -76,14 +82,14 @@ internal sealed partial class CpuLivePanel
             }
 
             var now = _now();
-            if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, current.SetPdhTimeout, _ownsPdh))
+            if (_pdhRead is null && _pdh.TryStart(ref _pdhSlot, now, ExpirePdh, _ownsPdh))
             {
                 _ownsPdh = true;
                 _ = CollectPdh(_stop.Token);
             }
 
             if (readThermal is not null && !_thermalUnavailable && !_readingThermal
-                && _thermal.TryStart(ref _thermalSlot, now, SetThermalTimeout))
+                && _thermal.TryStart(ref _thermalSlot, now, ExpireThermal))
             {
                 _ = CollectThermal(readThermal, _stop.Token);
             }
@@ -94,10 +100,10 @@ internal sealed partial class CpuLivePanel
         private void Schedule(CpuLivePanel current)
         {
             var now = _now();
-            var next = _pdh.Check(now, _pdhRead is not null, current.SetPdhTimeout);
+            var next = _pdh.Check(now, _pdhRead is not null, ExpirePdh);
             if (readThermal is not null && !_thermalUnavailable)
             {
-                next = Math.Min(next, _thermal.Check(now, _readingThermal, SetThermalTimeout));
+                next = Math.Min(next, _thermal.Check(now, _readingThermal, ExpireThermal));
             }
 
             _timer.Stop();
@@ -172,6 +178,14 @@ internal sealed partial class CpuLivePanel
                 _wait?.Dispose();
                 _wait = null;
                 _blockingRead = null;
+            }
+        }
+
+        private void ExpirePdhCore()
+        {
+            if (CurrentPanel() is { } current)
+            {
+                current.SetPdhTimeout();
             }
         }
 
