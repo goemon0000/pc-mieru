@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Core;
@@ -8,6 +9,8 @@ namespace PcMieru.Core;
 [JsonSerializable(typeof(HardwareInfo))]
 [JsonSerializable(typeof(StorageHealthReport))]
 [JsonSerializable(typeof(SensorFrame))]
+[JsonSerializable(typeof(DisplayProtectionMessage))]
+[JsonSerializable(typeof(DisplayProtectionReport))]
 [JsonSerializable(typeof(CpuHardware))]
 [JsonSerializable(typeof(MemoryHardware))]
 [JsonSerializable(typeof(BoardHardware))]
