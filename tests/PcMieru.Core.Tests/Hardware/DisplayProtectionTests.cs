@@ -278,7 +278,14 @@ public class DisplayProtectionTests
     }
 
     private static SensorHostClient CreateClient(FakeSensorProcessFactory factory) =>
-        new(factory, new SensorHostOptions { WatchdogInterval = TimeSpan.Zero });
+        // 12-10 CI: a loaded runner held a frame back for more than the 4 s first-reading wait. The tests push every frame
+        // themselves, so the waits are made long enough that the order of the frames, not the clock, decides the outcome.
+        new(factory, new SensorHostOptions
+        {
+            WatchdogInterval = TimeSpan.Zero,
+            FirstReadingWait = TimeSpan.FromSeconds(60),
+            StaleAfter = TimeSpan.FromSeconds(120),
+        });
 
     private static async Task<(FakeSensorProcess Child, long Request)> NextRequest(FakeSensorProcessFactory factory, int count)
     {
