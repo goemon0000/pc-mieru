@@ -10,7 +10,7 @@ public class McpServerTests
     private static readonly string[] ToolNames =
     [
         "get_system_summary", "list_processes", "get_process", "get_hardware", "get_storage_health", "diagnose", "get_report", "get_check_history", "get_parts_life", "get_hardware_details",
-        "get_display_protection", "get_hardware_history", "get_windows_crash_timeline", "get_windows_reliability",
+        "get_display_protection", "get_hardware_history", "get_windows_crash_timeline", "get_windows_reliability", "get_windows_failures",
     ];
 
     [Fact]

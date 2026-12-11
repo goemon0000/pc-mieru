@@ -38,6 +38,7 @@ public static class WindowsDiagnostics
 {
     public static IReadOnlyWindowsCrashTimeline OpenCrashTimeline() => CrashTimelineReader.Local;
     public static IReadOnlyWindowsReliability OpenReliability() => ReliabilityReader.Local;
+    public static IReadOnlyWindowsFailures OpenFailures() => FailuresReader.Local;
 }
 
 internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, QueryLane lane, TimeProvider time, DiagnosticLane? shared = null)
@@ -183,7 +184,7 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
             issues[i] ?? (scan.Finished ? null : "sourceNotReached"))).ToArray(), stalled);
     }
 
-    private static IEnumerable<ObservedEvent> Unique(EventSourceResult[] sources) =>
+    internal static IEnumerable<ObservedEvent> Unique(EventSourceResult[] sources) =>
         sources.SelectMany(source => source.Events).DistinctBy(row => (row.Definition.Channel, row.Number));
 
     private static EventWindow[] ContextWindows(ObservedEvent[] anchors, EventWindow request)
@@ -226,7 +227,7 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
             .ThenBy(link => link.anchor, EventOrder).ThenBy(link => link.closest, EventOrder);
     }
 
-    private static readonly IComparer<ObservedEvent> EventOrder = Comparer<ObservedEvent>.Create((left, right) =>
+    internal static readonly IComparer<ObservedEvent> EventOrder = Comparer<ObservedEvent>.Create((left, right) =>
     {
         var sort = string.CompareOrdinal(left.Definition.Channel, right.Definition.Channel);
         if (sort == 0)
@@ -236,7 +237,7 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
         return sort == 0 ? left.Number.CompareTo(right.Number) : sort;
     });
 
-    private static TimelineCoverage Coverage(EventSourceResult result)
+    internal static TimelineCoverage Coverage(EventSourceResult result)
     {
         var source = "eventLog:" + result.Channel;
         var reasons = result.Reasons.Order(StringComparer.Ordinal).ToArray();
@@ -249,7 +250,7 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
             result.Phase == "context" ? result.Windows.Select(TimelineFormat.Window).ToArray() : null);
     }
 
-    private static Value<T> Missing<T>(string source, IEnumerable<string> reasons)
+    internal static Value<T> Missing<T>(string source, IEnumerable<string> reasons)
     {
         var codes = reasons.Distinct(StringComparer.Ordinal).ToArray();
         var reason = codes.Length == 1 ? codes[0] : "incompleteSources";

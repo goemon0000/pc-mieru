@@ -102,6 +102,14 @@ internal static partial class DiagnosticEventFields
         new(DeviceChannel, [Devices]),
     ];
 
+    public static EventSelection[] Failures(string category) => category switch
+    {
+        "service" => [new(System, [Services.Where(row => row.Id is not (7026 or 7045)).ToArray()])],
+        "driver" => [new(System, [Services.Where(row => row.Id == 7026).ToArray()])],
+        _ => Context.Take(2).Select(source => new EventSelection(source.Channel,
+            [source.Groups[0].Where(row => row.Id != 19).ToArray()])).ToArray(),
+    };
+
     private static EventDefinition[] Updates(string channel) => new[]
     {
         (19, "updateInstalled"), (20, "updateInstallFailed"), (25, "updateSearchFailed"), (31, "updateDownloadFailed"),

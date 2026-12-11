@@ -299,10 +299,10 @@ public class CrashTimelineTests
 
     private static EventCell Text(string text) => new(text, null);
     private static EventCell Number(ulong number) => new(null, number);
-    private sealed record FakeEvent(string Channel, string Provider, int Id, ulong Number, DateTime Time, byte Version = 0,
+    internal sealed record FakeEvent(string Channel, string Provider, int Id, ulong Number, DateTime Time, byte Version = 0,
         EventCell[]? Data = null, int PayloadError = 0);
 
-    private sealed class FakeApi(params FakeEvent[] rows) : IDiagnosticEventApi
+    internal sealed class FakeApi(params FakeEvent[] rows) : IDiagnosticEventApi
     {
         private sealed record Cursor(string Channel, Queue<FakeEvent> Events);
         private readonly Dictionary<nint, object> _handles = [];

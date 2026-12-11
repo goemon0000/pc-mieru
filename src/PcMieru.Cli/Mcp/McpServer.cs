@@ -51,10 +51,10 @@ public sealed class McpServer
     public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, IReadOnlyPartyView partyView,
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
-        IReadOnlyWindowsReliability? reliability = null)
+        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null)
         : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView,
             hardwareDetails: hardwareDetails, displayProtection: displayProtection, hardwareHistory: hardwareHistory,
-            crashTimeline: crashTimeline, reliability: reliability)
+            crashTimeline: crashTimeline, reliability: reliability, failures: failures)
     {
     }
 
@@ -69,7 +69,7 @@ public sealed class McpServer
         IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null, bool? gpuOffered = null,
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
-        IReadOnlyWindowsReliability? reliability = null)
+        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
@@ -80,8 +80,8 @@ public sealed class McpServer
 
         // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer or withhold gpu to see either surface.
         _tools = gpuOffered is { } offered
-            ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability)
-            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability);
+            ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures)
+            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
@@ -461,6 +461,7 @@ public sealed class McpServer
             if (Stopwatch.GetElapsedTime(startedAt) >= timeout)
             {
                 return Error(timeline ? "timeline response timed out; narrow the time window" :
+                    tool.Name == WindowsFailuresTool.Name ? "failure response timed out; narrow the time window" :
                     diagnostic ? "reliability response timed out; narrow the time window" :
                     display ? DisplayProtectionTool.TimeoutError : "hardware observation timed out; call again or request a smaller page");
             }
@@ -492,7 +493,9 @@ public sealed class McpServer
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return Error(timeline ? "the Windows timeline could not be read" : diagnostic ? "Windows reliability could not be read"
+            return Error(timeline ? "the Windows timeline could not be read"
+                : tool.Name == WindowsFailuresTool.Name ? "Windows failures could not be read"
+                : diagnostic ? "Windows reliability could not be read"
                 : display ? "display protection could not be read; call again"
                 : details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
         }
@@ -512,7 +515,8 @@ public sealed class McpServer
 
     private const string DetailSizeError = "hardware details are too large; use a lower limit or select a deviceId from a smaller page";
 
-    private static bool IsWindowsDiagnostic(string? name) => name is WindowsCrashTimelineTool.Name or WindowsReliabilityTool.Name;
+    private static bool IsWindowsDiagnostic(string? name) =>
+        name is WindowsCrashTimelineTool.Name or WindowsReliabilityTool.Name or WindowsFailuresTool.Name;
 
     private static bool FitsBoundedEnvelope(JsonObject response) =>
         FitsBoundedEnvelope(response.ToJsonString(PcMieruJson.Compact));

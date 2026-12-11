@@ -12,7 +12,7 @@ internal interface IDiagnosticEventApi : IEventLogApi
 }
 
 internal sealed record ObservedEvent(EventDefinition Definition, ulong Number, byte Version, byte Level,
-    DateTime Time, string Kind, Dictionary<string, Value<string>> Fields);
+    DateTime Time, string Kind, Dictionary<string, Value<string>> Fields, string[]? NameKeys = null);
 
 internal readonly record struct EventWindow(DateTime StartUtc, DateTime EndUtc)
 {
@@ -114,11 +114,12 @@ internal sealed record EventSourceResult(string Channel, string Phase, ObservedE
     public bool Complete => Reasons.Length == 0;
 }
 
-internal sealed class EventScan(EventSelection selection, int budget)
+internal sealed class EventScan(EventSelection selection, int budget, bool matchScmNames = false)
 {
     public EventSelection Selection { get; } = selection;
     public EventReadProgress Progress { get; } = new();
     public int Budget { get; } = budget;
+    public bool MatchScmNames { get; } = matchScmNames;
     public int[]? Remaining { get; set; }
     public bool Finished { get; set; }
 }
@@ -241,7 +242,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                                 quota -= count;
                                 for (var i = 0; i < count && !Stopped(); i++)
                                 {
-                                    var row = ReadEvent(handles[i], header, cells, group, window, Context, category, aliases, Stopped, progress);
+                                    var row = ReadEvent(handles[i], header, cells, group, window, Context, category, aliases, Stopped, scan);
                                     if (row is not null && !Stopped())
                                     {
                                         progress.Record(row);
@@ -342,8 +343,9 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
     }
 
     private ObservedEvent? ReadEvent(nint record, nint header, EventCell[] cells, EventDefinition[] group, EventWindow window,
-        OpenContext getContext, TimelineCategory category, EventAliases aliases, Func<bool> stopped, EventReadProgress progress)
+        OpenContext getContext, TimelineCategory category, EventAliases aliases, Func<bool> stopped, EventScan scan)
     {
+        var progress = scan.Progress;
         var error = api.Render(header, record, cells);
         if (stopped())
         {
@@ -399,9 +401,21 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
             }
         }
         var projected = DiagnosticEventFields.Project(definition, version, payload, error == 0 ? null : Reason(error), category, aliases);
-        return projected is { } value
-            ? new(definition, number, version, (byte)cells[4].Number!.Value, time.Value, value.Kind, value.Fields)
-            : null;
+        if (projected is not { } value)
+        {
+            return null;
+        }
+        string[]? nameKeys = null;
+        if (scan.MatchScmNames && error == 0 && payload.Length > 0)
+        {
+            nameKeys = FailureNames.Project(definition.Id, payload, progress);
+            if (value.Fields.TryGetValue("errorCode", out var code) && code.Status == ValueStatus.Error &&
+                payload[1].Text is not null)
+            {
+                value.Fields["errorCode"] = Value.NotCollected<string>(definition.Source, "fieldMissing");
+            }
+        }
+        return new(definition, number, version, (byte)cells[4].Number!.Value, time.Value, value.Kind, value.Fields, nameKeys);
     }
 
     private static DateTime? Time(ulong? fileTime)

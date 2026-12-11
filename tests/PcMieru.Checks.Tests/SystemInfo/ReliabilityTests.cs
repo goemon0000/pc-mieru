@@ -224,7 +224,7 @@ public sealed class ReliabilityTests
         ["TimeGenerated"] = time, ["SystemStabilityIndex"] = index,
     });
 
-    private sealed class Wmi(Action<string, Func<IWmiRow, bool>> execute) : IWmiExecutor
+    internal sealed class Wmi(Action<string, Func<IWmiRow, bool>> execute) : IWmiExecutor
     {
         public List<string> Queries { get; } = [];
 

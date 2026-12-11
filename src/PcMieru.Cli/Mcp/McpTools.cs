@@ -60,9 +60,9 @@ internal sealed class McpTools
     public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
-        IReadOnlyWindowsReliability? reliability = null)
+        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null)
         : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, hardwareHistory,
-            crashTimeline, reliability)
+            crashTimeline, reliability, failures)
     {
     }
 
@@ -73,11 +73,12 @@ internal sealed class McpTools
     internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
         bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
-        IReadOnlyWindowsReliability? reliability = null)
+        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null)
     {
         var displayTool = new DisplayProtectionTool(displayProtection);
         var timelineTool = new WindowsCrashTimelineTool(crashTimeline, historyRedactor);
         var reliabilityTool = new WindowsReliabilityTool(reliability, historyRedactor);
+        var failuresTool = new WindowsFailuresTool(failures, historyRedactor);
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -241,6 +242,13 @@ internal sealed class McpTools
                 WindowsReliabilityTool.InputSchema(),
                 true,
                 reliabilityTool.Prepare),
+            new(
+                WindowsFailuresTool.Name,
+                "Windows failures",
+                "Read Windows service, driver or update failures and matching current service or driver states. Always redacted.",
+                WindowsFailuresTool.InputSchema(),
+                true,
+                failuresTool.Prepare),
         ];
     }
 
