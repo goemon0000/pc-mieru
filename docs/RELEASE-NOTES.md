@@ -4,6 +4,54 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.2
+
+0.7.1 の変更を含みます。
+
+**Windows の不調をたどる診断が MCP に加わりました。** 通常の権限で読むだけで、設定は変えません。呼ばれたときだけ読み、常に伏せ字です。
+
+- `get_windows_crash_timeline`: アプリの異常終了・ハング、.NET の例外、WER、ブルースクリーン、表示ドライバーのタイムアウト、予期しない電源断を、前後 15 分の更新・ドライバー導入・サービス失敗と並べた時系列で返します。「近い」とは言いますが、原因とは断定しません。
+- `get_windows_reliability`（信頼性モニターの記録と安定性指数）・`get_windows_failures`（失敗したサービス・ドライバー、Windows Update の失敗、ドライバーの日付）・`get_windows_boot_durations`（起動・終了の時間）・`get_windows_startup`（スタートアップ項目とタスク）・`get_windows_defender`（Defender の状態と検出）。
+- `get_windows_admin_guidance`: 管理者でないと読めないもの（Security ログ、sfc、DISM、エネルギー レポートなど）は、管理者で実行するコマンドを文字で示すだけです。PCミエルが自分で昇格したり実行したりすることはありません。
+- 読めなかったものは 0 で埋めず、理由を出します。この PC では起動・終了の時間のログが、通常の権限では読めませんでした。
+
+**HDCP の診断がこの PC で答えを返すようになりました。**
+
+- 出力ごとの HDCP の ON／OFF を読みます。診断するだけで、保護の設定は変えません。HDCP の版は、この方法では分かりません。
+- ドライバーが返す証明書は、Windows に入っている Microsoft のファイルから確かめたルート鍵に固定して検証します。証明書の有効期間は、そのルートに連なるものに限って見ていません（OPM の証明書は期限でなく失効リストで管理される作りで、現行のドライバーは期限切れのものを返します）。失効の状況は確認していません。画面と MCP にもその旨が出ます。
+- PlayReady のハードウェア DRM の照会も読めるようになりました。
+
+**メモリのタイミングと XMP／EXPO** は、ドライバーなしでは読めません。部品ページと MCP に「この方法では取得できません」と、項目ごとに理由を出します。
+
+**確かめた範囲**
+
+- 実機での試験は、RTX 5070 を 1 枚積んだ PC（NVIDIA）で行いました（2026-12-11）。HDCP の ON を読めたのは、この PC の 3 画面（HDMI 1・DisplayPort 2）です。AMD・Intel の GPU、複数の GPU、外付け GPU、MST ハブ・ドックにつないだ表示は、実機では確かめていません。
+- 診断の各ツールは、この PC 1 台の実ログと照らして確かめました。ログの保持期間やイベントの種類は PC によって違うため、「見つからなかった」は「起きていない」とは限りません。
+
+### English
+
+Includes the changes of 0.7.1.
+
+**Diagnostics for tracing Windows problems are added to MCP.** They read with normal privileges only, change no setting, read only when called, and always redact.
+
+- `get_windows_crash_timeline`: application crashes and hangs, .NET exceptions, WER, bug checks, display-driver timeouts and unexpected power loss, laid on one timeline with the updates, driver installs and service failures within 15 minutes before and after. It says "near", never "caused by".
+- `get_windows_reliability` (Reliability Monitor records and stability index), `get_windows_failures` (failed services and drivers, failed Windows Update, driver dates), `get_windows_boot_durations` (boot and shutdown times), `get_windows_startup` (startup items and tasks) and `get_windows_defender` (Defender state and detections).
+- `get_windows_admin_guidance`: for what needs administrator rights (Security log, sfc, DISM, energy report and so on) it only shows the command to run as administrator. PC Mieru never elevates or runs it itself.
+- What cannot be read is shown with its reason, never filled with 0. On the trial PC the boot and shutdown time log could not be read with normal privileges.
+
+**The HDCP diagnosis now answers on the trial PC.**
+
+- It reads whether HDCP is ON or OFF per output. It only diagnoses and changes no protection setting. The HDCP version cannot be told by this method.
+- The certificates the driver returns are verified against a Microsoft root key that was confirmed from files shipped in Windows and is pinned. Validity dates are ignored only for chains that lead to that root (OPM certificates are managed by a revocation list rather than by expiry, and current drivers return expired ones). Revocation status is not checked. The screen and MCP say so.
+- The PlayReady hardware DRM query can now be read too.
+
+**Memory timings and XMP/EXPO** cannot be read without a driver. The parts page and MCP show "not available by this method", with the reason for each item.
+
+**What was checked**
+
+- The real-machine trial ran on a PC with one RTX 5070 (NVIDIA) (2026-12-11). HDCP ON was read on this PC's 3 displays (1 HDMI, 2 DisplayPort). AMD and Intel GPUs, several GPUs, external GPUs, and displays behind MST hubs or docks were not tried on real machines.
+- Each diagnostic tool was checked against the real logs of this one PC. Log retention and event types differ between PCs, so "nothing found" does not always mean "did not happen".
+
 ## 0.7.1
 
 0.7.0 の変更を含みます。
