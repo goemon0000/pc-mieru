@@ -61,9 +61,9 @@ internal sealed class McpTools
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
-        IReadOnlyWindowsBootDurations? bootDurations = null)
+        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null)
         : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, hardwareHistory,
-            crashTimeline, reliability, failures, bootDurations)
+            crashTimeline, reliability, failures, bootDurations, startup)
     {
     }
 
@@ -75,13 +75,14 @@ internal sealed class McpTools
         bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
-        IReadOnlyWindowsBootDurations? bootDurations = null)
+        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null)
     {
         var displayTool = new DisplayProtectionTool(displayProtection);
         var timelineTool = new WindowsCrashTimelineTool(crashTimeline, historyRedactor);
         var reliabilityTool = new WindowsReliabilityTool(reliability, historyRedactor);
         var failuresTool = new WindowsFailuresTool(failures, historyRedactor);
         var bootDurationsTool = new WindowsBootDurationsTool(bootDurations, historyRedactor);
+        var startupTool = new WindowsStartupTool(startup, historyRedactor);
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -259,6 +260,13 @@ internal sealed class McpTools
                 WindowsBootDurationsTool.InputSchema(),
                 true,
                 bootDurationsTool.Prepare),
+            new(
+                WindowsStartupTool.Name,
+                "Windows startup and scheduled tasks",
+                "Read startup locations or visible scheduled task states, times and result codes. Always redacted.",
+                WindowsStartupTool.InputSchema(),
+                true,
+                startupTool.Prepare),
         ];
     }
 

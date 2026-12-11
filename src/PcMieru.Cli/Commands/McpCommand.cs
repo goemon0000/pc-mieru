@@ -24,7 +24,7 @@ public sealed class McpCommand : ICliCommand
         var server = new McpServer(services.Insights, services.Redactor, VersionCommand.CurrentVersion,
             context.OpenHistory(), context.OpenPartyView(), services.OpenHardwareDetails(), services.OpenDisplayProtection(),
             context.OpenHardwareHistory(services), WindowsDiagnostics.OpenCrashTimeline(), WindowsDiagnostics.OpenReliability(),
-            WindowsDiagnostics.OpenFailures(), WindowsDiagnostics.OpenBootDurations());
+            WindowsDiagnostics.OpenFailures(), WindowsDiagnostics.OpenBootDurations(), WindowsDiagnostics.OpenStartup());
         await server.RunAsync(context.In, context.Out, context.Ct).ConfigureAwait(false);
         return ExitCode.Success;
     }

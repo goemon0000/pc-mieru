@@ -40,6 +40,7 @@ public static class WindowsDiagnostics
     public static IReadOnlyWindowsCrashTimeline OpenCrashTimeline() => CrashTimelineReader.Local;
     public static IReadOnlyWindowsReliability OpenReliability() => ReliabilityReader.Local;
     public static IReadOnlyWindowsFailures OpenFailures() => FailuresReader.Local;
+    public static IReadOnlyWindowsStartup OpenStartup() => StartupReader.Local;
 }
 
 internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, QueryLane lane, TimeProvider time, DiagnosticLane? shared = null)
