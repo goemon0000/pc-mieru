@@ -10,6 +10,9 @@ internal static class FirmwareStaticDetails
 {
     private const string Array = "smbios:type16";
     private const string Device = "smbios:type17";
+    internal const string SpdUnavailable = "SMBIOS does not expose SPD data. Reading SPD over SMBus requires a driver.";
+    internal const string ActiveTimingsUnavailable = "SMBIOS and Windows WMI do not expose active memory timings. A platform-specific reader is required.";
+    internal const string ActiveProfileUnavailable = "SMBIOS and Windows WMI do not report which memory profile is selected. Speed and voltage alone cannot identify it.";
 
     internal static StaticPartDetails Memory(Value<SmbiosTable> firmware)
     {
@@ -40,11 +43,11 @@ internal static class FirmwareStaticDetails
             From("declaredMemoryDevices", declared is { } n ? Value.Ok(n, Array)
                 : Missing<int>(firmware, Array, "no memory device count in SMBIOS Type 16")),
             From("installedMemoryDevices", installed),
-            From("spdTimings", Value.Unsupported<string>(Device, "SMBIOS does not expose SPD data")),
-            From("xmpProfiles", Value.Unsupported<string>(Device, "SMBIOS does not expose SPD data")),
-            From("expoProfiles", Value.Unsupported<string>(Device, "SMBIOS does not expose SPD data")),
-            From("activeTimings", Value.Unsupported<string>(Device, "SMBIOS does not expose active timings or profile selection")),
-            From("activeMemoryProfile", Value.Unsupported<string>(Device, "SMBIOS does not expose active timings or profile selection")),
+            From("spdTimings", Value.Unsupported<string>(Device, SpdUnavailable)),
+            From("xmpProfiles", Value.Unsupported<string>(Device, SpdUnavailable)),
+            From("expoProfiles", Value.Unsupported<string>(Device, SpdUnavailable)),
+            From("activeTimings", Value.Unsupported<string>(Device, ActiveTimingsUnavailable)),
+            From("activeMemoryProfile", Value.Unsupported<string>(Device, ActiveProfileUnavailable)),
         };
         var sections = new List<StaticPartSection>();
         if (devices.Length == 0)

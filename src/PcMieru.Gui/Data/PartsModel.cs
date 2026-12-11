@@ -318,6 +318,7 @@ internal static class PartsModel
         var marker = key.IndexOf(" #", StringComparison.Ordinal);
         var label = marker < 0 ? strings.Label(key) : strings.Label(key[..marker]) + key[marker..];
         var value = field.Value;
+        var reason = strings.Reason(value.Detail);
         var text = value.Data switch
         {
             { Boolean: { } flag } when key == "memoryOccupied" => strings.Get(flag ? "gui.hw.static.occupiedSlot" : "gui.hw.static.emptySlot"),
@@ -328,9 +329,11 @@ internal static class PartsModel
             { Int32: { } n } => Number(key, n),
             { Int64: { } n } => Number(key.Split(' ', 2)[0], n),
             { Text: { } s } => s,
+            _ when value.Status == ValueStatus.Unsupported &&
+                key is "spdTimings" or "xmpProfiles" or "expoProfiles" or "activeTimings" or "activeMemoryProfile" => reason ?? Fmt.Dash,
             _ => Fmt.Dash,
         };
-        return new PartsRow(key, label, text, value.Status, value.Source, strings.Reason(value.Detail), false);
+        return new PartsRow(key, label, text, value.Status, value.Source, reason, false);
     }
 
     /// <summary>

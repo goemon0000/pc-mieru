@@ -102,6 +102,14 @@ public class McpHardwareDetailsTests
         Assert.Equal(0L, (long)empty["capacityBytes"]!["reading"]!["value"]!);
         Assert.Null(empty["spdTimings"]!["reading"]!["value"]);
         Assert.Equal("unsupported", (string?)empty["spdTimings"]!["reading"]!["status"]);
+        foreach (var key in new[] { "spdTimings", "xmpProfiles", "expoProfiles", "activeTimings", "activeMemoryProfile" })
+        {
+            var reading = empty[key]!["reading"]!;
+            Assert.Equal("unsupported", (string?)reading["status"]);
+            Assert.Null(reading["value"]);
+            var detail = (string)reading["detail"]!;
+            Assert.Contains(key.StartsWith("active", StringComparison.Ordinal) ? "Windows WMI" : "SMBus requires a driver", detail);
+        }
 
         input.Send(McpRun.Call("second", Tool, """{"category":"memory","offset":2,"limit":2}"""));
         await sink.WaitForLinesAsync(3);

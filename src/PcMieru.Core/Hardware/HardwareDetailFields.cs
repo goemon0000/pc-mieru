@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PcMieru.Core.Collection;
+using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
 
 namespace PcMieru.Core.Hardware;
@@ -182,6 +183,7 @@ internal sealed partial class HardwareDetailFields
 
     private static string? Reason(ValueStatus status, string? detail) => detail switch
     {
+        FirmwareStaticDetails.SpdUnavailable or FirmwareStaticDetails.ActiveTimingsUnavailable or FirmwareStaticDetails.ActiveProfileUnavailable => detail,
         "mapping" or "baseline" or "invalidSample" or "counterMissing" or "packageMissing" or "nominal"
             or "socketMappingUnavailable" or "dtsUnavailable" or "instantaneousClock" or "currentMultiplier"
             or "spdUnavailable" or "deviceMaximum" or "linkMaximum" or "vendorDeviceScope"

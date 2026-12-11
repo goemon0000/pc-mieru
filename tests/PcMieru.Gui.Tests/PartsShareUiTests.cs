@@ -64,8 +64,8 @@ public class PartsShareUiTests
     }
 
     [Theory]
-    [InlineData(Language.Ja, "XMP プロファイル", "SMBIOS では SPD を読めません")]
-    [InlineData(Language.En, "XMP profiles", "SMBIOS does not expose SPD data")]
+    [InlineData(Language.Ja, "XMP プロファイル", "SMBIOS では取得できません。SPD を SMBus 経由で読むにはドライバが必要です。")]
+    [InlineData(Language.En, "XMP profiles", "SMBIOS does not expose SPD data. Reading SPD over SMBus requires a driver.")]
     public void The_parts_navigation_adds_static_fields_and_keeps_missing_rows(Language language, string label, string reason)
     {
         Ui.Run(_ =>
@@ -89,8 +89,17 @@ public class PartsShareUiTests
             var row = Assert.IsType<PartsRow>(page.RowAt(index));
             Assert.Equal(label, row.Label);
             Assert.Equal(ValueStatus.Unsupported, row.Status);
-            Assert.Equal(Fmt.Dash, row.Text);
+            Assert.Equal(reason, row.Text);
             Assert.Contains(reason, page.Grid.CellTip?.Invoke(index, 1) ?? "", StringComparison.Ordinal);
+            var memoryRows = PartsModel.Rows(parts);
+            foreach (var key in new[] { "spdTimings", "expoProfiles", "activeTimings", "activeMemoryProfile" })
+            {
+                var missing = Assert.Single(memoryRows, r => r.Key == key);
+                Assert.Equal(ValueStatus.Unsupported, missing.Status);
+                Assert.False(string.IsNullOrWhiteSpace(missing.Detail));
+                Assert.Equal(missing.Detail, missing.Text);
+                Assert.Contains(key.StartsWith("active", StringComparison.Ordinal) ? "Windows WMI" : "SMBus", missing.Text);
+            }
             var emptySlot = StaticHardwareStrings.CreateEntries().Single(e => e.Key == "gui.hw.static.emptySlot");
             Assert.Contains(PartsModel.Rows(parts), r => r.Label == "DIMM_B1" && r.Text == (language == Language.Ja ? emptySlot.Ja : emptySlot.En));
             var dimm = Assert.Single(parts.Children, n => n.Title == "DIMM_B2");
