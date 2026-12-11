@@ -17,6 +17,7 @@ internal static class OpmCertificates
     private const uint UseLocalMachineStore = 0x0008;
     private const uint SignatureSubjectCertificate = 2;
     private const uint SignatureIssuerCertificate = 2;
+    private const uint IgnoreNotTimeValid = 0x00000001; // CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG
     private static readonly nint MemoryStoreProvider = 2;
     private static readonly nint Pkcs7StoreProvider = 5;
     private static readonly nint BasePolicy = 1;
@@ -223,10 +224,7 @@ internal static class OpmCertificates
 
         try
         {
-            // Keep the standard extension and time checks. Online revocation is outside OPM
-            // and no revocation information is fetched for this diagnostic.
-            var error = Verify(chain, BasicConstraintsPolicy, RequireEndEntity, "BasicConstraints") ??
-                        Verify(chain, BasePolicy, 0, "Base");
+            var error = Verify(chain, BasicConstraintsPolicy, RequireEndEntity, "BasicConstraints");
             if (error is not null)
             {
                 return error;
@@ -244,7 +242,10 @@ internal static class OpmCertificates
                     return "driver chain does not contain the verified path to the pinned Microsoft OPM root";
                 }
 
-                return null;
+                // The exact supplied path ends at the already pinned, self-signed root.
+                // OPM driver certificates can outlive their dates. Base still checks every
+                // chain signature and its other policies. This chain does not fetch revocation data.
+                return Verify(chain, BasePolicy, IgnoreNotTimeValid, "Base");
             }
             finally
             {

@@ -77,7 +77,11 @@ public class DisplayProtectionTests
     [InlineData("wrong pin", "pinned Microsoft OPM root key")]
     [InlineData("bad leaf signature", "0x80096004")]
     [InlineData("bad root signature", "self-signature is invalid")]
-    [InlineData("expired", "outside its validity period")]
+    [InlineData("expired pinned chain", null)]
+    [InlineData("future pinned chain", null)]
+    [InlineData("expired unpinned chain", "pinned Microsoft OPM root key")]
+    [InlineData("expired with bad leaf signature", "0x80096004")]
+    [InlineData("expired with bad intermediate signature", "0x80096004")]
     public void Only_a_valid_chain_with_the_pinned_root_key_releases_the_driver_key(string scenario, string? expectedFailure)
     {
         var now = DateTimeOffset.UtcNow;
@@ -87,21 +91,37 @@ public class DisplayProtectionTests
         rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         using var root = rootRequest.CreateSelfSigned(now.AddDays(-10), now.AddDays(10));
 
+        var expired = scenario.StartsWith("expired", StringComparison.Ordinal);
+        var future = scenario == "future pinned chain";
+        using var intermediateKey = RSA.Create(2048);
+        var intermediateRequest = new CertificateRequest("CN=Synthetic OPM issuing CA", intermediateKey,
+            HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        intermediateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        intermediateRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        using var intermediateCertificate = intermediateRequest.Create(root,
+            now.AddDays(future ? 1 : -5), now.AddDays(expired ? -1 : 5), [1]);
+        using var intermediate = intermediateCertificate.CopyWithPrivateKey(intermediateKey);
+
         using var driverKey = RSA.Create(2048);
         var driverRequest = new CertificateRequest("CN=Synthetic OPM driver", driverKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         driverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        var expires = scenario == "expired" ? now.AddDays(-1) : now.AddDays(2);
-        using var driver = driverRequest.Create(root, now.AddDays(-2), expires, [1]);
+        using var driver = driverRequest.Create(intermediate, now.AddDays(future ? 2 : -4),
+            now.AddDays(expired ? -2 : 4), [2]);
 
         var rootDer = root.RawData;
+        var intermediateDer = intermediate.RawData;
         var driverDer = driver.RawData;
         if (scenario == "bad root signature")
         {
             rootDer[^1] ^= 1;
         }
-        if (scenario == "bad leaf signature")
+        if (scenario is "bad leaf signature" or "expired with bad leaf signature")
         {
             driverDer[^1] ^= 1;
+        }
+        if (scenario == "expired with bad intermediate signature")
+        {
+            intermediateDer[^1] ^= 1;
         }
 
         var pin = Convert.ToHexString(SHA256.HashData(rootKey.ExportSubjectPublicKeyInfo()));
@@ -110,8 +130,11 @@ public class DisplayProtectionTests
             pin = Convert.ToHexString(SHA256.HashData(driverKey.ExportSubjectPublicKeyInfo()));
         }
 
-        byte[] chain = [.. driverDer, .. rootDer];
-        using var verified = OpmCertificates.ReadVerifiedDriverKey(chain, pin, out var failure);
+        byte[] chain = [.. driverDer, .. intermediateDer, .. rootDer];
+        string? failure;
+        using var verified = scenario == "expired unpinned chain"
+            ? OpmCertificates.ReadVerifiedDriverKey(chain, out failure)
+            : OpmCertificates.ReadVerifiedDriverKey(chain, pin, out failure);
         if (expectedFailure is null)
         {
             Assert.Null(failure);

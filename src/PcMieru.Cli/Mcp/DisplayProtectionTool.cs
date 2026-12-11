@@ -202,6 +202,7 @@ internal sealed partial class DisplayProtectionTool(IReadOnlyDisplayProtection? 
         copy["schemaVersion"] = data["schemaVersion"]!.DeepClone();
         copy["displaysState"] = data["displaysState"]!.DeepClone();
         copy["takenAtUtc"] = data["takenAtUtc"]!.DeepClone();
+        copy["opmCertificateRevocation"] = data["opmCertificateRevocation"]!.DeepClone();
         RestoreReading(data["playReadyHardwareDrm"]!, copy["playReadyHardwareDrm"]!);
         var original = data["displays"]!.AsArray();
         var target = copy["displays"]!.AsArray();
@@ -237,7 +238,11 @@ internal sealed record DisplayProtectionResult(
 {
     public string SchemaVersion => "pcm-display-protection/1";
     public bool Redacted => true;
+    public DisplayProtectionNotice OpmCertificateRevocation => new(
+        DisplayProtectionReport.CertificateRevocationUncheckedJa, DisplayProtectionReport.CertificateRevocationUncheckedEn);
 }
+
+internal sealed record DisplayProtectionNotice(string Ja, string En);
 
 internal sealed record DisplayProtectionResultRow(
     string DisplayId, string Label, Value<string> OutputTechnology, Value<string> ConnectorType,

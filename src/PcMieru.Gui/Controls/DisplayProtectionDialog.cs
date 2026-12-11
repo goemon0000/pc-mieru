@@ -183,6 +183,11 @@ internal sealed class DisplayProtectionDialog : Form
             text.AppendLine(Strings.Get("gui.hw.protection.empty"));
         }
 
+        if (report.Displays.Length > 0)
+        {
+            text.AppendLine(Strings.Get("gui.hw.protection.certificateRevocationUnchecked")).AppendLine();
+        }
+
         for (var i = 0; i < report.Displays.Length; i++)
         {
             var row = report.Displays[i];

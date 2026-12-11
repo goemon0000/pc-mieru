@@ -13,6 +13,8 @@ public sealed record DisplayProtectionReport(
     Value<bool> PlayReadyHardwareDrm, int OmittedCount, string? Detail = null)
 {
     public const string UnverifiedPlayReady = "Read-only availability for the unpackaged desktop build has not been verified";
+    public const string CertificateRevocationUncheckedJa = "証明書の失効状況は確認していません";
+    public const string CertificateRevocationUncheckedEn = "Certificate revocation status has not been checked";
     public string SchemaVersion => "pcm-display-protection/1";
     public bool Redacted => true;
 }

@@ -1,3 +1,5 @@
+using PcMieru.Core.Hardware.Display;
+
 namespace PcMieru.Gui;
 
 internal static class DisplayProtectionStrings
@@ -35,6 +37,8 @@ internal static class DisplayProtectionStrings
         new("gui.hw.protection.accessDenied", "読み取りが拒否されました", "The read was denied"),
         new("gui.hw.protection.deadlineExceeded", "診断の期限を超えました", "The check reached its deadline"),
         new("gui.hw.protection.conflictingEvidence", "能力と現在の状態が矛盾しています", "The capability and current state conflict"),
+        new("gui.hw.protection.certificateRevocationUnchecked", DisplayProtectionReport.CertificateRevocationUncheckedJa,
+            DisplayProtectionReport.CertificateRevocationUncheckedEn),
         new("gui.hw.protection.tech.dp", "外部 DisplayPort", "External DisplayPort"),
         new("gui.hw.protection.tech.edp", "内蔵 DisplayPort (eDP)", "Embedded DisplayPort (eDP)"),
         new("gui.hw.protection.tech.tunnel", "DisplayPort USB トンネル", "DisplayPort USB tunnel"),

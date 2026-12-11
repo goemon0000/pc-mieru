@@ -64,8 +64,10 @@ public class McpDisplayProtectionTests
 
         var call = McpRun.Reply(sink.Messages, "c");
         var data = Data(call, structured);
-        Assert.Equal(new[] { "displays", "displaysState", "omittedCount", "playReadyHardwareDrm", "redacted",
+        Assert.Equal(new[] { "displays", "displaysState", "omittedCount", "opmCertificateRevocation", "playReadyHardwareDrm", "redacted",
             "schemaVersion", "takenAtUtc", "topologyGeneration" }, data.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal("証明書の失効状況は確認していません", (string?)data["opmCertificateRevocation"]!["ja"]);
+        Assert.Equal("Certificate revocation status has not been checked", (string?)data["opmCertificateRevocation"]!["en"]);
         Assert.Equal("pcm-display-protection/1", (string?)data["schemaVersion"]);
         Assert.True((bool)data["redacted"]!);
         Assert.Equal("ok", (string?)data["displaysState"]);
