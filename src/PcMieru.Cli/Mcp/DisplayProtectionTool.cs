@@ -177,7 +177,10 @@ internal sealed partial class DisplayProtectionTool(IReadOnlyDisplayProtection? 
     [GeneratedRegex(@"\A(?:" +
         @"(?:CoInitializeEx|OPMGetVideoOutputsFromHMONITOR|IOPMVideoOutput::(?:StartInitialization|FinishInitialization)|RoInitialize|WindowsCreateString|RoGetActivationFactory|CheckSupportedHardware): HRESULT 0x[0-9A-F]{8}" +
         @"|OPMGetVideoOutputsFromHMONITOR: (?:returned [0-9]{1,10} outputs; one non-null output is required|EntryPointNotFoundException|DllNotFoundException)" +
-        @"|StartInitialization: certificate verification failed \([0-9]{1,10} bytes\); (?:invalid driver certificate buffer|driver certificate container could not be decoded|driver certificate has no unique 2048-bit RSA key|(?:CertOpenStore|CertAddCertificateContextToStore|CertGetCertificateChain|CertVerifyCertificateChainPolicy|(?:BasicConstraints|Base|MicrosoftRoot) chain policy) 0x[0-9A-F]{8})" +
+        @"|StartInitialization: certificate verification failed \([0-9]{1,10} bytes\); (?:invalid driver certificate buffer|driver certificate container could not be decoded|driver certificate has no unique 2048-bit RSA key" +
+        @"|driver chain does not contain a unique certificate matching the pinned Microsoft OPM root key|pinned Microsoft OPM root self-signature is invalid|driver chain does not contain the verified path to the pinned Microsoft OPM root" +
+        @"|driver certificate chain has a certificate outside its validity period \(0x800B0101\)" +
+        @"|(?:CertOpenStore|OPM root store|CertCreateCertificateChainEngine|CertAddCertificateContextToStore|CertGetCertificateChain|CertVerifyCertificateChainPolicy|(?:BasicConstraints|Base|MicrosoftRoot) chain policy) 0x[0-9A-F]{8})" +
         @"|(?:OPM_GET_(?:CONNECTOR_TYPE|SUPPORTED_PROTECTION_TYPES|ACTUAL_PROTECTION_LEVEL\(HDCP\)): )?(?:GetInformation HRESULT 0x[0-9A-F]{8}|unexpected OPM_STANDARD_INFORMATION length|OMAC mismatch|response nonce mismatch)" +
         @"|FinishInitialization: unexpected RSA ciphertext size|IOPMVideoOutput: cryptographic verification could not be completed" +
         @"|OPM status 0x[0-9A-F]{8}(?: (?:OPM_STATUS_LINK_LOST|OPM_STATUS_RENEGOTIATION_REQUIRED|OPM_STATUS_TAMPERING_DETECTED|OPM_STATUS_REVOKED_HDCP_DEVICE_ATTACHED)(?:, )?){0,4}" +

@@ -208,6 +208,7 @@ public class McpDisplayProtectionTests
     [Theory]
     [InlineData("apiUnavailable", "OPMGetVideoOutputsFromHMONITOR: HRESULT 0xC0262500")]
     [InlineData("authenticationFailed", "StartInitialization: certificate verification failed (3998 bytes); Base chain policy 0x800B0109")]
+    [InlineData("authenticationFailed", "StartInitialization: certificate verification failed (3998 bytes); driver certificate chain has a certificate outside its validity period (0x800B0101)")]
     public async Task Native_diagnostics_preserve_the_stage_and_code_without_forwarding_free_text(string reason, string detail)
     {
         var report = Report() with

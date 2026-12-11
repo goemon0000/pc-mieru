@@ -72,6 +72,59 @@ public class DisplayProtectionTests
         Assert.Equal("driver certificate container could not be decoded", malformed);
     }
 
+    [Theory]
+    [InlineData("valid", null)]
+    [InlineData("wrong pin", "pinned Microsoft OPM root key")]
+    [InlineData("bad leaf signature", "0x80096004")]
+    [InlineData("bad root signature", "self-signature is invalid")]
+    [InlineData("expired", "outside its validity period")]
+    public void Only_a_valid_chain_with_the_pinned_root_key_releases_the_driver_key(string scenario, string? expectedFailure)
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var rootKey = RSA.Create(2048);
+        var rootRequest = new CertificateRequest("CN=Synthetic OPM root", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        using var root = rootRequest.CreateSelfSigned(now.AddDays(-10), now.AddDays(10));
+
+        using var driverKey = RSA.Create(2048);
+        var driverRequest = new CertificateRequest("CN=Synthetic OPM driver", driverKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        driverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        var expires = scenario == "expired" ? now.AddDays(-1) : now.AddDays(2);
+        using var driver = driverRequest.Create(root, now.AddDays(-2), expires, [1]);
+
+        var rootDer = root.RawData;
+        var driverDer = driver.RawData;
+        if (scenario == "bad root signature")
+        {
+            rootDer[^1] ^= 1;
+        }
+        if (scenario == "bad leaf signature")
+        {
+            driverDer[^1] ^= 1;
+        }
+
+        var pin = Convert.ToHexString(SHA256.HashData(rootKey.ExportSubjectPublicKeyInfo()));
+        if (scenario == "wrong pin")
+        {
+            pin = Convert.ToHexString(SHA256.HashData(driverKey.ExportSubjectPublicKeyInfo()));
+        }
+
+        byte[] chain = [.. driverDer, .. rootDer];
+        using var verified = OpmCertificates.ReadVerifiedDriverKey(chain, pin, out var failure);
+        if (expectedFailure is null)
+        {
+            Assert.Null(failure);
+            Assert.NotNull(verified);
+            Assert.Equal(driverKey.ExportSubjectPublicKeyInfo(), verified.ExportSubjectPublicKeyInfo());
+        }
+        else
+        {
+            Assert.Null(verified);
+            Assert.Contains(expectedFailure, failure);
+        }
+    }
+
     [Fact]
     public void Cng_OMAC1_matches_AES_CMAC_known_answer()
     {
