@@ -65,9 +65,11 @@ public class DisplayProtectionTests
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=Untrusted synthetic display driver", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        using var rejectedKey = OpmCertificates.ReadVerifiedDriverKey(certificate.Export(X509ContentType.Cert));
+        using var rejectedKey = OpmCertificates.ReadVerifiedDriverKey(certificate.Export(X509ContentType.Cert), out var failure);
         Assert.Null(rejectedKey);
-        Assert.Null(OpmCertificates.ReadVerifiedDriverKey(new byte[] { 0x30, 0x01, 0x00 }));
+        Assert.NotNull(failure);
+        Assert.Null(OpmCertificates.ReadVerifiedDriverKey(new byte[] { 0x30, 0x01, 0x00 }, out var malformed));
+        Assert.Equal("driver certificate container could not be decoded", malformed);
     }
 
     [Fact]
@@ -136,6 +138,49 @@ public class DisplayProtectionTests
         Assert.Equal((status, reason), OpmOutput.HResult(unchecked((int)hr)));
     }
 
+    [Theory]
+    [InlineData(0x80004001u, ValueStatus.Unsupported, "apiUnavailable")]
+    [InlineData(0xC0262500u, ValueStatus.Unsupported, "apiUnavailable")]
+    [InlineData(0xC0262505u, ValueStatus.Unsupported, "apiUnavailable")]
+    [InlineData(0xC026251Fu, ValueStatus.Unsupported, "apiUnavailable")]
+    [InlineData(0xC0262503u, ValueStatus.Unsupported, "authenticationFailed")]
+    [InlineData(0xC026251Du, ValueStatus.Unsupported, "authenticationFailed")]
+    [InlineData(0xC026250Eu, ValueStatus.Error, "driverStatus")]
+    public void OPM_distinguishes_unavailable_API_from_authentication_and_driver_errors(uint hr, ValueStatus status, string reason)
+    {
+        Assert.Equal((status, reason), OpmOutput.HResult(unchecked((int)hr)));
+    }
+
+    [Theory]
+    [InlineData(0u, "apiUnavailable")]
+    [InlineData(1u, "ambiguousOutput")]
+    [InlineData(2u, "ambiguousOutput")]
+    public void No_usable_output_reports_the_native_count(uint count, string reason)
+    {
+        var row = OpmOutput.MissingOutput(Row, count);
+        Assert.Equal("indeterminate", row.Verdict);
+        Assert.Equal(reason, Assert.Single(row.ReasonCodes));
+        Assert.Contains($"returned {count} outputs", row.HdcpActual.Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0u, 0, ValueStatus.Ok, false)]
+    [InlineData(0u, 1, ValueStatus.Ok, true)]
+    [InlineData(0u, 2, ValueStatus.Error, false)]
+    [InlineData(0x80073D54u, 1, ValueStatus.Unsupported, false)]
+    [InlineData(0x80070005u, 1, ValueStatus.Denied, false)]
+    [InlineData(0x80004005u, 1, ValueStatus.Error, false)]
+    public void PlayReady_capability_uses_only_a_successful_WinRT_boolean(uint hr, byte nativeValue, ValueStatus status, bool value)
+    {
+        var result = PlayReadyProbe.FromResult(unchecked((int)hr), nativeValue);
+        Assert.Equal(status, result.Status);
+        Assert.Equal(value, result.Data);
+        if (hr != 0)
+        {
+            Assert.Equal($"CheckSupportedHardware: HRESULT 0x{hr:X8}", result.Detail);
+        }
+    }
+
     [Fact]
     public void The_OPM_interop_has_only_the_three_read_side_slots_and_no_protection_setting_calls()
     {
@@ -147,7 +192,7 @@ public class DisplayProtectionTests
 
         Assert.NotNull(root);
         var directory = Path.Combine(root.FullName, "src", "PcMieru.SensorHost");
-        string[] sourceFiles = ["OpmOutput.cs", "OpmCertificates.cs", "DisplayProtectionDesktop.cs", "DisplayProtectionProbe.cs", "Program.cs"];
+        string[] sourceFiles = ["OpmOutput.cs", "OpmCertificates.cs", "DisplayProtectionDesktop.cs", "DisplayProtectionProbe.cs", "PlayReadyProbe.cs", "Program.cs"];
         var source = string.Join("\n", sourceFiles.Select(name => File.ReadAllText(Path.Combine(directory, name))));
         Assert.DoesNotMatch(@"(?i)\b(?:Configure|ConfigureProtectedOutput|SetProtectionLevel|OPM_SET_\w+|SetDisplayConfig|ResetHardwareDRMDisabled)\s*(?:\(|=|\b)", source);
         var opm = File.ReadAllText(Path.Combine(directory, "OpmOutput.cs"));

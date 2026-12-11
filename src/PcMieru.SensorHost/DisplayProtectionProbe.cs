@@ -7,9 +7,6 @@ namespace PcMieru.SensorHost;
 
 internal static class DisplayProtectionProbe
 {
-    private static Value<bool> PlayReadyAvailability() =>
-        Value.Unsupported<bool>(DisplayProtection.PlayReady, DisplayProtectionReport.UnverifiedPlayReady);
-
     public static (DisplayProtectionReport Report, string? Token) Read(
         Guid session, long deadline, Action<string, DisplayProtectionReport?, string?> progress)
     {
@@ -39,7 +36,8 @@ internal static class DisplayProtectionProbe
                 ValueStatus.NotCollected, "apiUnavailable", "OPM status not yet collected");
         }
 
-        var baseline = new DisplayProtectionReport(taken, 0, ValueStatus.Ok, rows, PlayReadyAvailability(), paths.Length - rows.Length);
+        var baseline = new DisplayProtectionReport(taken, 0, ValueStatus.Ok, rows,
+            Value.NotCollected<bool>(DisplayProtection.PlayReady), paths.Length - rows.Length);
         progress(DisplayProtectionProtocol.Baseline, baseline, token);
         var observed = (DisplayProtectionRow[])rows.Clone();
         var mapped = (ProtectionPath[])paths.Clone();
@@ -57,6 +55,9 @@ internal static class DisplayProtectionProbe
             progress(DisplayProtectionProtocol.EndRoute, null, null);
         }
 
+        var playReady = Environment.TickCount64 < deadline
+            ? PlayReadyProbe.Read()
+            : Value.Missing<bool>(ValueStatus.Timeout, DisplayProtection.PlayReady, "deadlineExceeded");
         var current = Topology(out var currentError);
         if (DisplayProtectionDesktop.Denial() is { } laterDenial)
         {
@@ -88,11 +89,11 @@ internal static class DisplayProtectionProbe
             observed[i] = row with { DisplayId = FormattableString.Invariant($"{token}-{i + 1}") };
         }
 
-        return (baseline with { Displays = observed }, token);
+        return (baseline with { Displays = observed, PlayReadyHardwareDrm = playReady }, token);
     }
 
     public static DisplayProtectionReport Failure(ValueStatus status, string detail) =>
-        DisplayProtection.Empty(status, detail) with { PlayReadyHardwareDrm = PlayReadyAvailability() };
+        DisplayProtection.Empty(status, detail);
 
     private static ProtectionPath[]? Topology(out int error) => DisplayConfig.QueryProtectionPaths(out error)
         ?.OrderBy(path => path.Display.AdapterLuidHigh).ThenBy(path => path.Display.AdapterLuidLow)

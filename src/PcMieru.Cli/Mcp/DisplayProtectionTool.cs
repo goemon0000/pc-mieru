@@ -3,12 +3,13 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using PcMieru.Core;
 using PcMieru.Core.Hardware.Display;
 
 namespace PcMieru.Cli.Mcp;
 
-internal sealed class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
+internal sealed partial class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
 {
     public const string Name = "get_display_protection";
     public const int MaxContentBytes = 48 * 1024;
@@ -153,9 +154,10 @@ internal sealed class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
         return SafeValue(value, source);
     }
 
-    // Keep field statuses and booleans but discard free-form driver diagnostics before applying the common redactor.
+    // Allow only complete diagnostic messages assembled from fixed labels and bounded numbers.
+    // Free-form details from the reader are discarded before applying the common redactor.
     private static Value<T> SafeValue<T>(Value<T> value, string source, string? detail = null) =>
-        new(value.IsOk ? value.Data : default, value.Status, source, detail ?? (value.Status switch
+        new(value.IsOk ? value.Data : default, value.Status, source, detail ?? SafeDiagnostic(value.Detail, value.Status) ?? (value.Status switch
         {
             ValueStatus.Denied => "accessDenied",
             ValueStatus.Timeout => "deadlineExceeded",
@@ -166,6 +168,23 @@ internal sealed class DisplayProtectionTool(IReadOnlyDisplayProtection? reader)
             ValueStatus.Error => "driverStatus",
             _ => null,
         }));
+
+    private static string? SafeDiagnostic(string? detail, ValueStatus status) =>
+        status != ValueStatus.NotCollected && detail is { Length: <= 256 } && DiagnosticPattern().IsMatch(detail)
+            ? detail
+            : null;
+
+    [GeneratedRegex(@"\A(?:" +
+        @"(?:CoInitializeEx|OPMGetVideoOutputsFromHMONITOR|IOPMVideoOutput::(?:StartInitialization|FinishInitialization)|RoInitialize|WindowsCreateString|RoGetActivationFactory|CheckSupportedHardware): HRESULT 0x[0-9A-F]{8}" +
+        @"|OPMGetVideoOutputsFromHMONITOR: (?:returned [0-9]{1,10} outputs; one non-null output is required|EntryPointNotFoundException|DllNotFoundException)" +
+        @"|StartInitialization: certificate verification failed \([0-9]{1,10} bytes\); (?:invalid driver certificate buffer|driver certificate container could not be decoded|driver certificate has no unique 2048-bit RSA key|(?:CertOpenStore|CertAddCertificateContextToStore|CertGetCertificateChain|CertVerifyCertificateChainPolicy|(?:BasicConstraints|Base|MicrosoftRoot) chain policy) 0x[0-9A-F]{8})" +
+        @"|(?:OPM_GET_(?:CONNECTOR_TYPE|SUPPORTED_PROTECTION_TYPES|ACTUAL_PROTECTION_LEVEL\(HDCP\)): )?(?:GetInformation HRESULT 0x[0-9A-F]{8}|unexpected OPM_STANDARD_INFORMATION length|OMAC mismatch|response nonce mismatch)" +
+        @"|FinishInitialization: unexpected RSA ciphertext size|IOPMVideoOutput: cryptographic verification could not be completed" +
+        @"|OPM status 0x[0-9A-F]{8}(?: (?:OPM_STATUS_LINK_LOST|OPM_STATUS_RENEGOTIATION_REQUIRED|OPM_STATUS_TAMPERING_DETECTED|OPM_STATUS_REVOKED_HDCP_DEVICE_ATTACHED)(?:, )?){0,4}" +
+        @"|Protection flags 0x[0-9A-F]{8}|Unrecognized protection level [0-9]{1,10}" +
+        @"|PlayReady WinRT entry point unavailable|CheckSupportedHardware returned an invalid boolean)\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex DiagnosticPattern();
 
     public static JsonNode? Redact(JsonObject data, IRedactor redactor)
     {

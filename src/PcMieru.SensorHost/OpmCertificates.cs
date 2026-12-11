@@ -21,11 +21,13 @@ internal static class OpmCertificates
     private const uint ReadOnlyStore = 0x00008000;
     private const int CryptNotFound = unchecked((int)0x80092004);
 
-    public static RSA? ReadVerifiedDriverKey(ReadOnlyMemory<byte> encodedChain)
+    public static RSA? ReadVerifiedDriverKey(ReadOnlyMemory<byte> encodedChain, out string? failure)
     {
+        failure = null;
         var store = CertOpenStore(MemoryStoreProvider, 0, 0, 0, 0);
         if (store == 0)
         {
+            failure = NativeFailure("CertOpenStore", Marshal.GetLastPInvokeError());
             return null;
         }
 
@@ -35,24 +37,33 @@ internal static class OpmCertificates
         {
             if (!ReadCertificates(encodedChain, certificates))
             {
+                failure = "driver certificate container could not be decoded";
                 return null;
             }
 
             if (certificates.Any(certificate => !CertAddCertificateContextToStore(store, certificate.Handle, StoreAddNew, 0)))
             {
+                failure = NativeFailure("CertAddCertificateContextToStore", Marshal.GetLastPInvokeError());
                 return null;
             }
 
             foreach (var certificate in certificates)
             {
-                if (!IsMicrosoftChain(certificate, store))
+                var error = VerifyMicrosoftChain(certificate, store);
+                if (error is not null)
                 {
+                    // Prefer a chain failure for an end entity over the expected rejection of a CA.
+                    if (failure is null || !error.StartsWith("BasicConstraints", StringComparison.Ordinal))
+                    {
+                        failure = error;
+                    }
                     continue;
                 }
 
                 using var key = certificate.GetRSAPublicKey();
                 if (key is null || key.KeySize != 2048 || result is not null)
                 {
+                    failure = "driver certificate has no unique 2048-bit RSA key";
                     return null;
                 }
 
@@ -61,10 +72,15 @@ internal static class OpmCertificates
 
             var verified = result;
             result = null;
+            if (verified is not null)
+            {
+                failure = null;
+            }
             return verified;
         }
         catch (Exception ex) when (ex is AsnContentException or CryptographicException)
         {
+            failure = "driver certificate container could not be decoded";
             return null;
         }
         finally
@@ -133,21 +149,21 @@ internal static class OpmCertificates
         }
     }
 
-    private static bool IsMicrosoftChain(X509Certificate2 leaf, nint additionalStore)
+    private static string? VerifyMicrosoftChain(X509Certificate2 leaf, nint additionalStore)
     {
         var parameters = new ChainParameters { Size = (uint)Marshal.SizeOf<ChainParameters>() };
         if (!CertGetCertificateChain(LocalMachineChainEngine, leaf.Handle, 0, additionalStore, in parameters, LocalOnly, 0, out var chain))
         {
-            return false;
+            return NativeFailure("CertGetCertificateChain", Marshal.GetLastPInvokeError());
         }
 
         try
         {
             // OPM does not define certificate revocation. The standard chain, end-entity constraints
             // and Microsoft's root public-key check must all succeed, with test roots disabled.
-            return Verify(chain, BasePolicy, 0) &&
-                   Verify(chain, BasicConstraintsPolicy, RequireEndEntity) &&
-                   Verify(chain, MicrosoftRootPolicy, 0);
+            return Verify(chain, BasicConstraintsPolicy, RequireEndEntity, "BasicConstraints") ??
+                   Verify(chain, BasePolicy, 0, "Base") ??
+                   Verify(chain, MicrosoftRootPolicy, 0, "MicrosoftRoot");
         }
         finally
         {
@@ -155,12 +171,19 @@ internal static class OpmCertificates
         }
     }
 
-    private static bool Verify(nint chain, nint policy, uint flags)
+    private static string? Verify(nint chain, nint policy, uint flags, string policyName)
     {
         var parameters = new PolicyParameters { Size = (uint)Marshal.SizeOf<PolicyParameters>(), Flags = flags };
         var status = new PolicyStatus { Size = (uint)Marshal.SizeOf<PolicyStatus>() };
-        return CertVerifyCertificateChainPolicy(policy, chain, in parameters, ref status) && status.Error == 0;
+        if (!CertVerifyCertificateChainPolicy(policy, chain, in parameters, ref status))
+        {
+            return NativeFailure("CertVerifyCertificateChainPolicy", Marshal.GetLastPInvokeError());
+        }
+
+        return status.Error == 0 ? null : NativeFailure(policyName + " chain policy", unchecked((int)status.Error));
     }
+
+    private static string NativeFailure(string stage, int code) => $"{stage} 0x{code:X8}";
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ChainParameters
@@ -196,11 +219,11 @@ internal static class OpmCertificates
         public nint Data;
     }
 
-    [DllImport("crypt32.dll", ExactSpelling = true)]
+    [DllImport("crypt32.dll", ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern nint CertOpenStore(nint provider, uint encoding, nint cryptProvider, uint flags, nint parameters);
 
-    [DllImport("crypt32.dll", ExactSpelling = true)]
+    [DllImport("crypt32.dll", ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CertAddCertificateContextToStore(nint store, nint certificate, uint disposition, nint context);
@@ -219,13 +242,13 @@ internal static class OpmCertificates
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CertFreeCertificateContext(nint certificate);
 
-    [DllImport("crypt32.dll", ExactSpelling = true)]
+    [DllImport("crypt32.dll", ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CertGetCertificateChain(nint engine, nint certificate, nint time, nint store,
         in ChainParameters parameters, uint flags, nint reserved, out nint chain);
 
-    [DllImport("crypt32.dll", ExactSpelling = true)]
+    [DllImport("crypt32.dll", ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CertVerifyCertificateChainPolicy(nint policy, nint chain, in PolicyParameters parameters, ref PolicyStatus status);

@@ -47,8 +47,7 @@ internal static unsafe class OpmOutput
 
             if (count != 1 || outputs == 0 || *(nint*)outputs == 0)
             {
-                return DisplayProtection.Missing(row, ValueStatus.Unsupported, "ambiguousOutput",
-                    $"{DisplayProtection.Enumeration}: returned {count} outputs; one physical output is required");
+                return MissingOutput(row, count);
             }
 
             return Query(*(nint*)outputs, row, deadline);
@@ -107,11 +106,11 @@ internal static unsafe class OpmOutput
             }
 
             CheckDeadline(deadline);
-            using var key = ReadDriverKey(certificate, size);
+            using var key = ReadDriverKey(certificate, size, out var certificateFailure);
             if (key is null)
             {
                 return DisplayProtection.Missing(row, ValueStatus.Unsupported, "authenticationFailed",
-                    "StartInitialization: the driver certificate chain could not be verified against local Microsoft trust");
+                    FormattableString.Invariant($"StartInitialization: certificate verification failed ({size} bytes); {certificateFailure}"));
             }
 
             CheckDeadline(deadline);
@@ -155,17 +154,18 @@ internal static unsafe class OpmOutput
         }
     }
 
-    private static RSA? ReadDriverKey(nint certificate, uint size)
+    private static RSA? ReadDriverKey(nint certificate, uint size, out string? failure)
     {
         if (certificate == 0 || size is 0 or > MaxCertificateBytes)
         {
+            failure = "invalid driver certificate buffer";
             return null;
         }
 
         var bytes = new ReadOnlySpan<byte>((void*)certificate, (int)size).ToArray();
         try
         {
-            return OpmCertificates.ReadVerifiedDriverKey(bytes);
+            return OpmCertificates.ReadVerifiedDriverKey(bytes, out failure);
         }
         finally
         {
@@ -338,6 +338,10 @@ internal static unsafe class OpmOutput
         };
     }
 
+    internal static DisplayProtectionRow MissingOutput(DisplayProtectionRow row, uint count) =>
+        DisplayProtection.Missing(row, ValueStatus.Unsupported, count == 0 ? "apiUnavailable" : "ambiguousOutput",
+            FormattableString.Invariant($"{DisplayProtection.Enumeration}: returned {count} outputs; one non-null output is required"));
+
     private static DisplayProtectionRow FromFailure(DisplayProtectionRow row, string api, int hr)
     {
         var (status, reason) = HResult(hr);
@@ -348,8 +352,8 @@ internal static unsafe class OpmOutput
     {
         0x80070005 => (ValueStatus.Denied, "accessDenied"), // E_ACCESSDENIED
         0xC026251A or 0xC026251B => (ValueStatus.Gone, "topologyChanged"), // VIDEO_OUTPUT_NO_LONGER_EXISTS / SESSION_TYPE_CHANGE_IN_PROGRESS
-        0xC0262503 or 0xC026250E => (ValueStatus.Unsupported, "authenticationFailed"), // INVALID_ENCRYPTED_PARAMETERS / INVALID_CERTIFICATE_LENGTH
-        0x80004001 or 0xC0262500 or 0xC0262505 or 0xC0262513 or 0xC026251D or 0xC026251F =>
+        0xC0262503 or 0xC026251D => (ValueStatus.Unsupported, "authenticationFailed"), // Invalid encrypted parameters / sequence or OMAC.
+        0x80004001 or 0x80004002 or 0x80070032 or 0xC0262500 or 0xC0262505 or 0xC0262513 or 0xC026251F =>
             (ValueStatus.Unsupported, "apiUnavailable"), // E_NOTIMPL / unsupported OPM output or request
         _ => (ValueStatus.Error, "driverStatus"),
     };

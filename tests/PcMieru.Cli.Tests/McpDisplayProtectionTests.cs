@@ -205,6 +205,34 @@ public class McpDisplayProtectionTests
         AssertPrivateDataAbsent(response);
     }
 
+    [Theory]
+    [InlineData("apiUnavailable", "OPMGetVideoOutputsFromHMONITOR: HRESULT 0xC0262500")]
+    [InlineData("authenticationFailed", "StartInitialization: certificate verification failed (3998 bytes); Base chain policy 0x800B0109")]
+    public async Task Native_diagnostics_preserve_the_stage_and_code_without_forwarding_free_text(string reason, string detail)
+    {
+        var report = Report() with
+        {
+            PlayReadyHardwareDrm = Value.Unsupported<bool>(Private, "RoGetActivationFactory: HRESULT 0x80073D54"),
+        };
+        report.Displays[0] = report.Displays[0] with
+        {
+            ConnectorType = Value.Unsupported<string>(Private, detail),
+            HdcpCapability = Value.Unsupported<bool>(Private, detail + " " + Private),
+            HdcpActual = Value.Unsupported<bool>(Private, detail),
+            Verdict = "indeterminate",
+            ReasonCodes = [reason],
+        };
+        var response = await CallAsync(new Reader(_ => Task.FromResult(report)), McpRun.Call("c", Tool));
+        var data = Data(response);
+        var row = data["displays"]![0]!;
+        Assert.Equal(reason, (string?)Assert.Single(row["reasonCodes"]!.AsArray()));
+        Assert.Equal(detail, (string?)row["connectorType"]!["detail"]);
+        Assert.Equal(detail, (string?)row["hdcpActual"]!["detail"]);
+        Assert.Equal("apiUnavailable", (string?)row["hdcpCapability"]!["detail"]);
+        Assert.Equal("RoGetActivationFactory: HRESULT 0x80073D54", (string?)data["playReadyHardwareDrm"]!["detail"]);
+        AssertPrivateDataAbsent(response);
+    }
+
     [Fact]
     public async Task A_route_timeout_preserves_the_baseline_but_a_baseline_timeout_is_an_error()
     {
