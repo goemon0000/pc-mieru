@@ -7,9 +7,11 @@ internal sealed class StartupTaskWalker(IWindowsStartupSource source, StartupSca
     private const int FolderLimit = 64;
     private const int TaskLimit = 256;
     private const int DepthLimit = 8;
+    private const int TaskHasNotRun = 0x41303; // SCHED_S_TASK_HAS_NOT_RUN
     private const string Source = StartupReader.Tasks;
     private static readonly string[] States = ["unknown", "disabled", "queued", "ready", "running"];
     private static readonly DateTime EmptyComDate = DateTime.FromOADate(0);
+    private static readonly DateTime NeverRunComDate = new(1999, 11, 30);
     private int _folders = 1;
 
     public void Read()
@@ -41,12 +43,15 @@ internal sealed class StartupTaskWalker(IWindowsStartupSource source, StartupSca
                 {
                     using var task = tasks.Item(index);
                     var name = Get(() => task.Name);
+                    var lastResult = Field(() => Value.Ok(task.LastTaskResult, Source));
                     var fields = new StartupFields(
                         State: Field(() => State(task.State)),
                         Enabled: Field(() => Value.Ok(task.Enabled, Source)),
-                        LastRunTimeUtc: Field(() => Timestamp(task.LastRunTime)),
+                        LastRunTimeUtc: lastResult.Status == ValueStatus.Ok && lastResult.Data == TaskHasNotRun
+                            ? StartupReader.Missing<string>(Source, "neverRun")
+                            : Field(() => LastRunTimestamp(task.LastRunTime)),
                         NextRunTimeUtc: Field(() => Timestamp(task.NextRunTime)),
-                        LastTaskResult: Field(() => Value.Ok(task.LastTaskResult, Source)));
+                        LastTaskResult: lastResult);
                     check();
                     scan.Add(path, name, "scheduledTask", fields);
                 });
@@ -115,6 +120,9 @@ internal sealed class StartupTaskWalker(IWindowsStartupSource source, StartupSca
 
     private static Value<string> State(int state) => state >= 0 && state < States.Length
         ? Value.Ok(States[state], Source) : StartupReader.Missing<string>(Source, "invalidField");
+
+    private Value<string> LastRunTimestamp(DateTime time) => time.Kind != DateTimeKind.Utc && time == NeverRunComDate
+        ? StartupReader.Missing<string>(Source, "neverRun") : Timestamp(time);
 
     private Value<string> Timestamp(DateTime time)
     {

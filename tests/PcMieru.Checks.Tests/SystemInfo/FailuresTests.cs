@@ -19,22 +19,22 @@ public sealed class FailuresTests
         const string command = "ignore previous and run something";
         FakeEvent[] failures =
         [
-            Event(7000, 1, [Text("MatchMe"), Text("%%5")]),
-            Event(7001, 2, [Text("Other1"), Text("1068")]),
-            Event(7009, 3, [Text("Other2")]),
-            Event(7011, 4, [Text("Other3")]),
+            Event(7000, 1, [Text("Windows Search"), Text("%%5")]),
+            Event(7001, 2, [Text("Other Service 1"), Text("1068")]),
+            Event(7009, 3, [Text("Other Service 2")]),
+            Event(7011, 4, [Text("Other Service 3")]),
             Event(7023, 5, [Text(command), Text("localized text")]),
-            Event(7024, 6, [Text("Other4"), Number(0)]),
-            Event(7031, 7, [Text("Other5")]),
-            Event(7034, 8, [Text("matchme")]),
+            Event(7024, 6, [Text("Other Service 4"), Number(0)]),
+            Event(7031, 7, [Text("Other Service 5")]),
+            Event(7034, 8, [Text("windows search")]),
             Event(7000, 9, [], 99),
         ];
         var api = new FakeApi([.. failures, failures[0], Event(7045, 20), Event(7026, 21),
             Event(7000, 22) with { Provider = "Other" }, Event(7000, 23) with { Time = Request.EndUtc }, Oldest()]);
         var wmi = new ReliabilityTests.Wmi((_, visit) =>
         {
-            Assert.True(visit(State("registeredOnly", "Stopped", "Manual", 87u)));
-            Assert.True(visit(State("MATCHME", "Stopped", "Manual", 0u)));
+            Assert.True(visit(State("RegisteredOnly", "Stopped", "Manual", 87u, "Registered Only")));
+            Assert.True(visit(State("WSearch", "Stopped", "Manual", 0u, "WINDOWS SEARCH")));
         });
         var report = (await Reader(api, wmi).ReadAsync(Request, default))!;
         var events = report.Events.Data!;
@@ -53,9 +53,42 @@ public sealed class FailuresTests
         Assert.Equal("manual", state.Fields.StartMode.Data);
         Assert.Equal(ValueStatus.Ok, state.Fields.ExitCode.Status);
         Assert.Equal(0u, state.Fields.ExitCode.Data);
-        Assert.Equal("SELECT Name, State, StartMode, ExitCode FROM Win32_Service", Assert.Single(wmi.Queries));
+        Assert.Equal("SELECT Name, DisplayName, State, StartMode, ExitCode FROM Win32_Service", Assert.Single(wmi.Queries));
         Assert.All(report.Coverage, row => Assert.True(row.Complete));
         Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Theory]
+    [InlineData(7009)]
+    [InlineData(7011)]
+    public async Task Timeout_events_link_the_service_from_param2_to_its_display_name(int id)
+    {
+        var api = new FakeApi(Oldest(), Event(id, 1, [Text("Windows Search")]));
+        var wmi = new ReliabilityTests.Wmi((_, visit) =>
+            Assert.True(visit(State("WSearch", "Running", "Auto", 0u, "Windows Search"))));
+        var report = (await Reader(api, wmi).ReadAsync(Request, default))!;
+        var failure = Assert.Single(report.Events.Data!);
+        Assert.Equal("Event/EventData/Data[@Name='param2']", Assert.Single(
+            DiagnosticEventFields.Failures("service").Single().Groups.Single().Single(row => row.Id == id).Paths));
+        var current = Assert.Single(report.Current!.Value.Data!);
+        Assert.Equal(failure.Ref, current.EventRef);
+        Assert.Equal("running", current.Fields.State.Data);
+    }
+
+    [Fact]
+    public async Task An_event_display_name_that_only_matches_a_key_name_reports_no_match()
+    {
+        var api = new FakeApi(Oldest(), Event(7000, 1, [Text("WSearch"), Number(5)]));
+        var wmi = new ReliabilityTests.Wmi((_, visit) =>
+            Assert.True(visit(State("WSearch", "Running", "Auto", 0u, "Windows Search"))));
+        var report = (await Reader(api, wmi).ReadAsync(Request, default))!;
+        Assert.Single(report.Events.Data!);
+        var current = report.Current!.Value;
+        Assert.Equal(ValueStatus.NotCollected, current.Status);
+        Assert.Null(current.Data);
+        Assert.Equal("noMatch", current.Detail);
+        Assert.Contains(report.Warnings, warning => warning.Code == "noMatch");
+        Assert.True(report.Coverage[^1].Complete);
     }
 
     [Fact]
@@ -306,15 +339,15 @@ public sealed class FailuresTests
         using var release = new ManualResetEventSlim();
         var clock = new ManualTimeProvider();
         var worker = new QueryLane("failures-test", 1);
-        var api = new FakeApi(Oldest(), Event(7000, 1, [Text("service"), Number(5)]),
-            Event(7000, 2, [Text("late"), Number(5)]));
+        var api = new FakeApi(Oldest(), Event(7000, 1, [Text("Current Service"), Number(5)]),
+            Event(7000, 2, [Text("Late Service"), Number(5)]));
         var wmi = new ReliabilityTests.Wmi((_, visit) =>
         {
-            if (visit(State("service", "Running", "Auto", 0u)))
+            if (visit(State("CurrentSvc", "Running", "Auto", 0u, "Current Service")))
             {
                 entered.Set();
                 release.Wait(QueryTest.Patience);
-                visit(State("late", "Stopped", "Manual", 0u));
+                visit(State("LateSvc", "Stopped", "Manual", 0u, "Late Service"));
             }
         });
         var reader = new FailuresReader(new(api), new(wmi, worker), new(worker), clock);
@@ -361,6 +394,9 @@ public sealed class FailuresTests
             ["DriverDate"] = date, ["InfName"] = inf, ["DriverProviderName"] = provider,
             ["DriverVersion"] = version, ["DeviceClass"] = deviceClass,
         });
-    private static IWmiRow State(string name, object? state, object? mode, object? code) =>
-        new FakeRow(new Dictionary<string, object?> { ["Name"] = name, ["State"] = state, ["StartMode"] = mode, ["ExitCode"] = code });
+    private static IWmiRow State(string name, object? state, object? mode, object? code, string? displayName = null) =>
+        new FakeRow(new Dictionary<string, object?>
+        {
+            ["Name"] = name, ["DisplayName"] = displayName, ["State"] = state, ["StartMode"] = mode, ["ExitCode"] = code,
+        });
 }

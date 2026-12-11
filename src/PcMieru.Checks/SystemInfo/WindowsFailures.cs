@@ -93,7 +93,8 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         {
             var className = driver ? "Win32_SystemDriver" : "Win32_Service";
             var source = "wmi:" + className;
-            var matches = BuildMatches(selected, entries);
+            var nameColumn = driver ? FailureNames.KeyName : FailureNames.DisplayName;
+            var matches = BuildMatches(selected, entries, nameColumn);
             StateScan? scan = null;
             string? issue = null;
             if (stalled || deadline.IsExpired)
@@ -107,9 +108,10 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
             else if (matches.Count > 0)
             {
                 var slice = QueryDeadline.After(time, deadline.Remaining / wmiSources);
-                scan = new StateScan(matches, source);
+                scan = new StateScan(matches, source, nameColumn);
+                var columns = driver ? "Name" : "Name, DisplayName";
                 var reading = await lane.Worker.RunAsync(job => wmi.VisitOnThisThread(WmiScopes.Cimv2,
-                    $"SELECT Name, State, StartMode, ExitCode FROM {className}", slice, job, ct,
+                    $"SELECT {columns}, State, StartMode, ExitCode FROM {className}", slice, job, ct,
                     row => scan.Add(row, job, slice, ct)), slice, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 stalled = reading.Reason == CheckReason.Timeout;
@@ -130,9 +132,16 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
                     new(Value.Ok(name, source), item.State, item.StartMode, item.ExitCode));
             }).ToArray();
             var reasons = issue is null ? eventReasons : [.. eventReasons, issue];
-            if (states.Length == 0 && selected.Any(row => row.NameKeys is not { Length: > 0 }))
+            if (states.Length == 0)
             {
-                reasons = [.. reasons, "fieldMissing"];
+                if (matches.Count > 0 && issue is null)
+                {
+                    reasons = ["noMatch"];
+                }
+                else if (selected.Any(row => row.NameKeys is not { Length: > 0 }))
+                {
+                    reasons = [.. reasons, "fieldMissing"];
+                }
             }
             current = states.Length > 0 || reasons.Length == 0 ? Value.Ok(states, source)
                 : CrashTimelineReader.Missing<FailureState[]>(source, reasons);
@@ -173,9 +182,9 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         {
             warnings.Add("resultLimit");
         }
-        if (current?.Detail == "fieldMissing" && !warnings.Contains("fieldMissing"))
+        if (current?.Detail is ("fieldMissing" or "noMatch") and var currentIssue && !warnings.Contains(currentIssue))
         {
-            warnings.Add("fieldMissing");
+            warnings.Add(currentIssue);
         }
         return new(TimelineFormat.Utc(query.TakenAtUtc), TimelineFormat.Window(window), eventValue, current,
             [.. coverage], atResultLimit || warnings.Any(code => code is "scanLimit" or "payloadTooLarge"),
@@ -193,13 +202,14 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
 
     private sealed record Match(int Rank, string EventRef, string? Name);
 
-    private static Dictionary<string, Match> BuildMatches(ObservedEvent[] selected, TimelineEntry[] entries)
+    private static Dictionary<string, Match> BuildMatches(ObservedEvent[] selected, TimelineEntry[] entries, string nameColumn)
     {
         var matches = new Dictionary<string, Match>(StringComparer.Ordinal);
         for (var i = 0; i < selected.Length; i++)
         {
             var row = selected[i];
-            if (row.NameKeys is not { Length: > 0 } keys)
+            if (FailureNames.WmiNameColumn(row.Definition.Id) != nameColumn ||
+                row.NameKeys is not { Length: > 0 } keys)
             {
                 continue;
             }
@@ -225,12 +235,13 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         "sourceNotReached" => "The allotted read time or worker was unavailable for this source.",
         "readFailed" => "A Windows diagnostic read could not be completed.",
         "fieldMissing" => "A failure record lacked a comparable service or driver name.",
+        "noMatch" => "No current service or driver matched the failure records.",
         _ => CrashTimelineReader.Warning(code).Message,
     });
 
     private sealed record StateRow(string Key, Value<string> State, Value<string> StartMode, Value<uint> ExitCode);
 
-    private sealed class StateScan(Dictionary<string, Match> matches, string source)
+    private sealed class StateScan(Dictionary<string, Match> matches, string source, string nameColumn)
     {
         private readonly object _gate = new();
         private readonly Dictionary<string, StateRow> _rows = new(StringComparer.Ordinal);
@@ -239,7 +250,7 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
 
         public bool Add(IWmiRow row, LaneJob job, QueryDeadline deadline, CancellationToken ct)
         {
-            var key = FailureNames.Key(row["Name"] as string);
+            var key = FailureNames.Key(row[nameColumn] as string);
             var projected = key is not null && matches.ContainsKey(key) ? Project(row, key, source) : null;
             lock (_gate)
             {
@@ -296,17 +307,28 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
 
 internal static class FailureNames
 {
+    public const string KeyName = "Name";
+    public const string DisplayName = "DisplayName";
     private const int MaxNames = 16;
     private static readonly char[] LineBreaks = ['\r', '\n'];
+
+    // The timeout events project param2. The other failures here project param1.
+    public static string? WmiNameColumn(int eventId) => eventId switch
+    {
+        7000 or 7001 or 7009 or 7011 or 7023 or 7024 or 7031 or 7034 => DisplayName,
+        7026 => KeyName,
+        _ => null,
+    };
 
     public static string[] Project(int eventId, EventCell[] payload, EventReadProgress progress)
     {
         var raw = payload[0].Text;
-        if (raw is null)
+        var nameColumn = WmiNameColumn(eventId);
+        if (raw is null || nameColumn is null)
         {
             return [];
         }
-        if (eventId != 7026)
+        if (nameColumn == DisplayName)
         {
             return Key(raw) is { } key ? [key] : [];
         }

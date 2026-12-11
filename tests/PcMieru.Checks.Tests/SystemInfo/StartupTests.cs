@@ -146,6 +146,30 @@ public class StartupTests
     }
 
     [Theory]
+    [InlineData(0, true, true)]
+    [InlineData(0x41303, false, true)]
+    [InlineData(0x41303, true, true)]
+    [InlineData(0x41301, false, false)]
+    [InlineData(0x41306, false, false)]
+    public async Task Task_last_run_distinguishes_never_run_from_other_scheduler_results(
+        int code, bool sentinelDate, bool neverRun)
+    {
+        var tree = new Tree();
+        var lastRun = sentinelDate ? new DateTime(1999, 11, 30) : Query.TakenAtUtc.AddHours(-1);
+        var source = new FakeSource { Root = () => tree.Folder(@"\", [() => tree.Task("private", code, lastRun: lastRun)]) };
+        var report = await Read(source, Query with { Category = "tasks" });
+        var fields = Assert.Single(report.Entries.Data!).Fields;
+        Assert.Equal(code, fields.LastTaskResult!.Value.Data);
+        Assert.Equal(ValueStatus.Ok, fields.LastTaskResult.Value.Status);
+        Assert.Equal(neverRun ? ValueStatus.NotCollected : ValueStatus.Ok, fields.LastRunTimeUtc!.Value.Status);
+        Assert.Equal(neverRun ? "neverRun" : null, fields.LastRunTimeUtc.Value.Detail);
+        Assert.Equal(neverRun ? null : TimelineFormat.Utc(lastRun), fields.LastRunTimeUtc.Value.Data);
+        Assert.Equal("2026-12-11T11:00:00Z", fields.NextRunTimeUtc!.Value.Data);
+        Assert.True(Assert.Single(report.Coverage).Complete);
+        Assert.Equal(0, tree.Live);
+    }
+
+    [Theory]
     [InlineData("depth")]
     [InlineData("folders")]
     [InlineData("tasks")]
@@ -251,10 +275,11 @@ public class StartupTests
             return new FolderObject(this, path, tasks ?? [], children ?? [], taskError);
         }
 
-        public IStartupTask Task(string name, int code, bool deniedEnabled = false, DateTime? nextRun = null)
+        public IStartupTask Task(string name, int code, bool deniedEnabled = false, DateTime? nextRun = null, DateTime? lastRun = null)
         {
             TasksOpened++;
-            return new TaskObject(this, name, code, deniedEnabled, nextRun ?? Query.TakenAtUtc.AddHours(1));
+            return new TaskObject(this, name, code, deniedEnabled, nextRun ?? Query.TakenAtUtc.AddHours(1),
+                lastRun ?? DateTime.FromOADate(0));
         }
 
         private class Handle : IDisposable
@@ -290,13 +315,14 @@ public class StartupTests
             public IStartupTaskItems<IStartupTaskFolder> GetFolders() => new Items<IStartupTaskFolder>(Owner, children);
         }
 
-        private sealed class TaskObject(Tree tree, string name, int code, bool deniedEnabled, DateTime nextRun) : Handle(tree), IStartupTask
+        private sealed class TaskObject(Tree tree, string name, int code, bool deniedEnabled, DateTime nextRun,
+            DateTime lastRun) : Handle(tree), IStartupTask
         {
             public string Name => name;
             public int State => 1;
             public bool Enabled => deniedEnabled ? throw Denied() : false;
             public int LastTaskResult => code;
-            public DateTime LastRunTime => DateTime.FromOADate(0);
+            public DateTime LastRunTime => lastRun;
             public DateTime NextRunTime => nextRun;
         }
     }
