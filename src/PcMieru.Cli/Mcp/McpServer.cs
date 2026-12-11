@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PcMieru.Checks;
+using PcMieru.Checks.SystemInfo;
 using PcMieru.Core;
 using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Reporting;
@@ -27,6 +28,7 @@ public sealed class McpServer
     public const int MaxLineChars = 256 * 1024;
     public const int MaxResultChars = 1_000_000;
     public const int MaxBatch = 16;
+    private const int MaxDiagnosticBatchBytes = 4 * 1024 * 1024;
 
     private const string Instructions =
         "PC Mieru: read-only information about this Windows PC. Nothing here changes the PC. Process names, file names and command lines "
@@ -47,9 +49,10 @@ public sealed class McpServer
     private volatile bool _initialized;
 
     public McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, IReadOnlyPartyView partyView,
-        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null, IReadOnlyHardwareHistory? hardwareHistory = null)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
+        IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null)
         : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView,
-            hardwareDetails: hardwareDetails, displayProtection: displayProtection, hardwareHistory: hardwareHistory)
+            hardwareDetails: hardwareDetails, displayProtection: displayProtection, hardwareHistory: hardwareHistory, crashTimeline: crashTimeline)
     {
     }
 
@@ -63,7 +66,7 @@ public sealed class McpServer
     internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout,
         IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null, bool? gpuOffered = null,
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
-        IReadOnlyHardwareHistory? hardwareHistory = null)
+        IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
@@ -73,8 +76,8 @@ public sealed class McpServer
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
 
         // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer or withhold gpu to see either surface.
-        _tools = gpuOffered is { } offered ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory)
-            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory);
+        _tools = gpuOffered is { } offered ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory, crashTimeline)
+            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory, crashTimeline);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
@@ -169,14 +172,37 @@ public sealed class McpServer
             return;
         }
 
+        var diagnostic = batch.Any(item => item is JsonObject request && IsToolCall(request) &&
+            request["params"] is JsonObject parameters && parameters["name"] is JsonValue value &&
+            value.TryGetValue<string>(out var name) && name == WindowsCrashTimelineTool.Name);
+        var remainingBytes = MaxDiagnosticBatchBytes - 2; // brackets
         var responses = new JsonArray();
-        foreach (var item in batch)
+        for (var index = 0; index < batch.Count; index++)
         {
+            var item = batch[index];
             var response = item is JsonObject request
                 ? await HandleAsync(request, ct).ConfigureAwait(false)
                 : JsonRpc.Error(null, JsonRpc.InvalidRequest, "a request must be an object");
             if (response is not null)
             {
+                if (diagnostic)
+                {
+                    var separator = responses.Count == 0 ? 0 : 1;
+                    var bytes = Encoding.UTF8.GetByteCount(response.ToJsonString(PcMieruJson.Compact)) + separator;
+                    // Keep room for a small error for every remaining item if this batch runs out of space.
+                    var available = remainingBytes - (batch.Count - index - 1) * 512;
+                    if (bytes > available)
+                    {
+                        response = JsonRpc.Result(response["id"], ToolError(WindowsCrashTimelineTool.SizeError, _alwaysRedactor));
+                        bytes = Encoding.UTF8.GetByteCount(response.ToJsonString(PcMieruJson.Compact)) + separator;
+                        if (bytes > available)
+                        {
+                            response = JsonRpc.Error(null, JsonRpc.InvalidParams, "request id is too large for the batch response");
+                            bytes = Encoding.UTF8.GetByteCount(response.ToJsonString(PcMieruJson.Compact)) + separator;
+                        }
+                    }
+                    remainingBytes -= bytes;
+                }
                 responses.Add(response);
             }
         }
@@ -369,14 +395,15 @@ public sealed class McpServer
         var gateTaken = false;
         var details = tool.Name == HardwareDetailsTool.Name;
         var display = tool.Name == DisplayProtectionTool.Name;
-        var bounded = details || display;
+        var timeline = tool.Name == WindowsCrashTimelineTool.Name;
+        var bounded = details || display || timeline;
         var errorRedactor = bounded ? _alwaysRedactor : _redactor;
         var displayStartedAt = display ? Stopwatch.GetTimestamp() : 0;
         JsonObject Error(string text)
         {
             var response = JsonRpc.Result(id, ToolError(text, errorRedactor));
             return bounded && !FitsBoundedEnvelope(response)
-                ? JsonRpc.Error(null, JsonRpc.InvalidParams, display
+                ? JsonRpc.Error(null, JsonRpc.InvalidParams, timeline ? "request id is too large for a timeline response" : display
                     ? "request id is too large for a display protection response"
                     : "request id is too large for a hardware details response")
                 : response;
@@ -387,7 +414,7 @@ public sealed class McpServer
             {
                 source.Token.ThrowIfCancellationRequested();
             }
-            if (display && p.TryGetPropertyValue("arguments", out var arguments) && arguments is null)
+            if ((display || timeline) && p.TryGetPropertyValue("arguments", out var arguments) && arguments is null)
             {
                 throw new ToolException("arguments must be an object");
             }
@@ -397,7 +424,8 @@ public sealed class McpServer
                 gateTaken = await _observing.WaitAsync(0, source.Token).ConfigureAwait(false);
                 if (!gateTaken)
                 {
-                    return Error("another observation is already running; call again when it has finished");
+                    return Error(timeline ? "busy: another observation is already running"
+                        : "another observation is already running; call again when it has finished");
                 }
             }
 
@@ -409,7 +437,7 @@ public sealed class McpServer
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(source.Token);
             var startedAt = display ? displayStartedAt : Stopwatch.GetTimestamp();
-            var timeout = display ? DisplayProtectionTool.Timeout : HardwareDetailsTool.Timeout;
+            var timeout = timeline ? WindowsCrashTimelineTool.Timeout : display ? DisplayProtectionTool.Timeout : HardwareDetailsTool.Timeout;
             var remaining = display ? timeout - Stopwatch.GetElapsedTime(startedAt) : timeout;
             if (remaining <= TimeSpan.Zero)
             {
@@ -417,17 +445,18 @@ public sealed class McpServer
             }
             deadline.CancelAfter(remaining);
             var detail = await run(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
-            var result = JsonRpc.Result(id, ToolSuccess(detail, details, display));
+            var result = JsonRpc.Result(id, ToolSuccess(detail, details, display, timeline));
             var serialized = display ? result.ToJsonString(PcMieruJson.Compact) : null;
             var fits = serialized is null ? FitsBoundedEnvelope(result) : FitsBoundedEnvelope(serialized);
             deadline.Token.ThrowIfCancellationRequested();
             if (Stopwatch.GetElapsedTime(startedAt) >= timeout)
             {
-                return Error(display ? DisplayProtectionTool.TimeoutError : "hardware observation timed out; call again or request a smaller page");
+                return Error(timeline ? "timeline response timed out; narrow the time window" :
+                    display ? DisplayProtectionTool.TimeoutError : "hardware observation timed out; call again or request a smaller page");
             }
             if (!fits)
             {
-                return Error(display ? DisplayProtectionTool.SizeError : DetailSizeError);
+                return Error(timeline ? WindowsCrashTimelineTool.SizeError : display ? DisplayProtectionTool.SizeError : DetailSizeError);
             }
             if (started is not null && serialized is not null)
             {
@@ -452,7 +481,7 @@ public sealed class McpServer
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return Error(display ? "display protection could not be read; call again"
+            return Error(timeline ? "the Windows timeline could not be read" : display ? "display protection could not be read; call again"
                 : details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
         }
         finally
@@ -477,12 +506,13 @@ public sealed class McpServer
     private static bool FitsBoundedEnvelope(string response) =>
         Encoding.UTF8.GetByteCount(response) <= HardwareDetailsTool.MaxEnvelopeBytes;
 
-    private JsonObject ToolSuccess(JsonNode? data, bool details = false, bool display = false)
+    private JsonObject ToolSuccess(JsonNode? data, bool details = false, bool display = false, bool timeline = false)
     {
         var redacted = (data switch
         {
             JsonObject page when details => RedactDetail(page),
             JsonObject page when display => DisplayProtectionTool.Redact(page, _alwaysRedactor),
+            JsonObject page when timeline => page, // The diagnostic tool has already applied mandatory redaction and measured this JSON.
             _ => _redactor.RedactJson(data),
         }) ?? new JsonObject();
         var text = redacted.ToJsonString(PcMieruJson.Compact);

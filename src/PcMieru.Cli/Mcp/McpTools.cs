@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using PcMieru.Checks;
+using PcMieru.Checks.SystemInfo;
 using PcMieru.Core;
 using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Model;
@@ -57,8 +58,9 @@ internal sealed class McpTools
     /// <param name="displayProtection">The on-demand display protection reader.</param>
     /// <param name="hardwareHistory">The live values this session has already observed, for reading and bounded observing only (SPEC-1208 §5.2); null is a history with nothing in it.</param>
     public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
-        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null, IReadOnlyHardwareHistory? hardwareHistory = null)
-        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, hardwareHistory)
+        IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
+        IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null)
+        : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, hardwareHistory, crashTimeline)
     {
     }
 
@@ -68,9 +70,10 @@ internal sealed class McpTools
     /// </param>
     internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
         bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
-        IReadOnlyHardwareHistory? hardwareHistory = null)
+        IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null)
     {
         var displayTool = new DisplayProtectionTool(displayProtection);
+        var timelineTool = new WindowsCrashTimelineTool(crashTimeline, historyRedactor);
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -220,6 +223,13 @@ internal sealed class McpTools
                     """.Replace("METRICS", HistoryMetricEnum, StringComparison.Ordinal), "category", "deviceId", "metric"),
                 true,
                 (args, ct) => HardwareHistoryAsync(liveHistory, historyRedactor, args, ct)),
+            new(
+                WindowsCrashTimelineTool.Name,
+                "Windows crash timeline",
+                "Read recent Windows crash records and nearby update, device and service events. Temporal proximity does not establish a cause. Always redacted.",
+                WindowsCrashTimelineTool.InputSchema(),
+                true,
+                timelineTool.Prepare),
         ];
     }
 
