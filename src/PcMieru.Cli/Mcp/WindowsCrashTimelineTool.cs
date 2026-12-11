@@ -48,21 +48,26 @@ internal sealed class WindowsCrashTimelineTool(IReadOnlyWindowsCrashTimeline? re
         {
             throw new ToolException("category must be all, application, system or display");
         }
+        var (from, to) = ReadWindow(now, start, end, 7, 30);
+        var query = new CrashTimelineQuery(now, from, to, limit, category);
+        return ct => Run(query, start is null ? null : new(start, end!), ct);
+    }
+
+    internal static (DateTime From, DateTime To) ReadWindow(DateTime now, string? start, string? end, int defaultDays, int maxDays)
+    {
         if ((start is null) != (end is null))
         {
             throw new ToolException("supply both startUtc and endUtc, or omit both");
         }
-        var from = start is null ? now.AddDays(-7).Ticks : Timestamp(start);
+        var from = start is null ? now.AddDays(-defaultDays).Ticks : Timestamp(start);
         var to = end is null ? now.Ticks : Timestamp(end);
-        if (from >= to || to > now.Ticks || to - from > TimeSpan.FromDays(30).Ticks)
+        if (from >= to || to > now.Ticks || to - from > TimeSpan.FromDays(maxDays).Ticks)
         {
-            throw new ToolException("use an increasing UTC window of at most 30 days ending by now");
+            throw new ToolException(FormattableString.Invariant($"use an increasing UTC window of at most {maxDays} days ending by now"));
         }
         // Event log timestamps have 100 ns resolution. Rounding either exclusive end or inclusive start
         // upward preserves membership for every event tick while keeping the requested literals for display.
-        var query = new CrashTimelineQuery(now, new((long)decimal.Ceiling(from), DateTimeKind.Utc),
-            new((long)decimal.Ceiling(to), DateTimeKind.Utc), limit, category);
-        return ct => Run(query, start is null ? null : new(start, end!), ct);
+        return (new((long)decimal.Ceiling(from), DateTimeKind.Utc), new((long)decimal.Ceiling(to), DateTimeKind.Utc));
     }
 
     private static decimal Timestamp(string text)
@@ -168,7 +173,7 @@ internal sealed class WindowsCrashTimelineTool(IReadOnlyWindowsCrashTimeline? re
         return data;
     }
 
-    private static bool Fits(JsonObject data)
+    internal static bool Fits(JsonObject data)
     {
         var text = data.ToJsonString(PcMieruJson.Compact);
         return text.Length <= MaxChars && Encoding.UTF8.GetByteCount(text) <= MaxBytes;

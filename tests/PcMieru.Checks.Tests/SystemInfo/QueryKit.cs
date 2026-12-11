@@ -308,7 +308,7 @@ internal sealed class FakeWmiExecutor(Action<FakeWmiExecutor, Func<IWmiRow, bool
         }
     }
 
-    public void Run(string scope, string query, TimeSpan timeout, Func<IWmiRow, bool> visit)
+    public void Run(string scope, string query, TimeSpan timeout, Func<bool> stopping, Func<IWmiRow, bool> visit)
     {
         lock (_gate)
         {

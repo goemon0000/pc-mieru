@@ -37,38 +37,23 @@ internal static class TimelineFormat
 public static class WindowsDiagnostics
 {
     public static IReadOnlyWindowsCrashTimeline OpenCrashTimeline() => CrashTimelineReader.Local;
+    public static IReadOnlyWindowsReliability OpenReliability() => ReliabilityReader.Local;
 }
 
-internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, QueryLane lane, TimeProvider time)
+internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, QueryLane lane, TimeProvider time, DiagnosticLane? shared = null)
     : IReadOnlyWindowsCrashTimeline
 {
-    public static CrashTimelineReader Local { get; } = new(new(new NativeEventLogApi()), new("WindowsDiagnostics", 1), TimeProvider.System);
+    public static CrashTimelineReader Local { get; } = new(new(new NativeEventLogApi()), QueryLanes.Diagnostics.Worker,
+        TimeProvider.System, QueryLanes.Diagnostics);
     private const int PerChannel = 128;
     private const int Total = 512;
     private const int MaxRelations = 48;
     private const string EventLog = "windowsEventLog";
     private static readonly TimeSpan Near = TimeSpan.FromMinutes(15);
-    private int _active;
+    private readonly DiagnosticLane _diagnostics = shared ?? new(lane);
 
-    public async Task<WindowsCrashTimeline?> ReadAsync(CrashTimelineQuery query, CancellationToken cancellationToken)
-    {
-        if (Interlocked.CompareExchange(ref _active, 1, 0) != 0)
-        {
-            return null;
-        }
-        try
-        {
-            if (lane.Held != 0)
-            {
-                return null;
-            }
-            return await ReadTimeline(query, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            Volatile.Write(ref _active, 0);
-        }
-    }
+    public Task<WindowsCrashTimeline?> ReadAsync(CrashTimelineQuery query, CancellationToken cancellationToken) =>
+        _diagnostics.RunAsync(() => ReadTimeline(query, cancellationToken));
 
     private async Task<WindowsCrashTimeline> ReadTimeline(CrashTimelineQuery query, CancellationToken ct)
     {

@@ -50,11 +50,12 @@ internal interface IWmiReader
 
 /// <summary>
 /// The one thing the reader needs from WMI: connect to <paramref name="scope"/>, run <paramref name="query"/>, and hand the rows one by one
-/// to <paramref name="visit"/> until it returns false or there are no more. <paramref name="timeout"/> is what is left of the deadline, for the
-/// connection and for the enumeration. It runs on the worker thread of the lane; it may throw (a Windows or WMI failure), and the reader
+/// to <paramref name="visit"/> until it returns false, <paramref name="stopping"/> becomes true, or there are no more.
+/// <paramref name="timeout"/> is the per-step timeout for the enumeration. It runs on the worker thread of the lane;
+/// it may throw (a Windows or WMI failure), and the reader
 /// turns that into a reason. The seam of the unit tests; <see cref="ManagementWmiExecutor"/> is the thin real one.
 /// </summary>
 internal interface IWmiExecutor
 {
-    void Run(string scope, string query, TimeSpan timeout, Func<IWmiRow, bool> visit);
+    void Run(string scope, string query, TimeSpan timeout, Func<bool> stopping, Func<IWmiRow, bool> visit);
 }

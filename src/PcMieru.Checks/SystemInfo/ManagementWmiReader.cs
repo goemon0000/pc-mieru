@@ -38,63 +38,77 @@ internal sealed class ManagementWmiReader : IWmiReader
     /// <summary>The whole question, on the calling thread. The lane runs it on its worker thread; a test can call it directly.</summary>
     internal CheckReading<IReadOnlyList<T>> ReadOnThisThread<T>(WmiQuery<T> query, QueryDeadline deadline, LaneJob job, CancellationToken ct)
     {
+        var rows = new List<T>();
+        var reading = VisitOnThisThread(query.Scope, query.Text, deadline, job, ct, row =>
+        {
+            rows.Add(query.Map(row));
+            return true;
+        });
+        return reading.HasValue ? CheckReading<IReadOnlyList<T>>.Ok(rows)
+            : CheckReading<IReadOnlyList<T>>.Missing(reading.Reason!.Value);
+    }
+
+    internal CheckReading<bool> VisitOnThisThread(string scope, string query, QueryDeadline deadline, LaneJob job,
+        CancellationToken ct, Func<IWmiRow, bool> visit)
+    {
         if (Stopping(job, ct))
         {
-            return CheckReading<IReadOnlyList<T>>.Stopped();
+            return CheckReading<bool>.Stopped();
         }
 
         if (deadline.IsExpired)
         {
-            return CheckReading<IReadOnlyList<T>>.TimedOut();
+            return CheckReading<bool>.TimedOut();
         }
 
-        var rows = new List<T>();
+        var exhausted = true;
         var mapperFailed = false;
+        bool StoppedOrExpired() => Stopping(job, ct) || deadline.IsExpired;
         try
         {
-            _executor.Run(query.Scope, query.Text, deadline.RemainingAtLeastOneMillisecond(), row =>
+            _executor.Run(scope, query, deadline.RemainingAtLeastOneMillisecond(), StoppedOrExpired, row =>
             {
-                // Between rows: the caller gave up, or no time is left. A row that is already mapped is kept only if the whole list is.
-                if (Stopping(job, ct) || deadline.IsExpired)
+                // Hand each row to the visitor while the caller is still waiting and the deadline allows it.
+                if (StoppedOrExpired())
                 {
                     return false;
                 }
 
                 try
                 {
-                    rows.Add(query.Map(row));
+                    exhausted = visit(row);
                 }
                 catch (Exception)
                 {
-                    mapperFailed = true; // the row did not map: no list, whatever came before
+                    mapperFailed = true;
                     return false;
                 }
 
-                return true;
+                return exhausted;
             });
         }
         catch (Exception ex)
         {
-            return CheckReading<IReadOnlyList<T>>.Missing(WmiFailure.Classify(ex));
+            return CheckReading<bool>.Missing(WmiFailure.Classify(ex));
         }
 
         if (mapperFailed)
         {
-            return CheckReading<IReadOnlyList<T>>.Failed();
+            return CheckReading<bool>.Failed();
         }
 
-        // The enumeration ended (or was cut short by the checks above). A list is a list only if it ended in time and nobody stopped it.
+        // Report whether the enumeration ended on its own or the visitor reached its cap.
         if (Stopping(job, ct))
         {
-            return CheckReading<IReadOnlyList<T>>.Stopped();
+            return CheckReading<bool>.Stopped();
         }
 
         if (deadline.IsExpired)
         {
-            return CheckReading<IReadOnlyList<T>>.TimedOut();
+            return CheckReading<bool>.TimedOut();
         }
 
-        return CheckReading<IReadOnlyList<T>>.Ok(rows);
+        return CheckReading<bool>.Ok(exhausted);
     }
 
     private static bool Stopping(LaneJob job, CancellationToken ct) => job.IsAbandoned || ct.IsCancellationRequested;

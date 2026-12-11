@@ -16,11 +16,15 @@ namespace PcMieru.Checks.SystemInfo;
 /// </summary>
 internal sealed class ManagementWmiExecutor : IWmiExecutor
 {
-    public void Run(string scope, string query, TimeSpan timeout, Func<IWmiRow, bool> visit)
+    public void Run(string scope, string query, TimeSpan timeout, Func<bool> stopping, Func<IWmiRow, bool> visit)
     {
         // No ConnectionOptions.Timeout: System.Management reserves it and ignores it (see the class remarks).
         var managementScope = new ManagementScope(scope);
         managementScope.Connect();
+        if (stopping())
+        {
+            return;
+        }
 
         var options = new System.Management.EnumerationOptions
         {
@@ -30,9 +34,10 @@ internal sealed class ManagementWmiExecutor : IWmiExecutor
 
         using var searcher = new ManagementObjectSearcher(managementScope, new ObjectQuery(query), options);
         using var rows = searcher.Get();
-        foreach (var item in rows)
+        using var cursor = rows.GetEnumerator();
+        while (!stopping() && cursor.MoveNext())
         {
-            using var row = (ManagementBaseObject)item;
+            using var row = cursor.Current;
             if (!visit(new ManagementRow(row)))
             {
                 return;

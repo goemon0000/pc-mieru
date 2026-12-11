@@ -216,9 +216,35 @@ internal sealed class LaneCall<T> : LaneJob
 /// <summary>The two lanes of the process (DESIGN-A §6.1). A slot lasts until the Windows call returns, so these outlive any one check.</summary>
 internal static class QueryLanes
 {
+    public static DiagnosticLane Diagnostics { get; } = new(new("WindowsDiagnostics", 1));
+
     /// <summary>The event log (wevtapi).</summary>
     public static QueryLane EventLog { get; } = new("EventLog");
 
     /// <summary>WMI (System.Management).</summary>
     public static QueryLane Wmi { get; } = new("Wmi");
+}
+
+/// <summary>Keeps a diagnostic call exclusive across its source reads, including any abandoned worker.</summary>
+internal sealed class DiagnosticLane(QueryLane worker)
+{
+    private int _active;
+
+    public QueryLane Worker => worker;
+
+    public async Task<T?> RunAsync<T>(Func<Task<T>> read) where T : class
+    {
+        if (Interlocked.CompareExchange(ref _active, 1, 0) != 0)
+        {
+            return null;
+        }
+        try
+        {
+            return worker.Held == 0 ? await read().ConfigureAwait(false) : null;
+        }
+        finally
+        {
+            Volatile.Write(ref _active, 0);
+        }
+    }
 }

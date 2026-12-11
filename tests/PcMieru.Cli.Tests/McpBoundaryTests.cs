@@ -144,7 +144,7 @@ public class McpBoundaryTests
     {
         var constructor = Assert.Single(typeof(McpServer).GetConstructors());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability)],
             constructor.GetParameters().Select(p => p.ParameterType).ToArray());
 
         // The test constructor adds only timing, redaction and the GPU feature gate to the read-only dependencies.
@@ -152,10 +152,10 @@ public class McpBoundaryTests
         Assert.Equal(2, all.Length);
         var wider = all.Single(c => c.GetParameters().Length > constructor.GetParameters().Length);
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability)],
             wider.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline)],
+            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability)],
             Assert.Single(typeof(McpTools).GetConstructors()).GetParameters().Select(p => p.ParameterType).ToArray());
     }
 
@@ -277,14 +277,15 @@ public class McpBoundaryTests
     }
 
     [Fact]
-    public void The_thirteen_tools_are_the_ones_listed_and_each_is_marked_read_only()
+    public void The_fourteen_tools_are_the_ones_listed_and_each_is_marked_read_only()
     {
         using var services = McpRun.Services();
         var tools = new McpTools(services.Insights, McpRun.EmptyHistory(), services.Redactor, new NoPartyView(), hardwareHistory: new NoHardwareHistory()).All;
         Assert.Equal(
-            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_hardware_history", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "get_windows_crash_timeline", "list_processes"],
+            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_hardware_history", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "get_windows_crash_timeline", "get_windows_reliability", "list_processes"],
             tools.Select(t => t.Name).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(13, tools.Count);
+        Assert.Equal(14, tools.Count);
+        Assert.True(tools.Single(t => t.Name == "get_windows_reliability").Observes);
         Assert.True(tools.Single(t => t.Name == "get_hardware_details").Observes);
         Assert.True(tools.Single(t => t.Name == "get_display_protection").Observes);
         var partyLife = tools.Single(t => t.Name == "get_parts_life");
@@ -449,6 +450,7 @@ public class McpBoundaryTests
         Assert.Contains("services.OpenHardwareDetails()", text, StringComparison.Ordinal);
         Assert.Contains("services.OpenDisplayProtection()", text, StringComparison.Ordinal);
         Assert.Contains("WindowsDiagnostics.OpenCrashTimeline()", text, StringComparison.Ordinal);
+        Assert.Contains("WindowsDiagnostics.OpenReliability()", text, StringComparison.Ordinal);
         var others = Directory.GetFiles(Path.Combine(RepoRoot(), "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .Where(f => !f.EndsWith("McpCommand.cs", StringComparison.Ordinal) && !f.Contains(Path.DirectorySeparatorChar + "Mcp" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
@@ -502,20 +504,28 @@ public class McpBoundaryTests
         Assert.Equal("ReadAsync", read.Name);
         Assert.Equal(typeof(Task<WindowsCrashTimeline>), read.ReturnType);
         Assert.Equal([typeof(CrashTimelineQuery), typeof(CancellationToken)], read.GetParameters().Select(p => p.ParameterType).ToArray());
-        var factory = Assert.Single(typeof(WindowsDiagnostics).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly));
-        Assert.Equal("OpenCrashTimeline", factory.Name);
-        Assert.Equal(typeof(IReadOnlyWindowsCrashTimeline), factory.ReturnType);
+        Assert.Equal(
+            [("OpenCrashTimeline", typeof(IReadOnlyWindowsCrashTimeline)), ("OpenReliability", typeof(IReadOnlyWindowsReliability))],
+            typeof(WindowsDiagnostics).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                .OrderBy(method => method.Name, StringComparer.Ordinal).Select(method => (method.Name, method.ReturnType)).ToArray());
+        var reliability = Assert.Single(typeof(IReadOnlyWindowsReliability).GetMethods());
+        Assert.Equal("ReadAsync", reliability.Name);
+        Assert.Equal(typeof(Task<WindowsReliability>), reliability.ReturnType);
+        Assert.Equal([typeof(ReliabilityQuery), typeof(CancellationToken)],
+            reliability.GetParameters().Select(parameter => parameter.ParameterType).ToArray());
 
         var root = RepoRoot();
         var directory = Path.Combine(root, "src", "PcMieru.Checks", "SystemInfo");
         foreach (var file in Directory.GetFiles(directory, "DiagnosticEvent*.cs")
-            .Concat([Path.Combine(directory, "NativeEventLogApi.cs"), Path.Combine(directory, "WindowsCrashTimeline.cs")]))
+            .Concat(new[] { "NativeEventLogApi.cs", "WindowsCrashTimeline.cs", "WindowsReliability.cs",
+                "WmiUtc.cs", "ManagementWmiReader.cs", "ManagementWmiExecutor.cs" }.Select(file => Path.Combine(directory, file))))
         {
             var code = CodeOf(File.ReadAllText(file));
             foreach (var word in Forbidden.Concat(ForbiddenInReader).Concat(ForbiddenForChecks)
                 .Concat(["EvtSubscribe", "EvtClearLog", "EvtSaveChannelConfig", "EvtSetChannelConfigProperty",
                     "EvtExportLog", "InvokeMethod", "AdjustTokenPrivileges", "Impersonate", "StartService",
-                    "RegisterTask", "DeleteTask", "schtasks", "sfc /", "DISM /", "powercfg /", "wevtutil qe"]))
+                    "RegisterTask", "DeleteTask", "schtasks", "sfc /", "DISM /", "powercfg /", "wevtutil qe",
+                    "EnablePrivileges", "Put(", "Delete(", "Process.Start", "RegistryKey", "ManagementEventWatcher"]))
             {
                 Assert.DoesNotContain(word, code, StringComparison.OrdinalIgnoreCase);
             }
