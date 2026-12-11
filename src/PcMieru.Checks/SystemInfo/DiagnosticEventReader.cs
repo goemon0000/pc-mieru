@@ -13,7 +13,7 @@ internal interface IDiagnosticEventApi : IEventLogApi
 
 internal sealed record ObservedEvent(EventDefinition Definition, ulong Number, byte Version, byte Level,
     DateTime Time, string Kind, Dictionary<string, Value<string>> Fields, string[]? NameKeys = null,
-    BootDurationFields? BootFields = null);
+    BootDurationFields? BootFields = null, DefenderEventFields? DefenderFields = null);
 
 internal readonly record struct EventWindow(DateTime StartUtc, DateTime EndUtc)
 {
@@ -406,6 +406,11 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
         {
             return new(definition, number, version, (byte)cells[4].Number!.Value, time.Value, definition.Kind, [],
                 BootFields: BootDurationEvents.Project(definition, version, payload, renderIssue));
+        }
+        if (definition.Source == DefenderEvents.Source)
+        {
+            return new(definition, number, version, (byte)cells[4].Number!.Value, time.Value, definition.Kind, [],
+                DefenderFields: DefenderEvents.Project(definition, version, payload, renderIssue));
         }
         var projected = DiagnosticEventFields.Project(definition, version, payload, renderIssue, category, aliases);
         if (projected is not { } value)

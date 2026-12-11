@@ -61,9 +61,10 @@ internal sealed class McpTools
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
-        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null)
+        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null,
+        IReadOnlyWindowsDefender? defender = null)
         : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, hardwareHistory,
-            crashTimeline, reliability, failures, bootDurations, startup)
+            crashTimeline, reliability, failures, bootDurations, startup, defender)
     {
     }
 
@@ -75,7 +76,8 @@ internal sealed class McpTools
         bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
-        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null)
+        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null,
+        IReadOnlyWindowsDefender? defender = null)
     {
         var displayTool = new DisplayProtectionTool(displayProtection);
         var timelineTool = new WindowsCrashTimelineTool(crashTimeline, historyRedactor);
@@ -83,6 +85,7 @@ internal sealed class McpTools
         var failuresTool = new WindowsFailuresTool(failures, historyRedactor);
         var bootDurationsTool = new WindowsBootDurationsTool(bootDurations, historyRedactor);
         var startupTool = new WindowsStartupTool(startup, historyRedactor);
+        var defenderTool = new WindowsDefenderTool(defender, historyRedactor);
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -267,6 +270,13 @@ internal sealed class McpTools
                 WindowsStartupTool.InputSchema(),
                 true,
                 startupTool.Prepare),
+            new(
+                WindowsDefenderTool.Name,
+                "Windows Defender status and detections",
+                "Read Defender protection and signature status, detection history, or detection and action events. Always redacted.",
+                WindowsDefenderTool.InputSchema(),
+                true,
+                defenderTool.Prepare),
         ];
     }
 

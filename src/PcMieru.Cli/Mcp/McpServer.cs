@@ -52,10 +52,12 @@ public sealed class McpServer
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
-        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null)
+        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null,
+        IReadOnlyWindowsDefender? defender = null)
         : this(insights, redactor, version, history, DefaultCallTimeout, null, partyView,
             hardwareDetails: hardwareDetails, displayProtection: displayProtection, hardwareHistory: hardwareHistory,
-            crashTimeline: crashTimeline, reliability: reliability, failures: failures, bootDurations: bootDurations, startup: startup)
+            crashTimeline: crashTimeline, reliability: reliability, failures: failures, bootDurations: bootDurations,
+            startup: startup, defender: defender)
     {
     }
 
@@ -71,7 +73,8 @@ public sealed class McpServer
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
-        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null)
+        IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null,
+        IReadOnlyWindowsDefender? defender = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
@@ -82,8 +85,8 @@ public sealed class McpServer
 
         // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer or withhold gpu to see either surface.
         _tools = gpuOffered is { } offered
-            ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures, bootDurations, startup)
-            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures, bootDurations, startup);
+            ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures, bootDurations, startup, defender)
+            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures, bootDurations, startup, defender);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
@@ -411,6 +414,7 @@ public sealed class McpServer
         var timeline = tool.Name == WindowsCrashTimelineTool.Name;
         var bootDurations = tool.Name == WindowsBootDurationsTool.Name;
         var startup = tool.Name == WindowsStartupTool.Name;
+        var defender = tool.Name == WindowsDefenderTool.Name;
         var diagnostic = IsWindowsDiagnostic(tool.Name);
         var bounded = details || display || diagnostic;
         var errorRedactor = bounded ? _alwaysRedactor : _redactor;
@@ -473,6 +477,7 @@ public sealed class McpServer
                     tool.Name == WindowsFailuresTool.Name ? "failure response timed out; narrow the time window" :
                     bootDurations ? "boot duration response timed out; narrow the time window" :
                     startup ? "startup response timed out; use a smaller limit" :
+                    defender ? "Defender response timed out; narrow the time window" :
                     diagnostic ? "reliability response timed out; narrow the time window" :
                     display ? DisplayProtectionTool.TimeoutError : "hardware observation timed out; call again or request a smaller page");
             }
@@ -508,6 +513,7 @@ public sealed class McpServer
                 : tool.Name == WindowsFailuresTool.Name ? "Windows failures could not be read"
                 : bootDurations ? "Windows boot durations could not be read"
                 : startup ? "Windows startup could not be read"
+                : defender ? "Windows Defender could not be read"
                 : diagnostic ? "Windows reliability could not be read"
                 : display ? "display protection could not be read; call again"
                 : details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
@@ -530,7 +536,7 @@ public sealed class McpServer
 
     private static bool IsWindowsDiagnostic(string? name) =>
         name is WindowsCrashTimelineTool.Name or WindowsReliabilityTool.Name or WindowsFailuresTool.Name
-            or WindowsBootDurationsTool.Name or WindowsStartupTool.Name;
+            or WindowsBootDurationsTool.Name or WindowsStartupTool.Name or WindowsDefenderTool.Name;
 
     private static bool FitsBoundedEnvelope(JsonObject response) =>
         FitsBoundedEnvelope(response.ToJsonString(PcMieruJson.Compact));
