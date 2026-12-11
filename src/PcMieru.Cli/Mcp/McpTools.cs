@@ -60,9 +60,10 @@ internal sealed class McpTools
     public McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
         IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
-        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null)
+        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
+        IReadOnlyWindowsBootDurations? bootDurations = null)
         : this(insights, history, historyRedactor, partyView, CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, hardwareHistory,
-            crashTimeline, reliability, failures)
+            crashTimeline, reliability, failures, bootDurations)
     {
     }
 
@@ -73,12 +74,14 @@ internal sealed class McpTools
     internal McpTools(IReadOnlyInsights insights, IReadOnlyCheckHistory history, IRedactor historyRedactor, IReadOnlyPartyView partyView,
         bool gpuOffered, IReadOnlyHardwareDetails? hardwareDetails = null, IReadOnlyDisplayProtection? displayProtection = null,
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
-        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null)
+        IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
+        IReadOnlyWindowsBootDurations? bootDurations = null)
     {
         var displayTool = new DisplayProtectionTool(displayProtection);
         var timelineTool = new WindowsCrashTimelineTool(crashTimeline, historyRedactor);
         var reliabilityTool = new WindowsReliabilityTool(reliability, historyRedactor);
         var failuresTool = new WindowsFailuresTool(failures, historyRedactor);
+        var bootDurationsTool = new WindowsBootDurationsTool(bootDurations, historyRedactor);
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -249,6 +252,13 @@ internal sealed class McpTools
                 WindowsFailuresTool.InputSchema(),
                 true,
                 failuresTool.Prepare),
+            new(
+                WindowsBootDurationsTool.Name,
+                "Windows boot and shutdown durations",
+                "Read recent Windows boot and shutdown duration events in milliseconds. Always redacted.",
+                WindowsBootDurationsTool.InputSchema(),
+                true,
+                bootDurationsTool.Prepare),
         ];
     }
 

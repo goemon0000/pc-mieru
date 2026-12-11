@@ -2,7 +2,7 @@ using PcMieru.Core;
 
 namespace PcMieru.Checks.SystemInfo;
 
-internal readonly record struct EventCell(string? Text, ulong? Number, bool Missing = false);
+internal readonly record struct EventCell(string? Text, ulong? Number, bool Missing = false, int? NativeType = null);
 
 internal interface IDiagnosticEventApi : IEventLogApi
 {
@@ -12,7 +12,8 @@ internal interface IDiagnosticEventApi : IEventLogApi
 }
 
 internal sealed record ObservedEvent(EventDefinition Definition, ulong Number, byte Version, byte Level,
-    DateTime Time, string Kind, Dictionary<string, Value<string>> Fields, string[]? NameKeys = null);
+    DateTime Time, string Kind, Dictionary<string, Value<string>> Fields, string[]? NameKeys = null,
+    BootDurationFields? BootFields = null);
 
 internal readonly record struct EventWindow(DateTime StartUtc, DateTime EndUtc)
 {
@@ -400,7 +401,13 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 return null;
             }
         }
-        var projected = DiagnosticEventFields.Project(definition, version, payload, error == 0 ? null : Reason(error), category, aliases);
+        var renderIssue = error == 0 ? null : Reason(error);
+        if (definition.Source == BootDurationEvents.Source)
+        {
+            return new(definition, number, version, (byte)cells[4].Number!.Value, time.Value, definition.Kind, [],
+                BootFields: BootDurationEvents.Project(definition, version, payload, renderIssue));
+        }
+        var projected = DiagnosticEventFields.Project(definition, version, payload, renderIssue, category, aliases);
         if (projected is not { } value)
         {
             return null;
@@ -418,7 +425,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
         return new(definition, number, version, (byte)cells[4].Number!.Value, time.Value, value.Kind, value.Fields, nameKeys);
     }
 
-    private static DateTime? Time(ulong? fileTime)
+    internal static DateTime? Time(ulong? fileTime)
     {
         // FILETIME ticks are 100 ns since 1601-01-01.
         var maxFileTime = (ulong)DateTime.MaxValue.ToFileTimeUtc();

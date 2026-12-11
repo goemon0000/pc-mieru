@@ -36,6 +36,7 @@ internal static class TimelineFormat
 
 public static class WindowsDiagnostics
 {
+    public static IReadOnlyWindowsBootDurations OpenBootDurations() => BootDurationsReader.Local;
     public static IReadOnlyWindowsCrashTimeline OpenCrashTimeline() => CrashTimelineReader.Local;
     public static IReadOnlyWindowsReliability OpenReliability() => ReliabilityReader.Local;
     public static IReadOnlyWindowsFailures OpenFailures() => FailuresReader.Local;

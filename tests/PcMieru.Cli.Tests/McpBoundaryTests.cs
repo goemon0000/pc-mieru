@@ -144,7 +144,7 @@ public class McpBoundaryTests
     {
         var constructor = Assert.Single(typeof(McpServer).GetConstructors());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures), typeof(IReadOnlyWindowsBootDurations)],
             constructor.GetParameters().Select(p => p.ParameterType).ToArray());
 
         // The test constructor adds only timing, redaction and the GPU feature gate to the read-only dependencies.
@@ -152,10 +152,10 @@ public class McpBoundaryTests
         Assert.Equal(2, all.Length);
         var wider = all.Single(c => c.GetParameters().Length > constructor.GetParameters().Length);
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures), typeof(IReadOnlyWindowsBootDurations)],
             wider.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures)],
+            [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures), typeof(IReadOnlyWindowsBootDurations)],
             Assert.Single(typeof(McpTools).GetConstructors()).GetParameters().Select(p => p.ParameterType).ToArray());
     }
 
@@ -277,16 +277,17 @@ public class McpBoundaryTests
     }
 
     [Fact]
-    public void The_fifteen_tools_are_the_ones_listed_and_each_is_marked_read_only()
+    public void The_sixteen_tools_are_the_ones_listed_and_each_is_marked_read_only()
     {
         using var services = McpRun.Services();
         var tools = new McpTools(services.Insights, McpRun.EmptyHistory(), services.Redactor, new NoPartyView(), hardwareHistory: new NoHardwareHistory()).All;
         Assert.Equal(
-            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_hardware_history", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "get_windows_crash_timeline", "get_windows_failures", "get_windows_reliability", "list_processes"],
+            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_hardware_history", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "get_windows_boot_durations", "get_windows_crash_timeline", "get_windows_failures", "get_windows_reliability", "list_processes"],
             tools.Select(t => t.Name).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(15, tools.Count);
+        Assert.Equal(16, tools.Count);
         Assert.True(tools.Single(t => t.Name == "get_windows_reliability").Observes);
         Assert.True(tools.Single(t => t.Name == "get_windows_failures").Observes);
+        Assert.True(tools.Single(t => t.Name == "get_windows_boot_durations").Observes);
         Assert.True(tools.Single(t => t.Name == "get_hardware_details").Observes);
         Assert.True(tools.Single(t => t.Name == "get_display_protection").Observes);
         var partyLife = tools.Single(t => t.Name == "get_parts_life");
@@ -453,6 +454,7 @@ public class McpBoundaryTests
         Assert.Contains("WindowsDiagnostics.OpenCrashTimeline()", text, StringComparison.Ordinal);
         Assert.Contains("WindowsDiagnostics.OpenReliability()", text, StringComparison.Ordinal);
         Assert.Contains("WindowsDiagnostics.OpenFailures()", text, StringComparison.Ordinal);
+        Assert.Contains("WindowsDiagnostics.OpenBootDurations()", text, StringComparison.Ordinal);
         var others = Directory.GetFiles(Path.Combine(RepoRoot(), "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .Where(f => !f.EndsWith("McpCommand.cs", StringComparison.Ordinal) && !f.Contains(Path.DirectorySeparatorChar + "Mcp" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
@@ -507,7 +509,7 @@ public class McpBoundaryTests
         Assert.Equal(typeof(Task<WindowsCrashTimeline>), read.ReturnType);
         Assert.Equal([typeof(CrashTimelineQuery), typeof(CancellationToken)], read.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
-            [("OpenCrashTimeline", typeof(IReadOnlyWindowsCrashTimeline)), ("OpenFailures", typeof(IReadOnlyWindowsFailures)), ("OpenReliability", typeof(IReadOnlyWindowsReliability))],
+            [("OpenBootDurations", typeof(IReadOnlyWindowsBootDurations)), ("OpenCrashTimeline", typeof(IReadOnlyWindowsCrashTimeline)), ("OpenFailures", typeof(IReadOnlyWindowsFailures)), ("OpenReliability", typeof(IReadOnlyWindowsReliability))],
             typeof(WindowsDiagnostics).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
                 .OrderBy(method => method.Name, StringComparer.Ordinal).Select(method => (method.Name, method.ReturnType)).ToArray());
         var reliability = Assert.Single(typeof(IReadOnlyWindowsReliability).GetMethods());
@@ -520,11 +522,16 @@ public class McpBoundaryTests
         Assert.Equal(typeof(Task<WindowsFailures>), failures.ReturnType);
         Assert.Equal([typeof(FailuresQuery), typeof(CancellationToken)],
             failures.GetParameters().Select(parameter => parameter.ParameterType).ToArray());
+        var boot = Assert.Single(typeof(IReadOnlyWindowsBootDurations).GetMethods());
+        Assert.Equal("ReadAsync", boot.Name);
+        Assert.Equal(typeof(Task<WindowsBootDurations>), boot.ReturnType);
+        Assert.Equal([typeof(BootDurationsQuery), typeof(CancellationToken)],
+            boot.GetParameters().Select(parameter => parameter.ParameterType).ToArray());
 
         var root = RepoRoot();
         var directory = Path.Combine(root, "src", "PcMieru.Checks", "SystemInfo");
         foreach (var file in Directory.GetFiles(directory, "DiagnosticEvent*.cs")
-            .Concat(new[] { "NativeEventLogApi.cs", "WindowsCrashTimeline.cs", "WindowsReliability.cs", "WindowsFailures.cs", "DriverDates.cs",
+            .Concat(new[] { "NativeEventLogApi.cs", "WindowsCrashTimeline.cs", "WindowsReliability.cs", "WindowsFailures.cs", "WindowsBootDurations.cs", "DriverDates.cs",
                 "WmiUtc.cs", "ManagementWmiReader.cs", "ManagementWmiExecutor.cs" }.Select(file => Path.Combine(directory, file))))
         {
             var code = CodeOf(File.ReadAllText(file));
