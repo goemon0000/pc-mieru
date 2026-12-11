@@ -245,7 +245,7 @@ internal sealed class McpTools
             new(
                 WindowsFailuresTool.Name,
                 "Windows failures",
-                "Read Windows service, driver or update failures and matching current service or driver states. Always redacted.",
+                "Read Windows service, driver or update failures and matching current states. Driver results include INF dates and age. Always redacted.",
                 WindowsFailuresTool.InputSchema(),
                 true,
                 failuresTool.Prepare),

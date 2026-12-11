@@ -13,22 +13,24 @@ internal sealed class WindowsFailuresTool(IReadOnlyWindowsFailures? reader, IRed
     public static JsonObject InputSchema() => JsonNode.Parse("""
         {"type":"object","additionalProperties":false,"required":["category"],
          "dependentRequired":{"startUtc":["endUtc"],"endUtc":["startUtc"]},
+         "if":{"required":["minDriverAgeDays"]},"then":{"properties":{"category":{"const":"driver"}}},
          "properties":{
            "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
            "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
            "category":{"type":"string","enum":["service","driver","update"]},
-           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20}
+           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
+           "minDriverAgeDays":{"type":"integer","minimum":0,"maximum":36500,"default":365,"description":"Minimum INF date age in UTC calendar days. Driver category only."}
          }}
         """)!.AsObject();
 
     public Func<CancellationToken, Task<JsonNode?>> Prepare(JsonNode? arguments)
     {
         if (arguments is JsonObject obj && obj.Any(pair => pair.Value is null ||
-            pair.Key is not ("startUtc" or "endUtc" or "limit" or "category")))
+            pair.Key is not ("startUtc" or "endUtc" or "limit" or "category" or "minDriverAgeDays")))
         {
             throw new ToolException("failure arguments contain an unknown key or a null value");
         }
-        var args = new ToolArgs(arguments, "startUtc", "endUtc", "limit", "category");
+        var args = new ToolArgs(arguments, "startUtc", "endUtc", "limit", "category", "minDriverAgeDays");
         var now = DateTime.UtcNow;
         var start = args.Text("startUtc", 32);
         var end = args.Text("endUtc", 32);
@@ -38,8 +40,14 @@ internal sealed class WindowsFailuresTool(IReadOnlyWindowsFailures? reader, IRed
         {
             throw new ToolException("category must be service, driver or update");
         }
+        var minAge = args.Integer("minDriverAgeDays", 0, 36500);
+        if (minAge.HasValue && category != "driver")
+        {
+            throw new ToolException("minDriverAgeDays requires the driver category");
+        }
         var (from, to) = WindowsCrashTimelineTool.ReadWindow(now, start, end, 7, 30);
-        return ct => Run(new(now, from, to, limit, category), start is null ? null : new(start, end!), ct);
+        return ct => Run(new(now, from, to, limit, category, (int)(minAge ?? 365)),
+            start is null ? null : new(start, end!), ct);
     }
 
     private async Task<JsonNode?> Run(FailuresQuery query, TimelineWindow? window, CancellationToken ct)
@@ -70,21 +78,42 @@ internal sealed class WindowsFailuresTool(IReadOnlyWindowsFailures? reader, IRed
             Warnings = report.Warnings.Any(row => row.Code == "resultLimit") ? report.Warnings
                 : [.. report.Warnings, new("resultLimit", "The response size limit was reached.")],
         };
+        // Keep the failure timeline and its linked states together. Trim the independent date list first.
+        if (report.DriverDates?.Data is { Length: > 0 } dates)
+        {
+            var dateFit = FitPrefix(dates.Length, count => report with
+            {
+                DriverDates = report.DriverDates?.Map(_ => dates[..count]),
+            }, ct);
+            if (dateFit is not null)
+            {
+                return dateFit;
+            }
+            report = report with { DriverDates = report.DriverDates?.Map<DriverDateEntry[]>(_ => []) };
+        }
         var entries = report.Events.Data ?? [];
+        return FitPrefix(entries.Length, count =>
+        {
+            var kept = entries[..count];
+            var refs = kept.Select(row => row.Ref).ToHashSet(StringComparer.Ordinal);
+            return report with
+            {
+                Events = report.Events.Map(_ => kept),
+                Current = report.Current?.Map(rows => rows.Where(row => refs.Contains(row.EventRef)).ToArray()),
+            };
+        }, ct) ?? throw new ToolException(WindowsReliabilityTool.SizeError);
+    }
+
+    private JsonObject? FitPrefix(int length, Func<int, WindowsFailures> keep, CancellationToken ct)
+    {
         JsonObject? result = null;
         var low = 0;
-        var high = entries.Length - 1;
+        var high = length - 1;
         while (low <= high)
         {
             ct.ThrowIfCancellationRequested();
             var count = (low + high) / 2;
-            var kept = entries[..count];
-            var refs = kept.Select(row => row.Ref).ToHashSet(StringComparer.Ordinal);
-            var candidate = Project(report with
-            {
-                Events = report.Events.Map(_ => kept),
-                Current = report.Current?.Map(rows => rows.Where(row => refs.Contains(row.EventRef)).ToArray()),
-            });
+            var candidate = Project(keep(count));
             if (WindowsCrashTimelineTool.Fits(candidate))
             {
                 result = candidate;
@@ -95,14 +124,14 @@ internal sealed class WindowsFailuresTool(IReadOnlyWindowsFailures? reader, IRed
                 high = count - 1;
             }
         }
-        return result ?? throw new ToolException(WindowsReliabilityTool.SizeError);
+        return result;
     }
 
     private JsonObject Project(WindowsFailures report)
     {
         var data = JsonSerializer.SerializeToNode(report, FailuresJson.Default.WindowsFailures)!.AsObject();
         var masked = redactor.RedactJson(data.DeepClone());
-        foreach (var array in new[] { "events", "current" })
+        foreach (var array in new[] { "events", "current", "driverDates" })
         {
             if (data[array]?["value"] is not JsonArray rows || masked?[array]?["value"] is not JsonArray copy)
             {
@@ -113,7 +142,8 @@ internal sealed class WindowsFailuresTool(IReadOnlyWindowsFailures? reader, IRed
                 foreach (var (key, field) in rows[i]!["fields"]!.AsObject())
                 {
                     if (field?["value"] is JsonValue projected && projected.TryGetValue<string>(out var value) &&
-                        copy[i]?["fields"]?[key]?["value"]?.GetValue<string>() != value)
+                        (copy[i]?["fields"]?[key]?["value"]?.GetValue<string>() != value ||
+                            (array == "driverDates" && key == "driverVersion" && redactor.RedactText(value) != value)))
                     {
                         field.AsObject().Remove("value");
                         field["status"] = "notCollected";
@@ -131,6 +161,7 @@ internal sealed class WindowsFailuresTool(IReadOnlyWindowsFailures? reader, IRed
 [JsonSerializable(typeof(WindowsFailures))]
 [JsonSerializable(typeof(TimelineEntry[]))]
 [JsonSerializable(typeof(FailureState[]))]
+[JsonSerializable(typeof(DriverDateEntry[]))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(int))]
 [JsonSerializable(typeof(uint))]

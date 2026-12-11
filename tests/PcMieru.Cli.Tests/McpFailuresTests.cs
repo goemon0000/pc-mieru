@@ -30,6 +30,13 @@ public sealed class McpFailuresTests
     [InlineData("""{"category":"service","wql":"SELECT *"}""")]
     [InlineData("""{"category":"service","xpath":"*"}""")]
     [InlineData("""{"category":"service","SECRET-HOST":true}""")]
+    [InlineData("""{"category":"service","minDriverAgeDays":0}""")]
+    [InlineData("""{"category":"update","minDriverAgeDays":365}""")]
+    [InlineData("""{"category":"driver","minDriverAgeDays":null}""")]
+    [InlineData("""{"category":"driver","minDriverAgeDays":-1}""")]
+    [InlineData("""{"category":"driver","minDriverAgeDays":36501}""")]
+    [InlineData("""{"category":"driver","minDriverAgeDays":1.5}""")]
+    [InlineData("""{"category":"driver","minDriverAgeDays":"0"}""")]
     public async Task Rejected_arguments_do_not_reach_the_reader(string arguments)
     {
         var reader = new FakeReader(Report([], []));
@@ -37,6 +44,57 @@ public sealed class McpFailuresTests
         Assert.True((bool)reply["isError"]!);
         Assert.Null(reader.Query);
         Assert.DoesNotContain("SECRET-HOST", reply.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("""{"category":"driver"}""", 365)]
+    [InlineData("""{"category":"driver","minDriverAgeDays":0}""", 0)]
+    [InlineData("""{"category":"driver","minDriverAgeDays":36500}""", 36500)]
+    public async Task Driver_dates_use_the_driver_only_argument_and_are_always_redacted(string arguments, int age)
+    {
+        using var folder = new TempFolder(create: true);
+        const string source = "wmi:Win32_PnPSignedDriver";
+        var row = new DriverDateEntry("d1", "driverDate", new(Value.Ok("2025-12-10", source), Value.Ok(0, source),
+            Value.Ok("192.0.2.1", source), Value.Ok("driver-provider-1", source), Value.Ok("Alice.inf", source),
+            Value.Ok(@"\\SECRET-HOST\private", source)));
+        var reader = new FakeReader(Report([], []) with { DriverDates = Value.Ok(new[] { row }, source) });
+        var reply = await Call(reader, arguments, folder.Path);
+        Assert.False((bool)reply["isError"]!);
+        Assert.Equal(age, reader.Query!.MinDriverAgeDays);
+        var data = reply["structuredContent"]!;
+        Assert.Null(data["proposals"]);
+        Assert.True(JsonNode.DeepEquals(data, JsonNode.Parse((string)reply["content"]![0]!["text"]!)));
+        var fields = data["driverDates"]!["value"]![0]!["fields"]!;
+        Assert.Equal(0, (int)fields["ageDays"]!["value"]!);
+        foreach (var key in new[] { "driverVersion", "infName", "deviceClass" })
+        {
+            Assert.Equal("redacted", (string?)fields[key]!["detail"]);
+            Assert.Null(fields[key]!["value"]);
+        }
+        var wire = reply.ToJsonString();
+        Assert.DoesNotContain("192.0.2.1", wire);
+        Assert.DoesNotContain("Alice", wire, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SECRET-HOST", wire, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(folder.Path));
+    }
+
+    [Fact]
+    public async Task Size_reduction_can_trim_driver_dates_when_there_are_no_events()
+    {
+        const string source = "wmi:Win32_PnPSignedDriver";
+        var longValue = new string('\u754c', 96);
+        var text = Value.Ok(longValue, source);
+        var dates = Enumerable.Range(1, 50).Select(i => new DriverDateEntry($"d{i}", "driverDate",
+            new(text, Value.Ok(365, source), text, text, text, text))).ToArray();
+        var report = Report([], []) with { DriverDates = Value.Ok(dates, source) };
+        var reply = await Call(new FakeReader(report), """{"category":"driver","limit":50}""");
+        Assert.False((bool)reply["isError"]!);
+        var data = reply["structuredContent"]!;
+        var kept = data["driverDates"]!["value"]!.AsArray();
+        Assert.InRange(kept.Count, 1, 49);
+        Assert.Equal("d1", (string?)kept[0]?["ref"]);
+        Assert.True((bool)data["truncated"]!);
+        Assert.Contains(data["warnings"]!.AsArray(), row => (string?)row?["code"] == "resultLimit");
     }
 
     [Fact]

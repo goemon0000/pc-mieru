@@ -274,9 +274,9 @@ internal static partial class DiagnosticEventFields
     }
 
     [GeneratedRegex(@"\A[0-9]{1,5}(?:\.[0-9]{1,5}){3}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex DriverVersion();
+    internal static partial Regex DriverVersion();
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_-]{0,63}\.inf\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex InfName();
+    internal static partial Regex InfName();
     [GeneratedRegex(@"(?<![\p{L}\p{N}_])KB[0-9]{6,8}(?![\p{L}\p{N}_])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex KbNumber();
 }

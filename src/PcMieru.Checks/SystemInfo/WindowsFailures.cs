@@ -9,7 +9,8 @@ public interface IReadOnlyWindowsFailures
     Task<WindowsFailures?> ReadAsync(FailuresQuery query, CancellationToken cancellationToken);
 }
 
-public sealed record FailuresQuery(DateTime TakenAtUtc, DateTime StartUtc, DateTime EndUtc, int Limit, string Category);
+public sealed record FailuresQuery(DateTime TakenAtUtc, DateTime StartUtc, DateTime EndUtc, int Limit, string Category,
+    int MinDriverAgeDays = 365);
 public sealed record FailureStateFields(Value<string> Name, Value<string> State, Value<string> StartMode, Value<uint> ExitCode);
 public sealed record FailureState(string Ref, string Kind, string EventRef, FailureStateFields Fields);
 public sealed record FailureCoverage(string Source, Value<int> Read, Value<string>? OldestAvailableUtc, bool Complete,
@@ -19,6 +20,7 @@ public sealed record WindowsFailures(string TakenAtUtc, TimelineWindow Window, V
 {
     public string Format => "pcm-win-failures/1";
     public bool Redacted => true;
+    public Value<DriverDateEntry[]>? DriverDates { get; init; }
 }
 
 internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmiReader wmi, DiagnosticLane lane, TimeProvider time)
@@ -29,7 +31,7 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
 
     private const string EventLog = "windowsEventLog";
     private const int ChannelLimit = 128;
-    private const int WmiLimit = 256;
+    internal const int WmiLimit = 256;
 
     public Task<WindowsFailures?> ReadAsync(FailuresQuery query, CancellationToken cancellationToken) =>
         lane.RunAsync(() => Read(query, cancellationToken));
@@ -40,6 +42,8 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         var window = new EventWindow(query.StartUtc, query.EndUtc);
         var selections = DiagnosticEventFields.Failures(query.Category);
         var hasCurrent = query.Category != "update";
+        var driver = query.Category == "driver";
+        var wmiSources = driver ? 2 : hasCurrent ? 1 : 0;
         var aliases = new EventAliases();
         var sources = new EventSourceResult[selections.Length];
         var localUnavailable = !OperatingSystem.IsWindows() && ReferenceEquals(this, Local);
@@ -47,7 +51,7 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         for (var i = 0; i < selections.Length; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var slice = QueryDeadline.After(time, deadline.Remaining / (selections.Length - i + (hasCurrent ? 1 : 0)));
+            var slice = QueryDeadline.After(time, deadline.Remaining / (selections.Length - i + wmiSources));
             var scan = new EventScan(selections[i], ChannelLimit, hasCurrent);
             string? issue;
             if (stalled || slice.IsExpired)
@@ -87,7 +91,6 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         Value<FailureState[]>? current = null;
         if (hasCurrent)
         {
-            var driver = query.Category == "driver";
             var className = driver ? "Win32_SystemDriver" : "Win32_Service";
             var source = "wmi:" + className;
             var matches = BuildMatches(selected, entries);
@@ -103,19 +106,14 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
             }
             else if (matches.Count > 0)
             {
+                var slice = QueryDeadline.After(time, deadline.Remaining / wmiSources);
                 scan = new StateScan(matches, source);
                 var reading = await lane.Worker.RunAsync(job => wmi.VisitOnThisThread(WmiScopes.Cimv2,
-                    $"SELECT Name, State, StartMode, ExitCode FROM {className}", deadline, job, ct,
-                    row => scan.Add(row, job, deadline, ct)), deadline, ct).ConfigureAwait(false);
+                    $"SELECT Name, State, StartMode, ExitCode FROM {className}", slice, job, ct,
+                    row => scan.Add(row, job, slice, ct)), slice, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                issue = reading.Reason switch
-                {
-                    null => reading.Value ? null : "scanLimit",
-                    CheckReason.Timeout => "deadlineExceeded",
-                    CheckReason.Denied => "accessDenied",
-                    CheckReason.Unsupported => "apiUnavailable",
-                    _ => "readFailed",
-                };
+                stalled = reading.Reason == CheckReason.Timeout;
+                issue = WmiIssue(reading);
             }
             var found = scan?.Seal() ?? [];
             if (scan is not null || issue is not null)
@@ -141,6 +139,35 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
             atResultLimit |= states.Length < found.Length;
         }
 
+        Value<DriverDateEntry[]>? driverDates = null;
+        if (driver)
+        {
+            var scan = new DriverDateScan(DateOnly.FromDateTime(query.TakenAtUtc), query.MinDriverAgeDays);
+            string? issue;
+            if (stalled || deadline.IsExpired)
+            {
+                issue = "sourceNotReached";
+            }
+            else if (localUnavailable)
+            {
+                issue = "apiUnavailable";
+            }
+            else
+            {
+                var reading = await lane.Worker.RunAsync(job => wmi.VisitOnThisThread(WmiScopes.Cimv2,
+                    DriverDateScan.Select, deadline, job, ct, row => scan.Add(row, job, deadline, ct)), deadline, ct)
+                    .ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                issue = WmiIssue(reading);
+            }
+            var (dates, count) = scan.Seal(query.Limit, aliases);
+            const string source = DriverDateScan.Source;
+            coverage.Add(new(source, issue is null ? Value.Ok(count, source) : DriverDateScan.Missing<int>(issue),
+                null, issue is null, issue is null ? [] : [issue], issue is null or "sourceNotReached" || localUnavailable ? null : count));
+            driverDates = dates.Length > 0 || issue is null ? Value.Ok(dates, source) : DriverDateScan.Missing<DriverDateEntry[]>(issue);
+            atResultLimit |= dates.Length < count;
+        }
+
         var warnings = coverage.SelectMany(row => row.Reasons).Distinct(StringComparer.Ordinal).ToList();
         if (atResultLimit)
         {
@@ -152,8 +179,17 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         }
         return new(TimelineFormat.Utc(query.TakenAtUtc), TimelineFormat.Window(window), eventValue, current,
             [.. coverage], atResultLimit || warnings.Any(code => code is "scanLimit" or "payloadTooLarge"),
-            warnings.Order(StringComparer.Ordinal).Select(Warning).ToArray());
+            warnings.Order(StringComparer.Ordinal).Select(Warning).ToArray()) { DriverDates = driverDates };
     }
+
+    private static string? WmiIssue(CheckReading<bool> reading) => reading.Reason switch
+    {
+        null => reading.Value ? null : "scanLimit",
+        CheckReason.Timeout => "deadlineExceeded",
+        CheckReason.Denied => "accessDenied",
+        CheckReason.Unsupported => "apiUnavailable",
+        _ => "readFailed",
+    };
 
     private sealed record Match(int Rank, string EventRef, string? Name);
 

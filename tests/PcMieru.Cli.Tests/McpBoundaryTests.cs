@@ -524,7 +524,7 @@ public class McpBoundaryTests
         var root = RepoRoot();
         var directory = Path.Combine(root, "src", "PcMieru.Checks", "SystemInfo");
         foreach (var file in Directory.GetFiles(directory, "DiagnosticEvent*.cs")
-            .Concat(new[] { "NativeEventLogApi.cs", "WindowsCrashTimeline.cs", "WindowsReliability.cs", "WindowsFailures.cs",
+            .Concat(new[] { "NativeEventLogApi.cs", "WindowsCrashTimeline.cs", "WindowsReliability.cs", "WindowsFailures.cs", "DriverDates.cs",
                 "WmiUtc.cs", "ManagementWmiReader.cs", "ManagementWmiExecutor.cs" }.Select(file => Path.Combine(directory, file))))
         {
             var code = CodeOf(File.ReadAllText(file));

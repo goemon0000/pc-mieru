@@ -55,6 +55,8 @@ ID は必ず **チャネル＋プロバイダー＋ID** で照合し、欄の解
 
 API と欄の根拠。 [Windows Event Log](https://learn.microsoft.com/en-us/windows/win32/wes/querying-for-events)・[信頼性記録](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/racwmiprov/win32-reliabilityrecords)・[安定性指数](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/racwmiprov/win32-reliabilitystabilitymetrics)・[PnP ドライバ](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/whqlprov/win32-pnpsigneddriver)・[StartupCommand](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-startupcommand)・[Task Scheduler](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasks)・[Defender 状態](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/defender/msft-mpcomputerstatus)・[Defender 検出](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/defender/msft-mpthreatdetection)。
 
+D3b の実機追記。通常権限で `Win32_PnPSignedDriver.DriverDate` の先頭256行を読み、254行が `20060621000000.******+***` と同じ DMTF 形式（秒未満と UTC オフセットが未指定）、2行が値なしだった。
+
 ## 3. MCP の道具
 
 既存12ツールと引数を維持する。追加は下表の順に登録し、`readOnlyHint: true`、`destructiveHint: false`、`openWorldHint: false`。固定 schema は `additionalProperties: false`。範囲外、未知のカテゴリ、型違い、期間の逆転、未来の終了は `isError: true`。生の XPath／WQL、パス、ホスト、資格情報、シェル文、伏せ字解除の引数は定義しない。
