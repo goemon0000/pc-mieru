@@ -11,7 +11,7 @@ public class McpServerTests
     [
         "get_system_summary", "list_processes", "get_process", "get_hardware", "get_storage_health", "diagnose", "get_report", "get_check_history", "get_parts_life", "get_hardware_details",
         "get_display_protection", "get_hardware_history", "get_windows_crash_timeline", "get_windows_reliability", "get_windows_failures",
-        "get_windows_boot_durations", "get_windows_startup", "get_windows_defender",
+        "get_windows_boot_durations", "get_windows_startup", "get_windows_defender", "get_windows_admin_guidance",
     ];
 
     [Fact]
@@ -95,7 +95,7 @@ public class McpServerTests
     }
 
     [Fact]
-    public async Task Tools_list_has_the_twelve_tools_each_marked_read_only()
+    public async Task Tools_list_has_the_fixed_tools_each_marked_read_only()
     {
         var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
         var tools = McpRun.Reply(messages, "t")["result"]!["tools"]!.AsArray();

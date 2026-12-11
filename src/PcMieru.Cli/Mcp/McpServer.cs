@@ -415,6 +415,7 @@ public sealed class McpServer
         var bootDurations = tool.Name == WindowsBootDurationsTool.Name;
         var startup = tool.Name == WindowsStartupTool.Name;
         var defender = tool.Name == WindowsDefenderTool.Name;
+        var adminGuidance = tool.Name == WindowsAdminGuidanceTool.Name;
         var diagnostic = IsWindowsDiagnostic(tool.Name);
         var bounded = details || display || diagnostic;
         var errorRedactor = bounded ? _alwaysRedactor : _redactor;
@@ -459,6 +460,7 @@ public sealed class McpServer
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(source.Token);
             var startedAt = display ? displayStartedAt : Stopwatch.GetTimestamp();
             var timeout = bootDurations ? WindowsBootDurationsTool.Timeout
+                : adminGuidance ? WindowsAdminGuidanceTool.Timeout
                 : diagnostic ? WindowsCrashTimelineTool.Timeout : display ? DisplayProtectionTool.Timeout : HardwareDetailsTool.Timeout;
             var remaining = display ? timeout - Stopwatch.GetElapsedTime(startedAt) : timeout;
             if (remaining <= TimeSpan.Zero)
@@ -478,12 +480,14 @@ public sealed class McpServer
                     bootDurations ? "boot duration response timed out; narrow the time window" :
                     startup ? "startup response timed out; use a smaller limit" :
                     defender ? "Defender response timed out; narrow the time window" :
+                    adminGuidance ? "Windows administrator guidance response timed out" :
                     diagnostic ? "reliability response timed out; narrow the time window" :
                     display ? DisplayProtectionTool.TimeoutError : "hardware observation timed out; call again or request a smaller page");
             }
             if (!fits)
             {
-                return Error(timeline ? WindowsCrashTimelineTool.SizeError : startup ? WindowsStartupTool.SizeError : diagnostic ? WindowsReliabilityTool.SizeError
+                return Error(timeline ? WindowsCrashTimelineTool.SizeError : startup ? WindowsStartupTool.SizeError
+                    : adminGuidance ? WindowsAdminGuidanceTool.SizeError : diagnostic ? WindowsReliabilityTool.SizeError
                     : display ? DisplayProtectionTool.SizeError : DetailSizeError);
             }
             if (started is not null && serialized is not null)
@@ -514,6 +518,7 @@ public sealed class McpServer
                 : bootDurations ? "Windows boot durations could not be read"
                 : startup ? "Windows startup could not be read"
                 : defender ? "Windows Defender could not be read"
+                : adminGuidance ? "Windows administrator guidance could not be prepared"
                 : diagnostic ? "Windows reliability could not be read"
                 : display ? "display protection could not be read; call again"
                 : details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
@@ -536,7 +541,7 @@ public sealed class McpServer
 
     private static bool IsWindowsDiagnostic(string? name) =>
         name is WindowsCrashTimelineTool.Name or WindowsReliabilityTool.Name or WindowsFailuresTool.Name
-            or WindowsBootDurationsTool.Name or WindowsStartupTool.Name or WindowsDefenderTool.Name;
+            or WindowsBootDurationsTool.Name or WindowsStartupTool.Name or WindowsDefenderTool.Name or WindowsAdminGuidanceTool.Name;
 
     private static bool FitsBoundedEnvelope(JsonObject response) =>
         FitsBoundedEnvelope(response.ToJsonString(PcMieruJson.Compact));

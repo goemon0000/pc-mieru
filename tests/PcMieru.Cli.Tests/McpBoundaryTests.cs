@@ -277,19 +277,23 @@ public class McpBoundaryTests
     }
 
     [Fact]
-    public void The_eighteen_tools_are_the_ones_listed_and_each_is_marked_read_only()
+    public void The_nineteen_tools_are_the_ones_listed_and_each_is_marked_read_only()
     {
         using var services = McpRun.Services();
         var tools = new McpTools(services.Insights, McpRun.EmptyHistory(), services.Redactor, new NoPartyView(), hardwareHistory: new NoHardwareHistory()).All;
         Assert.Equal(
-            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_hardware_history", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "get_windows_boot_durations", "get_windows_crash_timeline", "get_windows_defender", "get_windows_failures", "get_windows_reliability", "get_windows_startup", "list_processes"],
+            ["diagnose", "get_check_history", "get_display_protection", "get_hardware", "get_hardware_details", "get_hardware_history", "get_parts_life", "get_process", "get_report", "get_storage_health", "get_system_summary", "get_windows_admin_guidance", "get_windows_boot_durations", "get_windows_crash_timeline", "get_windows_defender", "get_windows_failures", "get_windows_reliability", "get_windows_startup", "list_processes"],
             tools.Select(t => t.Name).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(18, tools.Count);
+        Assert.Equal(19, tools.Count);
         Assert.True(tools.Single(t => t.Name == "get_windows_reliability").Observes);
         Assert.True(tools.Single(t => t.Name == "get_windows_failures").Observes);
         Assert.True(tools.Single(t => t.Name == "get_windows_boot_durations").Observes);
         Assert.True(tools.Single(t => t.Name == "get_windows_startup").Observes);
         Assert.True(tools.Single(t => t.Name == "get_windows_defender").Observes);
+        var guidance = tools.Single(t => t.Name == "get_windows_admin_guidance");
+        Assert.False(guidance.Observes);
+        Assert.Equal(["category", "language"], guidance.InputSchema["properties"]!.AsObject().Select(pair => pair.Key).ToArray());
+        Assert.DoesNotMatch(@"(?i)\b(execute|write|save|delete|modify|repair|confirm|runas)\b", guidance.Description);
         Assert.True(tools.Single(t => t.Name == "get_hardware_details").Observes);
         Assert.True(tools.Single(t => t.Name == "get_display_protection").Observes);
         var partyLife = tools.Single(t => t.Name == "get_parts_life");
@@ -483,7 +487,8 @@ public class McpBoundaryTests
     [Theory]
     [InlineData("get_hardware_details", """{"category":"memory"}""")]
     [InlineData("get_display_protection", "{}")]
-    public async Task Hardware_details_and_display_protection_through_the_command_create_no_check_or_party_files(string tool, string arguments)
+    [InlineData("get_windows_admin_guidance", "{}")]
+    public async Task Read_only_tools_through_the_command_create_no_check_or_party_files(string tool, string arguments)
     {
         using var folder = new TempFolder(create: true);
         var sink = new LineSink();
@@ -503,6 +508,23 @@ public class McpBoundaryTests
             Assert.Equal("unsupported", (string?)result["structuredContent"]!["displaysState"]);
         }
         Assert.Empty(Directory.EnumerateFileSystemEntries(folder.Path));
+    }
+
+    [Fact]
+    public void Administrator_guidance_has_no_command_execution_or_mutation_path()
+    {
+        var file = Path.Combine(RepoRoot(), "src", "PcMieru.Cli", "Mcp", "WindowsAdminGuidanceTool.cs");
+        var code = CodeOf(File.ReadAllText(file));
+        foreach (var word in Forbidden.Concat(ForbiddenInReader).Concat(ForbiddenForChecks).Concat(
+            ["Helper", "ShellExecute", "UseShellExecute", "AdjustTokenPrivileges", "EnablePrivileges", "Impersonate",
+                "InvokeMethod", "EvtSubscribe", "StartService", "RegisterTask", "SetValue", "CreateSubKey",
+                "FileStream", "File.Open", "Directory.", "Environment.", "DllImport", "LibraryImport", "Task.Run"]))
+        {
+            Assert.DoesNotContain(word, code, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.DoesNotMatch(@"(?i)\brunas\b", code);
+        Assert.Equal([typeof(PcMieru.Core.IRedactor)], Assert.Single(typeof(WindowsAdminGuidanceTool).GetConstructors())
+            .GetParameters().Select(parameter => parameter.ParameterType).ToArray());
     }
 
     [Fact]

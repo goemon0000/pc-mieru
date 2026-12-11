@@ -86,6 +86,7 @@ internal sealed class McpTools
         var bootDurationsTool = new WindowsBootDurationsTool(bootDurations, historyRedactor);
         var startupTool = new WindowsStartupTool(startup, historyRedactor);
         var defenderTool = new WindowsDefenderTool(defender, historyRedactor);
+        var adminGuidanceTool = new WindowsAdminGuidanceTool(historyRedactor);
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
         var offeredKinds = OfferedKindsFor(gpuOffered);
         var offeredList = string.Join(", ", offeredKinds.Select(static k => k.ToString().ToLowerInvariant()));
@@ -277,6 +278,13 @@ internal sealed class McpTools
                 WindowsDefenderTool.InputSchema(),
                 true,
                 defenderTool.Prepare),
+            new(
+                WindowsAdminGuidanceTool.Name,
+                "Windows administrator guidance",
+                "Read fixed Windows administrator guidance for local manual use.",
+                WindowsAdminGuidanceTool.InputSchema(),
+                false,
+                adminGuidanceTool.Prepare),
         ];
     }
 
