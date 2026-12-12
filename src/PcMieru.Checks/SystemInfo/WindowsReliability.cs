@@ -123,6 +123,7 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
         "Application Error", "Application Hang", ".NET Runtime", "Windows Error Reporting", "Microsoft-Windows-WER-SystemErrorReporting",
         "Microsoft-Windows-Kernel-Power", "Display", "nvlddmkm", "Service Control Manager",
         "Microsoft-Windows-WindowsUpdateClient", "Microsoft-Windows-Kernel-PnP", "MsiInstaller",
+        "EventLog", "Microsoft-Windows-UserPnp",
     ];
 
     private static (ReliabilityRecordFields, RowOrder) ProjectRecord(IWmiRow row, Value<string> time)

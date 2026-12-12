@@ -107,6 +107,8 @@ D3b の実機追記。通常権限で `Win32_PnPSignedDriver.DriverDate` の先�
 - ユーザー名・SID・コンピューター名、ローカル／UNC パス、IP／MAC、シリアル、デバイス ID、レジストリ値、コマンドライン、環境変数、タスクパス、ダンプ先、報告 GUID、Defender のリソースは公開しない。アプリ・モジュール・サービス等は固定の公開名辞書に合うもののみ表示名を返す。その他は型別の応答内参照（例 `service-1`）に置換。名前で照合する場合は同じ取得源内の安定した識別子を優先し、応答内でのみ一致を保つ。名前と番号の対応や生の識別子は応答後に破棄する。異なる取得源で同じ表示名を見ただけでは同一実体としない。
 - `FormatDescription`／`Message`、生 XML、WER の `P1…P10`、挿入文字列の配列、整形済みの例外本文は返さない。伏せ字対象の表記を網羅できず、任意の命令に見える文字列や長文を含み得るため。数値、時刻、固定列挙値、規定桁の KB・INF・版・エラーコードは厳密に検査。IP と紛らわしい版が最終伏せ字で隠れた場合は `notCollected/redacted`。未対応のイベント版は共通欄と `unsupported/schemaVersion` を返す。
 
+Application Error 1000 で実在を確認した公開モジュール名は `ucrtbase.dll`、`coreclr.dll`、`nvwgf2umx.dll`。信頼性記録の公開ソース名には、System ログで確認した `EventLog` と `Microsoft-Windows-UserPnp` を含む。公開名の完全一致は長さで除外せず、辞書外のアプリ・モジュール・サービス名は長さにかかわらず別名にする。
+
 ## 5. 管理者向け案内
 
 `docs/MCP-roadmap.md`「段 4」の取り決めでは操作提案の保管と人による実行は GUI の責務で、受け渡し・承認のプロトコルは計画段階。ここでは **人が手元で選ぶ説明用の提案** のみ返す。MCP は保存せず、GUI へ送らず、実行ボタンや承認トークンを作らない。`confirmed` は受け付けない。各提案は固定 `{id, category, kind:"manualCommand", requiresAdministrator:true, command, effect, instruction}`。`instruction` は選択言語の固定文。「必要な場合は、管理者として開いたターミナルでご自身で実行してください。」／“If needed, run this yourself in a terminal opened as administrator.” 表の補足も選択言語の文を `instruction` に付ける。

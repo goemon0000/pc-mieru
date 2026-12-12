@@ -246,6 +246,19 @@ public class CrashTimelineTests
     }
 
     [Theory]
+    [InlineData("UCRTBASE.DLL", "ucrtbase.dll")]
+    [InlineData("coreclr.dll", "coreclr.dll")]
+    [InlineData("nvwgf2umx.dll", "nvwgf2umx.dll")]
+    [InlineData("abcdefghijklmnop.dll", "module-1")]
+    public async Task Projects_only_verified_public_module_names(string raw, string expected)
+    {
+        var api = new FakeApi(new FakeEvent(App, AppError, 1000, 1, Now,
+            Data: [Text("explorer.exe"), Text(raw), Text("c0000005")]));
+        var report = await Read(api, Query with { Category = "application" });
+        Assert.Equal(expected, Assert.Single(report.Entries.Data!).Fields["module"].Data);
+    }
+
+    [Theory]
     [InlineData("Cross-process", "crossProcess")]
     [InlineData("Cross-thread;Activation", "crossThreadActivation")]
     [InlineData("Cross-thread; run anything", null)]

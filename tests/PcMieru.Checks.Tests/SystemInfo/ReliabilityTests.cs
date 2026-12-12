@@ -74,6 +74,16 @@ public sealed class ReliabilityTests
         Assert.Equal(0, report.Coverage[1].PartialCount);
     }
 
+    [Theory]
+    [InlineData("eventlog", "EventLog")]
+    [InlineData("microsoft-windows-userpnp", "Microsoft-Windows-UserPnp")]
+    public async Task Returns_verified_public_event_sources(string raw, string expected)
+    {
+        var reader = Reader(new Wmi((_, visit) => visit(Row(WmiUtc.Literal(Start), 1, raw, "System"))));
+        var report = (await reader.ReadAsync(Request with { Category = "records" }, default))!;
+        Assert.Equal(expected, Assert.Single(report.Records!.Value.Data!).Fields.SourceName.Data);
+    }
+
     [Fact]
     public async Task Empty_RAC_is_uncertain_and_bad_data_is_reported_separately()
     {
