@@ -328,13 +328,13 @@ internal sealed class MainForm : Form
             // (Parts Life's own start may be switching right now) the recovery says Busy: it is tried up to 3 more times, 5 seconds apart, in the background; still Busy = nothing this run, the journal
             // stays for the next start.
             var seam = _context.LogonSeam;
-            var delay = seam.RetryDelay ?? TimeSpan.FromSeconds(5);
+            var wait = seam.RetryWait ?? Task.Delay;
             RunSwitchResult? result = null;
             for (var attempt = 0; attempt <= 3; attempt++)
             {
                 if (attempt > 0)
                 {
-                    await Task.Delay(delay).ConfigureAwait(true);
+                    await wait(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
                 }
 
                 if (IsDisposed)

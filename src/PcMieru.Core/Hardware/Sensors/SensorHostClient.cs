@@ -102,11 +102,12 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
         }
     }
 
-    internal SensorHostClient(ISensorProcessFactory factory, SensorHostOptions options, Func<long>? nowMs = null)
+    internal SensorHostClient(ISensorProcessFactory factory, SensorHostOptions options, Func<long>? nowMs = null, TimeProvider? displayTime = null)
     {
         _factory = factory;
         _options = options;
         _nowMs = nowMs ?? (static () => Environment.TickCount64);
+        _displayTime = displayTime ?? TimeProvider.System;
         if (options.WatchdogInterval > TimeSpan.Zero)
         {
             _watchdog = new Timer(_ => Tick(), null, options.WatchdogInterval, options.WatchdogInterval);

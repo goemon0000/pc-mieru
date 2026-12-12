@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
@@ -676,10 +675,14 @@ public partial class DataAndPagesTests
             using var theme = new ThemeService(ThemeMode.Light);
             using var release = new ManualResetEventSlim();
             using var entered = new ManualResetEventSlim();
+            var readGuardExpired = 0;
             var old = new LiveSessionFixture(_ =>
             {
                 entered.Set();
-                release.Wait(TimeSpan.FromSeconds(15));
+                if (!release.Wait(TimeSpan.FromSeconds(30)))
+                {
+                    Volatile.Write(ref readGuardExpired, 1);
+                }
                 return LivePoint(first: false, watts: 987);
             });
             var opens = 0;
@@ -701,7 +704,7 @@ public partial class DataAndPagesTests
             Assert.Single(panel.Controls.Find("cpuLiveRows", false)).TextChanged += (_, _) => redraws++;
             try
             {
-                var transition = Stopwatch.StartNew();
+                // The transition must finish with the old read held, regardless of UI thread scheduling.
                 if (minimize)
                 {
                     form.WindowState = FormWindowState.Minimized;
@@ -711,7 +714,7 @@ public partial class DataAndPagesTests
                     Assert.True(form.ShowPage("overview"));
                 }
 
-                Assert.True(transition.Elapsed < TimeSpan.FromSeconds(1));
+                Assert.Equal(0, Volatile.Read(ref readGuardExpired));
                 Assert.Null(performance.CpuLive);
                 Assert.True(panel.IsDisposed);
                 Assert.False(old.Disposed);
@@ -778,21 +781,23 @@ public partial class DataAndPagesTests
             using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
             using var pump = new SnapshotPump(services);
             using var theme = new ThemeService(ThemeMode.Light);
-            using var release = new ManualResetEventSlim();
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var samples = new ConcurrentQueue<long>();
             var calls = 0;
+            var clock = new CpuSamplingClock();
             var context = new GuiContext(services, pump, theme, new GuiSettings())
             {
+                CpuLiveClock = clock.Read,
                 CpuLiveSessionFactory = () => new LiveSessionFixture(read =>
                 {
-                    samples.Enqueue(Stopwatch.GetTimestamp());
+                    samples.Enqueue(clock.Read());
                     return LivePoint(first: read == 1, watts: 50 + read);
                 }),
                 CpuThermalReader = _ =>
                 {
                     if (Interlocked.Increment(ref calls) == 1)
                     {
-                        release.Wait(TimeSpan.FromSeconds(15));
+                        release.Task.GetAwaiter().GetResult();
                     }
 
                     return CpuThermalZones.Format(unchecked((int)0x8004100C), false, [], DateTimeOffset.UtcNow);
@@ -804,20 +809,38 @@ public partial class DataAndPagesTests
                 form.Show();
                 context.Navigate("performance", argument: "cpu");
                 var performance = Assert.IsType<PerformancePage>(form.CurrentPage);
-                Assert.True(Ui.PumpUntil(() => Contains("52 W") && Contains("Timed out"), 4800));
-                Assert.True(Ui.PumpUntil(() => Contains("53 W"), 4800));
-                var points = samples.ToArray();
-                Assert.InRange(Stopwatch.GetElapsedTime(points[0], points[1]).TotalSeconds, 1.5, 3.0);
-                Assert.InRange(Stopwatch.GetElapsedTime(points[1], points[2]).TotalSeconds, 1.5, 3.0);
+                var start = clock.Read();
+                Assert.True(Ui.PumpUntil(() => Contains("Physical core 0") && Volatile.Read(ref calls) == 1));
+                // Advance the sampling clock after each delivered PDH result so worker scheduling cannot stretch the beat.
+                clock.Advance(performance.CpuLive, 1999);
+                Assert.False(Contains("Timed out"));
+                clock.Advance(performance.CpuLive, 1);
+                Assert.True(Ui.PumpUntil(() => Contains("52 W")));
+                Assert.False(Contains("Timed out"));
+                clock.Advance(performance.CpuLive, 1);
+                Assert.True(Contains("Timed out"));
+                clock.Advance(performance.CpuLive, 1999);
+                Assert.True(Ui.PumpUntil(() => Contains("53 W")));
+                Assert.Equal([start, start + 2000, start + 4000], samples.ToArray());
                 Assert.Equal(1, Volatile.Read(ref calls));
 
                 Assert.True(form.ShowPage("overview"));
                 Assert.True(form.ShowPage("performance"));
-                Assert.True(Ui.PumpUntil(() => Contains("Timed out")));
+                Assert.True(Ui.PumpUntil(() =>
+                {
+                    performance.CpuLive?.RefreshSampling();
+                    return Contains("Physical core 0");
+                }));
+                clock.Advance(performance.CpuLive, 2001);
+                Assert.True(Contains("Timed out"));
                 Assert.Equal(1, Volatile.Read(ref calls));
-                release.Set();
-                Assert.True(Ui.PumpUntil(() => Contains("WMI thermal zone class unavailable")));
-                Assert.True(Ui.PumpUntil(() => Contains("52 W")));
+                release.SetResult();
+                Assert.True(Ui.PumpUntil(() =>
+                {
+                    performance.CpuLive?.RefreshSampling();
+                    return Contains("WMI thermal zone class unavailable") && Contains("52 W");
+                }));
+                clock.Advance(performance.CpuLive, 2000);
                 Assert.True(Ui.PumpUntil(() => Contains("53 W")));
                 Assert.Equal(2, Volatile.Read(ref calls));
 
@@ -825,7 +848,7 @@ public partial class DataAndPagesTests
             }
             finally
             {
-                release.Set();
+                release.TrySetResult();
             }
         });
     }

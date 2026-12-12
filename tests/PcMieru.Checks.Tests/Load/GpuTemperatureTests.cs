@@ -295,12 +295,16 @@ public sealed class GpuTemperatureTests
 
     // ---- the reader: a deadline on every read ----
 
+    private static readonly TimeSpan ReaderGuard = TimeSpan.FromSeconds(30);
+
     private sealed class BlockingSource : IGpuTemperatureSource
     {
         private int _calls;
         private int _inside;
 
         public ManualResetEventSlim Gate { get; } = new(false);
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public int MaxConcurrent { get; private set; }
 
@@ -315,7 +319,8 @@ public sealed class GpuTemperatureTests
             {
                 if (n == 1)
                 {
-                    Gate.Wait(TimeSpan.FromSeconds(20));
+                    Entered.TrySetResult();
+                    Gate.Wait();
                     return GpuTemperatureSample.Of(99); // the late value: it must never reach anyone
                 }
 
@@ -331,7 +336,7 @@ public sealed class GpuTemperatureTests
     private static void WaitUntil(Func<bool> condition)
     {
         var sw = Stopwatch.StartNew();
-        while (!condition() && sw.Elapsed < TimeSpan.FromSeconds(30))
+        while (!condition() && sw.Elapsed < ReaderGuard)
         {
             Thread.Sleep(5);
         }
@@ -340,16 +345,16 @@ public sealed class GpuTemperatureTests
     }
 
     [Fact]
-    public void A_hung_read_hits_the_deadline_is_counted_and_never_awaited()
+    public async Task A_hung_read_hits_the_deadline_is_counted_and_never_awaited()
     {
         var source = new BlockingSource();
         using var reader = new GpuTemperatureReader(source);
         try
         {
-            // That the read was not awaited is shown by where the source is, not by a stopwatch: it answered TimedOut while the source is still inside
-            // its read, held shut until the finally below. (A bound on the time it took measured the machine: a CI VM once took 7 s for the 80 ms.)
-            var first = reader.Read(TimeSpan.FromMilliseconds(80), CancellationToken.None);
+            var first = await Task.Run(() => reader.Read(TimeSpan.FromMilliseconds(80), CancellationToken.None)).WaitAsync(ReaderGuard);
 
+            // The timeout can beat worker startup, so wait for the first read to enter before testing Busy and the call count.
+            await source.Entered.Task.WaitAsync(ReaderGuard);
             Assert.Equal(GpuTemperatureReadStatus.TimedOut, first.Status);
             Assert.False(source.Gate.IsSet);
             Assert.Equal(1, reader.AbandonedReads);
@@ -358,7 +363,7 @@ public sealed class GpuTemperatureTests
 
             // While the read is inside the source no second request is made: one thread in the library at most. Busy is answered before any wait
             // (a read that waited would have ended TimedOut, or with the late 99).
-            var second = reader.Read(TimeSpan.FromSeconds(10), CancellationToken.None);
+            var second = await Task.Run(() => reader.Read(TimeSpan.FromSeconds(10), CancellationToken.None)).WaitAsync(ReaderGuard);
             Assert.Equal(GpuTemperatureReadStatus.Busy, second.Status);
             Assert.False(source.Gate.IsSet);
             Assert.Equal(1, source.Calls);
@@ -379,16 +384,18 @@ public sealed class GpuTemperatureTests
     }
 
     [Fact]
-    public void A_wait_can_be_cancelled_and_the_cancelled_read_is_abandoned()
+    public async Task A_wait_can_be_cancelled_and_the_cancelled_read_is_abandoned()
     {
         var source = new BlockingSource();
         using var reader = new GpuTemperatureReader(source);
         using var cts = new CancellationTokenSource();
         try
         {
-            cts.CancelAfter(TimeSpan.FromMilliseconds(50));
-
-            var read = reader.Read(TimeSpan.FromSeconds(30), cts.Token);
+            // Cancel only after the blocked read has started, regardless of how late the reader worker runs.
+            var reading = Task.Run(() => reader.Read(ReaderGuard, cts.Token));
+            await source.Entered.Task.WaitAsync(ReaderGuard);
+            await cts.CancelAsync();
+            var read = await reading.WaitAsync(ReaderGuard);
 
             // The source is still shut and the deadline is 30 s: only the cancel can have ended the wait.
             Assert.Equal(GpuTemperatureReadStatus.Cancelled, read.Status);
@@ -438,7 +445,7 @@ public sealed class GpuTemperatureTests
     }
 
     [Fact]
-    public void A_hung_real_reader_under_the_watch_ends_the_run_as_unavailable_in_bounded_time()
+    public async Task A_hung_real_reader_under_the_watch_ends_the_run_as_unavailable_in_bounded_time()
     {
         // The reader and the watch together, on a real clock with small numbers: the run ends by the missing-reading rule, not by waiting.
         var source = new BlockingSource();
@@ -447,8 +454,8 @@ public sealed class GpuTemperatureTests
         var watch = new GpuTemperatureWatch(reader, new RealLoadClock(), state);
         try
         {
-            // The start check is the first call and it is the one that hangs: no valid reading, so there is no start.
-            var check = watch.CheckStart(TimeSpan.FromMilliseconds(80), CancellationToken.None);
+            // Keep the source held until the start check returns, with a guard in case the deadline path breaks.
+            var check = await Task.Run(() => watch.CheckStart(TimeSpan.FromMilliseconds(80), CancellationToken.None)).WaitAsync(ReaderGuard);
 
             Assert.Equal(GpuStartCheckResult.NoReading, check.Result);
             Assert.False(state.TryPermitDispatch());

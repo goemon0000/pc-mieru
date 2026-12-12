@@ -24,7 +24,7 @@ public sealed class LogonSwitchTests
         private readonly IDisposable _locale;
         private readonly bool? _auto;
 
-        public Rig(string roamingRoot, TimeSpan? retryDelay = null)
+        public Rig(string roamingRoot, Func<TimeSpan, Task>? retryWait = null)
         {
             _locale = Harness.Locale(Language.En);
             _auto = Dialogs.AutoAnswer;
@@ -39,7 +39,7 @@ public sealed class LogonSwitchTests
                 LogonStore = Store,
                 PartyExePath = ExePath,
                 PartyLauncherOverride = new PartyLauncher(() => false, _ => true, (_, _) => true),
-                LogonSeam = new LogonSeams(FileExists: _ => true, LockName: LockName, LockWait: TimeSpan.FromMilliseconds(50), RetryDelay: retryDelay ?? TimeSpan.Zero),
+                LogonSeam = new LogonSeams(FileExists: _ => true, LockName: LockName, LockWait: TimeSpan.FromMilliseconds(50), RetryWait: retryWait),
             };
             Page = new SettingsPage(Context);
             Store.SeedRun(RunSwitch.OldName, OldCommand);
@@ -253,19 +253,32 @@ public sealed class LogonSwitchTests
         Ui.Run(ui =>
         {
             using var roaming = new Ui.TempRoot();
-            using var rig = new Rig(roaming.Path, retryDelay: TimeSpan.FromMilliseconds(100));
+            var retry = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var rig = new Rig(roaming.Path, retryWait: delay =>
+            {
+                retry.TrySetResult(delay);
+                return resume.Task;
+            });
             rig.MakeStuckJournal();
             using var form = new MainForm(rig.Context);
             _ = form.Handle;
-            var held = RunSwitchLock.TryAcquire(rig.LockName, TimeSpan.Zero);
-            Assert.NotNull(held);
-
-            var done = form.RecoverLogonAsync();
-            var watch = Stopwatch.StartNew();
-            Assert.True(ui.Until(() => watch.ElapsedMilliseconds >= 120));
-            Assert.False(done.IsCompleted, "the first try found the lock busy and the recovery is waiting for the next one");
-            Assert.False(rig.Context.LogonNeedsCheck);
-            held!.Dispose();
+            Task done;
+            try
+            {
+                using var held = RunSwitchLock.TryAcquire(rig.LockName, TimeSpan.Zero);
+                Assert.NotNull(held);
+                done = form.RecoverLogonAsync();
+                // The retry signal proves that an attempt saw Busy before the test lets go of the lock.
+                Assert.True(ui.Until(() => retry.Task.IsCompleted));
+                Assert.Equal(TimeSpan.FromSeconds(5), retry.Task.GetAwaiter().GetResult());
+                Assert.False(done.IsCompleted);
+                Assert.False(rig.Context.LogonNeedsCheck);
+            }
+            finally
+            {
+                resume.TrySetResult();
+            }
 
             Assert.True(ui.Until(() => done.IsCompleted));
             Assert.True(rig.Context.LogonNeedsCheck, "a later try got the lock and found the journal that needs a check");
@@ -278,7 +291,12 @@ public sealed class LogonSwitchTests
         Ui.Run(ui =>
         {
             using var roaming = new Ui.TempRoot();
-            using var rig = new Rig(roaming.Path, retryDelay: TimeSpan.FromMilliseconds(10));
+            var retryDelays = new List<TimeSpan>();
+            using var rig = new Rig(roaming.Path, retryWait: delay =>
+            {
+                retryDelays.Add(delay);
+                return Task.CompletedTask;
+            });
             rig.MakeStuckJournal();
             var before = rig.Store.Calls.Count;
             using var form = new MainForm(rig.Context);
@@ -291,7 +309,9 @@ public sealed class LogonSwitchTests
                 var done = form.RecoverLogonAsync();
                 Assert.True(ui.Until(() => done.IsCompleted));
 
-                Assert.True(watch.ElapsedMilliseconds >= 3 * 10 + 3 * 40, "it waited for the lock on each of its four tries: " + watch.ElapsedMilliseconds + " ms");
+                Assert.Equal(Enumerable.Repeat(TimeSpan.FromSeconds(5), 3), retryDelays);
+                // Keep the original 150 ms floor for four 50 ms lock waits with retries that return immediately.
+                Assert.True(watch.ElapsedMilliseconds >= 150, "it waited for the lock on each of its four tries: " + watch.ElapsedMilliseconds + " ms");
                 Assert.False(rig.Context.LogonNeedsCheck);
                 Assert.True(File.Exists(rig.Journal));
                 Assert.Equal(before, rig.Store.Calls.Count);   // nothing was read or written while the lock was not ours
