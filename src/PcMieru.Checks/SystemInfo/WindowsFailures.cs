@@ -32,6 +32,7 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
     private const string EventLog = "windowsEventLog";
     private const int ChannelLimit = 128;
     internal const int WmiLimit = 256;
+    private const int StateScanLimit = 1024;
 
     public Task<WindowsFailures?> ReadAsync(FailuresQuery query, CancellationToken cancellationToken) =>
         lane.RunAsync(() => Read(query, cancellationToken));
@@ -118,6 +119,10 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
                 issue = WmiIssue(reading);
             }
             var found = scan?.Seal() ?? [];
+            if (issue == "scanLimit" && found.Length == matches.Count)
+            {
+                issue = null;
+            }
             if (scan is not null || issue is not null)
             {
                 coverage.Add(new(source, issue is null ? Value.Ok(found.Length, source) : Missing<int>(source, issue),
@@ -262,7 +267,7 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
                 {
                     _rows.TryAdd(projected.Key, projected);
                 }
-                return ++_scanned < WmiLimit;
+                return ++_scanned < StateScanLimit && _rows.Count < matches.Count;
             }
         }
 

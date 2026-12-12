@@ -65,7 +65,7 @@ public sealed class FailuresTests
     {
         var api = new FakeApi(Oldest(), Event(id, 1, [Text("Windows Search")]));
         var wmi = new ReliabilityTests.Wmi((_, visit) =>
-            Assert.True(visit(State("WSearch", "Running", "Auto", 0u, "Windows Search"))));
+            Assert.False(visit(State("WSearch", "Running", "Auto", 0u, "Windows Search"))));
         var report = (await Reader(api, wmi).ReadAsync(Request, default))!;
         var failure = Assert.Single(report.Events.Data!);
         Assert.Equal("Event/EventData/Data[@Name='param2']", Assert.Single(
@@ -92,11 +92,10 @@ public sealed class FailuresTests
     }
 
     [Fact]
-    public async Task Driver_rows_are_linked_to_their_latest_failure_and_wmi_scan_is_bounded()
+    public async Task Driver_rows_are_linked_to_their_latest_failure_and_stop_after_all_matches()
     {
         var api = new FakeApi(Oldest(), Event(7026, 1, [Text("firstDriver\r\nsecondDriver")]),
             Event(7026, 2, [Text("secondDriver")]), Event(7000, 3), Event(7045, 4));
-        var count = 0;
         var wmi = new ReliabilityTests.Wmi((query, visit) =>
         {
             if (query == DriverDateScan.Select)
@@ -104,13 +103,9 @@ public sealed class FailuresTests
                 return;
             }
             Assert.True(visit(State("secondDriver", "Running", "System", 0u)));
-            Assert.True(visit(State("firstDriver", "unrecognized", null, 5u)));
-            for (count = 3; count <= 500 && visit(State("unmatched", "Stopped", "Boot", 0u)); count++)
-            {
-            }
+            Assert.False(visit(State("firstDriver", "unrecognized", null, 5u)));
         });
         var report = (await Reader(api, wmi).ReadAsync(Request with { Category = "driver" }, default))!;
-        Assert.Equal(256, count);
         Assert.Equal(["SELECT Name, State, StartMode, ExitCode FROM Win32_SystemDriver", DriverDateScan.Select], wmi.Queries);
         Assert.All(report.Events.Data!, row => Assert.Equal(7026, row.EventId));
         var states = report.Current!.Value.Data!;
@@ -119,12 +114,47 @@ public sealed class FailuresTests
         Assert.Equal(2, states.Select(row => row.Fields.Name.Data).Distinct().Count());
         Assert.Contains(states, row => row.Fields.State.Detail == "invalidField" && row.Fields.StartMode.Detail == "fieldMissing");
         Assert.Contains(states, row => row.Fields.State.Data == "running");
-        Assert.Equal("scanLimit", report.Coverage[^2].Read.Detail);
-        Assert.Equal(2, report.Coverage[^2].PartialCount);
+        Assert.True(report.Coverage[^2].Complete);
+        Assert.Equal(2, report.Coverage[^2].Read.Data);
+        Assert.Null(report.Coverage[^2].PartialCount);
         Assert.Null(report.Coverage[^2].OldestAvailableUtc);
         Assert.Empty(report.DriverDates!.Value.Data!);
         Assert.True(report.Coverage[^1].Complete);
-        Assert.True(report.Truncated);
+        Assert.False(report.Truncated);
+    }
+
+    [Theory]
+    [InlineData(500, 400, 0, 400, 1, true)]
+    [InlineData(500, 3, 5, 5, 2, true)]
+    [InlineData(1100, 3, 1050, 1024, 1, false)]
+    public async Task Service_state_scan_stops_at_last_match_or_cap(int size, int first, int second,
+        int expectedVisits, int expectedMatches, bool complete)
+    {
+        var rows = Enumerable.Range(1, size).Select(index => State("service", "Running", "Auto", 0u,
+            index == first ? "First Service" : index == second ? "Second Service" : "Unmatched"));
+        var visits = 0;
+        var executor = new FakeWmiExecutor((_, visit) =>
+        {
+            foreach (var row in rows)
+            {
+                visits++;
+                if (!visit(row))
+                {
+                    break;
+                }
+            }
+        });
+        var api = new FakeApi(second == 0
+            ? [Oldest(), Event(7000, 1, [Text("First Service")])]
+            : [Oldest(), Event(7000, 1, [Text("First Service")]), Event(7000, 2, [Text("Second Service")])]);
+
+        var report = (await Reader(api, executor).ReadAsync(Request, default))!;
+
+        Assert.Equal(expectedVisits, visits);
+        Assert.Equal(expectedMatches, report.Current!.Value.Data!.Length);
+        Assert.All(report.Current.Value.Data!, row => Assert.Equal("running", row.Fields.State.Data));
+        Assert.Equal(complete, report.Coverage[^1].Complete);
+        Assert.Equal(!complete, report.Warnings.Any(warning => warning.Code == "scanLimit"));
     }
 
     [Fact]
