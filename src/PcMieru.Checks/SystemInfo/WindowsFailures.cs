@@ -14,7 +14,10 @@ public sealed record FailuresQuery(DateTime TakenAtUtc, DateTime StartUtc, DateT
 public sealed record FailureStateFields(Value<string> Name, Value<string> State, Value<string> StartMode, Value<uint> ExitCode);
 public sealed record FailureState(string Ref, string Kind, string EventRef, FailureStateFields Fields);
 public sealed record FailureCoverage(string Source, Value<int> Read, Value<string>? OldestAvailableUtc, bool Complete,
-    string[] Reasons, int? PartialCount);
+    string[] Reasons, int? PartialCount)
+{
+    public string? CompleteFromUtc { get; init; }
+}
 public sealed record WindowsFailures(string TakenAtUtc, TimelineWindow Window, Value<TimelineEntry[]> Events,
     Value<FailureState[]>? Current, FailureCoverage[] Coverage, bool Truncated, TimelineWarning[] Warnings)
 {
@@ -83,7 +86,10 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
         var coverage = sources.Select(result =>
         {
             var item = CrashTimelineReader.Coverage(result);
-            return new FailureCoverage(item.Source, item.Read, item.OldestAvailableUtc, item.Complete, item.Reasons, item.PartialCount);
+            return new FailureCoverage(item.Source, item.Read, item.OldestAvailableUtc, item.Complete, item.Reasons, item.PartialCount)
+            {
+                CompleteFromUtc = item.CompleteFromUtc,
+            };
         }).ToList();
         var eventReasons = sources.SelectMany(source => source.Reasons).ToArray();
         var eventValue = entries.Length > 0 || eventReasons.Length == 0 ? Value.Ok(entries, EventLog)

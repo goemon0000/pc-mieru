@@ -147,7 +147,8 @@ internal sealed class BootDurationsReader(DiagnosticEventReader events, Diagnost
         var resultLimit = candidates.Length > entries.Length;
         var warningCodes = resultLimit ? [.. coverage.Reasons, "resultLimit"] : coverage.Reasons;
         return new(TimelineFormat.Utc(query.TakenAtUtc), TimelineFormat.Window(window), entryValue,
-            [new(coverage.Source, read, coverage.OldestAvailableUtc, coverage.Complete, coverage.Reasons, coverage.PartialCount)],
+            [new(coverage.Source, read, coverage.OldestAvailableUtc, coverage.Complete, coverage.Reasons, coverage.PartialCount)
+                { CompleteFromUtc = coverage.CompleteFromUtc }],
             resultLimit || coverage.Reasons.Any(reason => reason is "scanLimit" or "payloadTooLarge"),
             warningCodes.Select(CrashTimelineReader.Warning).ToArray(),
             coverage.Reasons.Contains("accessDenied", StringComparer.Ordinal) ? "boot_log_recent" : null);

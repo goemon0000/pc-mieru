@@ -135,7 +135,7 @@ internal sealed class DefenderReader(ManagementWmiReader wmi, DiagnosticEventRea
                 read = Value.NotCollected<int>(eventCoverage.Source, "logDisabled");
             }
             coverage.Add(new(eventCoverage.Source, read, eventCoverage.OldestAvailableUtc, eventCoverage.Complete,
-                eventCoverage.Reasons, eventCoverage.PartialCount));
+                eventCoverage.Reasons, eventCoverage.PartialCount) { CompleteFromUtc = eventCoverage.CompleteFromUtc });
             var candidates = CrashTimelineReader.Unique([observed]).OrderByDescending(row => row.Time)
                 .ThenBy(row => row, CrashTimelineReader.EventOrder).ToArray();
             var eventRows = candidates.Take(query.Limit).Select((row, index) => new DefenderEvent(

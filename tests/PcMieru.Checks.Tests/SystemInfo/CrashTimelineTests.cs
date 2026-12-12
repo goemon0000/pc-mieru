@@ -154,6 +154,25 @@ public class CrashTimelineTests
     }
 
     [Fact]
+    public void Event_quota_reports_the_128th_timestamp_in_the_reading_group()
+    {
+        var events = Enumerable.Range(1, 200).Select(i => new FakeEvent(SystemLog, Scm, 7000, (ulong)i, Now.AddSeconds(-i)));
+        var api = new FakeApi([.. events]);
+        var window = new EventWindow(Query.StartUtc, Query.EndUtc);
+        // The channel's separate oldest-record check also counts toward the budget.
+        var scan = new EventScan(Assert.Single(DiagnosticEventFields.Failures("service")), 129);
+        var reader = new DiagnosticEventReader(api);
+        reader.Read(scan, window, true, TimelineCategory.All, new EventAliases(),
+            QueryTest.Deadline(new ManualTimeProvider()), new LaneJob(), default);
+
+        var coverage = CrashTimelineReader.Coverage(scan.Progress.Seal(SystemLog, "failures", window.StartUtc, null));
+        Assert.Contains("scanLimit", coverage.Reasons);
+        Assert.Equal(TimelineFormat.Utc(Now.AddSeconds(-128)), coverage.CompleteFromUtc);
+        Assert.Equal(129, api.Fetched[SystemLog]);
+        Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Fact]
     public async Task A_blocked_render_keeps_the_lane_and_discards_late_records()
     {
         using var entered = new ManualResetEventSlim();

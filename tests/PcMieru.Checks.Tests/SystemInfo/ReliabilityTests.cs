@@ -152,7 +152,32 @@ public sealed class ReliabilityTests
             Assert.False(coverage.Complete);
             Assert.Equal("scanLimit", coverage.Read.Detail);
             Assert.Equal(256, coverage.PartialCount);
+            Assert.Contains("orderUnverified", coverage.Reasons);
+            Assert.Null(coverage.CompleteFromUtc);
         });
+        Assert.Contains(report.Warnings, warning => warning.Code == "orderUnverified");
+    }
+
+    [Fact]
+    public async Task Scan_limit_reports_the_oldest_scanned_time_for_newest_first_rows()
+    {
+        var reader = Reader(new Wmi((_, visit) =>
+        {
+            for (var i = 0; i < 300; i++)
+            {
+                var stamp = WmiUtc.Literal(Start.AddSeconds(300 - i / 2));
+                if (!visit(Row(stamp, (uint)i)))
+                {
+                    break;
+                }
+            }
+        }));
+        var report = (await reader.ReadAsync(Request with { Category = "records", Limit = 2 }, default))!;
+        var coverage = Assert.Single(report.Coverage);
+        Assert.Equal("scanLimit", coverage.Read.Detail);
+        Assert.Equal(256, coverage.PartialCount);
+        Assert.Equal(TimelineFormat.Utc(Start.AddSeconds(173)), coverage.CompleteFromUtc);
+        Assert.DoesNotContain("orderUnverified", coverage.Reasons);
     }
 
     [Fact]
