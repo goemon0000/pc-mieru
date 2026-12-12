@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using PcMieru.Checks.SystemInfo;
 using PcMieru.Core;
@@ -154,21 +155,63 @@ public class CrashTimelineTests
     }
 
     [Fact]
-    public void Event_quota_reports_the_128th_timestamp_in_the_reading_group()
+    public void Event_quota_continuation_includes_unread_rows_at_the_cutoff()
     {
-        var events = Enumerable.Range(1, 200).Select(i => new FakeEvent(SystemLog, Scm, 7000, (ulong)i, Now.AddSeconds(-i)));
-        var api = new FakeApi([.. events]);
+        var cutoff = Now.AddSeconds(-128);
+        var events = Enumerable.Range(1, 200)
+            .Select(i => new FakeEvent(SystemLog, Scm, 7000, (ulong)i, i == 129 ? cutoff : Now.AddSeconds(-i)));
+        var api = new FakeApi([.. events]) { FilterWindow = true };
         var window = new EventWindow(Query.StartUtc, Query.EndUtc);
         // The channel's separate oldest-record check also counts toward the budget.
-        var scan = new EventScan(Assert.Single(DiagnosticEventFields.Failures("service")), 129);
+        var selection = Assert.Single(DiagnosticEventFields.Failures("service"));
+        var scan = new EventScan(selection, 129);
         var reader = new DiagnosticEventReader(api);
         reader.Read(scan, window, true, TimelineCategory.All, new EventAliases(),
             QueryTest.Deadline(new ManualTimeProvider()), new LaneJob(), default);
 
-        var coverage = CrashTimelineReader.Coverage(scan.Progress.Seal(SystemLog, "failures", window.StartUtc, null));
+        var first = scan.Progress.Seal(SystemLog, "failures", window.StartUtc, null);
+        var coverage = CrashTimelineReader.Coverage(first);
         Assert.Contains("scanLimit", coverage.Reasons);
-        Assert.Equal(TimelineFormat.Utc(Now.AddSeconds(-128)), coverage.CompleteFromUtc);
+        Assert.Equal(TimelineFormat.Utc(cutoff.AddTicks(1)), coverage.CompleteFromUtc);
         Assert.Equal(129, api.Fetched[SystemLog]);
+        Assert.Equal(0, api.OpenHandles);
+
+        var end = DateTime.Parse(coverage.CompleteFromUtc!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        var next = new EventScan(selection, 129);
+        reader.Read(next, window with { EndUtc = end }, true, TimelineCategory.All, new EventAliases(),
+            QueryTest.Deadline(new ManualTimeProvider()), new LaneJob(), default);
+        var continuation = next.Progress.Seal(SystemLog, "failures", window.StartUtc, null);
+        Assert.Equal([128ul, 129ul], continuation.Events.Where(row => row.Time == cutoff).Select(row => row.Number));
+        Assert.Equal([128ul], continuation.Events.Select(row => row.Number).Intersect(first.Events.Select(row => row.Number)));
+        Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Theory]
+    [InlineData(EventLogFlags.ErrorTimeout, "deadlineExceeded")]
+    [InlineData(1117, "readFailed")]
+    [InlineData(5, "accessDenied")]
+    public void Next_error_in_one_group_suppresses_the_cutoff_from_another_group(int error, string reason)
+    {
+        var api = new FakeApi(
+            new(SystemLog, "Other", 99, 1, Query.StartUtc),
+            new(SystemLog, UpdateProvider, 19, 2, Now, Data: [Text("update")]),
+            new(SystemLog, UpdateProvider, 19, 3, Now.AddSeconds(-1), Data: [Text("update")]),
+            new(SystemLog, UpdateProvider, 19, 4, Now.AddSeconds(-2), Data: [Text("update")]),
+            new(SystemLog, Scm, 7045, 5, Now))
+        {
+            NextErrorAtEnd = xpath => xpath.Contains(Scm, StringComparison.Ordinal) ? error : EventLogFlags.ErrorNoMoreItems,
+        };
+        var window = new EventWindow(Query.StartUtc, Query.EndUtc);
+        var scan = new EventScan(DiagnosticEventFields.Context.Single(source => source.Channel == SystemLog), 5);
+        new DiagnosticEventReader(api).Read(scan, window, true, TimelineCategory.All, new EventAliases(),
+            QueryTest.Deadline(new ManualTimeProvider()), new LaneJob(), default);
+
+        var result = scan.Progress.Seal(SystemLog, "context", window.StartUtc, null);
+        var coverage = CrashTimelineReader.Coverage(result);
+        Assert.Equal([2ul, 3ul, 5ul], result.Events.Select(row => row.Number));
+        Assert.Contains("scanLimit", coverage.Reasons);
+        Assert.Contains(reason, coverage.Reasons);
+        Assert.Null(coverage.CompleteFromUtc);
         Assert.Equal(0, api.OpenHandles);
     }
 
@@ -336,11 +379,13 @@ public class CrashTimelineTests
 
     internal sealed class FakeApi(params FakeEvent[] rows) : IDiagnosticEventApi
     {
-        private sealed record Cursor(string Channel, Queue<FakeEvent> Events);
+        private sealed record Cursor(string Channel, string XPath, Queue<FakeEvent> Events);
         private readonly Dictionary<nint, object> _handles = [];
         private nint _next;
         public string? Denied { get; init; }
         public string? Disabled { get; init; }
+        public bool FilterWindow { get; init; }
+        public Func<string, int>? NextErrorAtEnd { get; init; }
         public Action<FakeEvent>? BeforePayload { get; init; }
         public int OpenHandles => _handles.Count;
         public int MaxBatch { get; private set; }
@@ -376,8 +421,15 @@ public class CrashTimelineTests
                 events = events.Where(row => xpath.Contains(FormattableString.Invariant($"EventID={row.Id})"), StringComparison.Ordinal)
                     || xpath.Contains(FormattableString.Invariant($"EventID={row.Id} "), StringComparison.Ordinal))
                     .OrderByDescending(row => row.Time);
+                if (FilterWindow)
+                {
+                    var bounds = xpath[xpath.IndexOf("TimeCreated[", StringComparison.Ordinal)..].Split('\'');
+                    var start = DateTime.Parse(bounds[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                    var end = DateTime.Parse(bounds[3], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                    events = events.Where(row => row.Time >= start && row.Time < end);
+                }
             }
-            resultSet = Hold(new Cursor(channel, new Queue<FakeEvent>(events)));
+            resultSet = Hold(new Cursor(channel, xpath, new Queue<FakeEvent>(events)));
             return 0;
         }
 
@@ -392,7 +444,7 @@ public class CrashTimelineTests
                 events[returned++] = Hold(row);
             }
             Fetched[cursor.Channel] = Fetched.GetValueOrDefault(cursor.Channel) + returned;
-            return returned == 0 ? 259 : 0;
+            return returned == 0 ? NextErrorAtEnd?.Invoke(cursor.XPath) ?? EventLogFlags.ErrorNoMoreItems : 0;
         }
 
         public int CreateContext(string[] paths, out nint context)

@@ -66,13 +66,14 @@ internal sealed class EventReadProgress
         }
     }
 
-    public void Reason(string issue)
+    public void Reason(string issue, bool boundaryUnknown = false)
     {
         lock (_sync)
         {
             if (!_sealed)
             {
                 _reasons.Add(issue);
+                _boundaryUnknown |= boundaryUnknown;
             }
         }
     }
@@ -99,10 +100,11 @@ internal sealed class EventReadProgress
             }
             _reasons.Add("scanLimit");
             _boundaryUnknown |= oldestScanned is null;
-            // Coverage is shared by the channel and phase, so use the newest cutoff across its groups.
-            if (_completeFrom is null || oldestScanned > _completeFrom)
+            // Rows at the cutoff may remain unread. Use the newest boundary across the channel's groups.
+            var boundary = oldestScanned?.AddTicks(1);
+            if (_completeFrom is null || boundary > _completeFrom)
             {
-                _completeFrom = oldestScanned;
+                _completeFrom = boundary;
             }
         }
     }
@@ -313,7 +315,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                     }
                     else
                     {
-                        progress.Reason(Reason(error));
+                        progress.Reason(Reason(error), boundaryUnknown: true);
                     }
                     scan.Remaining[groupIndex] = 0;
                 }

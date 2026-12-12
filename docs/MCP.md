@@ -99,7 +99,7 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 | `get_windows_defender` | `category`（status / detections / all・既定 all）、`startUtc`・`endUtc`（既定 7 日・最大 30 日）、`limit`（1〜50・既定 20）。status では期間と件数を省略 | 保護・定義の状態、検出履歴と対処イベント |
 | `get_windows_admin_guidance` | `category`（securityLog / systemFiles / componentStore / energy / bootLog / all・既定 all）、`language`（ja / en・既定 ja） | 管理者が手元で実行するための固定案内。ツールは案内文だけを返す |
 
-Windows 診断の期間を指定する場合、UTC の `Z` 形式で `startUtc` と `endUtc` を一緒に渡します。空の一覧は `coverage` で取得範囲を確認してください。`completeFromUtc` があれば `endUtc` に渡して古い範囲を照会できます。`accessDenied` の場合は `get_windows_admin_guidance` の該当する案内（起動ログなら `boot_log_recent`）を確認できます。
+Windows 診断の期間を指定する場合、UTC の `Z` 形式で `startUtc` と `endUtc` を一緒に渡します。空の一覧は `coverage` で取得範囲を確認してください。`completeFromUtc` があれば `endUtc` に渡して古い範囲を照会できます。読み取りが止まった境界の時刻の行は重なることがあります。`accessDenied` の場合は `get_windows_admin_guidance` の該当する案内（起動ログなら `boot_log_recent`）を確認できます。
 
 ### `get_parts_life`（パーツぐらしの保存を読む）
 

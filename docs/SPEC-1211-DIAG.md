@@ -149,9 +149,9 @@ Application Error 1000 で実在を確認した公開モジュール名は `ucrt
 | 言語やイベント版の差 | 名前付き欄・既知版・数値だけで判定。SCM の挿入欄が `%%` 形式やローカライズ済み本文しかなく、検査済みの数値形式に合わなければコードを欠けとする。翻訳辞書とロケール依存パースに頼らない |
 | 値未生成・対象外・不正形式 | `notCollected/fieldMissing`、`notCollected/neverUpdated`、`notCollected/redacted`、`unsupported/schemaVersion`、`error/invalidField`。Defender の false や正規の終了コード0を欠けにしない |
 
-イベントログで読み取り枠を使い切った場合、時刻を確認できた読み取り単位の最古時刻を、coverage の任意文字列 `completeFromUtc`（UTC `Z` 形式）で返す。チャネル・フェーズ内の複数の群で枠を使い切った場合は、それらの境界のうち最も新しい時刻を採用する。周辺フェーズでは `queriedWindows` も参照する。信頼性 WMI は枠を使い切り、走査時刻が単調非増加だったときだけ `completeFromUtc` を返す。逆転や時刻欠けがある場合は `scanLimit` に加え `orderUnverified` を返す。
+イベントログで読み取り枠を使い切った場合、時刻を確認できた読み取り単位の最古時刻の 1 tick（100 ns）後を、coverage の任意文字列 `completeFromUtc`（UTC `Z` 形式）で返す。チャネル・フェーズ内の複数の群で枠を使い切った場合は、それらの境界のうち最も新しい時刻を採用する。群の照会や読み取りがエラーで終わった場合は、その coverage の境界を省略して理由を返す。周辺フェーズでは `queriedWindows` も参照する。信頼性 WMI は枠を使い切り、走査時刻が単調非増加だったときだけ、最後に走査した時刻の 1 tick 後を `completeFromUtc` として返す。逆転や時刻欠けがある場合は `scanLimit` に加え `orderUnverified` を返す。
 
-続きを照会するには `completeFromUtc` を `endUtc` に指定し、`startUtc` も合わせて指定する。`endUtc` は排他的なので、境界と同時刻の行も確認する場合は境界を含む窓で照会する。境界は読み取った範囲を示し、保持状況・返却件数・別の取得源の欠けは各 coverage と警告で確認する。
+読み取り範囲は `completeFromUtc` 以降が完全となる。続きを照会するには `completeFromUtc` を排他的な `endUtc` に指定し、`startUtc` も合わせて指定する。読み取りが止まった境界の時刻の行は重なることがある。保持状況・返却件数・別の取得源の欠けは各 coverage と警告で確認する。
 
 ## 8. 実装の段割り
 

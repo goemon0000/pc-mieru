@@ -98,7 +98,8 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
             {
                 if (result.OrderVerified && result.LastScanned is { } cutoff)
                 {
-                    completeFromUtc = TimelineFormat.Utc(cutoff);
+                    // The scan may have stopped in the middle of rows sharing this timestamp.
+                    completeFromUtc = TimelineFormat.Utc(cutoff.AddTicks(1));
                 }
                 else
                 {
