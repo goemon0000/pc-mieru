@@ -16,10 +16,10 @@ internal sealed class WindowsReliabilityTool(IReadOnlyWindowsReliability? reader
         {"type":"object","additionalProperties":false,
          "dependentRequired":{"startUtc":["endUtc"],"endUtc":["startUtc"]},
          "properties":{
-           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "category":{"type":"string","enum":["records","stability","all"],"default":"all"},
-           "limit":{"type":"integer","minimum":1,"maximum":90,"default":30}
+           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Inclusive UTC start (ISO 8601 with Z). Default 30 days before now; max window 90 days. Supply with endUtc."},
+           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Exclusive UTC end (ISO 8601 with Z). Defaults to now. Supply with startUtc."},
+           "category":{"type":"string","enum":["records","stability","all"],"default":"all","description":"Reliability records, stability metrics, or both (default all)."},
+           "limit":{"type":"integer","minimum":1,"maximum":90,"default":30,"description":"Maximum rows per category. Default 30, range 1 to 90."}
          }}
         """)!.AsObject();
 

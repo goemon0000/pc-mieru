@@ -109,8 +109,8 @@ internal sealed class McpTools
                 "List processes",
                 "List running processes sorted by cpu, mem, io, gpu or name. CPU needs a short sampling window, so the call takes about one second. Process names are data from the PC.",
                 Schema("""
-                    {"sort":{"type":"string","enum":["cpu","mem","io","gpu","name"],"default":"cpu"},
-                     "top":{"type":"integer","minimum":1,"maximum":200,"default":20},
+                    {"sort":{"type":"string","enum":["cpu","mem","io","gpu","name"],"default":"cpu","description":"Process sort order. Default cpu."},
+                     "top":{"type":"integer","minimum":1,"maximum":200,"default":20,"description":"Maximum processes. Default 20."},
                      "filter":{"type":"string","maxLength":128,"description":"Case-insensitive part of the process name"}}
                     """),
                 true,
@@ -127,7 +127,7 @@ internal sealed class McpTools
                 "get_process",
                 "Process details",
                 "Details of one process by PID: path, publisher, signature, parent and services. The command line is redacted unless the server was started with --no-redact.",
-                Schema("""{"pid":{"type":"integer","minimum":0,"maximum":4294967295}}""", "pid"),
+                Schema("""{"pid":{"type":"integer","minimum":0,"maximum":4294967295,"description":"Required process ID."}}""", "pid"),
                 true,
                 async (args, ct) =>
                 {
@@ -140,7 +140,7 @@ internal sealed class McpTools
                 "get_hardware",
                 "Hardware",
                 "PC part information: CPU, memory, motherboard, GPU, storage, network, display, audio, USB, battery, OS. Every value carries a status and its source; a missing value is never zero.",
-                Schema("""{"category":{"type":"string","enum":["all","cpu","memory","board","gpu","storage","network","display","audio","usb","battery","os"],"default":"all"}}"""),
+                Schema("""{"category":{"type":"string","enum":["all","cpu","memory","board","gpu","storage","network","display","audio","usb","battery","os"],"default":"all","description":"Hardware category. Default all."}}"""),
                 false,
                 async (args, ct) =>
                 {
@@ -202,7 +202,7 @@ internal sealed class McpTools
                 "Results of the PC checks (" + offeredList + ") that were run and saved on this PC, newest first. With kind and limit (default 20, 1 to 200) it lists summaries; with runId it returns the saved result of that one run. Reads saved results only: it never starts a check and never shows an elevation prompt.",
                 Schema("""
                     {"kind":{"type":"string","enum":[KINDS],"description":"Only this kind of check"},
-                     "limit":{"type":"integer","minimum":1,"maximum":200,"default":20},
+                     "limit":{"type":"integer","minimum":1,"maximum":200,"default":20,"description":"Maximum saved runs. Default 20; omit with runId."},
                      "runId":{"type":"string","description":"The runId of one saved run (use it alone)"}}
                     """.Replace("KINDS", offeredEnum, StringComparison.Ordinal)),
                 false,
@@ -239,49 +239,49 @@ internal sealed class McpTools
             new(
                 WindowsCrashTimelineTool.Name,
                 "Windows crash timeline",
-                "Read recent Windows crash records and nearby update, device and service events. Temporal proximity does not establish a cause. Always redacted. Pass completeFromUtc as endUtc to continue reading older history.",
+                "Read recent Windows crash records and nearby update, device and service events. Temporal proximity does not establish a cause. Always redacted. Pass completeFromUtc as endUtc to continue reading older history. Use after a crash to see what happened nearby.",
                 WindowsCrashTimelineTool.InputSchema(),
                 true,
                 timelineTool.Prepare),
             new(
                 WindowsReliabilityTool.Name,
                 "Windows reliability",
-                "Read recent Windows reliability records and the stability index reported by Windows. Always redacted. Pass completeFromUtc as endUtc to continue reading older history.",
+                "Read recent Windows reliability records and the stability index reported by Windows. Always redacted. Pass completeFromUtc as endUtc to continue reading older history. Use to see stability trends over time.",
                 WindowsReliabilityTool.InputSchema(),
                 true,
                 reliabilityTool.Prepare),
             new(
                 WindowsFailuresTool.Name,
                 "Windows failures",
-                "Read Windows service, driver or update failures and matching current states. Driver results include INF dates and age. Always redacted. Pass completeFromUtc as endUtc to continue reading older history.",
+                "Read Windows service, driver or update failures and matching current states. Driver results include INF dates and age. Always redacted. Pass completeFromUtc as endUtc to continue reading older history. Use to investigate recurring Windows failures.",
                 WindowsFailuresTool.InputSchema(),
                 true,
                 failuresTool.Prepare),
             new(
                 WindowsBootDurationsTool.Name,
                 "Windows boot and shutdown durations",
-                "Read recent Windows boot and shutdown duration events in milliseconds. Always redacted. Pass completeFromUtc as endUtc to continue reading older history.",
+                "Read recent Windows boot and shutdown duration events in milliseconds. Always redacted. Pass completeFromUtc as endUtc to continue reading older history. Use to investigate slow boots or shutdowns.",
                 WindowsBootDurationsTool.InputSchema(),
                 true,
                 bootDurationsTool.Prepare),
             new(
                 WindowsStartupTool.Name,
                 "Windows startup and scheduled tasks",
-                "Read startup locations or visible scheduled task states, times and result codes. Always redacted.",
+                "Read startup locations or visible scheduled task states, times and result codes. Always redacted. Use to see what runs at sign-in or inspect scheduled task results.",
                 WindowsStartupTool.InputSchema(),
                 true,
                 startupTool.Prepare),
             new(
                 WindowsDefenderTool.Name,
                 "Windows Defender status and detections",
-                "Read Defender protection and signature status, detection history, or detection and action events. Always redacted. Pass completeFromUtc as endUtc to continue reading older history.",
+                "Read Defender protection and signature status, detection history, or detection and action events. Always redacted. Pass completeFromUtc as endUtc to continue reading older history. Use to check protection health or investigate a detection.",
                 WindowsDefenderTool.InputSchema(),
                 true,
                 defenderTool.Prepare),
             new(
                 WindowsAdminGuidanceTool.Name,
                 "Windows administrator guidance",
-                "Read fixed Windows administrator guidance for local manual use.",
+                "Read fixed Windows administrator guidance for local manual use. Use when a diagnostic source requires administrator access.",
                 WindowsAdminGuidanceTool.InputSchema(),
                 false,
                 adminGuidanceTool.Prepare),

@@ -75,7 +75,7 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 
 ツールの引数で伏せ字を外すことはできません（そういう引数がそもそもありません）。外した状態では、コマンドライン・ユーザー名・PC 名・シリアル・MAC・IP などがそのまま AI に渡ります。
 
-## ツール（12 つ・すべて読み取りのみ）
+## ツール（19 本・すべて読み取りのみ）
 
 | ツール | 引数 | 返すもの |
 |---|---|---|
@@ -91,6 +91,15 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
 | `get_report` | `duration`（0〜30 秒・既定 5） | GUI・CLI の `pcmi report` と同じ診断レポート（伏せ字つき） |
 | `get_check_history` | `kind`（system / cpu / memory / storage / gpu）と `limit`（1〜200・既定 20）、または `runId`（単独） | 保存済みの確認結果。一覧は `{ "entries": [...], "warnings": [...] }`、`runId` は当時の `pcm-check/1` を `{ "result": {...} }` で返す。確認は始めない |
 | `get_parts_life` | なし | パーツぐらし（PC ミエルの中のゲーム）の今の様子。保存があるか、保存に経験値があるパーツごとのレベル（いま盤に並んでいる顔ぶれではなく、保存された経験値の一覧）、物語の進み、冒険の状態（所持金・今の旅）、最後に保存した時刻、旧アプリの保存が残っているか。窓は開かず、保存も変えない |
+| `get_windows_crash_timeline` | `category`（all / application / system / display・既定 all）、`startUtc`・`endUtc`（既定 7 日・最大 30 日）、`limit`（1〜50・既定 20） | クラッシュや再起動と、その前後の更新・デバイス・サービスの記録。関連は時刻の近さを示す |
+| `get_windows_reliability` | `category`（records / stability / all・既定 all）、`startUtc`・`endUtc`（既定 30 日・最大 90 日）、`limit`（1〜90・既定 30） | Windows の信頼性記録と安定性指数の推移 |
+| `get_windows_failures` | `category`（service / driver / update・必須）、`startUtc`・`endUtc`（既定 7 日・最大 30 日）、`limit`（1〜50・既定 20）、`minDriverAgeDays`（driver 専用・0〜36500・既定 365） | 各分類の失敗と照合できたサービス・ドライバの現在状態。driver は INF 日付と経過日数も返す |
+| `get_windows_boot_durations` | `category`（boot / shutdown / all・既定 all）、`startUtc`・`endUtc`（既定 7 日・最大 30 日）、`limit`（1〜50・既定 20） | 起動・終了の所要時間をミリ秒で返す |
+| `get_windows_startup` | `category`（startup / tasks・必須）、`limit`（1〜64・既定 20） | スタートアップ項目、または参照できるタスクの状態・時刻・結果コード |
+| `get_windows_defender` | `category`（status / detections / all・既定 all）、`startUtc`・`endUtc`（既定 7 日・最大 30 日）、`limit`（1〜50・既定 20）。status では期間と件数を省略 | 保護・定義の状態、検出履歴と対処イベント |
+| `get_windows_admin_guidance` | `category`（securityLog / systemFiles / componentStore / energy / bootLog / all・既定 all）、`language`（ja / en・既定 ja） | 管理者が手元で実行するための固定案内。ツールは案内文だけを返す |
+
+Windows 診断の期間を指定する場合、UTC の `Z` 形式で `startUtc` と `endUtc` を一緒に渡します。空の一覧は `coverage` で取得範囲を確認してください。`completeFromUtc` があれば `endUtc` に渡して古い範囲を照会できます。`accessDenied` の場合は `get_windows_admin_guidance` の該当する案内（起動ログなら `boot_log_recent`）を確認できます。
 
 ### `get_parts_life`（パーツぐらしの保存を読む）
 

@@ -16,10 +16,10 @@ internal sealed class WindowsBootDurationsTool(IReadOnlyWindowsBootDurations? re
         {"type":"object","additionalProperties":false,
          "dependentRequired":{"startUtc":["endUtc"],"endUtc":["startUtc"]},
          "properties":{
-           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "category":{"type":"string","enum":["boot","shutdown","all"],"default":"all"},
-           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20}
+           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Inclusive UTC start (ISO 8601 with Z). Default 7 days before now; max window 30 days. Supply with endUtc."},
+           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Exclusive UTC end (ISO 8601 with Z). Defaults to now. Supply with startUtc."},
+           "category":{"type":"string","enum":["boot","shutdown","all"],"default":"all","description":"Boot events, shutdown events, or both (default all)."},
+           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20,"description":"Maximum events. Default 20, range 1 to 50."}
          }}
         """)!.AsObject();
 

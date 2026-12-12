@@ -40,7 +40,7 @@ internal sealed partial class DisplayProtectionTool(IReadOnlyDisplayProtection? 
     public static JsonObject InputSchema() => JsonNode.Parse("""
         {
           "type":"object",
-          "properties":{"displayId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$"}},
+          "properties":{"displayId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$","description":"Display route ID from this connection. Omit for all routes."}},
           "additionalProperties":false
         }
         """)!.AsObject();

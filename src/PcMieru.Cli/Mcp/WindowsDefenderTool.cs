@@ -16,10 +16,10 @@ internal sealed class WindowsDefenderTool(IReadOnlyWindowsDefender? reader, IRed
          "if":{"required":["category"],"properties":{"category":{"const":"status"}}},
          "then":{"properties":{"startUtc":false,"endUtc":false,"limit":false}},
          "properties":{
-           "category":{"type":"string","enum":["status","detections","all"],"default":"all"},
-           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20}
+           "category":{"type":"string","enum":["status","detections","all"],"default":"all","description":"Protection status, detection history, or both (default all)."},
+           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Inclusive UTC start (ISO 8601 with Z). Default 7 days before now; max window 30 days. Supply with endUtc. Omit for status."},
+           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Exclusive UTC end (ISO 8601 with Z). Defaults to now. Supply with startUtc. Omit for status."},
+           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20,"description":"Maximum rows per history list. Default 20, range 1 to 50. Omit for status."}
          }}
         """)!.AsObject();
 

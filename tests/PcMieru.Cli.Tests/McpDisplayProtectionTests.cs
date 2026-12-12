@@ -55,7 +55,7 @@ public class McpDisplayProtectionTests
 
         var tool = McpRun.Reply(sink.Messages, "tools")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == Tool)!;
         var schema = JsonNode.Parse("""
-            {"type":"object","properties":{"displayId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$"}},
+            {"type":"object","properties":{"displayId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$","description":"Display route ID from this connection. Omit for all routes."}},
              "additionalProperties":false}
             """);
         Assert.True(JsonNode.DeepEquals(schema, tool["inputSchema"]));

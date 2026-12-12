@@ -24,10 +24,10 @@ internal sealed class WindowsCrashTimelineTool(IReadOnlyWindowsCrashTimeline? re
         {"type":"object","additionalProperties":false,
          "dependentRequired":{"startUtc":["endUtc"],"endUtc":["startUtc"]},
          "properties":{
-           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "category":{"type":"string","enum":["all","application","system","display"],"default":"all"},
-           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20}
+           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Inclusive UTC start (ISO 8601 with Z). Default 7 days before now; max window 30 days. Supply with endUtc."},
+           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Exclusive UTC end (ISO 8601 with Z). Defaults to now. Supply with startUtc."},
+           "category":{"type":"string","enum":["all","application","system","display"],"default":"all","description":"Event category. Default all."},
+           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20,"description":"Maximum anchor events. Default 20, range 1 to 50. Nearby events have a separate cap of min(limit, 24)."}
          }}
         """)!.AsObject();
 
