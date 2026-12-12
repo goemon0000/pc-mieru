@@ -112,6 +112,30 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task The_tool_list_fits_and_all_arguments_and_tool_names_are_documented()
+    {
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Request("tools", "tools/list"));
+        var reply = McpRun.Reply(messages, "tools");
+        Assert.InRange(reply.ToJsonString().Length, 1, McpServer.MaxResultChars);
+        var tools = reply["result"]!["tools"]!.AsArray();
+        var documentation = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "MCP.md"));
+        Assert.Contains($"## ツール（{tools.Count} 本・すべて読み取りのみ）", documentation);
+        foreach (var tool in tools)
+        {
+            var name = (string)tool!["name"]!;
+            Assert.Contains(documentation, line => line.StartsWith($"| `{name}` |", StringComparison.Ordinal));
+            foreach (var (argument, schema) in tool["inputSchema"]!["properties"]!.AsObject())
+            {
+                Assert.False(string.IsNullOrWhiteSpace((string?)schema!["description"]), $"{name}.{argument}");
+            }
+            if (name.StartsWith("get_windows_", StringComparison.Ordinal))
+            {
+                Assert.InRange(((string)tool["description"]!).Length, 1, 300);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Tool_annotations_and_titles_appear_only_in_the_versions_that_define_them()
     {
         var old = await McpRun.RunAsync(McpRun.InitializeWith("2024-11-05"), McpRun.Request("t", "tools/list"));

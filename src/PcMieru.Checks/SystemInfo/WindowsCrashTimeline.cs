@@ -19,7 +19,10 @@ public sealed record TimelineRelation(string AnchorRef, string ContextRef, decim
     public string Basis => "timeProximity";
 }
 public sealed record TimelineCoverage(string Source, string Phase, Value<int> Read, Value<string> OldestAvailableUtc, bool Complete,
-    string[] Reasons, int? PartialCount, TimelineWindow[]? QueriedWindows);
+    string[] Reasons, int? PartialCount, TimelineWindow[]? QueriedWindows)
+{
+    public string? CompleteFromUtc { get; init; }
+}
 public sealed record TimelineWarning(string Code, string Message);
 public sealed record WindowsCrashTimeline(string TakenAtUtc, TimelineWindow Window, Value<TimelineEntry[]> Entries,
     TimelineRelation[] Relations, TimelineCoverage[] Coverage, bool Truncated, TimelineWarning[] Warnings)
@@ -251,7 +254,10 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
         var issue = reasons.FirstOrDefault(reason => DiagnosticEventReader.Status(reason) != ValueStatus.NotCollected);
         return new(source, result.Phase, result.Complete ? Value.Ok(knownCount, source) : Missing<int>(source, issue is null ? reasons : [issue]),
             oldest, result.Complete, reasons, result.Complete ? null : knownCount,
-            result.Phase == "context" ? result.Windows.Select(TimelineFormat.Window).ToArray() : null);
+            result.Phase == "context" ? result.Windows.Select(TimelineFormat.Window).ToArray() : null)
+        {
+            CompleteFromUtc = result.CompleteFrom is { } cutoff ? TimelineFormat.Utc(cutoff) : null,
+        };
     }
 
     internal static Value<T> Missing<T>(string source, IEnumerable<string> reasons)

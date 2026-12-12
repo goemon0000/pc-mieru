@@ -64,11 +64,11 @@ public class McpHardwareDetailsTests
             {
               "type":"object",
               "properties":{
-                "category":{"type":"string","enum":["cpu","memory","board","gpu"]},
-                "view":{"type":"string","enum":["static","live"],"default":"static"},
-                "deviceId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$"},
-                "offset":{"type":"integer","minimum":0,"maximum":4096,"default":0},
-                "limit":{"type":"integer","minimum":1,"maximum":32,"default":8}
+                "category":{"type":"string","enum":["cpu","memory","board","gpu"],"description":"Required hardware category."},
+                "view":{"type":"string","enum":["static","live"],"default":"static","description":"Static data (default) or one live CPU or GPU observation."},
+                "deviceId":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[!-~]+$","description":"Device ID from this connection. Omit for a paged list."},
+                "offset":{"type":"integer","minimum":0,"maximum":4096,"default":0,"description":"First index in the paged list. Default 0; omit with deviceId."},
+                "limit":{"type":"integer","minimum":1,"maximum":32,"default":8,"description":"Maximum devices per page. Default 8; omit with deviceId."}
               },
               "required":["category"],
               "additionalProperties":false,

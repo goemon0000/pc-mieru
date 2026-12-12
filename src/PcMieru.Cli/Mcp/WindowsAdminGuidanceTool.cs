@@ -13,6 +13,8 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
 
     private const string JapaneseInstruction = "必要な場合は、管理者として開いたターミナルでご自身で実行してください。";
     private const string EnglishInstruction = "If needed, run this yourself in a terminal opened as administrator.";
+    private const string JapaneseCmdInstruction = "必要な場合は、管理者として開いたコマンド プロンプト（cmd）でご自身で実行してください。";
+    private const string EnglishCmdInstruction = "If needed, run this yourself in Command Prompt (cmd) opened as administrator.";
 
     private static readonly Guidance[] Catalog =
     [
@@ -32,8 +34,8 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
             "必要性を判断した場合の修復。システムを変更し、更新元と通信する場合がある。",
             "Use when repair is warranted. May change the system and contact an update source."),
         new("energy_report", "energy", "powercfg /energy /duration 60 /output \"%TEMP%\\pcmieru-energy.html\"", "writesReport",
-            "アイドル時に管理者のコマンドプロンプトで実行すると HTML を作る。",
-            "Run in an elevated Command Prompt while the PC is idle. Writes an HTML report."),
+            "PC がアイドルのときに実行すると HTML を作る。",
+            "Writes an HTML report. Run while the PC is idle."),
         new("boot_log_recent", "bootLog",
             """wevtutil qe Microsoft-Windows-Diagnostics-Performance/Operational /q:"*[System[(EventID=100 or EventID=200)]]" /rd:true /c:20 /f:text""",
             "readsLog", "起動・終了の記録が閲覧できない場合の確認。",
@@ -42,8 +44,8 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
 
     public static JsonObject InputSchema() => JsonNode.Parse("""
         {"type":"object","additionalProperties":false,"properties":{
-           "category":{"type":"string","enum":["securityLog","systemFiles","componentStore","energy","bootLog","all"],"default":"all"},
-           "language":{"type":"string","enum":["ja","en"],"default":"ja"}
+           "category":{"type":"string","enum":["securityLog","systemFiles","componentStore","energy","bootLog","all"],"default":"all","description":"Select the guidance topic. Default all."},
+           "language":{"type":"string","enum":["ja","en"],"default":"ja","description":"Language for the instructions. Default Japanese (ja); en for English."}
         }}
         """)!.AsObject();
 
@@ -71,8 +73,14 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
     {
         ct.ThrowIfCancellationRequested();
         var proposals = Catalog.Where(item => category == "all" || item.Category == category)
-            .Select(item => new AdminGuidanceProposal(item.Id, item.Category, item.Command, item.Effect, japanese
-                ? JapaneseInstruction + item.Japanese : EnglishInstruction + " " + item.English))
+            .Select(item =>
+            {
+                var cmd = item.Id == "energy_report";
+                var instruction = japanese
+                    ? (cmd ? JapaneseCmdInstruction : JapaneseInstruction) + item.Japanese
+                    : (cmd ? EnglishCmdInstruction : EnglishInstruction) + " " + item.English;
+                return new AdminGuidanceProposal(item.Id, item.Category, item.Command, item.Effect, instruction);
+            })
             .ToArray();
         var response = new JsonObject
         {

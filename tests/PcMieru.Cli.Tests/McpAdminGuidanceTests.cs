@@ -24,8 +24,8 @@ public class McpAdminGuidanceTests
             "必要性を判断した場合の修復。システムを変更し、更新元と通信する場合がある。",
             "Use when repair is warranted. May change the system and contact an update source."),
         ("energy_report", "energy", "powercfg /energy /duration 60 /output \"%TEMP%\\pcmieru-energy.html\"", "writesReport",
-            "アイドル時に管理者のコマンドプロンプトで実行すると HTML を作る。",
-            "Run in an elevated Command Prompt while the PC is idle. Writes an HTML report."),
+            "PC がアイドルのときに実行すると HTML を作る。",
+            "Writes an HTML report. Run while the PC is idle."),
         ("boot_log_recent", "bootLog",
             """wevtutil qe Microsoft-Windows-Diagnostics-Performance/Operational /q:"*[System[(EventID=100 or EventID=200)]]" /rd:true /c:20 /f:text""",
             "readsLog", "起動・終了の記録が閲覧できない場合の確認。",
@@ -67,10 +67,14 @@ public class McpAdminGuidanceTests
             Assert.True((bool)row["requiresAdministrator"]!);
             Assert.Equal(expected.Command, (string?)row["command"]);
             Assert.Equal(expected.Effect, (string?)row["effect"]);
-            Assert.Equal(japanese
-                ? "必要な場合は、管理者として開いたターミナルでご自身で実行してください。" + expected.Ja
-                : "If needed, run this yourself in a terminal opened as administrator. " + expected.En,
-                (string?)row["instruction"]);
+            var expectedInstruction = (expected.Id == "energy_report", japanese) switch
+            {
+                (true, true) => "必要な場合は、管理者として開いたコマンド プロンプト（cmd）でご自身で実行してください。" + expected.Ja,
+                (true, false) => "If needed, run this yourself in Command Prompt (cmd) opened as administrator. " + expected.En,
+                (false, true) => "必要な場合は、管理者として開いたターミナルでご自身で実行してください。" + expected.Ja,
+                (false, false) => "If needed, run this yourself in a terminal opened as administrator. " + expected.En,
+            };
+            Assert.Equal(expectedInstruction, (string?)row["instruction"]);
         })).ToArray());
     }
 

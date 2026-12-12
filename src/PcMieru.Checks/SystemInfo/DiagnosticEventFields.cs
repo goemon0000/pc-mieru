@@ -283,23 +283,33 @@ internal static partial class DiagnosticEventFields
 
 internal sealed class EventAliases
 {
+    private static readonly Dictionary<string, string> PublicApps = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["explorer.exe"] = "explorer.exe", ["dwm.exe"] = "dwm.exe",
+    };
+    private static readonly Dictionary<string, string> PublicModules = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ntdll.dll"] = "ntdll.dll", ["KernelBase.dll"] = "KernelBase.dll", ["kernel32.dll"] = "kernel32.dll",
+        ["ucrtbase.dll"] = "ucrtbase.dll", ["coreclr.dll"] = "coreclr.dll", ["nvwgf2umx.dll"] = "nvwgf2umx.dll",
+    };
+    private static readonly Dictionary<string, string> PublicServices = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["wuauserv"] = "wuauserv", ["WinDefend"] = "WinDefend",
+    };
+
     private readonly Dictionary<(string Channel, string Provider, string Type, string Digest), string> _names = [];
     private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
 
     public string Name(string channel, string provider, string type, string raw)
     {
-        var known = raw.Length > 16 ? null : (type, raw.ToLowerInvariant()) switch
+        var publicNames = type switch
         {
-            ("app", "explorer.exe") => "explorer.exe",
-            ("app", "dwm.exe") => "dwm.exe",
-            ("module", "ntdll.dll") => "ntdll.dll",
-            ("module", "kernelbase.dll") => "KernelBase.dll",
-            ("module", "kernel32.dll") => "kernel32.dll",
-            ("service", "wuauserv") => "wuauserv",
-            ("service", "windefend") => "WinDefend",
+            "app" => PublicApps,
+            "module" => PublicModules,
+            "service" => PublicServices,
             _ => null,
         };
-        if (known is not null)
+        if (publicNames is not null && publicNames.TryGetValue(raw, out var known))
         {
             return known;
         }

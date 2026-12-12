@@ -1,3 +1,4 @@
+using System.Globalization;
 using PcMieru.Checks.SystemInfo;
 using PcMieru.Core;
 
@@ -74,6 +75,16 @@ public sealed class ReliabilityTests
         Assert.Equal(0, report.Coverage[1].PartialCount);
     }
 
+    [Theory]
+    [InlineData("eventlog", "EventLog")]
+    [InlineData("microsoft-windows-userpnp", "Microsoft-Windows-UserPnp")]
+    public async Task Returns_verified_public_event_sources(string raw, string expected)
+    {
+        var reader = Reader(new Wmi((_, visit) => visit(Row(WmiUtc.Literal(Start), 1, raw, "System"))));
+        var report = (await reader.ReadAsync(Request with { Category = "records" }, default))!;
+        Assert.Equal(expected, Assert.Single(report.Records!.Value.Data!).Fields.SourceName.Data);
+    }
+
     [Fact]
     public async Task Empty_RAC_is_uncertain_and_bad_data_is_reported_separately()
     {
@@ -142,7 +153,43 @@ public sealed class ReliabilityTests
             Assert.False(coverage.Complete);
             Assert.Equal("scanLimit", coverage.Read.Detail);
             Assert.Equal(256, coverage.PartialCount);
+            Assert.Contains("orderUnverified", coverage.Reasons);
+            Assert.Null(coverage.CompleteFromUtc);
         });
+        Assert.Contains(report.Warnings, warning => warning.Code == "orderUnverified");
+    }
+
+    [Fact]
+    public async Task Scan_limit_continuation_includes_unread_rows_at_the_cutoff()
+    {
+        var cutoff = Start.AddSeconds(173);
+        var reader = Reader(new Wmi((query, visit) =>
+        {
+            var bounds = query.Split('\'');
+            for (var i = 0; i < 300; i++)
+            {
+                var stamp = WmiUtc.Literal(i == 256 ? cutoff : Start.AddSeconds(300 - i / 2));
+                if (string.CompareOrdinal(stamp, bounds[1]) >= 0 && string.CompareOrdinal(stamp, bounds[3]) < 0 &&
+                    !visit(Row(stamp, (uint)i + 1)))
+                {
+                    break;
+                }
+            }
+        }));
+        var request = Request with { Category = "records", Limit = 2 };
+        var report = (await reader.ReadAsync(request, default))!;
+        var coverage = Assert.Single(report.Coverage);
+        Assert.Equal("scanLimit", coverage.Read.Detail);
+        Assert.Equal(256, coverage.PartialCount);
+        Assert.Equal(TimelineFormat.Utc(cutoff.AddTicks(1)), coverage.CompleteFromUtc);
+        Assert.DoesNotContain("orderUnverified", coverage.Reasons);
+
+        var end = DateTime.Parse(coverage.CompleteFromUtc!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        var continuation = (await reader.ReadAsync(request with { EndUtc = end, Limit = 90 }, default))!;
+        Assert.True(Assert.Single(continuation.Coverage).Complete);
+        Assert.Equal([255u, 256u, 257u], continuation.Records!.Value.Data!
+            .Where(row => row.Fields.TimeGenerated.Data == TimelineFormat.Utc(cutoff))
+            .Select(row => row.Fields.EventIdentifier.Data));
     }
 
     [Fact]

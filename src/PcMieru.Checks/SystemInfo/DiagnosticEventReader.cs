@@ -27,6 +27,8 @@ internal sealed class EventReadProgress
     private readonly List<EventWindow> _windows = [];
     private readonly HashSet<string> _reasons = new(StringComparer.Ordinal);
     private DateTime? _oldest;
+    private DateTime? _completeFrom;
+    private bool _boundaryUnknown;
     private string? _oldestIssue;
     private bool _sealed;
     private int _consumed;
@@ -64,13 +66,14 @@ internal sealed class EventReadProgress
         }
     }
 
-    public void Reason(string issue)
+    public void Reason(string issue, bool boundaryUnknown = false)
     {
         lock (_sync)
         {
             if (!_sealed)
             {
                 _reasons.Add(issue);
+                _boundaryUnknown |= boundaryUnknown;
             }
         }
     }
@@ -83,6 +86,25 @@ internal sealed class EventReadProgress
             {
                 _oldest = oldest;
                 _oldestIssue = issue;
+            }
+        }
+    }
+
+    public void QuotaReached(DateTime? oldestScanned)
+    {
+        lock (_sync)
+        {
+            if (_sealed)
+            {
+                return;
+            }
+            _reasons.Add("scanLimit");
+            _boundaryUnknown |= oldestScanned is null;
+            // Rows at the cutoff may remain unread. Use the newest boundary across the channel's groups.
+            var boundary = oldestScanned?.AddTicks(1);
+            if (_completeFrom is null || boundary > _completeFrom)
+            {
+                _completeFrom = boundary;
             }
         }
     }
@@ -104,13 +126,14 @@ internal sealed class EventReadProgress
             {
                 _reasons.Add("retentionGap");
             }
-            return new(channel, phase, [.. _events], [.. _windows], [.. _reasons], _oldest, _oldestIssue ?? stopped, _consumed);
+            return new(channel, phase, [.. _events], [.. _windows], [.. _reasons], _oldest, _oldestIssue ?? stopped, _consumed,
+                stopped is null && !_boundaryUnknown ? _completeFrom : null);
         }
     }
 }
 
 internal sealed record EventSourceResult(string Channel, string Phase, ObservedEvent[] Events, EventWindow[] Windows,
-    string[] Reasons, DateTime? Oldest, string? OldestIssue, int Consumed)
+    string[] Reasons, DateTime? Oldest, string? OldestIssue, int Consumed, DateTime? CompleteFrom)
 {
     public bool Complete => Reasons.Length == 0;
 }
@@ -218,6 +241,8 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 }
                 quota += spare;
                 spare = 0;
+                DateTime? oldestScanned = null;
+                var timestampMissing = false;
                 var error = api.Query(selection.Channel, BuildXPath(group, window, category), EventLogFlags.QueryChannelPath | Reverse, out var cursor);
                 try
                 {
@@ -243,7 +268,13 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                                 quota -= count;
                                 for (var i = 0; i < count && !Stopped(); i++)
                                 {
-                                    var row = ReadEvent(handles[i], header, cells, group, window, Context, category, aliases, Stopped, scan);
+                                    var row = ReadEvent(handles[i], header, cells, group, window, Context, category, aliases, Stopped, scan,
+                                        out var timestamp);
+                                    timestampMissing |= timestamp is null;
+                                    if (oldestScanned is null || timestamp < oldestScanned)
+                                    {
+                                        oldestScanned = timestamp;
+                                    }
                                     if (row is not null && !Stopped())
                                     {
                                         progress.Record(row);
@@ -278,7 +309,14 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 }
                 else
                 {
-                    progress.Reason(error == 0 ? "scanLimit" : Reason(error));
+                    if (error == 0)
+                    {
+                        progress.QuotaReached(timestampMissing ? null : oldestScanned);
+                    }
+                    else
+                    {
+                        progress.Reason(Reason(error), boundaryUnknown: true);
+                    }
                     scan.Remaining[groupIndex] = 0;
                 }
             }
@@ -344,8 +382,10 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
     }
 
     private ObservedEvent? ReadEvent(nint record, nint header, EventCell[] cells, EventDefinition[] group, EventWindow window,
-        OpenContext getContext, TimelineCategory category, EventAliases aliases, Func<bool> stopped, EventScan scan)
+        OpenContext getContext, TimelineCategory category, EventAliases aliases, Func<bool> stopped, EventScan scan,
+        out DateTime? timestamp)
     {
+        timestamp = null;
         var progress = scan.Progress;
         var error = api.Render(header, record, cells);
         if (stopped())
@@ -357,12 +397,13 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
             progress.Reason(Reason(error));
             return null;
         }
+        var time = Time(cells[6].Number);
+        timestamp = time is { } stamp && window.Contains(stamp) ? stamp : null;
         var definition = Array.Find(group, row => row.Provider == cells[0].Text && row.Channel == cells[1].Text && (ulong)row.Id == cells[2].Number);
         if (definition is null)
         {
             return null;
         }
-        var time = Time(cells[6].Number);
         if (time is null || cells[5].Number is not { } number ||
             cells[3].Number is not (<= byte.MaxValue) || cells[4].Number is not (<= byte.MaxValue))
         {

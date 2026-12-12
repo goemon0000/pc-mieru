@@ -15,11 +15,11 @@ internal sealed class WindowsFailuresTool(IReadOnlyWindowsFailures? reader, IRed
          "dependentRequired":{"startUtc":["endUtc"],"endUtc":["startUtc"]},
          "if":{"required":["minDriverAgeDays"]},"then":{"properties":{"category":{"const":"driver"}}},
          "properties":{
-           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$"},
-           "category":{"type":"string","enum":["service","driver","update"]},
-           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
-           "minDriverAgeDays":{"type":"integer","minimum":0,"maximum":36500,"default":365,"description":"Minimum INF date age in UTC calendar days. Driver category only."}
+           "startUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Inclusive UTC start (ISO 8601 with Z). Default 7 days before now; max window 30 days. Supply with endUtc."},
+           "endUtc":{"type":"string","format":"date-time","maxLength":32,"pattern":"Z$","description":"Exclusive UTC end (ISO 8601 with Z). Defaults to now. Supply with startUtc."},
+           "category":{"type":"string","enum":["service","driver","update"],"description":"Required failure category: service, driver, or update."},
+           "limit":{"type":"integer","minimum":1,"maximum":50,"default":20,"description":"Maximum rows per list. Default 20, range 1 to 50."},
+           "minDriverAgeDays":{"type":"integer","minimum":0,"maximum":36500,"default":365,"description":"Minimum INF date age in UTC calendar days. Driver category only. Default 365, range 0 to 36500."}
          }}
         """)!.AsObject();
 

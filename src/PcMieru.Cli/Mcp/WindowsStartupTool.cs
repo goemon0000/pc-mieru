@@ -14,8 +14,8 @@ internal sealed class WindowsStartupTool(IReadOnlyWindowsStartup? reader, IRedac
     public static JsonObject InputSchema() => JsonNode.Parse("""
         {"type":"object","additionalProperties":false,"required":["category"],
          "properties":{
-           "category":{"type":"string","enum":["startup","tasks"]},
-           "limit":{"type":"integer","minimum":1,"maximum":64,"default":20}
+           "category":{"type":"string","enum":["startup","tasks"],"description":"Required. Select startup entries or scheduled tasks."},
+           "limit":{"type":"integer","minimum":1,"maximum":64,"default":20,"description":"Maximum entries. Default 20, range 1 to 64."}
          }}
         """)!.AsObject();
 

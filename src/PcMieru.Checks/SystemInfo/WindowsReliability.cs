@@ -14,7 +14,10 @@ public sealed record ReliabilityRecordFields(Value<string> TimeGenerated, Value<
 public sealed record ReliabilityStabilityFields(Value<string> TimeGenerated, Value<double> SystemStabilityIndex);
 public sealed record ReliabilityEntry<T>(string Ref, string Kind, T Fields);
 public sealed record ReliabilityCoverage(string Source, Value<int> Read, Value<string> OldestAvailableUtc, bool Complete,
-    string[] Reasons, int? PartialCount);
+    string[] Reasons, int? PartialCount)
+{
+    public string? CompleteFromUtc { get; init; }
+}
 public sealed record WindowsReliability(string TakenAtUtc, TimelineWindow Window,
     Value<ReliabilityEntry<ReliabilityRecordFields>[]>? Records, Value<ReliabilityEntry<ReliabilityStabilityFields>[]>? Stability,
     ReliabilityCoverage[] Coverage, bool Truncated, TimelineWarning[] Warnings)
@@ -90,9 +93,25 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
             var oldestIssue = issue is "accessDenied" or "apiUnavailable" or "deadlineExceeded" or "sourceNotReached" or "readFailed"
                 ? issue : "coverageUnknown";
             string[] reasons = issue is null || issue == oldestIssue ? [oldestIssue] : [issue, oldestIssue];
+            string? completeFromUtc = null;
+            if (issue == "scanLimit")
+            {
+                if (result.OrderVerified && result.LastScanned is { } cutoff)
+                {
+                    // The scan may have stopped in the middle of rows sharing this timestamp.
+                    completeFromUtc = TimelineFormat.Utc(cutoff.AddTicks(1));
+                }
+                else
+                {
+                    reasons = [.. reasons, "orderUnverified"];
+                }
+            }
             var complete = issue is null;
             coverage.Add(new(source, complete ? Value.Ok(result.Count, source) : Missing<int>(source, issue!),
-                Missing<string>(source, oldestIssue), complete, reasons, complete ? null : result.Count));
+                Missing<string>(source, oldestIssue), complete, reasons, complete ? null : result.Count)
+            {
+                CompleteFromUtc = completeFromUtc,
+            });
             warnings.UnionWith(reasons);
             if (result.Count > query.Limit)
             {
@@ -123,6 +142,7 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
         "Application Error", "Application Hang", ".NET Runtime", "Windows Error Reporting", "Microsoft-Windows-WER-SystemErrorReporting",
         "Microsoft-Windows-Kernel-Power", "Display", "nvlddmkm", "Service Control Manager",
         "Microsoft-Windows-WindowsUpdateClient", "Microsoft-Windows-Kernel-PnP", "MsiInstaller",
+        "EventLog", "Microsoft-Windows-UserPnp",
     ];
 
     private static (ReliabilityRecordFields, RowOrder) ProjectRecord(IWmiRow row, Value<string> time)
@@ -168,6 +188,7 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
         "apiUnavailable" => "The WMI reliability source is unavailable.",
         "coverageUnknown" => "The oldest available reliability record could not be established. RAC may have generated no data.",
         "scanLimit" => "The row limit was reached. The returned rows reflect only the scanned portion.",
+        "orderUnverified" => "Scanned reliability timestamps did not establish newest-first order.",
         "deadlineExceeded" => "A reliability source exceeded its allotted time.",
         "sourceNotReached" => "The allotted read time or worker was unavailable for this source.",
         "invalidField" => "A reliability row lacked a usable timestamp.",
@@ -220,6 +241,8 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
         private int _scanned;
         private int _count;
         private bool _invalidTime;
+        private bool _newestFirst = true;
+        private DateTime? _lastScanned;
         private bool _sealed;
 
         public bool Add(DateTime? timestamp, bool accepted, (T Fields, RowOrder Order) projection, LaneJob job,
@@ -233,6 +256,8 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
                 }
                 _scanned++;
                 _invalidTime |= timestamp is null;
+                _newestFirst &= timestamp is not null && !(timestamp > _lastScanned);
+                _lastScanned = timestamp;
                 if (accepted)
                 {
                     _count++;
@@ -250,13 +275,13 @@ internal sealed class ReliabilityReader(ManagementWmiReader wmi, DiagnosticLane 
             }
         }
 
-        public (int Count, bool InvalidTime, T[] Rows) Seal()
+        public (int Count, bool InvalidTime, T[] Rows, bool OrderVerified, DateTime? LastScanned) Seal()
         {
             lock (_gate)
             {
                 _sealed = true;
                 return (_count, _invalidTime, _top.UnorderedItems.OrderBy(row => row.Priority.Time)
-                    .ThenBy(row => row.Priority.Order).Select(row => row.Element).ToArray());
+                    .ThenBy(row => row.Priority.Order).Select(row => row.Element).ToArray(), _newestFirst, _lastScanned);
             }
         }
     }
