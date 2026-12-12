@@ -6,6 +6,7 @@ namespace PcMieru.Core.Hardware.Sensors;
 
 public sealed partial class SensorHostClient
 {
+    private readonly TimeProvider _displayTime;
     private Task<DisplayProtectionReport>? _displayTask;
     private object? _displayTaskGate;
     private Channel<DisplayProtectionMessage>? _displayExchange;
@@ -20,15 +21,20 @@ public sealed partial class SensorHostClient
     // The listing of the run in flight, so the caller-side deadline (300 ms after the run's own) can still hand it back with timeouts.
     private (DisplayProtectionReport Report, string? Token, long Epoch)? _displayBaseline;
 
+    // The production clock shares the native child's tick origin.
+    private long DisplayNowMs() => _displayTime == TimeProvider.System
+        ? Environment.TickCount64
+        : (long)_displayTime.GetElapsedTime(0, _displayTime.GetTimestamp()).TotalMilliseconds;
+
     /// <summary>One on-demand diagnostic. Concurrent callers share the acquisition. Cancelling a wait detaches that caller.</summary>
     public async Task<DisplayProtectionReport> ReadDisplayProtectionAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Process creation, waits and cleanup all stay off the caller's UI thread.
-        var start = Environment.TickCount64;
+        var start = DisplayNowMs();
         try
         {
-            return await GetDisplayTask(start).WaitAsync(TimeSpan.FromMilliseconds(DisplayProtection.OverallMs), cancellationToken)
+            return await GetDisplayTask(start).WaitAsync(TimeSpan.FromMilliseconds(DisplayProtection.OverallMs), _displayTime, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (TimeoutException)
@@ -103,7 +109,7 @@ public sealed partial class SensorHostClient
                     return DisplayProtection.Empty(ValueStatus.Gone, "SensorHost was shut down");
                 }
 
-                if (!deadline.Accepts(Environment.TickCount64))
+                if (!deadline.Accepts(DisplayNowMs()))
                 {
                     return DisplayProtection.Empty(ValueStatus.Timeout, "deadlineExceeded");
                 }
@@ -144,14 +150,14 @@ public sealed partial class SensorHostClient
             {
                 if (!exchange.Reader.TryRead(out var message))
                 {
-                    var remaining = deadline.Expires - Environment.TickCount64;
+                    var remaining = deadline.Expires - DisplayNowMs();
                     if (remaining <= 0)
                     {
                         throw new TimeoutException();
                     }
 
                     // Cancelling the channel wait releases it when a hung child is killed.
-                    using var until = new CancellationTokenSource(TimeSpan.FromMilliseconds(remaining));
+                    using var until = new CancellationTokenSource(TimeSpan.FromMilliseconds(remaining), _displayTime);
                     message = await exchange.Reader.ReadAsync(until.Token).ConfigureAwait(false);
                 }
 

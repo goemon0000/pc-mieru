@@ -88,21 +88,37 @@ public sealed class HardwareHistoryObserveTests
     public async Task Slow_reads_stop_at_the_observation_plus_the_grace()
     {
         var clock = new ManualClock();
-        var source = new ScriptedSource(clock);
-        source.OnRead = async (i, ct) =>
+        var first = new TaskCompletionSource<HardwareLiveSample>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<HardwareLiveSample>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new ScriptedSource(clock)
         {
-            await Task.Delay(TimeSpan.FromSeconds(5), clock, ct);
-            return Sample(clock, 100 + i);
+            OnRead = (i, _) => i == 0 ? first.Task : second.Task,
         };
         var history = new HardwareHistory(source, clock);
 
-        var series = await DriveAsync(clock, () => history.ObserveAsync(Query(), TimeSpan.FromSeconds(4), CancellationToken.None));
+        // A read completing and its timeout being disarmed are separate steps when the continuation is delayed.
+        var run = history.ObserveAsync(Query(), TimeSpan.FromSeconds(4), CancellationToken.None);
+        await ParkedAtAsync(6000);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        first.SetResult(Sample(clock, 100));
+        await ParkedAtAsync(7000);
+        clock.AdvanceToNextTimer();
+
+        await ParkedAtAsync(13000);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        second.SetResult(Sample(clock, 101));
+        await ParkedAtAsync(14000);
+        clock.AdvanceToNextTimer();
+        var series = await run.WaitAsync(Pulse.SafetyNet);
 
         // Read 1 ends at 5 s, read 2 (started at 7 s) at 12 s; at 14 s the limit of 4 + 8 s is past and the third read is not made.
         Assert.Equal([100, 101], Values(series));
         Assert.Equal(TimeSpan.FromSeconds(14), clock.Elapsed);
         Assert.Equal(2, source.Reads);
         Assert.Equal(1, source.Disposed);
+
+        Task ParkedAtAsync(int dueMs) =>
+            clock.Pulse.UntilAsync(() => clock.PendingMs is [var due] && due == dueMs, () => $"the history timer due at {dueMs} ms");
     }
 
     [Fact]

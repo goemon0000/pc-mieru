@@ -494,5 +494,5 @@ internal sealed class GuiContext
 /// <param name="FileExists">The "is this file there" of the offer to switch from the old sign-in start.</param>
 /// <param name="LockName">The name of the lock of the sign-in entries.</param>
 /// <param name="LockWait">How long a change waits for that lock.</param>
-/// <param name="RetryDelay">The pause between the tries of the recovery at start while the lock is busy.</param>
-internal sealed record LogonSeams(Func<string, bool>? FileExists = null, string? LockName = null, TimeSpan? LockWait = null, TimeSpan? RetryDelay = null);
+/// <param name="RetryWait">The wait between recovery attempts at start while the lock is busy.</param>
+internal sealed record LogonSeams(Func<string, bool>? FileExists = null, string? LockName = null, TimeSpan? LockWait = null, Func<TimeSpan, Task>? RetryWait = null);

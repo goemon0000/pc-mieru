@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using PcMieru.Checks.Load;
 using PcMieru.Core.Collection;
 
@@ -47,30 +46,33 @@ public sealed class PdhSamplerTests
     }
 
     [Fact]
-    public void While_a_call_is_stuck_the_next_asks_are_missing_at_once_and_no_second_call_is_made()
+    public async Task While_a_call_is_stuck_the_next_asks_are_missing_at_once_and_no_second_call_is_made()
     {
         var gate = new ManualResetEventSlim(false);
+        var firstCall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         using var sampler = new PdhSampler(
             () =>
             {
                 Interlocked.Increment(ref calls);
+                firstCall.TrySetResult();
                 return Blocked(gate);
             },
             CancellationToken.None);
         try
         {
             sampler.Take(Short);
-            var clock = Stopwatch.StartNew();
+            await firstCall.Task.WaitAsync(Bound);
 
-            for (var i = 0; i < 20; i++)
+            // Infinite waits prove the asks bypass the stuck call regardless of when its worker gets scheduled.
+            await Task.Run(() =>
             {
-                var sample = sampler.Take(Bound); // a long wait that must not be waited for: the call is out there already
+                for (var i = 0; i < 20; i++)
+                {
+                    Assert.Null(sampler.Take(Timeout.InfiniteTimeSpan).EffectiveMhz);
+                }
+            }).WaitAsync(Bound);
 
-                Assert.Null(sample.EffectiveMhz);
-            }
-
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"20 asks took {clock.Elapsed}");
             Assert.Equal(1, Volatile.Read(ref calls));
         }
         finally
@@ -153,25 +155,26 @@ public sealed class PdhSamplerTests
     }
 
     [Fact]
-    public void Dispose_does_not_wait_for_a_call_that_is_stuck_and_a_later_ask_is_missing_without_a_call()
+    public async Task Dispose_does_not_wait_for_a_call_that_is_stuck_and_a_later_ask_is_missing_without_a_call()
     {
         var gate = new ManualResetEventSlim(false);
+        var firstCall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         var sampler = new PdhSampler(
             () =>
             {
                 Interlocked.Increment(ref calls);
+                firstCall.TrySetResult();
                 return Blocked(gate);
             },
             CancellationToken.None);
         try
         {
             sampler.Take(Short);
+            await firstCall.Task.WaitAsync(Bound);
 
-            var clock = Stopwatch.StartNew();
-            sampler.Dispose();
-
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"Dispose took {clock.Elapsed}");
+            // Disposal must finish while the worker is still blocked, even if that worker started late.
+            await Task.Run(sampler.Dispose).WaitAsync(Bound);
             Assert.Null(sampler.Take(Bound).EffectiveMhz);
             Assert.Equal(1, Volatile.Read(ref calls));
         }
@@ -239,10 +242,8 @@ public sealed class PdhSamplerTests
         {
             Assert.True(entered.Wait(Bound));
 
-            var clock = Stopwatch.StartNew();
-            guard.Dispose();
-
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"Dispose took {clock.Elapsed}");
+            // Observe disposal before releasing the native call, without measuring thread scheduling latency.
+            await Task.Run(guard.Dispose).WaitAsync(Bound);
             Assert.Equal(0, Volatile.Read(ref closes)); // not closed under a call that is still inside the counters
         }
         finally

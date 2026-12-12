@@ -11,8 +11,8 @@ public sealed class RecordingLeaseTests
 {
     private static readonly TimeSpan FastBeat = TimeSpan.FromMilliseconds(20);
 
-    private static SamplerLoop NewLoop(ScriptedSource source, TestControl control, CountingCadence? cadence = null, int periodMs = 20, int queue = SamplerLoop.RecordingQueueLength) =>
-        new(source, control, cadence is null ? null : () => cadence, TimeSpan.FromMilliseconds(periodMs), queue);
+    private static SamplerLoop NewLoop(ScriptedSource source, TestControl control, CountingCadence? cadence = null, int periodMs = 20, int queue = SamplerLoop.RecordingQueueLength, TimeProvider? time = null) =>
+        new(source, control, cadence is null ? null : () => cadence, TimeSpan.FromMilliseconds(periodMs), queue, time);
 
     private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 10_000)
     {
@@ -30,25 +30,12 @@ public sealed class RecordingLeaseTests
         return condition();
     }
 
-    /// <summary>Waits until the value stops changing (three looks in a row, 100 ms apart) and returns it. Only used to show that something STOPPED.</summary>
-    private static async Task<int> SettledAsync(Func<int> value)
-    {
-        var last = value();
-        var same = 0;
-        var clock = Stopwatch.StartNew();
-        while (same < 3)
-        {
-            Assert.True(clock.ElapsedMilliseconds < 15_000, "the count never settled: the loop is still sampling");
-            await Task.Delay(100);
-            var now = value();
-            same = now == last ? same + 1 : 0;
-            last = now;
-        }
+    private static Task ParkedAsync(ManualClock clock, ScriptedSource source, int calls, int dueMs) =>
+        clock.Pulse.UntilAsync(
+            () => source.Calls == calls && clock.PendingMs is [var due] && due == dueMs,
+            () => $"the recording loop to park at {dueMs} ms after {calls} samples");
 
-        return last;
-    }
-
-    private sealed class Recorder
+    private sealed class Recorder(Pulse? pulse = null)
     {
         private readonly object _lock = new();
         private readonly List<RecordingSample> _items = [];
@@ -81,6 +68,8 @@ public sealed class RecordingLeaseTests
             {
                 _items.Add(sample);
             }
+
+            pulse?.Raise();
         }
     }
 
@@ -190,24 +179,37 @@ public sealed class RecordingLeaseTests
     [Fact]
     public async Task A_lease_overrides_a_pause_only_while_it_is_held()
     {
-        var source = new ScriptedSource();
+        var clock = new ManualClock();
+        var source = new ScriptedSource { Clock = clock };
         var control = new TestControl { Interval = TimeSpan.FromMilliseconds(20), Paused = true };
-        using var loop = NewLoop(source, control);
+        using var loop = NewLoop(source, control, time: clock);
         loop.Start();
-        Assert.Equal(0, await SettledAsync(() => source.Calls)); // paused, no lease: nothing is sampled
+        // A parked timer distinguishes a paused loop from a recording loop whose worker has been descheduled.
+        await ParkedAsync(clock, source, 0, 250);
+        clock.AdvanceToNextTimer();
+        await ParkedAsync(clock, source, 0, 500);
 
         using (var lease = loop.AcquireRecordingLease())
         {
-            Assert.True(await UntilAsync(() => source.Calls >= 4), "a paused loop must sample for a recording");
+            await ParkedAsync(clock, source, 1, 270);
+            for (var calls = 2; calls <= 4; calls++)
+            {
+                clock.AdvanceToNextTimer();
+                await ParkedAsync(clock, source, calls, 250 + calls * 20);
+            }
+
             Assert.True(control.Paused, "the lease must not touch the user's pause");
         }
 
         // Released: the user's pause rules again, so the loop stops.
-        var parked = await SettledAsync(() => source.Calls);
+        await ParkedAsync(clock, source, 4, 560);
+        clock.AdvanceToNextTimer();
+        await ParkedAsync(clock, source, 4, 810);
         Assert.True(control.Paused);
 
         control.Paused = false;
-        Assert.True(await UntilAsync(() => source.Calls > parked), "unpausing must resume the user's sampling");
+        clock.AdvanceToNextTimer();
+        await ParkedAsync(clock, source, 5, 830);
     }
 
     [Fact]
@@ -289,30 +291,44 @@ public sealed class RecordingLeaseTests
     [Fact]
     public async Task A_lease_makes_the_loop_sample_at_the_recording_period_even_when_the_users_interval_is_long()
     {
-        var source = new ScriptedSource();
+        var clock = new ManualClock();
+        var source = new ScriptedSource { Clock = clock };
         var control = new TestControl { Interval = TimeSpan.FromSeconds(30), MinimizedInterval = TimeSpan.FromSeconds(60), Minimized = true };
-        using var loop = NewLoop(source, control);
+        using var loop = NewLoop(source, control, time: clock);
         loop.Start();
-        Assert.True(await UntilAsync(() => source.Calls >= 1));
+        // A sample count can change before the sampler parks on the long beat that the lease must interrupt.
+        await ParkedAsync(clock, source, 1, 250);
 
-        // The loop is now waiting out a 60 s beat. The lease wakes it and the next beat is the recording one.
         using var lease = loop.AcquireRecordingLease();
-
-        Assert.True(await UntilAsync(() => source.Calls >= 6), "the loop kept the user's slow beat while recording");
+        await ParkedAsync(clock, source, 1, 20);
+        for (var calls = 2; calls <= 6; calls++)
+        {
+            clock.AdvanceToNextTimer();
+            await ParkedAsync(clock, source, calls, calls * 20);
+        }
     }
 
     [Fact]
     public async Task Samples_reach_RecordingSampled_in_order_with_a_sequence_and_the_period()
     {
-        var source = new ScriptedSource();
+        var clock = new ManualClock();
+        var source = new ScriptedSource { Clock = clock };
         var control = new TestControl { Interval = TimeSpan.FromSeconds(30) };
-        using var loop = NewLoop(source, control);
-        var recorder = new Recorder();
+        using var loop = NewLoop(source, control, time: clock);
+        var recorder = new Recorder(clock.Pulse);
         loop.RecordingSampled += recorder.Add;
         loop.Start();
+        await ParkedAsync(clock, source, 1, 250);
 
         using var lease = loop.AcquireRecordingLease();
-        Assert.True(await UntilAsync(() => recorder.Count >= 5));
+        await ParkedAsync(clock, source, 1, 20);
+        // Wait for each delivery so a descheduled dispatcher cannot overflow the queue in this ordering test.
+        for (var delivered = 1; delivered <= 5; delivered++)
+        {
+            clock.AdvanceToNextTimer();
+            await ParkedAsync(clock, source, delivered + 1, (delivered + 1) * 20);
+            await clock.Pulse.UntilAsync(() => recorder.Count == delivered, () => $"recording sample {delivered}");
+        }
 
         var items = recorder.Items;
         for (var i = 0; i < items.Length; i++)
@@ -368,12 +384,15 @@ public sealed class RecordingLeaseTests
     [InlineData(64)]
     public async Task A_slow_handler_never_holds_the_loop_and_the_oldest_waiting_samples_are_dropped(int capacity)
     {
-        var source = new ScriptedSource();
-        var control = new TestControl { Interval = TimeSpan.FromMilliseconds(10) };
-        using var loop = capacity == 64 ? NewLoop(source, control, periodMs: 10) : NewLoop(source, control, periodMs: 10, queue: capacity);
+        var clock = new ManualClock();
+        var source = new ScriptedSource { Clock = clock };
+        var control = new TestControl { Interval = TimeSpan.FromSeconds(30) };
+        using var loop = capacity == 64
+            ? NewLoop(source, control, periodMs: 10, time: clock)
+            : NewLoop(source, control, periodMs: 10, queue: capacity, time: clock);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
-        var recorder = new Recorder();
+        var recorder = new Recorder(clock.Pulse);
         loop.RecordingSampled += sample =>
         {
             recorder.Add(sample);
@@ -381,23 +400,32 @@ public sealed class RecordingLeaseTests
             release.Wait();
         };
 
+        loop.Start();
+        await ParkedAsync(clock, source, 1, 250);
         using var lease = loop.AcquireRecordingLease();
         try
         {
-            loop.Start();
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            // Deliver the first sample before filling the queue so dispatcher startup cannot cause the first drop.
+            await ParkedAsync(clock, source, 1, 10);
+            clock.AdvanceToNextTimer();
+            await ParkedAsync(clock, source, 2, 20);
+            await entered.Task.WaitAsync(Pulse.SafetyNet);
 
-            // Finish sampling with the dispatcher still blocked so the queue's last sequence is known.
-            Assert.True(await UntilAsync(() => loop.Latest?.IntervalMs >= capacity + 8));
-            await loop.StopAsync();
+            for (var calls = 3; calls <= capacity + 9; calls++)
+            {
+                clock.AdvanceToNextTimer();
+                await ParkedAsync(clock, source, calls, calls * 10);
+            }
+
+            await loop.StopAsync().WaitAsync(Pulse.SafetyNet);
         }
         finally
         {
             release.Set();
         }
 
-        var last = loop.Latest!.IntervalMs;
-        Assert.True(await UntilAsync(() => recorder.Count >= capacity + 1));
+        var last = capacity + 8; // calls after the first, which had no lease
+        await clock.Pulse.UntilAsync(() => recorder.Count >= capacity + 1, () => "the dispatcher to drain the queue");
         var expected = new[] { 1L }.Concat(Enumerable.Range(last - capacity + 1, capacity).Select(n => (long)n));
         Assert.Equal(expected, recorder.Items.Select(s => s.Core.Frame!.Value.Sequence));
     }
@@ -443,21 +471,30 @@ public sealed class RecordingLeaseTests
     [Fact]
     public async Task The_window_keeps_the_users_cadence_while_the_loop_records()
     {
-        var source = new ScriptedSource();
+        var clock = new ManualClock();
+        var source = new ScriptedSource { Clock = clock };
         var control = new TestControl { Interval = TimeSpan.FromSeconds(30) };
-        using var loop = NewLoop(source, control, periodMs: 10);
+        using var loop = NewLoop(source, control, periodMs: 10, time: clock);
         var shown = 0;
         loop.Sampled += _ => Interlocked.Increment(ref shown);
-        var recorder = new Recorder();
+        var recorder = new Recorder(clock.Pulse);
         loop.RecordingSampled += recorder.Add;
         loop.Start();
+        await ParkedAsync(clock, source, 1, 250);
 
         using var lease = loop.AcquireRecordingLease();
-        Assert.True(await UntilAsync(() => recorder.Count >= 12));
+        await ParkedAsync(clock, source, 1, 10);
+        // Advance recorded beats independently of dispatcher speed and keep the window's 30 s beat out of the sample range.
+        for (var delivered = 1; delivered <= 12; delivered++)
+        {
+            clock.AdvanceToNextTimer();
+            await ParkedAsync(clock, source, delivered + 1, (delivered + 1) * 10);
+        }
+        await clock.Pulse.UntilAsync(() => recorder.Count == 12, () => "the twelve recording samples");
 
         // The window got the sample the start gave it and the first recorded one; the 30 s interval keeps the rest away from it.
-        Assert.InRange(Volatile.Read(ref shown), 1, 2);
-        Assert.InRange(loop.History.Count, 1, 2);
+        Assert.Equal(2, Volatile.Read(ref shown));
+        Assert.Equal(2, loop.History.Count);
     }
 
     [Fact]

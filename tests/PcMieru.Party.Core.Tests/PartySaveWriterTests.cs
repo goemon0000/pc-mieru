@@ -5,6 +5,7 @@ namespace PcMieru.Party.Core.Tests;
 /// <summary>保存の書き手（DESIGN-C 3 の 6）と、新しい保存先（DESIGN-C 4.1）。</summary>
 public sealed class PartySaveWriterTests : IDisposable
 {
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "party-writer-test-" + Guid.NewGuid().ToString("N"));
     private string StatePath => Path.Combine(_dir, "state.json");
 
@@ -47,16 +48,25 @@ public sealed class PartySaveWriterTests : IDisposable
         {
             lock (written) written.Add(text);
             started.Set();
-            release.Wait(TimeSpan.FromSeconds(10));
+            // A slow test thread must never let A finish before B and C have both been submitted.
+            release.Wait();
         });
 
         writer.Submit("A", StatePath);
-        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
-        writer.Submit("B", StatePath);
-        writer.Submit("C", StatePath);
-        release.Set();
+        SaveResult flushed;
+        try
+        {
+            Assert.True(started.Wait(HangGuard));
+            writer.Submit("B", StatePath);
+            writer.Submit("C", StatePath);
+        }
+        finally
+        {
+            release.Set();
+            flushed = writer.Flush(HangGuard);
+        }
 
-        Assert.True(writer.Flush(TimeSpan.FromSeconds(10)).Ok);
+        Assert.True(flushed.Ok, flushed.Message);
         Assert.Equal(new[] { "A", "C" }, written);
         Assert.NotNull(writer.LastSavedUtc);
     }

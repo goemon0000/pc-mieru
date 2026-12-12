@@ -5,12 +5,14 @@ using System.Text.RegularExpressions;
 using PcMieru.Core.Hardware.Display;
 using PcMieru.Core.Hardware.Native;
 using PcMieru.Core.Hardware.Sensors;
+using PcMieru.Core.Tests.Collection;
 using PcMieru.SensorHost;
 
 namespace PcMieru.Core.Tests.Hardware;
 
 public class DisplayProtectionTests
 {
+    private readonly ManualClock _displayClock = new();
     [Theory]
     [InlineData(true, true, null, "supported", "hdcpActive")]
     [InlineData(null, true, null, "supported", "hdcpActive")]
@@ -301,14 +303,15 @@ public class DisplayProtectionTests
     [Fact]
     public async Task A_diagnostic_only_host_is_reaped_and_a_new_request_reruns_it()
     {
+        // Freeze the diagnostic deadline while the fake host is waiting for its frames.
         var factory = new FakeSensorProcessFactory();
         using var client = CreateClient(factory);
         var pending = client.ReadDisplayProtectionAsync();
         var (child, request) = await NextRequest(factory, 1);
         var joined = client.ReadDisplayProtectionAsync();
         Reply(child, request, DisplayProtectionProtocol.Done, Report, "token-A");
-        var first = await pending;
-        var second = await joined;
+        var first = await pending.WaitAsync(Pulse.SafetyNet);
+        var second = await joined.WaitAsync(Pulse.SafetyNet);
         Assert.Equal(ValueStatus.Ok, first.DisplaysState);
         Assert.Equal(first.TopologyGeneration, second.TopologyGeneration);
         Assert.True(child.IsDisposed);
@@ -316,7 +319,7 @@ public class DisplayProtectionTests
         var repeated = client.ReadDisplayProtectionAsync();
         var (newChild, repeatRequest) = await NextRequest(factory, 2);
         Reply(newChild, repeatRequest, DisplayProtectionProtocol.Done, Report, "token-A");
-        Assert.Equal(first.TopologyGeneration, (await repeated).TopologyGeneration);
+        Assert.Equal(first.TopologyGeneration, (await repeated.WaitAsync(Pulse.SafetyNet)).TopologyGeneration);
         Assert.NotEqual(request, repeatRequest);
         Assert.True(newChild.IsDisposed);
     }
@@ -324,13 +327,14 @@ public class DisplayProtectionTests
     [Fact]
     public async Task Topology_invalidation_discards_in_flight_evidence_and_the_next_check_uses_a_new_generation()
     {
+        // Keep the deadline parked so invalidation and delivery determine the outcome.
         var factory = new FakeSensorProcessFactory();
         using var client = CreateClient(factory);
         var pending = client.ReadDisplayProtectionAsync();
         var (child, request) = await NextRequest(factory, 1);
         client.InvalidateDisplayProtection();
         Reply(child, request, DisplayProtectionProtocol.Done, Report, "token-A");
-        var discarded = await pending;
+        var discarded = await pending.WaitAsync(Pulse.SafetyNet);
         Assert.Equal(ValueStatus.Gone, discarded.DisplaysState);
         Assert.Equal("topologyChanged", discarded.Detail);
         Assert.Empty(discarded.Displays);
@@ -338,7 +342,7 @@ public class DisplayProtectionTests
         var repeated = client.ReadDisplayProtectionAsync();
         var (next, nextRequest) = await NextRequest(factory, 2);
         Reply(next, nextRequest, DisplayProtectionProtocol.Done, Report, "token-B");
-        Assert.True((await repeated).TopologyGeneration > discarded.TopologyGeneration);
+        Assert.True((await repeated.WaitAsync(Pulse.SafetyNet)).TopologyGeneration > discarded.TopologyGeneration);
     }
 
     [Fact]
@@ -350,7 +354,13 @@ public class DisplayProtectionTests
         var (child, request) = await NextRequest(factory, 1);
         Reply(child, request, DisplayProtectionProtocol.Baseline, Report, "token-A");
         Reply(child, request, DisplayProtectionProtocol.BeginRoute);
-        var timeout = await pending;
+
+        // The route timer proves the client consumed both frames before a deadline can fire.
+        await _displayClock.Pulse.UntilAsync(() => _displayClock.PendingMs.Contains(DisplayProtection.RouteMs), () => "the route deadline");
+        _displayClock.Advance(TimeSpan.FromMilliseconds(DisplayProtection.RouteMs - 1));
+        Assert.False(pending.IsCompleted);
+        _displayClock.AdvanceToNextTimer();
+        var timeout = await pending.WaitAsync(Pulse.SafetyNet);
         var row = Assert.Single(timeout.Displays);
         Assert.Equal(ValueStatus.Timeout, row.HdcpActual.Status);
         Assert.Equal("deadlineExceeded", Assert.Single(row.ReasonCodes));
@@ -361,6 +371,7 @@ public class DisplayProtectionTests
     [Fact]
     public async Task An_existing_sensor_child_is_reused_and_kept_after_completion()
     {
+        // The fake child's command and reply order drives reuse even if its reader starts late.
         var factory = new FakeSensorProcessFactory();
         using var client = CreateClient(factory);
         using var cancel = new CancellationTokenSource();
@@ -368,7 +379,7 @@ public class DisplayProtectionTests
         var pending = client.ReadDisplayProtectionAsync();
         var (child, request) = await NextRequest(factory, 1);
         Reply(child, request, DisplayProtectionProtocol.Done, Report, "token-A");
-        Assert.Equal(ValueStatus.Ok, (await pending).DisplaysState);
+        Assert.Equal(ValueStatus.Ok, (await pending.WaitAsync(Pulse.SafetyNet)).DisplaysState);
         Assert.Single(factory.Started);
         Assert.False(child.IsDisposed);
         child.EndOutput();
@@ -383,34 +394,34 @@ public class DisplayProtectionTests
     [InlineData("""{"displays":[null]}""")]
     public async Task A_malformed_diagnostic_frame_is_discarded_without_stopping_sensor_frames(string malformedReport)
     {
+        // Freeze the display clock so a slow reader still handles the queued frames in order.
         var factory = new FakeSensorProcessFactory();
         using var client = CreateClient(factory);
         var gpu = client.ReadGpuAsync();
         var pending = client.ReadDisplayProtectionAsync();
         var (child, request) = await NextRequest(factory, 1);
-        var badFrame = $$"""{"request":{{request}},"tick":{{Environment.TickCount64}},"kind":"done","report":{{malformedReport}} }""";
+        var badFrame = $$"""{"request":{{request}},"tick":{{_displayClock.GetTimestamp()}},"kind":"done","report":{{malformedReport}} }""";
         child.Push(DisplayProtectionProtocol.Prefix + badFrame);
         child.Push(SensorFixtures.FrameLine(SensorFixtures.Reading("luid_a")));
         Reply(child, request, DisplayProtectionProtocol.Done, Report, "token-A");
 
         Assert.True((await gpu).IsOk);
-        Assert.Equal(Row.DisplayId, Assert.Single((await pending).Displays).DisplayId);
+        Assert.Equal(Row.DisplayId, Assert.Single((await pending.WaitAsync(Pulse.SafetyNet)).Displays).DisplayId);
         Assert.Single(factory.Started);
     }
 
-    private static SensorHostClient CreateClient(FakeSensorProcessFactory factory) =>
-        // 12-10 CI: a loaded runner held a frame back for more than the 4 s first-reading wait. The tests push every frame
-        // themselves, so the waits are made long enough that the order of the frames, not the clock, decides the outcome.
+    private SensorHostClient CreateClient(FakeSensorProcessFactory factory) =>
+        // The GPU first-reading timeout is only a guard for these scripted frames, separate from the diagnostic clock.
         new(factory, new SensorHostOptions
         {
             WatchdogInterval = TimeSpan.Zero,
             FirstReadingWait = TimeSpan.FromSeconds(60),
             StaleAfter = TimeSpan.FromSeconds(120),
-        });
+        }, displayTime: _displayClock);
 
     private static async Task<(FakeSensorProcess Child, long Request)> NextRequest(FakeSensorProcessFactory factory, int count)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var limit = new CancellationTokenSource(Pulse.SafetyNet);
         while (factory.Started.Count < count)
         {
             await Task.Delay(10, limit.Token);
@@ -422,8 +433,8 @@ public class DisplayProtectionTests
         return (child, request);
     }
 
-    private static void Reply(FakeSensorProcess child, long request, string kind, DisplayProtectionReport? report = null, string? token = null) =>
-        child.Push(DisplayProtectionProtocol.Line(new DisplayProtectionMessage(request, Environment.TickCount64, kind, report, token)));
+    private void Reply(FakeSensorProcess child, long request, string kind, DisplayProtectionReport? report = null, string? token = null) =>
+        child.Push(DisplayProtectionProtocol.Line(new DisplayProtectionMessage(request, _displayClock.GetTimestamp(), kind, report, token)));
 
     private static Value<bool> Evidence(bool? evidence, string api) =>
         evidence is { } value ? Value.Ok(value, api) : Value.Unsupported<bool>(api);
