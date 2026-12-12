@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PcMieru.Core.Siblings;
 
 namespace PcMieru.Gui.Tests;
@@ -304,11 +305,13 @@ public sealed class LogonSwitchTests
             Assert.NotNull(held);
             try
             {
-                // Count the scheduled waits directly because elapsed time can hide a missing retry.
+                var watch = Stopwatch.StartNew();
                 var done = form.RecoverLogonAsync();
                 Assert.True(ui.Until(() => done.IsCompleted));
 
                 Assert.Equal(Enumerable.Repeat(TimeSpan.FromSeconds(5), 3), retryDelays);
+                // Keep the original 150 ms floor for four 50 ms lock waits with retries that return immediately.
+                Assert.True(watch.ElapsedMilliseconds >= 150, "it waited for the lock on each of its four tries: " + watch.ElapsedMilliseconds + " ms");
                 Assert.False(rig.Context.LogonNeedsCheck);
                 Assert.True(File.Exists(rig.Journal));
                 Assert.Equal(before, rig.Store.Calls.Count);   // nothing was read or written while the lock was not ours
