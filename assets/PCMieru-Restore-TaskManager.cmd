@@ -41,7 +41,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     $arguments = '/d /s /v:off /c ""' + $self + '"' + $forward + $noPause + '"'
     try {
         $child = Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') -ArgumentList $arguments -Verb RunAs -Wait -PassThru
-        exit $child.ExitCode
+        $code = $child.ExitCode
+        if ($null -eq $code) { $code = 1 }
+        exit $code
     } catch {
         throw ('Administrator elevation was declined or failed: ' + $_.Exception.Message)
     }

@@ -12,8 +12,8 @@ namespace PcMieru.Update.Bundle;
 /// </summary>
 public static class BundleFloor
 {
-    // Required by publish for this release. The shared pcm-bundle/1 floor still accepts bundles
-    // that predate the scripts, including the old manifest used by the swapper.
+    // Allowed in a bundle (see BundleNames), never required: the shared pcm-bundle/1 floor accepts bundles that predate the scripts, including the old manifest used by the swapper.
+    // Whether a release zip carries them is the switch at the top of tools/publish.ps1.
     public const string ReplaceTaskManager = "PCMieru-Replace-TaskManager.cmd";
     public const string RestoreTaskManager = "PCMieru-Restore-TaskManager.cmd";
 

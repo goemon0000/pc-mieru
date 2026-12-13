@@ -27,6 +27,7 @@ public class TaskManagerScriptTests
         Assert.Contains("IsInRole", text);
         Assert.Contains("-Verb RunAs", text);
         Assert.Contains("elevation was declined or failed", text);
+        Assert.Contains("if ($null -eq $code) { $code = 1 }", text);   // an elevated child with no exit code is a failure, not a success
         Assert.Contains("Image File Execution Options\\taskmgr.exe", text);
         Assert.Contains("'LocalMachine', 'Registry64'", text);
         Assert.Contains("Existing Debugger", text);
@@ -56,5 +57,26 @@ public class TaskManagerScriptTests
             Assert.Contains("if ($null -ne (Read-Debugger))", text);
             Assert.Contains("Restored.", text);
         }
+    }
+
+    [Fact]
+    public void Publish_leaves_the_batches_out_of_the_zip_while_the_switch_is_false()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "PcMieru.slnx")))
+        {
+            root = root.Parent ?? throw new InvalidOperationException("Repository root not found");
+        }
+
+        var publish = File.ReadAllText(Path.Combine(root.FullName, "tools", "publish.ps1"));
+        var switches = System.Text.RegularExpressions.Regex.Matches(publish, @"^\$IncludeTaskManagerBatches = \$(true|false)\s*$", System.Text.RegularExpressions.RegexOptions.Multiline);
+        Assert.Single(switches);
+
+        // Whatever its value, the copy and the expected-file check both follow the one switch, so the two cannot disagree.
+        Assert.Contains("if (-not $IncludeTaskManagerBatches) { break }", publish);
+        Assert.Contains("if ($IncludeTaskManagerBatches) { $expected += $taskManagerScripts }", publish);
+
+        // Until 0.7.5 the switch stays false: a 0.7.3 or older updater rejects any .cmd in the zip.
+        Assert.Equal("false", switches[0].Groups[1].Value);
     }
 }

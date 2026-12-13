@@ -35,25 +35,29 @@ internal static class Program
             return 0;
         }
 
-        // Serialize cold starts from the shortcuts until the first window is visible.
+        // Serialize cold starts from the shortcuts until the first window is visible. A launch that cannot get the mutex in time (another one is stuck) starts anyway:
+        // when this exe is the task manager, a frozen sibling must not leave the user with no window at all.
         using var taskManagerStartup = options.FromTaskManager ? OpenTaskManagerStartupMutex() : null;
+        var ownsStartup = false;
         if (taskManagerStartup is not null)
         {
             try
             {
-                if (!taskManagerStartup.WaitOne(TimeSpan.FromSeconds(10)))
-                {
-                    return 1;
-                }
+                ownsStartup = taskManagerStartup.WaitOne(TimeSpan.FromSeconds(10));
             }
             catch (AbandonedMutexException)
             {
                 // The previous launch exited before showing a window. This thread now owns the mutex.
+                ownsStartup = true;
             }
 
             if (options.TryActivateTaskManagerWindow(static () => SiblingWindows.ActivateForTaskManager()))
             {
-                taskManagerStartup.ReleaseMutex();
+                if (ownsStartup)
+                {
+                    taskManagerStartup.ReleaseMutex();
+                }
+
                 return 0;
             }
         }
@@ -140,7 +144,7 @@ internal static class Program
         }
 
         using var form = new MainForm(context);
-        if (taskManagerStartup is not null)
+        if (taskManagerStartup is not null && ownsStartup)
         {
             form.Shown += (_, _) => taskManagerStartup.ReleaseMutex();
         }

@@ -54,6 +54,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# The two Task Manager batches (assets\PCMieru-Replace-TaskManager.cmd and PCMieru-Restore-TaskManager.cmd) are left out of the release zip for now: an updater of 0.7.3 or older
+# rejects any .cmd in the zip (ManifestInvalid) and would never update. Set to $true from 0.7.5, once every client in the field has the .cmd allow-rule (0.7.4+).
+$IncludeTaskManagerBatches = $false
+
 # Check before publishing or running any child that inherits this environment.
 . (Join-Path $PSScriptRoot 'gc-heap-limit-guard.ps1')
 Assert-NoInheritedGcHeapHardLimit
@@ -74,6 +78,7 @@ $floorName = 'full'
 $InnerManifestName = 'PCMieru.bundle.json'
 $taskManagerScripts = @('PCMieru-Replace-TaskManager.cmd', 'PCMieru-Restore-TaskManager.cmd')
 foreach ($script in $taskManagerScripts) {
+    # Checked even while they stay out of the zip, so the files in assets\ do not rot.
     $bytes = [IO.File]::ReadAllBytes((Join-Path $root "assets\$script"))
     $text = [Text.Encoding]::ASCII.GetString($bytes)
     if (($bytes | Where-Object { $_ -gt 127 }) -or -not $text.EndsWith("`r`n") -or $text -match '(?<!\r)\n|\r(?!\n)') {
@@ -751,6 +756,7 @@ Copy-Item -LiteralPath (Join-Path $root 'assets\party\LICENSE-ART') -Destination
 # so an asset that was changed by mistake stops the -Verify run; without -Verify the unit test of the asset (tests/PcMieru.Gate.Tests) is what stops it.
 Copy-Item -LiteralPath (Join-Path $root 'assets\PCMieru.gate.txt') -Destination (Join-Path $folder 'PCMieru.gate.txt')
 foreach ($script in $taskManagerScripts) {
+    if (-not $IncludeTaskManagerBatches) { break }
     Copy-Item -LiteralPath (Join-Path $root "assets\$script") -Destination (Join-Path $folder $script)
 }
 
@@ -764,7 +770,7 @@ foreach ($config in $runtimeConfigs) {
     }
 }
 $expected = @('PCMieru.exe', 'pcmi.exe', 'PCMieru.SensorHost.exe', 'PCMieru.Party.exe', 'PCMieru.Party.runtimeconfig.json', 'PCMieru.Party.deps.json', 'PcMieru.Party.Core.dll', 'PCMieru.Helper.exe', 'PCMieru.NetMeter.exe', 'PCMieru.Swap.exe', 'PCMieru.Core.dll', 'PCMieru.gate.txt', 'PcMieru.Update.dll', 'System.Management.dll', 'System.CodeDom.dll')
-$expected += $taskManagerScripts
+if ($IncludeTaskManagerBatches) { $expected += $taskManagerScripts }
 foreach ($file in $expected) {
     if (-not (Test-Path -LiteralPath (Join-Path $folder $file))) { throw "missing from the release folder: $file" }
 }

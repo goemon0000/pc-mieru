@@ -75,4 +75,17 @@ public sealed class SiblingWindowsTests
         Assert.Equal(0, SiblingWindows.Notify("PCMieru.NoSuchSibling.exe", 0xC123u, allowForeground: true));
         Assert.Equal(0, SiblingWindows.Notify("PCMieru.Party.exe", 0, allowForeground: false));
     }
+
+    [Fact]
+    public void A_hung_window_is_not_found_for_the_task_manager_shortcut()
+    {
+        var hung = new SiblingWindow(10, 0x100);
+        var fine = new SiblingWindow(20, 0x200);
+        Func<nint, bool> isHung = h => h == 0x100;
+
+        Assert.Equal(fine, SiblingWindows.FirstResponsive([hung, fine], isHung));
+        Assert.Null(SiblingWindows.FirstResponsive([hung], isHung));
+        Assert.Null(SiblingWindows.FirstResponsive([], isHung));
+        Assert.Equal(hung, SiblingWindows.FirstResponsive([hung], _ => false));
+    }
 }

@@ -125,10 +125,29 @@ public static partial class SiblingWindows
         return false;
     }
 
-    /// <summary>Raises the main window of this install for a Task Manager shortcut.</summary>
+    /// <summary>
+    /// The first window that answers. A hung one (<paramref name="isHung"/>) counts as not found, so a Task Manager shortcut starts a new instance instead of bringing a frozen
+    /// window to the front. Pure: the caller says what hung means.
+    /// </summary>
+    public static SiblingWindow? FirstResponsive(IEnumerable<SiblingWindow> windows, Func<nint, bool> isHung)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+        ArgumentNullException.ThrowIfNull(isHung);
+        foreach (var window in windows)
+        {
+            if (!isHung(window.Handle))
+            {
+                return window;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Raises the main window of this install for a Task Manager shortcut. A window that is not responding is left alone and counts as not found.</summary>
     public static bool ActivateForTaskManager()
     {
-        foreach (var window in Find("PCMieru.exe"))
+        if (FirstResponsive(Find("PCMieru.exe"), static hwnd => IsHungAppWindow(hwnd)) is { } window)
         {
             var hwnd = window.Handle;
             if (IsIconic(hwnd))
@@ -284,6 +303,10 @@ public static partial class SiblingWindows
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsIconic(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsHungAppWindow(nint hWnd);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
