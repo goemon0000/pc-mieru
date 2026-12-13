@@ -103,6 +103,8 @@ claude mcp add pcmieru-raw -- C:\Tools\PCMieru\pcmi.exe mcp --no-redact
   In GPU static details, `fields.kind.reading` returns `Discrete`, `Integrated`, or `Software`. Its `source` uses the CLI wording for hybrid flags, the ≥2 GiB dedicated-memory inference, or the software flag. An undetermined kind returns `unsupported` with a reason.
 - GPU 静的詳細の `detachable` は Windows の取り外し可能フラグを `true`／`false` で返す。フラグを読めない場合は値を省略し、`unsupported` と `adapterTypeFlagsUnavailable` を返す。
   GPU static `detachable` returns the Windows adapter detachability flag as `true` or `false`. Unavailable flags produce `unsupported` and `adapterTypeFlagsUnavailable` with the value omitted.
+- `get_display_protection` の各行の `adapterVendor` は表示先アダプタの PCI ベンダーに対応する `nvidia`／`amd`／`intel`／`other`。照合できない場合や旧 SensorHost の行は `unknown`。
+  Each `get_display_protection` row reports the target adapter's PCI vendor as `nvidia`, `amd`, `intel`, or `other`. Unmatched adapters and older SensorHost rows return `unknown`.
 
 Windows 診断の期間を指定する場合、UTC の `Z` 形式で `startUtc` と `endUtc` を一緒に渡します。空の一覧は `coverage` で取得範囲を確認してください。`completeFromUtc` があれば `endUtc` に渡して古い範囲を照会できます。読み取りが止まった境界の時刻の行は重なることがあります。`accessDenied` の場合は `get_windows_admin_guidance` の該当する案内（起動ログなら `boot_log_recent`）を確認できます。
 

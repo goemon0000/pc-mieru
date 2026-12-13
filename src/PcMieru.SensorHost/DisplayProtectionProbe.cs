@@ -58,6 +58,7 @@ internal static class DisplayProtectionProbe
         var playReady = Environment.TickCount64 < deadline
             ? PlayReadyProbe.Read()
             : Value.Missing<bool>(ValueStatus.Timeout, DisplayProtection.PlayReady, "deadlineExceeded");
+        var adapters = observed.Length > 0 && Environment.TickCount64 < deadline ? Dxgi.Enumerate(out _) ?? [] : [];
         var current = Topology(out var currentError);
         if (DisplayProtectionDesktop.Denial() is { } laterDenial)
         {
@@ -86,7 +87,11 @@ internal static class DisplayProtectionProbe
                     "DisplayConfigGetDeviceInfo: more than one path names the same monitor or GDI source");
             }
 
-            observed[i] = row with { DisplayId = FormattableString.Invariant($"{token}-{i + 1}") };
+            observed[i] = row with
+            {
+                DisplayId = FormattableString.Invariant($"{token}-{i + 1}"),
+                AdapterVendor = DisplayProtection.AdapterVendor(mapped[i].Display, adapters),
+            };
         }
 
         return (baseline with { Displays = observed, PlayReadyHardwareDrm = playReady }, token);
