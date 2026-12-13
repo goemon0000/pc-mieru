@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Reporting;
 
@@ -12,22 +11,6 @@ namespace PcMieru.Core.Tests.Collection;
 public sealed class ReportFromLoopTests
 {
     private static readonly IObservationEngine Engine = new ObservationEngine();
-
-    private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 30_000)
-    {
-        var clock = Stopwatch.StartNew();
-        while (clock.ElapsedMilliseconds < timeoutMs)
-        {
-            if (condition())
-            {
-                return true;
-            }
-
-            await Task.Delay(5);
-        }
-
-        return condition();
-    }
 
     private static bool InLoop(SamplerLoop loop, Snapshot snapshot) => loop.History.Any(h => ReferenceEquals(h, snapshot));
 
@@ -206,38 +189,49 @@ public sealed class ReportFromLoopTests
     public async Task The_report_builder_and_insights_hand_the_loop_to_the_window()
     {
         using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
-        var source = new ScriptedSource();
-        using var loop = new SamplerLoop(source, new TestControl());
+        using var rig = new LoopRig(interval: TimeSpan.FromMilliseconds(200));
         var taken = 0;
-        loop.Sampled += _ => Interlocked.Increment(ref taken);
-        var reports = new ReportBuilder(source, services.Observations, services.Hardware, services.StorageHealth, services.Redactor, static () => DateTime.UtcNow, loop);
-        var insights = new Insights(source, services.ProcessDetails, services.Hardware, services.StorageHealth, services.Observations, reports, TimeSpan.FromSeconds(1), loop);
-        loop.Start();
-        Assert.True(await UntilAsync(() => loop.Latest is not null));
+        rig.Loop.Sampled += _ => Interlocked.Increment(ref taken);
+        var reports = new ReportBuilder(rig.Source, services.Observations, services.Hardware, services.StorageHealth, services.Redactor, () => rig.Clock.GetUtcNow().UtcDateTime, rig.Loop);
+        var insights = new Insights(rig.Source, services.ProcessDetails, services.Hardware, services.StorageHealth, services.Observations, reports, TimeSpan.FromSeconds(1), rig.Loop);
+        rig.Loop.Start();
+        await rig.ParkedAsync(1, 200);
 
-        var report = await reports.BuildAsync(new ReportOptions(DurationSec: 0, IncludeHardware: false, IncludeStorageHealth: false));
-        var diagnosis = await insights.DiagnoseAsync(TimeSpan.FromMilliseconds(150));
-        await loop.StopAsync();
+        // The zero-length report asks for a fresh sample at the current clock time.
+        var report = await reports.BuildAsync(new ReportOptions(DurationSec: 0, IncludeHardware: false, IncludeStorageHealth: false))
+            .WaitAsync(Pulse.SafetyNet);
+        await rig.ParkedAsync(2, 200);
+
+        var run = insights.DiagnoseAsync(TimeSpan.FromMilliseconds(150));
+        await rig.ParkedAsync(2, 150, 200);
+        rig.Clock.AdvanceToNextTimer(); // the diagnosis ends before the next beat and asks for a fresh sample
+        var diagnosis = await run.WaitAsync(Pulse.SafetyNet);
+        await rig.Loop.StopAsync().WaitAsync(Pulse.SafetyNet);
 
         Assert.NotNull(report.Summary);
         Assert.NotNull(diagnosis.Summary);
-        Assert.Equal(taken, source.Calls);
-        Assert.Equal(1, source.PeakConcurrency);
+        Assert.Equal(taken, rig.Source.Calls);
+        Assert.Equal(1, rig.Source.PeakConcurrency);
     }
 
     [Fact]
-    public void The_services_own_one_loop_on_the_shared_settings_and_stop_it_when_they_go()
+    public async Task The_services_own_one_loop_on_the_shared_settings_and_stop_it_when_they_go()
     {
-        var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
-        var loop = services.Sampler;
+        SamplerLoop loop;
+        Task completion;
+        using (var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }))
+        {
+            loop = services.Sampler;
+            Assert.Same(services.Get<ISamplerControl>(), loop.Control);
+            Assert.False(loop.Running); // creating the services starts nothing; the GUI starts it
 
-        Assert.Same(services.Get<ISamplerControl>(), loop.Control);
-        Assert.False(loop.Running); // creating the services starts nothing; the GUI starts it
+            loop.Start();
+            Assert.True(loop.Running);
+            completion = loop.Completion;
+        }
 
-        loop.Start();
-        Assert.True(loop.Running);
-        services.Dispose();
-
+        // Disposal requests cancellation; the worker can exit after Dispose's bounded wait.
+        await completion.WaitAsync(Pulse.SafetyNet);
         Assert.False(loop.Running);
     }
 }
