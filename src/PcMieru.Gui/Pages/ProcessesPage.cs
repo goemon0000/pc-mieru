@@ -104,6 +104,7 @@ internal sealed partial class ProcessesPage : PageBase
     private readonly Button _detailToggle = new() { Name = "processDetailToggle", AutoSize = true, Anchor = AnchorStyles.Right };
     private readonly Label _count = new() { AutoSize = true, Name = "processCount", Margin = new Padding(0, 0, 16, 0), Anchor = AnchorStyles.Left };
     private readonly ToneLabel _hint = new() { AutoSize = true, Name = "processHint", Anchor = AnchorStyles.Left };
+    private readonly Button _taskManager = new() { AutoSize = true, Margin = new Padding(0, 0, 12, 0), Name = "processTaskManager" };
     private readonly ContextMenuStrip _menu = new() { Name = "processMenu" };
     private readonly ContextMenuStrip _columnMenu = new() { Name = "processColumnMenu" };
     private readonly ToolTip _tips = new() { ShowAlways = true };
@@ -221,6 +222,20 @@ internal sealed partial class ProcessesPage : PageBase
         _columns.Click += (_, _) => ShowColumnMenu();
         _detailToggle.Click += (_, _) => SetDetailShown(!_detailShown);
         _run.Click += (_, _) => RunNewTask();
+        _taskManager.Click += async (_, _) =>
+        {
+            _taskManager.Enabled = false;
+            var opened = await Task.Factory.StartNew(TaskManagerLauncher.Real().Open,
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            if (!IsDisposed && !Disposing)
+            {
+                _taskManager.Enabled = true;
+                if (!opened)
+                {
+                    Context.ReportKey("gui.proc.taskmgr.failed");
+                }
+            }
+        };
         _pane.EndRequested += () => Run(TerminateSelectedAsync);
         _pane.FolderRequested += OpenSelectedFolder;
         _pane.WebRequested += SearchSelectedOnWeb;
@@ -438,6 +453,7 @@ internal sealed partial class ProcessesPage : PageBase
             _viewLabel.Text = Strings.Get("gui.proc.view.label");
             _columns.Text = Strings.Get("gui.proc.columns");
             _run.Text = Strings.Get("gui.proc.run");
+            _taskManager.Text = Strings.Get("gui.proc.taskmgr");
             _detailToggle.Text = Strings.Get(_detailShown ? "gui.proc.detail.hide" : "gui.proc.detail.show");
             ApplyMeterState();
             var mode = _model.Mode;
@@ -566,13 +582,16 @@ internal sealed partial class ProcessesPage : PageBase
         var footer = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = Px(32),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(0, Px(32)),
             WrapContents = false,
             Padding = new Padding(Px(12), Px(7), Px(12), 0),
             Name = "processFooter",
         };
         _hint.SetTone(CellTone.Dim);
         footer.Controls.Add(_count);
+        footer.Controls.Add(_taskManager);
         footer.Controls.Add(_hint);
 
         _split.Panel1.Controls.Add(_list);

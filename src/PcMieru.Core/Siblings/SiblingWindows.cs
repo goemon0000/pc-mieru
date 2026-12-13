@@ -125,6 +125,55 @@ public static partial class SiblingWindows
         return false;
     }
 
+    /// <summary>
+    /// The first window that answers. A hung one (<paramref name="isHung"/>) counts as not found, so a Task Manager shortcut starts a new instance instead of bringing a frozen
+    /// window to the front. Pure: the caller says what hung means.
+    /// </summary>
+    public static SiblingWindow? FirstResponsive(IEnumerable<SiblingWindow> windows, Func<nint, bool> isHung)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+        ArgumentNullException.ThrowIfNull(isHung);
+        foreach (var window in windows)
+        {
+            if (!isHung(window.Handle))
+            {
+                return window;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Raises the main window of this install for a Task Manager shortcut. A window that is not responding is left alone and counts as not found.</summary>
+    public static bool ActivateForTaskManager()
+    {
+        if (FirstResponsive(Find("PCMieru.exe"), static hwnd => IsHungAppWindow(hwnd)) is { } window)
+        {
+            var hwnd = window.Handle;
+            if (IsIconic(hwnd))
+            {
+                ShowWindowAsync(hwnd, SwRestore);
+            }
+
+            // Explorer's virtual desktops cloak windows. Ask the shell-style switch to surface such a window.
+            const uint dwmwaCloaked = 14;
+            const uint dwmCloakedShell = 2;
+            if (!SetForegroundWindow(hwnd) ||
+                (DwmGetWindowAttribute(hwnd, dwmwaCloaked, out var cloak, sizeof(uint)) == 0 && (cloak & dwmCloakedShell) != 0))
+            {
+                SwitchToThisWindow(hwnd, true);
+                if (GetForegroundWindow() != hwnd)
+                {
+                    Flash(hwnd);
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Flashes a window's taskbar button (and its caption) until it comes to the front: FLASHW_ALL | FLASHW_TIMERNOFG. Best effort: the result is not reported.</summary>
     public static void Flash(nint hwnd)
     {
@@ -257,11 +306,28 @@ public static partial class SiblingWindows
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsHungAppWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool ShowWindow(nint hWnd, int cmdShow);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetForegroundWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShowWindowAsync(nint hWnd, int cmdShow);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial void SwitchToThisWindow(nint hwnd, [MarshalAs(UnmanagedType.Bool)] bool altTab);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmGetWindowAttribute(nint hwnd, uint attribute, out uint value, int size);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

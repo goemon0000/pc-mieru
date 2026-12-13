@@ -10,6 +10,7 @@ namespace PcMieru.Update.Bundle;
 /// <item>root exe: <c>pcmi.exe</c>, <c>PCMieru.exe</c>, <c>PCMieru.&lt;stem&gt;.exe</c>, <c>createdump.exe</c></item>
 /// <item>root dll: <c>&lt;stem&gt;.dll</c></item>
 /// <item>root side files: <c>&lt;stem&gt;.json</c>, <c>&lt;stem&gt;.txt</c>, <c>&lt;stem&gt;.md</c>, <c>&lt;stem&gt;.pdb</c> and <c>LICENSE</c></item>
+/// <item>root scripts: <c>PCMieru-Replace-TaskManager.cmd</c> and <c>PCMieru-Restore-TaskManager.cmd</c></item>
 /// <item>satellites: <c>ja/&lt;stem&gt;.resources.dll</c> and <c>en/&lt;stem&gt;.resources.dll</c></item>
 /// </list>
 /// Everything else is refused. Case collisions are judged without regard to case (Windows does), but the spelling of a name must match the manifest's.
@@ -180,7 +181,7 @@ public static class BundleNames
 
     private static bool CheckRootFile(string name)
     {
-        if (name == "LICENSE")
+        if (name is "LICENSE" or BundleFloor.ReplaceTaskManager or BundleFloor.RestoreTaskManager)
         {
             return true;
         }
