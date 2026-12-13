@@ -7,7 +7,7 @@ using PcMieru.Core;
 namespace PcMieru.Checks.SystemInfo;
 
 internal enum TimelineCategory { All, Application, System, Display }
-internal enum EventGroup { Application, System, Update, Device, Service }
+internal enum EventGroup { Application, System, Update, Device, Service, Whea }
 
 internal sealed record EventDefinition(string Channel, string Provider, int Id, string Kind, string Source,
     TimelineCategory Category, byte[] Versions, string[] Paths)
@@ -15,7 +15,8 @@ internal sealed record EventDefinition(string Channel, string Provider, int Id, 
     public bool Supports(byte version) => Versions.Contains(version);
 }
 
-internal sealed record EventSelection(string Channel, EventDefinition[][] Groups);
+// Reserved[i] > 0 fixes group i at that many reads. Zero (or no array) means the group shares the rest evenly.
+internal sealed record EventSelection(string Channel, EventDefinition[][] Groups, int[]? Reserved = null);
 
 internal static partial class DiagnosticEventFields
 {
@@ -51,7 +52,8 @@ internal static partial class DiagnosticEventFields
         Def(System, "Microsoft-Windows-WER-SystemErrorReporting", 1001, "bugCheck", "systemErrorReporting",
             TimelineCategory.System, [0, 1], "param1"),
         Def(System, "Microsoft-Windows-Kernel-Power", 41, "unexpectedRestart", "kernelPower",
-            TimelineCategory.System, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "BugcheckCode"),
+            TimelineCategory.System, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "BugcheckCode", "SleepInProgress", "PowerButtonTimestamp",
+            "LongPowerButtonPressDetected"),
         Def(System, "Display", 4101, "displayRecovery", "display", TimelineCategory.Display, [0]),
         .. new[] { 13, 14, 153 }.Select(id => Def(System, "nvlddmkm", id, "gpuDriverEvent", "nvidiaDriver", TimelineCategory.Display, [0])),
     ];
@@ -102,6 +104,46 @@ internal static partial class DiagnosticEventFields
         new(DeviceChannel, [Devices]),
     ];
 
+    // WHEA-Logger rows explain a Kernel-Power 41 anchor. They get one small group of their own so a burst of
+    // corrected errors cannot take reads from the update and service groups.
+    public const int WheaReads = 16;
+    internal const string WheaProvider = "Microsoft-Windows-WHEA-Logger";
+    internal const string WheaSource = "wheaLogger";
+
+    // Event id -> (error class, severity) from the provider manifest: level 2 is uncorrected, level 3 is corrected.
+    private static readonly (int Id, string Class, string Severity, byte[] Versions)[] WheaIds =
+    [
+        (1, "unspecified", "uncorrected", [0]),
+        (16, "pcieDevice", "uncorrected", [0, 1]), (17, "pcieDevice", "corrected", [0, 1]),
+        (18, "processor", "uncorrected", [0]), (19, "processor", "corrected", [0]),
+        (20, "processor", "uncorrected", [0]), (21, "processor", "corrected", [0]),
+        (22, "memory", "uncorrected", [0]), (23, "memory", "corrected", [0]),
+        (24, "pciBus", "uncorrected", [0]), (25, "pciBus", "corrected", [0]),
+        (26, "pciDevice", "uncorrected", [0]), (27, "pciDevice", "corrected", [0]),
+        (28, "arm", "corrected", [0]), (29, "arm", "corrected", [0]),
+        (40, "pcieDevice", "uncorrected", [0, 1]), (41, "pcieDevice", "corrected", [0, 1]),
+        (42, "pciBus", "uncorrected", [0]), (43, "pciBus", "corrected", [0]),
+        (44, "pciDevice", "uncorrected", [0]), (45, "pciDevice", "corrected", [0]),
+        (46, "memory", "uncorrected", [0]), (47, "memory", "corrected", [0]),
+        (48, "processor", "uncorrected", [0]), (49, "processor", "corrected", [0]),
+    ];
+
+    private static readonly EventDefinition[] Whea = WheaIds.Select(item => Def(System, WheaProvider, item.Id,
+        "wheaHardwareError", WheaSource, TimelineCategory.All, item.Versions, "ErrorSource")).ToArray();
+
+    // The System context with the WHEA group appended last. Used only when a Kernel-Power 41 anchor was found.
+    public static IReadOnlyList<EventSelection> PowerContext { get; } =
+    [
+        new(System, [Updates(System), Services, Whea], [0, 0, WheaReads]),
+        Context[1],
+        Context[2],
+    ];
+
+    public static IReadOnlyList<EventSelection> ContextFor(IEnumerable<ObservedEvent> anchors) =>
+        anchors.Any(IsPowerLoss) ? PowerContext : Context;
+
+    public static bool IsPowerLoss(ObservedEvent row) => row.Kind == "unexpectedRestart";
+
     public static EventSelection[] Failures(string category) => category switch
     {
         "service" => [new(System, [Services.Where(row => row.Id is not (7026 or 7045)).ToArray()])],
@@ -126,6 +168,7 @@ internal static partial class DiagnosticEventFields
         "windowsUpdateClient" => EventGroup.Update,
         "kernelPnp" => EventGroup.Device,
         "serviceControlManager" => EventGroup.Service,
+        WheaSource => EventGroup.Whea,
         _ => definition.Channel == Application ? EventGroup.Application : EventGroup.System,
     };
 
@@ -191,6 +234,17 @@ internal static partial class DiagnosticEventFields
                 break;
             case "unexpectedRestart":
                 Add("bugcheckCode", 0, cell => Hex(cell, decimalText: true));
+                // Only the yes/no answers leave this event. The button time itself and the sleep state code stay out.
+                Add("sleepInProgress", 1, cell => Flag(cell, cell.Number != 0));
+                Add("powerButtonTimestampSet", 2, cell => Flag(cell, cell.Number != 0));
+                Add("longPowerButtonPressDetected", 3, cell => Flag(cell, cell.Number != 0));
+                break;
+            case "wheaHardwareError":
+                var whea = WheaIds.First(item => item.Id == definition.Id);
+                fields["errorClass"] = Value.Ok(whea.Class, source);
+                fields["severity"] = Value.Ok(whea.Severity, source);
+                Add("errorSource", 0, cell => cell.Number is <= uint.MaxValue
+                    ? cell.Number.Value.ToString(CultureInfo.InvariantCulture) : null);
                 break;
             case "deviceConfigured":
                 Add("driverVersion", 0, cell => cell.Text is { Length: <= 23 } versionText && DriverVersion().IsMatch(versionText) &&
@@ -251,6 +305,9 @@ internal static partial class DiagnosticEventFields
         }
         return (kind, fields);
     }
+
+    private static string? Flag(EventCell cell, bool value) =>
+        cell.Number is null ? null : value ? "true" : "false";
 
     private static string? Hex(EventCell cell, bool bare = false, bool decimalText = false)
     {

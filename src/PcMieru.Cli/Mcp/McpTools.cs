@@ -239,7 +239,7 @@ internal sealed class McpTools
             new(
                 WindowsCrashTimelineTool.Name,
                 "Windows crash timeline",
-                "Read recent Windows crash records and nearby update, device and service events. Temporal proximity does not establish a cause. Always redacted. Pass completeFromUtc as endUtc to continue reading older history. Rows at the boundary timestamp may repeat. Use after a crash to see what happened nearby.",
+                "Read recent Windows crash records and nearby update, device, service and WHEA hardware-error events (class only). Restarts carry yes/no power-button flags. Nearness in time does not establish a cause. Always redacted. Pass completeFromUtc as endUtc to read older history; boundary rows may repeat.",
                 WindowsCrashTimelineTool.InputSchema(),
                 true,
                 timelineTool.Prepare),
