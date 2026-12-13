@@ -1,5 +1,6 @@
 using PcMieru.Update.Launch;
 using PcMieru.Wire.Gate;
+using PcMieru.Core.Siblings;
 
 namespace PcMieru.Gui;
 
@@ -8,7 +9,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (Array.IndexOf(args, VerifyAdmission.Option) >= 0)
+        if (!GuiArgs.IsTaskManagerInvocation(args) && Array.IndexOf(args, VerifyAdmission.Option) >= 0)
         {
             return VerifyUpdate.Run(args);
         }
@@ -27,6 +28,34 @@ internal static class Program
             }
 
             return 1;
+        }
+
+        if (options.TryActivateTaskManagerWindow(static () => SiblingWindows.ActivateForTaskManager()))
+        {
+            return 0;
+        }
+
+        // Serialize cold starts from the shortcuts until the first window is visible.
+        using var taskManagerStartup = options.FromTaskManager ? OpenTaskManagerStartupMutex() : null;
+        if (taskManagerStartup is not null)
+        {
+            try
+            {
+                if (!taskManagerStartup.WaitOne(TimeSpan.FromSeconds(10)))
+                {
+                    return 1;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                // The previous launch exited before showing a window. This thread now owns the mutex.
+            }
+
+            if (options.TryActivateTaskManagerWindow(static () => SiblingWindows.ActivateForTaskManager()))
+            {
+                taskManagerStartup.ReleaseMutex();
+                return 0;
+            }
         }
 
         Strings.Register(GuiStrings.All);
@@ -111,6 +140,10 @@ internal static class Program
         }
 
         using var form = new MainForm(context);
+        if (taskManagerStartup is not null)
+        {
+            form.Shown += (_, _) => taskManagerStartup.ReleaseMutex();
+        }
 
         // --measure-record (test-only, with --measure): one recording started without a click, into the folder the script gave (see MeasureRecordPlan).
         if (options.MeasureRecord is { } recordPlan && !MeasureRecording.TryAttach(recordPlan, options.MeasureOutput!, context, form, Console.Error, out _))
@@ -151,6 +184,19 @@ internal static class Program
         return 0;
     }
 
+    private static Mutex? OpenTaskManagerStartupMutex()
+    {
+        try
+        {
+            return new Mutex(false, @"Local\PCMieru.TaskManagerStartup.v1");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // A different integrity level can own this mutex. The existing-window check still applies.
+            return null;
+        }
+    }
+
     /// <summary>
     /// After the message loop: a check that was told to stop, and a recording whose stop is still writing its result, each get their own bounded wait (3 s and
     /// 2 s). A recording the close already waited for and gave up on is not waited for again.
@@ -161,8 +207,9 @@ internal static class Program
         context.Recording.WaitUntilSaved(RecordingHub.SavedWait);
     }
 
-    /// <summary>The command line asks for a measurement run (<c>--measure</c> or one of the <c>--measure-record</c> switches is on it, however well the rest parses).</summary>
-    internal static bool IsMeasureRun(string[] args) => Array.Exists(args, a => a == "--measure" || MeasureRecordPlan.IsSwitch(a));
+    /// <summary>Whether an ordinary command line contains a measurement switch, even if the rest does not parse.</summary>
+    internal static bool IsMeasureRun(string[] args) =>
+        !GuiArgs.IsTaskManagerInvocation(args) && Array.Exists(args, a => a == "--measure" || MeasureRecordPlan.IsSwitch(a));
 
     /// <summary>
     /// <c>--measure</c>: makes the marker file before any window exists. A path that cannot be made is one line on <paramref name="error"/> (what
@@ -196,10 +243,13 @@ internal sealed record GuiOptions(
     TextSize? TextSize = null,
     bool NetMeter = false,
     string? MeasureOutput = null,
-    MeasureRecordPlan? MeasureRecord = null)
+    MeasureRecordPlan? MeasureRecord = null,
+    bool FromTaskManager = false)
 {
     /// <summary>The page to open at start: the process page for <c>--measure</c> (what the marks are about), else <c>--page</c> (null: the first page).</summary>
-    public string? StartPage => MeasureOutput is not null ? "processes" : Page;
+    public string? StartPage => FromTaskManager || MeasureOutput is not null ? "processes" : Page;
+
+    internal bool TryActivateTaskManagerWindow(Func<bool> activate) => FromTaskManager && activate();
 
     /// <summary>What the services are built with. <c>--measure</c> keeps the real services off PC Mieru's own state files (eco-state.json).</summary>
     public PcMieruOptions CoreOptions => new() { ForceFakes = ForceFakes, NoStateFiles = MeasureOutput is not null };
@@ -211,8 +261,33 @@ internal sealed record GuiOptions(
 /// </summary>
 internal static class GuiArgs
 {
+    internal static bool IsTaskManagerInvocation(string[] args) =>
+        args.Length > 0 && string.Equals(Path.GetFileName(args[0]), "taskmgr.exe", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryParseTaskManagerArguments(ReadOnlySpan<string> args, out string problem)
+    {
+        foreach (var arg in args)
+        {
+            if (arg is not ['/', >= '0' and <= '9'])
+            {
+                problem = "unknown argument: " + arg;
+                return false;
+            }
+        }
+
+        problem = string.Empty;
+        return true;
+    }
+
     public static bool TryParse(string[] args, out GuiOptions options, out string problem)
     {
+        if (IsTaskManagerInvocation(args))
+        {
+            var ok = TryParseTaskManagerArguments(args.AsSpan(1), out problem);
+            options = new GuiOptions(null, null, null, null, null, false, FromTaskManager: ok);
+            return ok;
+        }
+
         Language? language = null;
         ThemeMode? theme = null;
         string? page = null;

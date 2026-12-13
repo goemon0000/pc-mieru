@@ -12,6 +12,11 @@ namespace PcMieru.Update.Bundle;
 /// </summary>
 public static class BundleFloor
 {
+    // Required by publish for this release. The shared pcm-bundle/1 floor still accepts bundles
+    // that predate the scripts, including the old manifest used by the swapper.
+    public const string ReplaceTaskManager = "PCMieru-Replace-TaskManager.cmd";
+    public const string RestoreTaskManager = "PCMieru-Restore-TaskManager.cmd";
+
     /// <summary>The floor of v0.5, as designed (17 names).</summary>
     public static IReadOnlyList<string> Full { get; } =
     [

@@ -59,6 +59,8 @@ internal static class ProcessStrings
         new("gui.proc.filter", "検索", "Search"),
         new("gui.proc.filter.tip", "名前か PID で探します（Ctrl+F）", "Search by name or PID (Ctrl+F)"),
         new("gui.proc.run", "新しいタスクを実行", "Run new task"),
+        new("gui.proc.taskmgr", "Windows タスク マネージャーを開く", "Open Windows Task Manager"),
+        new("gui.proc.taskmgr.failed", "Windows タスク マネージャーを開けませんでした。", "Could not open Windows Task Manager."),
         new("gui.proc.count", "{shown} / {total} 件", "{shown} of {total}"),
         new("gui.proc.frozen", "選択中は並び順を止めています（選択を外すか F5 で並べ直し）", "Order is held while a row is selected (deselect or press F5 to re-sort)"),
         new("gui.proc.group.apps", "アプリ", "Apps"),

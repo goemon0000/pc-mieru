@@ -72,6 +72,14 @@ if ($SmokeFakesShots -and (-not $Verify -or -not $SmokeFakes)) { throw '-SmokeFa
 $floorName = 'full'
 
 $InnerManifestName = 'PCMieru.bundle.json'
+$taskManagerScripts = @('PCMieru-Replace-TaskManager.cmd', 'PCMieru-Restore-TaskManager.cmd')
+foreach ($script in $taskManagerScripts) {
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $root "assets\$script"))
+    $text = [Text.Encoding]::ASCII.GetString($bytes)
+    if (($bytes | Where-Object { $_ -gt 127 }) -or -not $text.EndsWith("`r`n") -or $text -match '(?<!\r)\n|\r(?!\n)') {
+        throw "$script must be ASCII without a BOM, with CRLF line endings"
+    }
+}
 
 # Imports a NativeAOT helper exe (the Helper, the network meter) may have. Everything in here is resolved from System32 once
 # DependentLoadFlags has 0x800. Extend it when one of them really needs another system DLL, and say why in the commit.
@@ -742,6 +750,9 @@ Copy-Item -LiteralPath (Join-Path $root 'assets\party\LICENSE-ART') -Destination
 # The start gate file: the bytes of assets\PCMieru.gate.txt, copied as they are (no text conversion). The validator checks the exact SHA-256 (BundleFault.GateFileChanged),
 # so an asset that was changed by mistake stops the -Verify run; without -Verify the unit test of the asset (tests/PcMieru.Gate.Tests) is what stops it.
 Copy-Item -LiteralPath (Join-Path $root 'assets\PCMieru.gate.txt') -Destination (Join-Path $folder 'PCMieru.gate.txt')
+foreach ($script in $taskManagerScripts) {
+    Copy-Item -LiteralPath (Join-Path $root "assets\$script") -Destination (Join-Path $folder $script)
+}
 
 # System.Management.dll and System.CodeDom.dll are the Checks' dependencies (WMI for the hardware checks). A publish that drops
 # them would start fine and fail on the first check, so a release folder without them is not a release.
@@ -753,6 +764,7 @@ foreach ($config in $runtimeConfigs) {
     }
 }
 $expected = @('PCMieru.exe', 'pcmi.exe', 'PCMieru.SensorHost.exe', 'PCMieru.Party.exe', 'PCMieru.Party.runtimeconfig.json', 'PCMieru.Party.deps.json', 'PcMieru.Party.Core.dll', 'PCMieru.Helper.exe', 'PCMieru.NetMeter.exe', 'PCMieru.Swap.exe', 'PCMieru.Core.dll', 'PCMieru.gate.txt', 'PcMieru.Update.dll', 'System.Management.dll', 'System.CodeDom.dll')
+$expected += $taskManagerScripts
 foreach ($file in $expected) {
     if (-not (Test-Path -LiteralPath (Join-Path $folder $file))) { throw "missing from the release folder: $file" }
 }

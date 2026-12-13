@@ -147,6 +147,48 @@ public sealed class TxSwapTests
     }
 
     [Fact]
+    public void Task_manager_scripts_follow_the_managed_file_set()
+    {
+        using var rig = Rig.Create("taskmgr");
+        var scripts = new[] { BundleFloor.ReplaceTaskManager, BundleFloor.RestoreTaskManager };
+        var scriptRelease = new SyntheticSet("0.5.1", SyntheticSet.NewBuild);
+        foreach (var (name, data) in rig.New.Files)
+        {
+            scriptRelease.Files[name] = data;
+        }
+
+        foreach (var script in scripts)
+        {
+            scriptRelease.Files[script] = Encoding.ASCII.GetBytes("@echo off\r\n");
+        }
+
+        var staged = Path.Combine(rig.Root, "staged-scripts");
+        scriptRelease.WriteTo(staged);
+        using (var gate = rig.Enter())
+        {
+            var result = SwapTransaction.Run(gate, new SwapRequest(staged), Rig.Seams(launcher: FakeLauncher.Ok()));
+            Assert.Equal(TxOutcome.Committed, result.Outcome);
+        }
+
+        foreach (var script in scripts)
+        {
+            Assert.Equal(scriptRelease.Files[script], File.ReadAllBytes(Path.Combine(rig.Install, script)));
+        }
+
+        var next = new SyntheticSet("0.5.2", "33333333-3333-4333-8333-333333333333");
+        foreach (var (name, data) in rig.New.Files)
+        {
+            next.Files[name] = data;
+        }
+
+        var nextStage = Path.Combine(rig.Root, "staged-next");
+        next.WriteTo(nextStage);
+        using var nextGate = rig.Enter();
+        Assert.Equal(TxOutcome.Committed, SwapTransaction.Run(nextGate, new SwapRequest(nextStage), Rig.Seams(launcher: FakeLauncher.Ok())).Outcome);
+        Assert.All(scripts, script => Assert.False(File.Exists(Path.Combine(rig.Install, script))));
+    }
+
+    [Fact]
     public void The_gate_file_is_never_swapped_and_keeps_its_identity_and_bytes()
     {
         using var rig = Rig.Create("gate");

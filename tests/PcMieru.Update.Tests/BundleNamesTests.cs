@@ -35,6 +35,8 @@ public class BundleNamesTests
     [InlineData("PCMieru.pdb")]
     [InlineData("LICENSE")]
     [InlineData("LICENSE.txt")]
+    [InlineData("PCMieru-Replace-TaskManager.cmd")]
+    [InlineData("PCMieru-Restore-TaskManager.cmd")]
     // satellites
     [InlineData("ja/PcMieru.Core.resources.dll")]
     [InlineData("en/x.resources.dll")]
@@ -123,6 +125,8 @@ public class BundleNamesTests
     [InlineData("x.bin", BundleFault.NotAllowed)]
     [InlineData("x.ps1", BundleFault.NotAllowed)]
     [InlineData("x.bat", BundleFault.NotAllowed)]
+    [InlineData("x.cmd", BundleFault.NotAllowed)]
+    [InlineData("PCMieru-Replace-TaskManager.CMD", BundleFault.NotAllowed)]
     [InlineData(".dll", BundleFault.NotAllowed)]
     [InlineData("noextension", BundleFault.NotAllowed)]
     [InlineData("license", BundleFault.NotAllowed)]
