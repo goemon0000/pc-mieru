@@ -203,6 +203,123 @@ public class WheaTimelineTests
         }
     }
 
+    [Fact]
+    public async Task WHEA_is_read_only_from_fifteen_minutes_before_the_41_up_to_it_so_later_errors_cannot_use_the_reads()
+    {
+        var events = new List<FakeEvent> { new(SystemLog, Power, 41, 1, Now, 10, [Number(0)]) };
+        // Thirty corrected errors in the minute after the restart would use up the newest-first reads if the window were not narrowed.
+        for (var i = 1; i <= 30; i++)
+        {
+            events.Add(new(SystemLog, Whea, 17, (ulong)(100 + i), Now.AddSeconds(i), 0, [Number(4)]));
+        }
+        events.Add(new(SystemLog, Whea, 18, 500, Now.AddMinutes(-3), 0, [Number(0)]));
+        events.Add(new(SystemLog, Whea, 17, 501, Now.AddMinutes(-16), 0, [Number(4)]));
+        var api = new FakeApi([.. events]) { FilterWindow = true };
+        var result = await Read(api);
+
+        var link = Assert.Single(result.Relations);
+        Assert.Equal(-180000m, link.DeltaMs);
+        var rows = result.Entries.Data!.Where(row => row.Provider == Whea).ToArray();
+        Assert.Equal(18, Assert.Single(rows).EventId);
+        Assert.False(result.Truncated);
+        // The query itself carries the narrowed range: start 15 minutes before the 41, end just after it.
+        var filter = Assert.Single(api.Filters, item => item.Contains(Whea, StringComparison.Ordinal));
+        Assert.Contains($"@SystemTime >= '{TimelineFormat.Utc(Now.AddMinutes(-15))}'", filter, StringComparison.Ordinal);
+        Assert.Contains($"@SystemTime < '{TimelineFormat.Utc(Now.AddTicks(1))}'", filter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task More_WHEA_records_than_the_channel_can_read_in_the_range_say_truncated()
+    {
+        var events = new List<FakeEvent> { new(SystemLog, Power, 41, 1, Now, 10, [Number(0)]) };
+        // The 16 reads are a floor: the groups before it hand on what they did not use, so only more than the channel can
+        // give (about 127 reads) is cut off.
+        for (var i = 1; i <= 140; i++)
+        {
+            events.Add(new(SystemLog, Whea, 17, (ulong)(100 + i), Now.AddSeconds(-i * 5), 0, [Number(4)]));
+        }
+        var result = await Read(new FakeApi([.. events]) { FilterWindow = true });
+        Assert.True(result.Truncated);
+        Assert.Contains(result.Warnings, warning => warning.Code == "scanLimit");
+        Assert.Contains(result.Warnings, warning => warning.Code == "contextIncomplete");
+        Assert.Equal(-5000m, Assert.Single(result.Relations).DeltaMs);
+    }
+
+    [Fact]
+    public async Task Without_a_41_in_a_context_window_the_WHEA_group_is_not_queried_there()
+    {
+        var api = new FakeApi(
+            new(SystemLog, Power, 41, 1, Now, 10, [Number(0)]),
+            new(SystemLog, "Display", 4101, 2, Now.AddHours(-30), 0, []),
+            new(SystemLog, Whea, 17, 3, Now.AddHours(-30).AddMinutes(-1), 0, [Number(4)]));
+        var wide = Query with { StartUtc = Now.AddHours(-40) };
+        var result = await QueryTest.Done(new CrashTimelineReader(new(api), new("TestWhea", 1), new ManualTimeProvider())
+            .ReadAsync(wide, CancellationToken.None));
+        Assert.DoesNotContain(result!.Entries.Data!, row => row.Provider == Whea);
+        Assert.Single(api.Filters, item => item.Contains(Whea, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Every_event_filter_stays_under_the_Windows_limit_of_event_id_comparisons()
+    {
+        const int Limit = 21;
+        var window = new EventWindow(Now.AddDays(-1), Now);
+        foreach (var (name, selection) in AllSelections())
+        {
+            foreach (var group in selection.Groups)
+            {
+                var xpath = DiagnosticEventReader.BuildXPath(group, window, TimelineCategory.All);
+                var comparisons = System.Text.RegularExpressions.Regex.Matches(xpath, "EventID(=|>=|<=)").Count;
+                Assert.True(comparisons <= Limit, $"{name}: {comparisons} EventID comparisons in {group[0].Provider}");
+            }
+        }
+    }
+
+    [Fact]
+    public void A_run_of_ids_becomes_a_range_and_short_runs_stay_as_they_were()
+    {
+        var window = new EventWindow(Now.AddDays(-1), Now);
+        var whea = DiagnosticEventFields.PowerContext[0].Groups[2];
+        var xpath = DiagnosticEventReader.BuildXPath(whea, window, TimelineCategory.All);
+        Assert.Contains("(EventID=1 or (EventID>=16 and EventID<=29) or (EventID>=40 and EventID<=49))", xpath, StringComparison.Ordinal);
+        Assert.DoesNotContain("EventID=18", xpath, StringComparison.Ordinal);
+        var services = DiagnosticEventFields.Context[0].Groups[1];
+        var text = DiagnosticEventReader.BuildXPath(services, window, TimelineCategory.All);
+        Assert.Contains("EventID=7000 or EventID=7001 or EventID=7009", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("EventID>=", text, StringComparison.Ordinal);
+    }
+
+    internal static IEnumerable<(string Name, EventSelection Selection)> AllSelections()
+    {
+        foreach (var category in Enum.GetValues<TimelineCategory>())
+        {
+            foreach (var selection in DiagnosticEventFields.Anchors(category))
+            {
+                yield return ($"anchors:{category}:{selection.Channel}", selection);
+            }
+        }
+        foreach (var selection in DiagnosticEventFields.Context)
+        {
+            yield return ($"context:{selection.Channel}", selection);
+        }
+        foreach (var selection in DiagnosticEventFields.PowerContext)
+        {
+            yield return ($"powerContext:{selection.Channel}", selection);
+        }
+        foreach (var category in new[] { "service", "driver", "update" })
+        {
+            foreach (var selection in DiagnosticEventFields.Failures(category))
+            {
+                yield return ($"failures:{category}:{selection.Channel}", selection);
+            }
+        }
+        foreach (var category in new[] { "boot", "shutdown", "all" })
+        {
+            yield return ($"boot:{category}", BootDurationEvents.Select(category));
+        }
+        yield return ("defender", DefenderEvents.Selection);
+    }
+
     private static async Task<WindowsCrashTimeline> Read(FakeApi api) =>
         (await QueryTest.Done(new CrashTimelineReader(new(api), new("TestWhea", 1), new ManualTimeProvider())
             .ReadAsync(Query, CancellationToken.None)))!;

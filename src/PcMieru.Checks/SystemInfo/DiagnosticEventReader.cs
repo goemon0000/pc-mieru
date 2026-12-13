@@ -146,6 +146,8 @@ internal sealed class EventScan(EventSelection selection, int budget, bool match
     public bool MatchScmNames { get; } = matchScmNames;
     public int[]? Remaining { get; set; }
     public bool Finished { get; set; }
+    // Narrows one group's window inside the current context window (null result: the group is not read there).
+    public Func<EventDefinition[], EventWindow, EventWindow?>? GroupWindow { get; init; }
 }
 
 internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
@@ -237,11 +239,16 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 {
                     return CheckReading<bool>.TimedOut();
                 }
+                var groupWindow = scan.GroupWindow is null ? window : scan.GroupWindow(group, window);
+                if (groupWindow is not { } narrowed)
+                {
+                    continue;
+                }
                 quota += spare;
                 spare = 0;
                 DateTime? oldestScanned = null;
                 var timestampMissing = false;
-                var error = api.Query(selection.Channel, BuildXPath(group, window, category), EventLogFlags.QueryChannelPath | Reverse, out var cursor);
+                var error = api.Query(selection.Channel, BuildXPath(group, narrowed, category), EventLogFlags.QueryChannelPath | Reverse, out var cursor);
                 try
                 {
                     if (Stopped())
@@ -266,7 +273,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                                 quota -= count;
                                 for (var i = 0; i < count && !Stopped(); i++)
                                 {
-                                    var row = ReadEvent(handles[i], header, cells, group, window, Context, category, aliases, Stopped, scan,
+                                    var row = ReadEvent(handles[i], header, cells, group, narrowed, Context, category, aliases, Stopped, scan,
                                         out var timestamp);
                                     timestampMissing |= timestamp is null;
                                     if (oldestScanned is null || timestamp < oldestScanned)
@@ -501,10 +508,38 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
         return fileTime is { } ticks && ticks <= maxFileTime ? DateTime.FromFileTimeUtc((long)ticks) : null;
     }
 
-    private static string BuildXPath(EventDefinition[] group, EventWindow window, TimelineCategory category)
+    // The Windows event log refuses a filter with more than about 21 EventID comparisons ("the query is invalid").
+    // Four or more ids in a row become one range, so a long run of ids stays far under that limit.
+    internal const int MinRange = 4;
+
+    internal static string IdTerms(IEnumerable<EventDefinition> rows)
+    {
+        var ids = rows.Select(row => row.Id).ToArray();
+        var terms = new List<string>();
+        for (var start = 0; start < ids.Length;)
+        {
+            var end = start;
+            while (end + 1 < ids.Length && ids[end + 1] == ids[end] + 1)
+            {
+                end++;
+            }
+            if (end - start + 1 >= MinRange)
+            {
+                terms.Add(FormattableString.Invariant($"(EventID>={ids[start]} and EventID<={ids[end]})"));
+            }
+            else
+            {
+                terms.AddRange(ids[start..(end + 1)].Select(id => FormattableString.Invariant($"EventID={id}")));
+            }
+            start = end + 1;
+        }
+        return string.Join(" or ", terms);
+    }
+
+    internal static string BuildXPath(EventDefinition[] group, EventWindow window, TimelineCategory category)
     {
         var filters = group.GroupBy(rule => rule.Provider).Select(provider =>
-            $"(Provider[@Name='{provider.Key}'] and ({string.Join(" or ", provider.Select(row => FormattableString.Invariant($"EventID={row.Id}")))}))");
+            $"(Provider[@Name='{provider.Key}'] and ({IdTerms(provider)}))");
         var system = $"System[({string.Join(" or ", filters)}) and TimeCreated[@SystemTime >= '{TimelineFormat.Utc(window.StartUtc)}' and @SystemTime < '{TimelineFormat.Utc(window.EndUtc)}']]";
         if (group is [{ Kind: "werReport" }])
         {

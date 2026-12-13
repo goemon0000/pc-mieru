@@ -400,6 +400,10 @@ public class CrashTimelineTests
             return _next;
         }
 
+        // The real filter writes a run of ids as (EventID>=a and EventID<=b).
+        private static bool InRange(string xpath, int id) => System.Text.RegularExpressions.Regex.Matches(xpath, @"EventID>=(\d+) and EventID<=(\d+)")
+            .Any(match => id >= int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) && id <= int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
+
         public int Query(string channel, string xpath, int flags, out nint resultSet)
         {
             resultSet = 0;
@@ -420,7 +424,8 @@ public class CrashTimelineTests
                 Channels.Add(channel);
                 // Return matching IDs even for a mismatched provider or time to exercise managed revalidation.
                 events = events.Where(row => xpath.Contains(FormattableString.Invariant($"EventID={row.Id})"), StringComparison.Ordinal)
-                    || xpath.Contains(FormattableString.Invariant($"EventID={row.Id} "), StringComparison.Ordinal))
+                    || xpath.Contains(FormattableString.Invariant($"EventID={row.Id} "), StringComparison.Ordinal)
+                    || InRange(xpath, row.Id))
                     .OrderByDescending(row => row.Time);
                 if (FilterWindow)
                 {

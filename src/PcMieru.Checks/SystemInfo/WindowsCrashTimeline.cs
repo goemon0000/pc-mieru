@@ -80,7 +80,7 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
         var anchors = allAnchors.Take(query.Limit).ToArray();
         var contextSources = anchors.Length == 0 ? [] :
             (await ReadSources(DiagnosticEventFields.ContextFor(anchors), ContextWindows(anchors, window), Total - anchorSources.Sum(s => s.Consumed),
-                category, "context", aliases, deadline, ct, stalled).ConfigureAwait(false)).Sources;
+                category, "context", aliases, deadline, ct, stalled, PowerLossWindow(anchors)).ConfigureAwait(false)).Sources;
         var candidates = Nearest(anchors, Unique(contextSources));
         var selected = new HashSet<ObservedEvent>();
         var relations = new List<(ObservedEvent Anchor, ObservedEvent Context)>();
@@ -141,10 +141,11 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
 
     private async Task<(EventSourceResult[] Sources, bool Stalled)> ReadSources(IReadOnlyList<EventSelection> selections,
         EventWindow[] windows, int budget, TimelineCategory category, string phase, EventAliases aliases, QueryDeadline deadline,
-        CancellationToken ct, bool stalled = false)
+        CancellationToken ct, bool stalled = false, Func<EventDefinition[], EventWindow, EventWindow?>? groupWindow = null)
     {
         var scans = selections.Select((selection, index) => new EventScan(selection,
-            Math.Min(PerChannel, budget / selections.Count + (index < budget % selections.Count ? 1 : 0)))).ToArray();
+            Math.Min(PerChannel, budget / selections.Count + (index < budget % selections.Count ? 1 : 0)))
+            { GroupWindow = groupWindow }).ToArray();
         var issues = new string?[scans.Length];
         for (var windowIndex = 0; windowIndex < windows.Length && !stalled; windowIndex++)
         {
@@ -217,6 +218,30 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
         merged.Reverse();
         return [.. merged];
     }
+
+    // The WHEA group reads only the stretch that can be related: from 15 minutes before a Kernel-Power 41 up to the 41 itself.
+    // Inside one context window that is one range from the earliest such start to the latest 41 (the end is exclusive, so +1 tick).
+    // Other groups keep the whole window. Without it a burst of corrected errors after the restart would use up the 16 reads.
+    internal static Func<EventDefinition[], EventWindow, EventWindow?> PowerLossWindow(ObservedEvent[] anchors) => (group, window) =>
+    {
+        if (DiagnosticEventFields.Group(group[0]) != EventGroup.Whea)
+        {
+            return window;
+        }
+        DateTime? start = null;
+        DateTime? end = null;
+        foreach (var row in anchors.Where(DiagnosticEventFields.IsPowerLoss))
+        {
+            var from = row.Time - Near > window.StartUtc ? row.Time - Near : window.StartUtc;
+            var to = row.Time.AddTicks(1) < window.EndUtc ? row.Time.AddTicks(1) : window.EndUtc;
+            if (from < to)
+            {
+                start = start is { } s0 && s0 < from ? s0 : from;
+                end = end is { } e0 && e0 > to ? e0 : to;
+            }
+        }
+        return start is { } a && end is { } b ? new EventWindow(a, b) : null;
+    };
 
     // A WHEA record is related only to a Kernel-Power 41 that was logged after it (up to the same window as the others).
     private static bool IsNear(EventGroup kind, ObservedEvent anchor, ObservedEvent row) => kind == EventGroup.Whea
