@@ -6,7 +6,10 @@ public sealed record DisplayProtectionRow(
     string DisplayId, string Label, DateTime TakenAtUtc,
     Value<string> OutputTechnology, Value<string> ConnectorType,
     Value<bool> HdcpCapability, Value<bool> HdcpActual,
-    string Verdict, string[] ReasonCodes);
+    string Verdict, string[] ReasonCodes)
+{
+    public string? AdapterVendor { get; init; }
+}
 
 public sealed record DisplayProtectionReport(
     DateTime TakenAtUtc, long TopologyGeneration, ValueStatus DisplaysState, DisplayProtectionRow[] Displays,
@@ -90,6 +93,16 @@ internal static class DisplayProtection
         int.MinValue => "INTERNAL",
         _ => "UNKNOWN",
     };
+
+    public static string AdapterVendor(ActiveDisplayPath target, IReadOnlyList<DxgiAdapter> adapters) =>
+        adapters.FirstOrDefault(a => (a.LuidLow, a.LuidHigh) == (target.AdapterLuidLow, target.AdapterLuidHigh))?.VendorId switch
+        {
+            0x10DE => "nvidia",
+            0x1002 => "amd",
+            0x8086 => "intel",
+            null => "unknown",
+            _ => "other",
+        };
 
     public static bool CanMap(ProtectionPath path, IReadOnlyList<ProtectionPath> topology)
     {

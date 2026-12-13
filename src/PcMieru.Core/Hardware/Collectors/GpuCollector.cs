@@ -12,6 +12,10 @@ namespace PcMieru.Core.Hardware.Collectors;
 internal static class GpuCollector
 {
     private const string Src = "dxgi:IDXGIAdapter1::GetDesc1";
+    internal const string SoftwareKindSource = Src + " Flags (software adapter)";
+    internal const string HybridDiscreteKindSource = "d3dkmt:KMTQAITYPE_ADAPTERTYPE (hybrid discrete)";
+    internal const string HybridIntegratedKindSource = "d3dkmt:KMTQAITYPE_ADAPTERTYPE (hybrid integrated)";
+    internal const string InferredKindSource = Src + " DedicatedVideoMemory (inferred: 2 GiB or more of own memory)";
     private static readonly Guid DisplayClass = new("4d36e968-e325-11ce-bfc1-08002be10318");
 
     private sealed record PnpAdapter(DeviceNode Node, uint VendorId, uint DeviceId, uint? Bus, uint? Device, uint? Function);
@@ -131,7 +135,10 @@ internal static class GpuCollector
             Value.Ok((long)Math.Min(a.DedicatedSystemBytes, long.MaxValue), Src + " DedicatedSystemMemory"),
             location,
             pci?.MaxGeneration ?? Value.Unsupported<int>("setupapi:DEVPKEY_PciDevice_MaxLinkSpeed", "no PCI node found for this adapter"),
-            pci?.MaxWidth ?? Value.Unsupported<int>("setupapi:DEVPKEY_PciDevice_MaxLinkWidth", "no PCI node found for this adapter"));
+            pci?.MaxWidth ?? Value.Unsupported<int>("setupapi:DEVPKEY_PciDevice_MaxLinkWidth", "no PCI node found for this adapter"))
+        {
+            Detachable = KmtAdapterInfo.ReadDetachable(kmt),
+        };
 
         return new GpuHardware(
             Native.Probe.Text(Src + " Description", a.Name, "adapter has no name"),
@@ -227,22 +234,22 @@ internal static class GpuCollector
     {
         if (a.IsSoftware)
         {
-            return Value.Ok("Software", Src + " Flags (software adapter)");
+            return Value.Ok("Software", SoftwareKindSource);
         }
 
         if (kmt?.HybridDiscrete == true)
         {
-            return Value.Ok("Discrete", "d3dkmt:KMTQAITYPE_ADAPTERTYPE (hybrid discrete)");
+            return Value.Ok("Discrete", HybridDiscreteKindSource);
         }
 
         if (kmt?.HybridIntegrated == true)
         {
-            return Value.Ok("Integrated", "d3dkmt:KMTQAITYPE_ADAPTERTYPE (hybrid integrated)");
+            return Value.Ok("Integrated", HybridIntegratedKindSource);
         }
 
         // Windows only labels integrated/discrete on hybrid-graphics systems. Otherwise judge by the memory that is physically on the card.
         return a.DedicatedVideoBytes >= 2UL << 30
-            ? new Value<string>("Discrete", ValueStatus.Ok, Src + " DedicatedVideoMemory (inferred: 2 GiB or more of own memory)")
+            ? Value.Ok("Discrete", InferredKindSource)
             : Value.Unsupported<string>(Src, "Windows does not say whether this adapter is built into the CPU or a separate card");
     }
 }

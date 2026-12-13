@@ -131,7 +131,7 @@ internal sealed partial class HardwareDetailFields
         var reading = new JsonObject
         {
             ["status"] = StatusName(status),
-            ["source"] = SourceName(source),
+            ["source"] = SourceName(key, source),
         };
         if (status == ValueStatus.Ok)
         {
@@ -163,8 +163,14 @@ internal sealed partial class HardwareDetailFields
     internal static string StatusName(ValueStatus status) => JsonNamingPolicy.CamelCase.ConvertName(status.ToString());
 
     // Only fixed identifiers leave this boundary. Native messages and counter/registry paths are not output.
-    private static string SourceName(string source)
+    private static string SourceName(string key, string source)
     {
+        if (key == "kind" && source is GpuCollector.SoftwareKindSource or GpuCollector.HybridDiscreteKindSource
+            or GpuCollector.HybridIntegratedKindSource or GpuCollector.InferredKindSource)
+        {
+            return source;
+        }
+
         var prefix = (source ?? "").Split(':', 2)[0].ToLowerInvariant();
         return prefix switch
         {
@@ -187,7 +193,8 @@ internal sealed partial class HardwareDetailFields
         "mapping" or "baseline" or "invalidSample" or "counterMissing" or "packageMissing" or "nominal"
             or "socketMappingUnavailable" or "dtsUnavailable" or "instantaneousClock" or "currentMultiplier"
             or "spdUnavailable" or "deviceMaximum" or "linkMaximum" or "vendorDeviceScope"
-            or "liveOnly" or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing" => detail,
+            or "liveOnly" or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing"
+            or "adapterTypeFlagsUnavailable" => detail,
         _ => status switch
         {
             ValueStatus.Ok => null,

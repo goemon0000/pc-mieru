@@ -139,9 +139,10 @@ internal sealed partial class DisplayProtectionTool(IReadOnlyDisplayProtection? 
             connector = connector with { Detail = "connectorDiffersFromOutputTechnology" };
         }
 
+        var adapterVendor = row.AdapterVendor is "nvidia" or "amd" or "intel" or "other" ? row.AdapterVendor : "unknown";
         return new(id, FormattableString.Invariant($"Screen {ordinal}"), output, connector,
             SafeValue(row.HdcpCapability, "OPM_GET_SUPPORTED_PROTECTION_TYPES"),
-            SafeValue(row.HdcpActual, "OPM_GET_ACTUAL_PROTECTION_LEVEL(HDCP)"), verdict, reasons);
+            SafeValue(row.HdcpActual, "OPM_GET_ACTUAL_PROTECTION_LEVEL(HDCP)"), verdict, reasons, adapterVendor);
     }
 
     private static Value<string> SafeTechnology(Value<string> value, string source, bool connector = false)
@@ -208,7 +209,7 @@ internal sealed partial class DisplayProtectionTool(IReadOnlyDisplayProtection? 
         var target = copy["displays"]!.AsArray();
         for (var i = 0; i < original.Count; i++)
         {
-            foreach (var key in new[] { "displayId", "label", "verdict", "reasonCodes" })
+            foreach (var key in new[] { "displayId", "label", "verdict", "reasonCodes", "adapterVendor" })
             {
                 target[i]![key] = original[i]![key]!.DeepClone();
             }
@@ -246,7 +247,7 @@ internal sealed record DisplayProtectionNotice(string Ja, string En);
 
 internal sealed record DisplayProtectionResultRow(
     string DisplayId, string Label, Value<string> OutputTechnology, Value<string> ConnectorType,
-    Value<bool> HdcpCapability, Value<bool> HdcpActual, string Verdict, string[] ReasonCodes);
+    Value<bool> HdcpCapability, Value<bool> HdcpActual, string Verdict, string[] ReasonCodes, string AdapterVendor);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(DisplayProtectionResult))]

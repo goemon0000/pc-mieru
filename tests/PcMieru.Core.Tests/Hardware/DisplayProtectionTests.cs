@@ -61,6 +61,38 @@ public class DisplayProtectionTests
         Assert.False(DisplayProtection.CanMap(indirect, [indirect]));
     }
 
+    [Theory]
+    [InlineData(0x10DEu, "nvidia")]
+    [InlineData(0x1002u, "amd")]
+    [InlineData(0x8086u, "intel")]
+    [InlineData(0x1022u, "other")]
+    [InlineData(null, "unknown")]
+    public void Adapter_vendor_uses_both_halves_of_the_target_luid_and_the_pci_vendor_id(uint? vendorId, string expected)
+    {
+        var target = new ActiveDisplayPath(1, 2, 3, 4, 5, 60, 1920, 1080, null, null, 0, 0, false);
+        var differentHigh = new DxgiAdapter("private adapter name", 0x1414, 0, 0, 0, 0, 0, 0, 1, 3, 0);
+        var differentLow = differentHigh with { LuidLow = 4, LuidHigh = 2 };
+        var adapters = new List<DxgiAdapter> { differentHigh, differentLow };
+        if (vendorId is { } vendor)
+        {
+            adapters.Add(differentHigh with { LuidHigh = 2, VendorId = vendor });
+        }
+
+        Assert.Equal(expected, DisplayProtection.AdapterVendor(target, adapters));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("nvidia")]
+    public void Display_protection_protocol_accepts_rows_with_and_without_an_adapter_vendor(string? vendor)
+    {
+        var report = Report with { Displays = [Row with { AdapterVendor = vendor }] };
+        var line = DisplayProtectionProtocol.Line(new(1, 0, DisplayProtectionProtocol.Done, report));
+        Assert.Equal(vendor is not null, line.Contains("\"adapterVendor\"", StringComparison.Ordinal));
+        var parsed = DisplayProtectionProtocol.Parse(line);
+        Assert.Equal(vendor, Assert.Single(parsed!.Report!.Displays).AdapterVendor);
+    }
+
     [Fact]
     public void A_certificate_outside_local_Microsoft_trust_cannot_supply_an_OPM_key()
     {

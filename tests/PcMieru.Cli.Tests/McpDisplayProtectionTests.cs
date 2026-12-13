@@ -75,8 +75,9 @@ public class McpDisplayProtectionTests
         Assert.Equal(1L, (long)data["topologyGeneration"]!);
         Assert.Equal(0, (int)data["omittedCount"]!);
         var row = Assert.Single(data["displays"]!.AsArray())!;
-        Assert.Equal(new[] { "connectorType", "displayId", "hdcpActual", "hdcpCapability", "label",
+        Assert.Equal(new[] { "adapterVendor", "connectorType", "displayId", "hdcpActual", "hdcpCapability", "label",
             "outputTechnology", "reasonCodes", "verdict" }, row.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal("unknown", (string?)row["adapterVendor"]);
         Assert.Matches("^[0-9A-F]{64}$", (string)row["displayId"]!);
         Assert.Equal("Screen 1", (string?)row["label"]);
         Assert.Equal("HDMI", (string?)row["outputTechnology"]!["value"]);
@@ -166,6 +167,7 @@ public class McpDisplayProtectionTests
             ConnectorType = Value.Ok(Private, Private),
             Verdict = Private,
             ReasonCodes = [Private],
+            AdapterVendor = Private,
         };
         var success = await CallAsync(new Reader(_ => Task.FromResult(report)), McpRun.Call("c", Tool));
         var row = Data(success)["displays"]![0]!;
@@ -173,11 +175,34 @@ public class McpDisplayProtectionTests
         Assert.Equal("unsupported", (string?)row["connectorType"]!["status"]);
         Assert.Equal("indeterminate", (string?)row["verdict"]);
         Assert.Equal("apiUnavailable", (string?)Assert.Single(row["reasonCodes"]!.AsArray()));
+        Assert.Equal("unknown", (string?)row["adapterVendor"]);
         AssertPrivateDataAbsent(success);
 
         var failure = await CallAsync(new Reader(_ => throw new IOException(Private)), McpRun.Call("c", Tool));
         Assert.True((bool)failure["result"]!["isError"]!);
         AssertPrivateDataAbsent(failure);
+    }
+
+    [Theory]
+    [InlineData("nvidia")]
+    [InlineData("amd")]
+    [InlineData("intel")]
+    [InlineData("other")]
+    [InlineData("unknown")]
+    public async Task Adapter_vendor_is_a_fixed_wire_value_and_the_route_id_is_opaque(string vendor)
+    {
+        const string luid = "luid_0x12345678_0xabcdef01";
+        var report = Report();
+        report.Displays[0] = report.Displays[0] with { AdapterVendor = vendor, DisplayId = luid };
+        using var services = McpRun.Services(redact: false);
+        using var input = new StringReader(McpRun.Initialize + "\n" + McpRun.Call("c", Tool));
+        using var sink = new LineSink();
+        var redactor = new SimpleRedactor(new RedactionContext(vendor, "", ""), true);
+        var reader = new Reader(_ => Task.FromResult(report));
+        await Server(services, reader, redactor).RunAsync(input, sink, CancellationToken.None);
+        var reply = McpRun.Reply(sink.Messages, "c");
+        Assert.Equal(vendor, (string?)Data(reply)["displays"]![0]!["adapterVendor"]);
+        Assert.DoesNotContain("luid", reply.ToJsonString(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

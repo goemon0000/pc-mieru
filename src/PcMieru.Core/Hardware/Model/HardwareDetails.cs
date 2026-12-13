@@ -61,7 +61,10 @@ public sealed record GpuDetails(
     Value<long> DedicatedSystemBytes,
     Value<string> PciLocation,
     Value<int> PcieMaxGeneration,
-    Value<int> PcieMaxWidth);
+    Value<int> PcieMaxWidth)
+{
+    internal Value<bool>? Detachable { get; init; }
+}
 
 /// <summary>What the vendor API (NVML/ADLX, inside SensorHost) adds on top of the DXGI facts.</summary>
 public sealed record GpuSensorExtras(

@@ -622,6 +622,12 @@ public sealed class McpServer
                         targetReading[name] = token?.DeepClone();
                     }
                 }
+                if (key == "kind" && original["kind"]?.GetValue<string>() == "gpu" &&
+                    reading["value"] is JsonValue kind && kind.TryGetValue<string>(out var classification) &&
+                    classification is "Discrete" or "Integrated" or "Software")
+                {
+                    targetReading["value"] = kind.DeepClone();
+                }
                 if (field["quality"] is { } quality)
                 {
                     targetField["quality"] = quality.DeepClone();
