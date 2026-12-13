@@ -224,6 +224,9 @@ public sealed class SamplerLoop : IDisposable, IRecordingSamples
 
     public bool Running => _task is { IsCompleted: false };
 
+    /// <summary>Completes when the started sampling worker exits.</summary>
+    internal Task Completion => _task ?? Task.CompletedTask;
+
     /// <summary>True while at least one recording lease is held: the loop then runs at <see cref="RecordingPeriod"/> and samples even while paused.</summary>
     public bool IsRecording => Volatile.Read(ref _recording) != 0;
 
