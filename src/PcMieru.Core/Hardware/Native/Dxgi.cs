@@ -26,6 +26,17 @@ internal sealed record DxgiAdapter(
 /// <summary>PCI bus/device/function the kernel reports for an adapter, and whether Windows labels it as part of a hybrid pair.</summary>
 internal sealed record KmtAdapterInfo(uint Bus, uint Device, uint Function, bool? HybridIntegrated, bool? HybridDiscrete, uint? TypeFlags = null)
 {
+    // d3dkmthk.h (Windows SDK 10.0.26100.0), D3DKMT_ADAPTERTYPE: Detachable follows SupportSetTimingsFromVidPn.
+    private const uint DetachableFlag = 1u << 10;
+
+    internal static Value<bool> ReadDetachable(KmtAdapterInfo? adapter)
+    {
+        const string source = "d3dkmt:KMTQAITYPE_ADAPTERTYPE";
+        return adapter?.TypeFlags is { } flags
+            ? Value.Ok((flags & DetachableFlag) != 0, source)
+            : Value.Unsupported<bool>(source, "adapterTypeFlagsUnavailable");
+    }
+
     /// <summary>The kernel gives a paravirtualized or remote copy of a GPU an all-ones address instead of a PCI location.</summary>
     public bool HasPciAddress => Bus != uint.MaxValue && Device != ushort.MaxValue && Function != ushort.MaxValue;
 }

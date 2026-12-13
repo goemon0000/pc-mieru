@@ -6,6 +6,7 @@ using PcMieru.Core;
 using PcMieru.Core.Hardware;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Hardware.Native;
 using PcMieru.Core.Reporting;
 using PcMieru.Party.View;
 
@@ -240,6 +241,26 @@ public class McpHardwareDetailsTests
         Assert.Equal("<user> on <host>", (string?)item["fields"]!["name"]!["reading"]!["value"]);
         Assert.DoesNotContain("luid", data.ToJsonString(), StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("PRIVATE-HOST", data.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(0x0400u, true)]
+    [InlineData(0x0A00u, false)]
+    [InlineData(null, null)]
+    public async Task Static_gpu_detachable_reports_the_bit_or_an_explicit_missing_state(uint? flags, bool? expected)
+    {
+        var kmt = new KmtAdapterInfo(1, 0, 0, null, null, flags);
+        var details = new GpuDetails(Value.Ok("Discrete", "fake"), default, default, default, default, default, default, default)
+        {
+            Detachable = KmtAdapterInfo.ReadDetachable(kmt),
+        };
+        var data = Data(await CallAsync("""{"category":"gpu"}""", GpuReader(details)));
+        var reading = data["items"]![0]!["fields"]!["detachable"]!["reading"]!.AsObject();
+        Assert.Equal("d3dkmt", (string?)reading["source"]);
+        Assert.Equal(expected.HasValue ? "ok" : "unsupported", (string?)reading["status"]);
+        Assert.Equal(expected, (bool?)reading["value"]);
+        Assert.Equal(expected.HasValue ? null : "adapterTypeFlagsUnavailable", (string?)reading["detail"]);
+        Assert.Equal(expected.HasValue, reading.ContainsKey("value"));
     }
 
     [Fact]

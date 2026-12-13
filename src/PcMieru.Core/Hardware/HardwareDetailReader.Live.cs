@@ -267,6 +267,7 @@ internal sealed partial class HardwareDetailReader
         fields.Add("name", gpu.Name);
         fields.Add("vendor", gpu.Vendor);
         fields.Add("kind", gpu.Details?.Kind ?? Value.Unsupported<string>("dxgi"));
+        fields.Add("detachable", gpu.Details?.Detachable ?? KmtAdapterInfo.ReadDetachable(null));
         fields.Add("pciId", gpu.PciId);
         fields.Add("driverVersion", gpu.DriverVersion);
         fields.Add("vbios", gpu.Vbios);

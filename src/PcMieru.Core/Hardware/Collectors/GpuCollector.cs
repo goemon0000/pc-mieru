@@ -135,7 +135,10 @@ internal static class GpuCollector
             Value.Ok((long)Math.Min(a.DedicatedSystemBytes, long.MaxValue), Src + " DedicatedSystemMemory"),
             location,
             pci?.MaxGeneration ?? Value.Unsupported<int>("setupapi:DEVPKEY_PciDevice_MaxLinkSpeed", "no PCI node found for this adapter"),
-            pci?.MaxWidth ?? Value.Unsupported<int>("setupapi:DEVPKEY_PciDevice_MaxLinkWidth", "no PCI node found for this adapter"));
+            pci?.MaxWidth ?? Value.Unsupported<int>("setupapi:DEVPKEY_PciDevice_MaxLinkWidth", "no PCI node found for this adapter"))
+        {
+            Detachable = KmtAdapterInfo.ReadDetachable(kmt),
+        };
 
         return new GpuHardware(
             Native.Probe.Text(Src + " Description", a.Name, "adapter has no name"),
