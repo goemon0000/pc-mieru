@@ -6,6 +6,8 @@
     <IsTestProject>true</IsTestProject>
     <RootNamespace>PcMieru.Gui.Tests</RootNamespace>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Tier 0 code boxes and allocates where optimized code does not; allocation tests would then depend on how soon the background tier-up runs on a loaded runner. -->
+    <TieredCompilation>false</TieredCompilation>
   </PropertyGroup>
 
   <ItemGroup>
