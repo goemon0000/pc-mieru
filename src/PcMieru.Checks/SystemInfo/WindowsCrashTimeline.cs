@@ -79,7 +79,7 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
         var allAnchors = Unique(anchorSources).OrderByDescending(row => row.Time).ThenBy(row => row, EventOrder).ToArray();
         var anchors = allAnchors.Take(query.Limit).ToArray();
         var contextSources = anchors.Length == 0 ? [] :
-            (await ReadSources(DiagnosticEventFields.Context, ContextWindows(anchors, window), Total - anchorSources.Sum(s => s.Consumed),
+            (await ReadSources(DiagnosticEventFields.ContextFor(anchors), ContextWindows(anchors, window), Total - anchorSources.Sum(s => s.Consumed),
                 category, "context", aliases, deadline, ct, stalled).ConfigureAwait(false)).Sources;
         var candidates = Nearest(anchors, Unique(contextSources));
         var selected = new HashSet<ObservedEvent>();
@@ -218,13 +218,18 @@ internal sealed class CrashTimelineReader(DiagnosticEventReader eventReader, Que
         return [.. merged];
     }
 
+    // A WHEA record is related only to a Kernel-Power 41 that was logged after it (up to the same window as the others).
+    private static bool IsNear(EventGroup kind, ObservedEvent anchor, ObservedEvent row) => kind == EventGroup.Whea
+        ? DiagnosticEventFields.IsPowerLoss(anchor) && anchor.Time - row.Time is { } before && before >= TimeSpan.Zero && before <= Near
+        : (row.Time - anchor.Time).Duration() <= Near;
+
     private static IEnumerable<(ObservedEvent Anchor, ObservedEvent Context)> Nearest(ObservedEvent[] anchors,
         IEnumerable<ObservedEvent> context)
     {
         var grouped = context.ToLookup(row => DiagnosticEventFields.Group(row.Definition));
         var choices = from anchor in anchors
-                      from kind in new[] { EventGroup.Update, EventGroup.Device, EventGroup.Service }
-                      let closest = grouped[kind].Where(row => (row.Time - anchor.Time).Duration() <= Near)
+                      from kind in new[] { EventGroup.Update, EventGroup.Device, EventGroup.Service, EventGroup.Whea }
+                      let closest = grouped[kind].Where(row => IsNear(kind, anchor, row))
                           .OrderBy(row => (row.Time - anchor.Time).Duration()).ThenBy(row => row.Time).ThenBy(row => row, EventOrder)
                           .FirstOrDefault()
                       where closest is not null

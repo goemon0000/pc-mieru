@@ -211,9 +211,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                     progress.Reason("logDisabled");
                 }
                 var budget = scan.Budget - oldestCharge;
-                var groups = selection.Groups.Length;
-                scan.Remaining = Enumerable.Range(0, groups)
-                    .Select(index => budget / groups + (index < budget % groups ? 1 : 0)).ToArray();
+                scan.Remaining = Allocate(selection, budget);
             }
 
             var headerError = Context(HeaderPaths, out var header);
@@ -330,6 +328,31 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 api.Close(context);
             }
         }
+    }
+
+    // Reserved groups take their fixed reads first. The other groups split what is left evenly, as before.
+    internal static int[] Allocate(EventSelection selection, int budget)
+    {
+        var groups = selection.Groups.Length;
+        var result = new int[groups];
+        var shared = new List<int>();
+        for (var i = 0; i < groups; i++)
+        {
+            if (selection.Reserved is { } reserved && reserved[i] > 0)
+            {
+                result[i] = Math.Max(0, Math.Min(reserved[i], budget));
+                budget -= result[i];
+            }
+            else
+            {
+                shared.Add(i);
+            }
+        }
+        for (var k = 0; k < shared.Count; k++)
+        {
+            result[shared[k]] = budget / shared.Count + (k < budget % shared.Count ? 1 : 0);
+        }
+        return result;
     }
 
     private delegate int OpenContext(string[] paths, out nint context);

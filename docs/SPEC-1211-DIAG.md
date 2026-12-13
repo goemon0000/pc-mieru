@@ -30,7 +30,8 @@ ID は必ず **チャネル＋プロバイダー＋ID** で照合し、欄の解
 | アプリの WER | `Application`／`Windows Error Reporting` 1001 | 既知の `EventName`（例 `APPCRASH`、`AppHangB1`、`LiveKernelEvent`）、必要なら報告 ID を照合だけに使う。その他の WER は起点に含めない | 通常可 | 1001 あり。検索では事象名ごとの内訳は確認していない |
 | BugCheck | `System`／`Microsoft-Windows-WER-SystemErrorReporting` 1001 | 既知版の `param1` 先頭から検査した停止コード。メモリアドレス・ダンプパスは捨てる | 通常可 | 0件。プロバイダーの v1 テンプレートあり |
 | 表示タイムアウト／GPU | `System`／`Display` 4101、`nvlddmkm` 13/14/153 | 4101 は回復の記録。NVIDIA の ID は GPU ドライバ事象として共通欄を出す | 通常可。ドライバ依存 | 4101、13、14 は0件。153 はあり、名なし欄を確認 |
-| 異常な再起動 | `System`／`Microsoft-Windows-Kernel-Power` 41 | `BugcheckCode` の有効値と共通欄。再起動後に記録された時刻を使う | 通常可 | 0件。v10 テンプレートあり |
+| 異常な再起動 | `System`／`Microsoft-Windows-Kernel-Power` 41 | `BugcheckCode` の有効値と共通欄。`SleepInProgress`・`PowerButtonTimestamp`（0 かどうか）・`LongPowerButtonPressDetected` は真偽だけに写し、時刻の値は出さない。再起動後に記録された時刻を使う | 通常可 | 0件。v10 テンプレートあり |
+| ハードウェアエラー（WHEA） | `System`／`Microsoft-Windows-WHEA-Logger` 1/16–29/40–49 | 41 が起点にあるときだけ読む。ID から固定表で `errorClass`（processor／memory／pcieDevice／pciBus／pciDevice／arm／unspecified）と `severity`（corrected／uncorrected）、数値の `ErrorSource` のみ。本文・文字列はコピーしない | 通常可 | 実機確認は §9 |
 | サービス・ドライバ失敗／登録 | `System`／`Service Control Manager` 7000/7001/7009/7011/7023/7024/7026/7031/7034、7045 | サービス／ドライバ参照、型の確認できた終了・失敗コード。7045 は登録の記録（種別・開始種別） | 通常可 | 7000/7009/7023/7026/7034/7045 あり。7001/7011/7024/7031 は0件 |
 | Windows Update | `System` と `Microsoft-Windows-WindowsUpdateClient/Operational`／`Microsoft-Windows-WindowsUpdateClient` 19/20/25/31 | 19 成功、20 インストール失敗、25 確認失敗、31 ダウンロード失敗。`errorCode`、`updateTitle` 内の KB 番号のみ | 条件付き | System は19/20あり、25/31は0件。Operational は25/31あり、19/20は0件 |
 | デバイス・ドライバ | `Microsoft-Windows-Kernel-PnP/Configuration`／`Microsoft-Windows-Kernel-PnP` 400/410/411 | 構成、起動、起動の問題。`DriverVersion`、`DriverDate`、`Status`、`Problem` 等。400 は構成日時で、手動更新の証拠にはしない | 条件付き | 3 ID ともあり。補足の `Microsoft-Windows-UserPnp/DeviceInstall`／`Microsoft-Windows-UserPnp` 20001/20003 はログ可、対象0件。初版対象は Kernel-PnP |
@@ -76,8 +77,8 @@ D3b の実機追記。通常権限で `Win32_PnPSignedDriver.DriverDate` の先�
 ### 3.1 時系列と相関
 
 1. `category` の起点を固定の ID 群で期間絞り込みし、新しいものから最大 `limit` 件採る（§6 の読取上限も適用）。Application 1000/1002/.NET 1026/WER の該当種別、System の BugCheck/41、表示 4101/NVIDIA をそれぞれ入力カテゴリに割り当てる。`LiveKernelEvent` は表示カテゴリの参考記録とし、症状や原因を単独で推定しない。重複排除は同じ呼び出しの同じチャネル＋レコード番号のみ。別 ID や別チャネルの類似記録は残す。
-2. 採れた各起点の **前後15分以内（境界を含む）** を要求期間でクリップし、重なった区間を併合して Update、Kernel-PnP、SCM の周辺を検索する。起点毎・周辺の種類毎に差の絶対値が小さい順で各1件を候補にし、全体で周辺を最大 `min(limit,24)` 件、関係を最大48件採る。枠が足りない場合は差の絶対値、起点の新しい順、種類（更新→デバイス→サービス）、最後に共通の同時刻順で選び、上限到達を返す。返す周辺は少なくとも1本の関係を持つものだけ。関連源の一部が欠けたら「確認できた範囲で近い」とする。
-3. 根拠は両レコード参照、`deltaMs`（周辺 − 起点、負なら前、正なら後）、`basis: "timeProximity"` と両者の取得元。時刻は Windows がログに記録したもの。WER・41・BugCheck の記録遅延、壁時計変更、同一事象の複数記録を考慮する。41、NVIDIA 固定 ID、`BugcheckCode` の 0 から電源故障・TDR・停止コードを断定しない。
+2. 採れた各起点の **前後15分以内（境界を含む）** を要求期間でクリップし、重なった区間を併合して Update、Kernel-PnP、SCM の周辺を検索する。起点毎・周辺の種類毎に差の絶対値が小さい順で各1件を候補にし、全体で周辺を最大 `min(limit,24)` 件、関係を最大48件採る。枠が足りない場合は差の絶対値、起点の新しい順、種類（更新→デバイス→サービス→WHEA）、最後に共通の同時刻順で選び、上限到達を返す。返す周辺は少なくとも1本の関係を持つものだけ。関連源の一部が欠けたら「確認できた範囲で近い」とする。WHEA は起点に 41 があるときだけ System の周辺読取に加え、**41 の前（同時刻を含む）15分以内**のものだけを関係づける（後ろは結ばない）。WHEA は専用の 16 件の枠（`Reserved`）を持ち、チャネル128件の残りを更新・サービスの群が従来どおり等分する。
+3. 根拠は両レコード参照、`deltaMs`（周辺 − 起点、負なら前、正なら後）、`basis: "timeProximity"` と両者の取得元。時刻は Windows がログに記録したもの。WER・41・BugCheck の記録遅延、壁時計変更、同一事象の複数記録を考慮する。41、NVIDIA 固定 ID、`BugcheckCode` の 0、WHEA の有無、41 の真偽欄から電源故障・TDR・停止コード・ハードウェア故障を断定しない。
 
 ### 3.2 返却契約
 
@@ -105,7 +106,7 @@ D3b の実機追記。通常権限で `Win32_PnPSignedDriver.DriverDate` の先�
 
 - `--no-redact` でも診断は常時伏せ字。取得段階で許可したヘッダー・型付き欄を投影し、既存の `SimpleRedactor` の常時有効な経路を最終 JSON にも適用する。試験対象は応答両形式、例外・警告・標準エラー出力、固定ツール説明。コマンドの案内以外で PC から読んだ文字を指示の文脈に挿入しない。
 - ユーザー名・SID・コンピューター名、ローカル／UNC パス、IP／MAC、シリアル、デバイス ID、レジストリ値、コマンドライン、環境変数、タスクパス、ダンプ先、報告 GUID、Defender のリソースは公開しない。アプリ・モジュール・サービス等は固定の公開名辞書に合うもののみ表示名を返す。その他は型別の応答内参照（例 `service-1`）に置換。名前で照合する場合は同じ取得源内の安定した識別子を優先し、応答内でのみ一致を保つ。名前と番号の対応や生の識別子は応答後に破棄する。異なる取得源で同じ表示名を見ただけでは同一実体としない。
-- `FormatDescription`／`Message`、生 XML、WER の `P1…P10`、挿入文字列の配列、整形済みの例外本文は返さない。伏せ字対象の表記を網羅できず、任意の命令に見える文字列や長文を含み得るため。数値、時刻、固定列挙値、規定桁の KB・INF・版・エラーコードは厳密に検査。IP と紛らわしい版が最終伏せ字で隠れた場合は `notCollected/redacted`。未対応のイベント版は共通欄と `unsupported/schemaVersion` を返す。
+- `FormatDescription`／`Message`、生 XML、WER の `P1…P10`、挿入文字列の配列、整形済みの例外本文は返さない。伏せ字対象の表記を網羅できず、任意の命令に見える文字列や長文を含み得るため。数値、時刻、固定列挙値、規定桁の KB・INF・版・エラーコードは厳密に検査。IP と紛らわしい版が最終伏せ字で隠れた場合は `notCollected/redacted`。未対応のイベント版は共通欄と `unsupported/schemaVersion` を返す。WHEA は ID から引いた種別と数値の `ErrorSource` だけを出し、それ以外の欄（本文、物理アドレス、デバイスパス、生データ）は読まない。41 の電源ボタン時刻は 0 かどうかの真偽に写して値を捨てる。
 
 Application Error 1000 で実在を確認した公開モジュール名は `ucrtbase.dll`、`coreclr.dll`、`nvwgf2umx.dll`。信頼性記録の公開ソース名には、System ログで確認した `EventLog` と `Microsoft-Windows-UserPnp` を含む。公開名の完全一致は長さで除外せず、辞書外のアプリ・モジュール・サービス名は長さにかかわらず別名にする。
 

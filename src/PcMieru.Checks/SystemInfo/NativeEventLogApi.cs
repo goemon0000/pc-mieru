@@ -153,6 +153,7 @@ internal sealed partial class NativeEventLogApi : IDiagnosticEventApi
                 6 => (ushort)item.Data,                  // UInt16
                 7 or 8 or 20 => (uint)item.Data,         // Int32, UInt32 or HexInt32 (keep the code's bit pattern)
                 10 or 17 or 21 => item.Data,             // UInt64, FileTime or HexInt64
+                13 => (uint)item.Data != 0 ? 1UL : 0UL,  // Boolean is a 32-bit BOOL
                 _ => null,
             }, item.Type == 0, (int)item.Type);
         }

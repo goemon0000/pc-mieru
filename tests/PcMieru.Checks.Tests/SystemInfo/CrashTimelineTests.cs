@@ -358,6 +358,7 @@ public class CrashTimelineTests
                 "DriverDate" => Text("06/21/2006"),
                 "DriverName" => Text("oem12.inf"),
                 "errorCode" or "BugcheckCode" or "Status" or "Problem" => Number(7),
+                "SleepInProgress" or "PowerButtonTimestamp" or "LongPowerButtonPressDetected" or "ErrorSource" => Number(1),
                 _ => throw new InvalidOperationException("Projection field lacks a representative value."),
             }).ToArray();
             var aliases = new EventAliases();

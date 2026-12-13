@@ -69,6 +69,37 @@ public class McpCrashTimelineTests
     }
 
     [Fact]
+    public async Task Power_loss_flags_and_WHEA_class_pass_through_redaction_unchanged()
+    {
+        var power = new TimelineOrigin("System", "Microsoft-Windows-Kernel-Power");
+        var whea = new TimelineOrigin("System", "Microsoft-Windows-WHEA-Logger");
+        var restart = new TimelineEntry("a", "unexpectedRestart", power.Channel, power.Provider, 41, 10, 2, Stamp, new()
+        {
+            ["bugcheckCode"] = Value.Ok("0x00000000", "kernelPower"),
+            ["sleepInProgress"] = Value.Ok("false", "kernelPower"),
+            ["powerButtonTimestampSet"] = Value.Ok("true", "kernelPower"),
+            ["longPowerButtonPressDetected"] = Value.Ok("true", "kernelPower"),
+        });
+        var error = new TimelineEntry("c", "wheaHardwareError", whea.Channel, whea.Provider, 18, 0, 2, "2026-12-10T03:13:00Z", new()
+        {
+            ["errorClass"] = Value.Ok("processor", "wheaLogger"),
+            ["severity"] = Value.Ok("uncorrected", "wheaLogger"),
+            ["errorSource"] = Value.Ok("0", "wheaLogger"),
+        });
+        var reply = await Call(new FakeTimeline { Result = Report([restart, error], [new("a", "c", -120000, power, whea)]) }, "{}");
+        Assert.False((bool)reply["isError"]!);
+        var rows = reply["structuredContent"]!["entries"]!["value"]!.AsArray();
+        var flags = rows[0]!["fields"]!;
+        Assert.Equal("false", (string)flags["sleepInProgress"]!["value"]!);
+        Assert.Equal("true", (string)flags["powerButtonTimestampSet"]!["value"]!);
+        Assert.Equal("true", (string)flags["longPowerButtonPressDetected"]!["value"]!);
+        var fields = rows[1]!["fields"]!;
+        Assert.Equal("processor", (string)fields["errorClass"]!["value"]!);
+        Assert.Equal("uncorrected", (string)fields["severity"]!["value"]!);
+        Assert.Equal(-120000, (int)reply["structuredContent"]!["relations"]![0]!["deltaMs"]!);
+    }
+
+    [Fact]
     public async Task Response_budget_drops_low_priority_rows_and_their_relations_together()
     {
         var fields = Enumerable.Range(0, 9).ToDictionary(i => "field" + i, _ => Value.Ok(new string('x', 96), "eventLog"));
