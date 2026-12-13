@@ -4,6 +4,7 @@ using PcMieru.Core.Hardware;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Smbios;
+using PcMieru.Core.Tests.Collection;
 
 namespace PcMieru.Core.Tests.Hardware;
 
@@ -151,14 +152,15 @@ public class FirmwareStaticDetailsTests
     {
         var count = 0;
         var requests = new System.Collections.Concurrent.ConcurrentQueue<HardwareCategory>();
-        using var release = new ManualResetEventSlim();
-        using var entered = new ManualResetEventSlim();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var session = new StaticPartsSession(() =>
         {
             if (Interlocked.Increment(ref count) == 1)
             {
-                entered.Set();
-                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+                entered.SetResult();
+                // Keep the synchronous reader in flight until the new generation has filled its cache.
+                release.Task.GetAwaiter().GetResult();
             }
 
             return Raw(3, 8, Array(1));
@@ -173,24 +175,25 @@ public class FirmwareStaticDetailsTests
         try
         {
             var old = session.GetAsync(HardwareCategory.Cpu, cancellation.Token);
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            await entered.Task.WaitAsync(Pulse.SafetyNet);
             var coalesced = session.GetAsync(HardwareCategory.Cpu);
             cancellation.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => old);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => old.WaitAsync(Pulse.SafetyNet));
             session.Invalidate();
-            var current = await session.GetAsync(HardwareCategory.Cpu);
-            Assert.Same(current, await session.GetAsync(HardwareCategory.Cpu));
+            var current = await session.GetAsync(HardwareCategory.Cpu).WaitAsync(Pulse.SafetyNet);
+            Assert.Same(current, await session.GetAsync(HardwareCategory.Cpu).WaitAsync(Pulse.SafetyNet));
             Assert.Equal(2, count);
-            release.Set();
-            Assert.NotSame(current, await coalesced);
+            release.SetResult();
+            Assert.NotSame(current, await coalesced.WaitAsync(Pulse.SafetyNet));
+            Assert.Same(current, await session.GetAsync(HardwareCategory.Cpu).WaitAsync(Pulse.SafetyNet));
             Assert.Equal([HardwareCategory.Cpu, HardwareCategory.Cpu], requests.ToArray());
-            await session.GetAsync(HardwareCategory.Memory);
+            await session.GetAsync(HardwareCategory.Memory).WaitAsync(Pulse.SafetyNet);
             Assert.Equal([HardwareCategory.Cpu, HardwareCategory.Cpu, HardwareCategory.Memory], requests.ToArray());
             Assert.Equal(2, count);
         }
         finally
         {
-            release.Set();
+            release.TrySetResult();
         }
     }
 
