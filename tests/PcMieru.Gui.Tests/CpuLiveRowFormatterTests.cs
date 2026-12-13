@@ -92,19 +92,34 @@ public partial class DataAndPagesTests
         };
         var b = a with { InstanceClocks = [.. Enumerable.Range(0, 16).Select(i => InstanceRow($"0,{i}", Value.Ok(50.0, "s")))] };
         var formatter = new CpuLiveRowFormatter();
-        for (var i = 0; i < 4; i++)
-        {
-            formatter.Format(a, ValueStatus.NotCollected, thermal);
-            formatter.Format(b, ValueStatus.NotCollected, thermal);
-        }
+        FormatRows(1_000);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 100; i++)
+        var leastAllocated = long.MaxValue;
+        for (var attempt = 0; attempt < 10; attempt++)
         {
-            formatter.Format(i % 2 == 0 ? a : b, ValueStatus.NotCollected, thermal);
+            // Measure only formatting on this thread. Tier 0 can box the double in Value<double>.TryGet.
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            FormatRows(100);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            leastAllocated = Math.Min(leastAllocated, allocated);
+            if (leastAllocated == 0)
+            {
+                break;
+            }
+
+            // Give background tier promotion time to finish outside the measured window.
+            Thread.Sleep(50);
         }
 
         // One row costs well over 100 bytes when it is built again: 100 passes of 16 rows would be hundreds of kilobytes.
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 4096);
+        Assert.InRange(leastAllocated, 0, 4096);
+
+        void FormatRows(int passes)
+        {
+            for (var i = 0; i < passes; i++)
+            {
+                formatter.Format(i % 2 == 0 ? a : b, ValueStatus.NotCollected, thermal);
+            }
+        }
     }
 }
