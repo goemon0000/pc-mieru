@@ -4,6 +4,56 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.4
+
+0.7.3 の変更を含みます。
+
+**PCミエルを Windows のタスク マネージャーの代わりに開けるようになりました（任意）。**
+
+- タスクバーの右クリックの「タスク マネージャー」や Ctrl+Shift+Esc で、PCミエルのプロセス画面が開きます。窓がすでにあれば、新しく作らずにその窓を前に出します。連打しても窓は増えません。
+- 置き換えと元に戻す操作は、リポジトリの `assets` フォルダにある 2 つのバッチ（`PCMieru-Replace-TaskManager.cmd`・`PCMieru-Restore-TaskManager.cmd`）です。管理者権限が要ります（自動で昇格を求めます）。元に戻す側は、置き換えで書いた値だけを消します。
+- プロセス画面の「Windows タスク マネージャーを開く」で、本物のタスク マネージャーを開けます。置き換えたままでも、本物が PCミエルに戻されることはありません。
+- 2 つのバッチは、この版の zip には入れていません。0.7.3 以前の更新器は、zip に `.cmd` があると更新を受け付けないためです。この版が行き渡ってから、0.7.5 の zip に入れる予定です。それまでは、リポジトリから取って `PCMieru.exe` と同じフォルダに置いて使ってください。手順は `docs/TASKMGR.md` にあります。
+- 窓が固まっているときは、その窓を前に出さず、新しく起動します。
+
+**Windows の診断（MCP）に、読める項目が加わりました。**
+
+- `get_windows_crash_timeline` に、WHEA-Logger（ハードウェアエラーの記録）の前後関係と、予期しない電源断（Kernel-Power 41）の詳細の有無が加わりました。文面は出さず、決まった語彙だけを返します。
+- `get_display_protection` が、Miracast など間接出力につながった画面を `indirectOutput` として区別します。
+- イベントログの照会が、項目が多いと Windows に拒否される問題を直しました。
+
+**CI で時間に左右されて落ちることがあった試験を、さらに直しました。** 製品の動作は変わりません。
+
+**確かめた範囲**
+
+- タスク マネージャーの置き換えは、RTX 5070 を積んだ Windows 11 の 1 台で、置き換え・元に戻す・再度の置き換え、3 通りの起動、最小化からの前面化、本物の起動を試しました（2026-12-13）。ほかの Windows の版や、UAC の設定が違う PC では試していません。
+- WHEA の記録と `indirectOutput` は、該当する記録や機器が無い PC で試したため、実データでの確認はまだです。
+
+### English
+
+Includes the changes of 0.7.3.
+
+**PC Mieru can now open in place of Windows Task Manager (optional).**
+
+- Taskbar right-click "Task Manager" and Ctrl+Shift+Esc open the Processes page of PC Mieru. If a window already exists it is brought to the front instead of a new one; pressing the keys repeatedly does not add windows.
+- Replacing and restoring are two batches in the repository's `assets` folder (`PCMieru-Replace-TaskManager.cmd` and `PCMieru-Restore-TaskManager.cmd`). They need administrator rights (they ask for elevation themselves). Restore deletes only the value that Replace wrote.
+- **Open Windows Task Manager** on the Processes page opens the real Task Manager, and it is not handed back to PC Mieru while the replacement is on.
+- The two batches are not in this version's zip: updaters of 0.7.3 and older refuse a zip that contains a `.cmd`. They are planned for the 0.7.5 zip, after this version has spread. Until then, take them from the repository and put them in the same folder as `PCMieru.exe`; the steps are in `docs/TASKMGR.md`.
+- If the existing window is not responding, it is not brought forward and a new one is started.
+
+**The Windows diagnostics (MCP) can read more.**
+
+- `get_windows_crash_timeline` adds the context of WHEA-Logger (hardware error records) and whether details of an unexpected power loss (Kernel-Power 41) exist. No message text is shown, only a fixed vocabulary.
+- `get_display_protection` tells apart a display connected through an indirect output such as Miracast, as `indirectOutput`.
+- Event-log queries no longer get rejected by Windows when they list many event IDs.
+
+**More tests that sometimes failed on CI depending on timing were fixed.** The product's behaviour does not change.
+
+**What was checked**
+
+- The replacement was tried on one Windows 11 PC with an RTX 5070: replace, restore and replace again, three ways of starting, bringing a minimized window forward, and opening the real Task Manager (2026-12-13). Other Windows versions and PCs with other UAC settings have not been tried.
+- WHEA records and `indirectOutput` were tried on a PC with no such records or devices, so they are not yet confirmed with real data.
+
 ## 0.7.3
 
 0.7.2 の変更を含みます。
