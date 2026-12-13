@@ -157,6 +157,38 @@ public class McpDisplayProtectionTests
         await run.WaitAsync(TimeSpan.FromSeconds(15));
     }
 
+    [Theory]
+    [InlineData("indirectOutput", "indirectOutput", "unsupported")]
+    [InlineData("ambiguousOutput", "ambiguousOutput", "indeterminate")]
+    [InlineData("aReasonFromAFutureSensorHost", "apiUnavailable", "indeterminate")]
+    public async Task The_indirectOutput_reason_is_kept_and_unknown_reasons_fold_to_apiUnavailable(string reason, string expected, string verdict)
+    {
+        var report = Report();
+        report.Displays[0] = report.Displays[0] with { Verdict = verdict, ReasonCodes = [reason] };
+        var row = Data(await CallAsync(new Reader(_ => Task.FromResult(report)), McpRun.Call("c", Tool)))["displays"]![0]!;
+        Assert.Equal(expected, (string?)Assert.Single(row["reasonCodes"]!.AsArray()));
+    }
+
+    [Fact]
+    public async Task A_row_mixing_known_and_unknown_reasons_returns_only_the_known_ones()
+    {
+        var report = Report();
+        report.Displays[0] = report.Displays[0] with { Verdict = "indeterminate", ReasonCodes = ["indirectOutput", "aReasonFromAFutureSensorHost"] };
+        var row = Data(await CallAsync(new Reader(_ => Task.FromResult(report)), McpRun.Call("c", Tool)))["displays"]![0]!;
+        Assert.Equal("indeterminate", (string?)row["verdict"]);
+        Assert.Equal("indirectOutput", (string?)Assert.Single(row["reasonCodes"]!.AsArray()));
+    }
+
+    [Fact]
+    public async Task A_row_without_any_reason_from_an_older_SensorHost_is_still_served_as_apiUnavailable()
+    {
+        var report = Report();
+        report.Displays[0] = report.Displays[0] with { Verdict = "supported", ReasonCodes = [] };
+        var row = Data(await CallAsync(new Reader(_ => Task.FromResult(report)), McpRun.Call("c", Tool)))["displays"]![0]!;
+        Assert.Equal("indeterminate", (string?)row["verdict"]);
+        Assert.Equal("apiUnavailable", (string?)Assert.Single(row["reasonCodes"]!.AsArray()));
+    }
+
     [Fact]
     public async Task Unrecognized_strings_and_exceptions_cannot_leak_through_a_success_or_error()
     {

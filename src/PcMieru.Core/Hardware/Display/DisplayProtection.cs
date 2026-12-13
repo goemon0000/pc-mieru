@@ -104,12 +104,19 @@ internal static class DisplayProtection
             _ => "other",
         };
 
+    // Miracast, indirect wired and indirect virtual outputs (DisplayLink and the like) never reach the GPU's OPM connector,
+    // so HDCP cannot be read for them. Report that apart from a clone or an otherwise unmappable path.
+    public static bool IsIndirect(ActiveDisplayPath target) => target.OutputTechnology is 15 or 16 or 17;
+
+    // The reason code for a path that CanMap rejected: indirectOutput for 15/16/17, ambiguousOutput for everything else.
+    public static string UnmappableReason(ProtectionPath path) => IsIndirect(path.Display) ? "indirectOutput" : "ambiguousOutput";
+
     public static bool CanMap(ProtectionPath path, IReadOnlyList<ProtectionPath> topology)
     {
         var target = path.Display;
         if (!path.TargetAvailable || target.DevicePath is null || path.GdiName is null ||
             target.AdapterLuidLow != path.SourceLuidLow || target.AdapterLuidHigh != path.SourceLuidHigh ||
-            target.OutputTechnology is 15 or 16 or 17)
+            IsIndirect(target))
         {
             return false;
         }

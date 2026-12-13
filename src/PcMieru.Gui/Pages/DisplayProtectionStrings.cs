@@ -30,6 +30,7 @@ internal static class DisplayProtectionStrings
         new("gui.hw.protection.connectorLacksHdcp", "現在の GPU 出力が HDCP 非対応と報告", "The current GPU output reports no HDCP support"),
         new("gui.hw.protection.hdcpInactive", "HDCP は現在オフ", "HDCP is currently off"),
         new("gui.hw.protection.ambiguousOutput", "物理出力との一意な対応を確認できません", "A unique physical output could not be verified"),
+        new("gui.hw.protection.indirectOutput", "間接表示（Miracast・DisplayLink など）のため HDCP を読み取れません", "HDCP cannot be read on an indirect display (Miracast, DisplayLink and the like)"),
         new("gui.hw.protection.topologyChanged", "採取中に表示経路が変わりました", "The display path changed during the check"),
         new("gui.hw.protection.authenticationFailed", "OPM の認証を確認できません", "OPM authentication could not be verified"),
         new("gui.hw.protection.driverStatus", "ドライバーから正常な状態を取得できません", "The driver did not report a normal status"),

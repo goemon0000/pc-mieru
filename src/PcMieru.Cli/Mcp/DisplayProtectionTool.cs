@@ -34,7 +34,7 @@ internal sealed partial class DisplayProtectionTool(IReadOnlyDisplayProtection? 
     [
         "hdcpActive", "connectorLacksHdcp", "hdcpInactive", "ambiguousOutput", "topologyChanged",
         "authenticationFailed", "driverStatus", "apiUnavailable", "accessDenied", "deadlineExceeded",
-        "conflictingEvidence",
+        "conflictingEvidence", "indirectOutput",
     ];
 
     public static JsonObject InputSchema() => JsonNode.Parse("""

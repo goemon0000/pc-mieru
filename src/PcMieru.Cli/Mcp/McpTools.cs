@@ -157,7 +157,7 @@ internal sealed class McpTools
             new(
                 DisplayProtectionTool.Name,
                 "Display protection",
-                "Observe HDCP evidence on up to 16 current display routes and report PC-wide PlayReady hardware DRM capability. A displayId from this connection selects one route. Always redacted.",
+                "Observe HDCP evidence on up to 16 current display routes and report PC-wide PlayReady hardware DRM capability. A displayId from this connection selects one route. A route on an indirect output (Miracast, DisplayLink and the like) reports reason indirectOutput, because HDCP cannot be read there (accessDenied if reading its name is denied). Always redacted.",
                 DisplayProtectionTool.InputSchema(),
                 true,
                 displayTool.Prepare),
