@@ -2,7 +2,9 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using PcMieru.Cli.Mcp;
+using PcMieru.Core;
 using PcMieru.Core.Hardware;
+using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Reporting;
 using PcMieru.Party.View;
@@ -219,6 +221,27 @@ public class McpHardwareDetailsTests
         }
     }
 
+    [Theory]
+    [InlineData("Discrete", GpuCollector.HybridDiscreteKindSource)]
+    [InlineData("Integrated", GpuCollector.HybridIntegratedKindSource)]
+    [InlineData("Discrete", GpuCollector.InferredKindSource)]
+    [InlineData("Software", GpuCollector.SoftwareKindSource)]
+    public async Task Static_gpu_kind_preserves_its_source_and_redacts_identifiers(string kind, string source)
+    {
+        var details = new GpuDetails(Value.Ok(kind, source), default, default, default, default, default, default, default);
+        var redactor = new SimpleRedactor(new RedactionContext(kind, "PRIVATE-HOST", @"C:\Users\Private"), true);
+        var data = Data(await CallAsync("""{"category":"gpu"}""", GpuReader(details), redactor));
+        var item = Assert.Single(data["items"]!.AsArray())!;
+        Assert.Equal("gpu", (string?)item["kind"]);
+        var reading = item["fields"]!["kind"]!["reading"]!;
+        Assert.Equal(kind, (string?)reading["value"]);
+        Assert.Equal(source, (string?)reading["source"]);
+        Assert.Equal("ok", (string?)reading["status"]);
+        Assert.Equal("<user> on <host>", (string?)item["fields"]!["name"]!["reading"]!["value"]);
+        Assert.DoesNotContain("luid", data.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PRIVATE-HOST", data.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task Projection_and_always_on_redactor_remove_private_data_before_both_outputs()
     {
@@ -391,6 +414,9 @@ public class McpHardwareDetailsTests
 
     private static HardwareDetailPage EmptyPage() => new(Stamp, 1, ValueStatus.Ok, []);
 
+    private static HardwareDetailReader GpuReader(GpuDetails details) =>
+        new(new GpuProvider(details), new FakeSensorClient(), new PcMieruOptions { ForceFakes = true });
+
     private static HardwareDetailPage Page(JsonObject fields) =>
         new(Stamp, 1, ValueStatus.Ok, [new(new string('A', 64), "board", fields)]);
 
@@ -399,6 +425,22 @@ public class McpHardwareDetailsTests
         var fields = new HardwareDetailFields();
         fields.Add("product", Value.Ok(text, "fake"));
         return Page(fields.Fields);
+    }
+
+    private sealed class GpuProvider(GpuDetails details) : IHardwareProvider
+    {
+        public Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct)
+        {
+            var hardware = FakeHardwareData.Create(Stamp.UtcDateTime, category);
+            var gpu = Assert.Single(hardware.Gpus.Data!) with
+            {
+                Name = Value.Ok($"{details.Kind.Data} on PRIVATE-HOST", "fake"),
+                Details = details,
+            };
+            return Task.FromResult(hardware with { Gpus = hardware.Gpus with { Data = [gpu] } });
+        }
+
+        public void Invalidate() { }
     }
 
     private sealed class Reader(Func<HardwareDetailQuery, CancellationToken, Task<HardwareDetailPage>> read) : IReadOnlyHardwareDetails

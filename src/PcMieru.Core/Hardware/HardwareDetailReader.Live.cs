@@ -266,6 +266,7 @@ internal sealed partial class HardwareDetailReader
         var fields = new HardwareDetailFields();
         fields.Add("name", gpu.Name);
         fields.Add("vendor", gpu.Vendor);
+        fields.Add("kind", gpu.Details?.Kind ?? Value.Unsupported<string>("dxgi"));
         fields.Add("pciId", gpu.PciId);
         fields.Add("driverVersion", gpu.DriverVersion);
         fields.Add("vbios", gpu.Vbios);
