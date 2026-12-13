@@ -69,4 +69,15 @@ public class TaskManagerTests
         Assert.Equal(expected, launcher.Open());
         Assert.Equal(exists ? 1 : 0, calls);
     }
+
+    [Theory]
+    [InlineData(true, @"C:\Windows\System32\Taskmgr.exe", false, true)]
+    [InlineData(true, @"c:\windows\system32\TASKMGR.EXE", false, true)]
+    [InlineData(false, @"C:\Windows\System32\Taskmgr.exe", false, false)]
+    [InlineData(true, @"C:\Windows\explorer.exe", false, false)]
+    [InlineData(true, @"C:\Other\System32\Taskmgr.exe", false, false)]
+    [InlineData(true, @"C:\Windows\System32\Taskmgr.exe", true, false)]
+    [InlineData(true, null, false, false)]
+    public void Elevated_launch_by_the_real_task_manager_is_handed_off_once(bool elevated, string? parent, bool chain, bool expected) =>
+        Assert.Equal(expected, TaskManagerHandOff.ShouldHandOffToRealTaskManager(elevated, parent, @"C:\Windows\System32", chain));
 }

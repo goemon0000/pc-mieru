@@ -9,6 +9,9 @@ internal sealed class TaskManagerLauncher(string systemDirectory, Func<string, b
 {
     internal const uint DebugOnlyThisProcess = 0x00000002;
 
+    /// <summary>Set in the environment of the Task Manager this starts, so that a hijacked relaunch of it can never hand off again (see <see cref="TaskManagerHandOff"/>).</summary>
+    internal const string ChainVariable = "PCMI_TASKMGR_CHAIN";
+
     public static TaskManagerLauncher Real() => new(Environment.SystemDirectory, File.Exists, Native.StartAndDetach);
 
     public bool Open()
@@ -26,6 +29,7 @@ internal sealed class TaskManagerLauncher(string systemDirectory, Func<string, b
 
     private static class Native
     {
+        private const uint CreateUnicodeEnvironment = 0x00000400;
         private const uint ExceptionEvent = 1;
         private const uint CreateProcessEvent = 3;
         private const uint ExitProcessEvent = 5;
@@ -38,9 +42,18 @@ internal sealed class TaskManagerLauncher(string systemDirectory, Func<string, b
         {
             var startup = new StartupInfo { Size = (uint)Marshal.SizeOf<StartupInfo>() };
             var command = new StringBuilder("\"" + path + "\"");
-            if (!CreateProcess(path, command, 0, 0, false, flags, 0, Path.GetDirectoryName(path)!, ref startup, out var process))
+            var environment = Marshal.StringToHGlobalUni(EnvironmentBlock());
+            ProcessInfo process;
+            try
             {
-                return false;
+                if (!CreateProcess(path, command, 0, 0, false, flags | CreateUnicodeEnvironment, environment, Path.GetDirectoryName(path)!, ref startup, out process))
+                {
+                    return false;
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(environment);
             }
 
             var attached = true;
@@ -100,6 +113,20 @@ internal sealed class TaskManagerLauncher(string systemDirectory, Func<string, b
                 CloseHandle(process.Thread);
                 CloseHandle(process.Process);
             }
+        }
+
+        // Our environment plus the chain marker, as the double-NUL-terminated block CreateProcess takes.
+        private static string EnvironmentBlock()
+        {
+            var block = new StringBuilder();
+            foreach (var pair in Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                         .Where(p => !string.Equals((string)p.Key, ChainVariable, StringComparison.OrdinalIgnoreCase))
+                         .OrderBy(p => (string)p.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                block.Append((string)pair.Key).Append('=').Append((string?)pair.Value).Append('\0');
+            }
+
+            return block.Append(ChainVariable).Append("=1\0\0").ToString();
         }
 
         [StructLayout(LayoutKind.Sequential)]

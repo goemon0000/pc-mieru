@@ -30,6 +30,12 @@ internal static class Program
             return 1;
         }
 
+        // The real Task Manager's own elevation, hijacked by IFEO: start it from this elevated process and end, before any window or mutex.
+        if (options.FromTaskManager && TaskManagerHandOff.TryHandOff())
+        {
+            return 0;
+        }
+
         if (options.TryActivateTaskManagerWindow(static () => SiblingWindows.ActivateForTaskManager()))
         {
             return 0;
