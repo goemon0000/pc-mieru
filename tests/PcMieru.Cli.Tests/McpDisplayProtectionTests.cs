@@ -170,6 +170,16 @@ public class McpDisplayProtectionTests
     }
 
     [Fact]
+    public async Task A_row_mixing_known_and_unknown_reasons_returns_only_the_known_ones()
+    {
+        var report = Report();
+        report.Displays[0] = report.Displays[0] with { Verdict = "indeterminate", ReasonCodes = ["indirectOutput", "aReasonFromAFutureSensorHost"] };
+        var row = Data(await CallAsync(new Reader(_ => Task.FromResult(report)), McpRun.Call("c", Tool)))["displays"]![0]!;
+        Assert.Equal("indeterminate", (string?)row["verdict"]);
+        Assert.Equal("indirectOutput", (string?)Assert.Single(row["reasonCodes"]!.AsArray()));
+    }
+
+    [Fact]
     public async Task A_row_without_any_reason_from_an_older_SensorHost_is_still_served_as_apiUnavailable()
     {
         var report = Report();
