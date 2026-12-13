@@ -93,6 +93,41 @@ public class DisplayProtectionTests
         Assert.Equal(vendor, Assert.Single(parsed!.Report!.Displays).AdapterVendor);
     }
 
+    [Theory]
+    [InlineData(15, "indirectOutput")]
+    [InlineData(16, "indirectOutput")]
+    [InlineData(17, "indirectOutput")]
+    [InlineData(-1, "ambiguousOutput")]
+    [InlineData(0, "ambiguousOutput")]
+    [InlineData(5, "ambiguousOutput")]
+    [InlineData(10, "ambiguousOutput")]
+    [InlineData(14, "ambiguousOutput")]
+    [InlineData(18, "ambiguousOutput")]
+    [InlineData(int.MinValue, "ambiguousOutput")]
+    public void Only_output_technologies_15_16_17_are_reported_as_indirectOutput(int technology, string reason)
+    {
+        var display = new ActiveDisplayPath(1, 2, 3, 4, technology, 60, 1920, 1080, null, null, 0, 0, false);
+        var path = new ProtectionPath(display, 1, 2, "GDI-A", 0, true, 1, 1, 1);
+        Assert.Equal(reason, DisplayProtection.UnmappableReason(path));
+        Assert.Equal(reason == "indirectOutput", DisplayProtection.IsIndirect(display));
+        var row = DisplayProtection.Missing(Row, ValueStatus.Unsupported, DisplayProtection.UnmappableReason(path), "DisplayConfig: no unique local source");
+        Assert.Equal("indeterminate", row.Verdict);
+        Assert.Equal(reason, Assert.Single(row.ReasonCodes));
+    }
+
+    [Theory]
+    [InlineData("indirectOutput")]
+    [InlineData("aReasonFromAFutureSensorHost")]
+    [InlineData(null)]
+    public void Display_protection_protocol_passes_any_reason_word_and_an_empty_list_through_unharmed(string? reason)
+    {
+        // An older SensorHost sends no new words and a newer one may send words this reader does not know:
+        // the frame must still parse, leaving the words as plain strings for the MCP layer to fold.
+        var report = Report with { Displays = [Row with { ReasonCodes = reason is null ? [] : [reason] }] };
+        var parsed = DisplayProtectionProtocol.Parse(DisplayProtectionProtocol.Line(new(1, 0, DisplayProtectionProtocol.Done, report)));
+        Assert.Equal(reason is null ? [] : [reason], Assert.Single(parsed!.Report!.Displays).ReasonCodes);
+    }
+
     [Fact]
     public void A_certificate_outside_local_Microsoft_trust_cannot_supply_an_OPM_key()
     {

@@ -117,13 +117,13 @@ internal static class DisplayProtectionProbe
         {
             var (api, code) = path.GdiNameError != 0 ? ("GET_SOURCE_NAME", path.GdiNameError) : ("GET_TARGET_NAME", path.TargetNameError);
             var status = DisplayProtection.CcdError(code);
-            return DisplayProtection.Missing(row, status, status == ValueStatus.Denied ? "accessDenied" : "ambiguousOutput",
+            return DisplayProtection.Missing(row, status, status == ValueStatus.Denied ? "accessDenied" : DisplayProtection.UnmappableReason(path),
                 $"DisplayConfigGetDeviceInfo({api}): Win32 {code}");
         }
 
         if (!DisplayProtection.CanMap(path, topology))
         {
-            return DisplayProtection.Missing(row, ValueStatus.Unsupported, "ambiguousOutput",
+            return DisplayProtection.Missing(row, ValueStatus.Unsupported, DisplayProtection.UnmappableReason(path),
                 "DisplayConfig: no unique local source, target and device path (clone, indirect or unavailable output)");
         }
 
