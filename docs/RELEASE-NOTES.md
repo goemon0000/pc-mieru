@@ -4,6 +4,48 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.3
+
+0.7.2 の変更を含みます。
+
+**Windows の診断（MCP）が、読み切れなかった所を正しく伝えるようになりました。**
+
+- 失敗したサービス・ドライバの「今の状態」を、全部のサービス・ドライバまで探すようにしました。0.7.2 では、名前順で後ろの方（Windows Update、Defender、NVIDIA のカーネルドライバなど）に状態が付かないことがありました。
+- 読む件数の上限に当たったとき、「この時刻以降は完全に読めた」という時刻（`completeFromUtc`）を返します。その時刻を `endUtc` に渡すと続きを読めます（境界の時刻の記録は重なることがあります）。順序を確かめられないときは、境界を返さず理由（`orderUnverified`）を返します。
+- ツールの引数に説明を付けました。「見つからなかった」は「起きていない」とは限らないこと、管理者が要る読み取りは `get_windows_admin_guidance` を案内することを、サーバーの説明にも書きました。`energy report` の案内コマンドを、コマンド プロンプトで実行する形にそろえました。
+- クラッシュのモジュール名などで、公開してよい既知の名前（`ucrtbase.dll`・`coreclr.dll`・`nvwgf2umx.dll`、信頼性モニターの `EventLog`・`UserPnp`）を、伏せ字にせず出します。
+
+**報告に役立つ項目が加わりました。** 環境が違う PC で試した結果を、報告しやすくするためです。
+
+- `get_hardware_details`（GPU）に、GPU の種別（`kind`・内蔵／単体）とその判定の根拠、取り外せる GPU か（`detachable`）が加わりました。読めないときは「取得できません」と理由を出します。
+- `get_display_protection` の各行に、その画面をつないでいる GPU のメーカー（`adapterVendor`・`nvidia`／`amd`／`intel`／`other`／`unknown`）が加わりました。GPU の型番や識別子は出しません。
+
+**確かめた範囲**
+
+- 実機での試験は、RTX 5070 を 1 枚積んだ PC（NVIDIA）で行いました（2026-12-12〜13）。この PC では、GPU は単体・取り外せない、3 画面とも `nvidia` と出ます。外付け GPU（`detachable` が真になる場合）、AMD・Intel の GPU、複数メーカーの GPU を積んだ PC は、実機では確かめていません。報告をお待ちしています。
+- CI で時間に左右されて落ちることがあった試験を、時計ではなく出来事の順で待つように直しました。製品の動作は変わりません。
+
+### English
+
+Includes the changes of 0.7.2.
+
+**The Windows diagnostics (MCP) now say clearly what they could not read to the end.**
+
+- The "current state" of a failed service or driver is now searched through all services and drivers. In 0.7.2 some names late in the list (Windows Update, Defender, the NVIDIA kernel driver and others) could be left without a state.
+- When a read hits its count limit, the tools return the time from which everything was read in full (`completeFromUtc`). Pass it as `endUtc` to read on (records at the boundary time can repeat). When the order cannot be confirmed, no boundary is returned and the reason `orderUnverified` is given instead.
+- Tool arguments now have descriptions. The server description says that "nothing found" does not always mean "did not happen", and that for reads that need administrator rights it points to `get_windows_admin_guidance`. The `energy report` guidance command is now written for Command Prompt.
+- Known public names (`ucrtbase.dll`, `coreclr.dll`, `nvwgf2umx.dll`, and the Reliability Monitor sources `EventLog` and `UserPnp`) are shown instead of being redacted.
+
+**Fields that help a compatibility report are added**, so that results from other kinds of PC are easy to report.
+
+- `get_hardware_details` (GPU) adds the GPU kind (`kind`: integrated or discrete) with how it was decided, and whether the GPU is detachable (`detachable`). When it cannot be read, it says "not available" with the reason.
+- Each row of `get_display_protection` adds the maker of the GPU the display is connected to (`adapterVendor`: `nvidia`, `amd`, `intel`, `other` or `unknown`). No GPU model or identifier is shown.
+
+**What was checked**
+
+- The real-machine trial ran on a PC with one RTX 5070 (NVIDIA) (2026-12-12 to 13). On this PC the GPU shows as discrete and not detachable, and all 3 displays show `nvidia`. External GPUs (where `detachable` would be true), AMD and Intel GPUs, and PCs with GPUs from several makers were not tried on real machines. Reports are welcome.
+- Tests that could fail in CI depending on timing now wait for events instead of the clock. The product's behaviour does not change.
+
 ## 0.7.2
 
 0.7.1 の変更を含みます。
