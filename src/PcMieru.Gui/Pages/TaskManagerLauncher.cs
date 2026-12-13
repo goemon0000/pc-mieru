@@ -5,21 +5,32 @@ using System.Text;
 
 namespace PcMieru.Gui;
 
-internal sealed class TaskManagerLauncher(string systemDirectory, Func<string, bool> exists, Func<string, uint, bool> start)
+internal sealed class TaskManagerLauncher(string systemDirectory, Func<string, bool> exists, Func<string, uint, bool> start, Action? beforeStart = null)
 {
     internal const uint DebugOnlyThisProcess = 0x00000002;
 
     /// <summary>Set in the environment of the Task Manager this starts, so that a hijacked relaunch of it can never hand off again (see <see cref="TaskManagerHandOff"/>).</summary>
     internal const string ChainVariable = "PCMI_TASKMGR_CHAIN";
 
-    public static TaskManagerLauncher Real() => new(Environment.SystemDirectory, File.Exists, Native.StartAndDetach);
+    /// <summary>The button's launcher: it leaves the hand-off marker first, because the real Task Manager relaunches itself elevated and exits before the hijacked elevation can see its parent.</summary>
+    public static TaskManagerLauncher Real() => new(Environment.SystemDirectory, File.Exists, Native.StartAndDetach,
+        () => TaskManagerHandOff.WriteMarker(TaskManagerHandOff.MarkerFolder(), DateTime.UtcNow));
+
+    /// <summary>The hand-off's launcher: already elevated, so no marker (it would hand off a later, unrelated start).</summary>
+    public static TaskManagerLauncher RealElevated() => new(Environment.SystemDirectory, File.Exists, Native.StartAndDetach);
 
     public bool Open()
     {
         try
         {
             var path = Path.Combine(systemDirectory, "Taskmgr.exe");
-            return exists(path) && start(path, DebugOnlyThisProcess);
+            if (!exists(path))
+            {
+                return false;
+            }
+
+            beforeStart?.Invoke();
+            return start(path, DebugOnlyThisProcess);
         }
         catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
         {

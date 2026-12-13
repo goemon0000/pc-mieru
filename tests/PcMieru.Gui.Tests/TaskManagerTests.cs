@@ -80,4 +80,69 @@ public class TaskManagerTests
     [InlineData(true, null, false, false)]
     public void Elevated_launch_by_the_real_task_manager_is_handed_off_once(bool elevated, string? parent, bool chain, bool expected) =>
         Assert.Equal(expected, TaskManagerHandOff.ShouldHandOffToRealTaskManager(elevated, parent, @"C:\Windows\System32", chain));
+
+    [Theory]
+    [InlineData(true, null, false, 0.0, true)]
+    [InlineData(true, null, false, 19.9, true)]
+    [InlineData(true, null, false, -1.9, true)]
+    [InlineData(true, null, false, 20.5, false)]
+    [InlineData(true, null, false, -2.5, false)]
+    [InlineData(true, null, false, null, false)]
+    [InlineData(false, null, false, 1.0, false)]
+    [InlineData(false, @"C:\Windows\System32\Taskmgr.exe", false, 1.0, false)]
+    [InlineData(true, null, true, 1.0, false)]
+    [InlineData(true, @"C:\Windows\explorer.exe", true, 1.0, false)]
+    [InlineData(true, @"C:\Windows\explorer.exe", false, 1.0, true)]
+    [InlineData(true, @"C:\Windows\System32\Taskmgr.exe", false, 99.0, true)]
+    public void A_fresh_marker_stands_in_for_a_parent_that_has_already_exited(bool elevated, string? parent, bool chain, double? seconds, bool expected) =>
+        Assert.Equal(expected, TaskManagerHandOff.ShouldHandOffToRealTaskManager(elevated, parent, @"C:\Windows\System32", chain,
+            seconds is { } s ? TimeSpan.FromSeconds(s) : null));
+
+    [Fact]
+    public void The_marker_is_written_read_and_ignored_when_unusable()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "pcmieru-marker-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(folder, TaskManagerHandOff.MarkerFileName);
+        try
+        {
+            var now = new DateTime(2026, 12, 13, 1, 2, 3, DateTimeKind.Utc);
+            Assert.Null(TaskManagerHandOff.ReadMarkerAge(folder, now));
+
+            TaskManagerHandOff.WriteMarker(folder, now);
+            Assert.StartsWith("2026-12-13T01:02:03", File.ReadAllText(file));
+            Assert.Equal(TimeSpan.FromSeconds(5), TaskManagerHandOff.ReadMarkerAge(folder, now.AddSeconds(5)));
+            Assert.True(File.Exists(file));
+            TaskManagerHandOff.DeleteMarker(folder);
+            Assert.False(File.Exists(file));
+
+            TaskManagerHandOff.WriteMarker(folder, now);
+            Assert.Null(TaskManagerHandOff.ReadMarkerAge(folder, now.AddSeconds(21)));
+            Assert.False(File.Exists(file));
+
+            TaskManagerHandOff.WriteMarker(folder, now.AddSeconds(10));
+            Assert.Null(TaskManagerHandOff.ReadMarkerAge(folder, now));
+            Assert.False(File.Exists(file));
+
+            File.WriteAllText(file, "not a time");
+            Assert.Null(TaskManagerHandOff.ReadMarkerAge(folder, now));
+            Assert.False(File.Exists(file));
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void Writing_the_marker_never_throws_and_the_button_launcher_writes_it_before_starting()
+    {
+        TaskManagerHandOff.WriteMarker("Z:\\no*such?folder", DateTime.UtcNow);
+        var order = new List<string>();
+        var launcher = new TaskManagerLauncher(@"C:\Windows\System32", _ => true, (_, _) => { order.Add("start"); return true; }, () => order.Add("marker"));
+        Assert.True(launcher.Open());
+        Assert.Equal(["marker", "start"], order);
+    }
 }
