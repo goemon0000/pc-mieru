@@ -145,7 +145,20 @@ internal sealed class McpTools
                 async (args, ct) =>
                 {
                     var a = new ToolArgs(args, "category");
-                    return PcMieruJson.ToNode(await insights.GetHardwareAsync(a.Enum<HardwareCategory>("category") ?? HardwareCategory.All, ct).ConfigureAwait(false));
+                    var category = a.Enum<HardwareCategory>("category") ?? HardwareCategory.All;
+                    var node = PcMieruJson.ToNode(await insights.GetHardwareAsync(category, ct).ConfigureAwait(false));
+                    if (category != HardwareCategory.All && node is not null)
+                    {
+                        // The redactor learns the serials from the tree it hides. A narrowed tree has only one category's, so a serial of another
+                        // category copied into this one would stay. The serials are therefore also taken from the categories that hold one (not all:
+                        // the gpu read waits for the sensor host, about a second). The provider keeps what it read, so a later call costs nothing.
+                        // If one of those reads fails the call fails with it, and nothing is returned.
+                        var others = SerialMatcher.HardwareSerialCategories.Except([category]).ToArray();
+                        var infos = await Task.WhenAll(others.Select(c => insights.GetHardwareAsync(c, ct))).ConfigureAwait(false);
+                        SerialMatcher.WithSerialsFrom(node, new JsonArray(infos.Select(i => PcMieruJson.ToNode(i)).ToArray()));
+                    }
+
+                    return node;
                 }),
             new(
                 HardwareDetailsTool.Name,

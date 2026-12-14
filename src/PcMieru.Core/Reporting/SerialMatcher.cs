@@ -86,7 +86,34 @@ public sealed partial class SerialMatcher
     {
         var found = new List<string>();
         Collect(node, found);
+        if (node is not null && Sources.TryGetValue(node, out var extra))
+        {
+            Collect(extra, found);
+        }
+
         return FromSerials(found, timeout);
+    }
+
+    /// <summary>
+    /// The hardware categories whose data has a serial number (a <c>SerialNumber</c> or <c>UniqueId</c> in the model: the board with its system and
+    /// chassis, memory modules, storage devices, displays). A test reads the model by reflection and fails when one is missing here.
+    /// </summary>
+    public static readonly IReadOnlyList<Hardware.Model.HardwareCategory> HardwareSerialCategories =
+        [Hardware.Model.HardwareCategory.Board, Hardware.Model.HardwareCategory.Memory, Hardware.Model.HardwareCategory.Storage, Hardware.Model.HardwareCategory.Display];
+
+    // Trees that are a part of a bigger machine (the MCP get_hardware narrowed to one category) and the whole tree their serials come from.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, JsonNode> Sources = new();
+
+    /// <summary>
+    /// Says that <paramref name="data"/> is only a part of a machine whose whole tree is <paramref name="source"/>: <see cref="FromTree(JsonNode?)"/>
+    /// of <paramref name="data"/> then also collects the serials of <paramref name="source"/>, so a serial of another category is still found
+    /// in this one (the MCP get_hardware answers one category, and a serial of the board can be copied into a memory part number).
+    /// <paramref name="source"/> is read, never written. Returns <paramref name="data"/>.
+    /// </summary>
+    public static JsonNode WithSerialsFrom(JsonNode data, JsonNode source)
+    {
+        Sources.AddOrUpdate(data, source);
+        return data;
     }
 
     public static SerialMatcher FromSerials(IEnumerable<string> serials) => FromSerials(serials, DefaultTimeout);
