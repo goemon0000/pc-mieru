@@ -163,6 +163,10 @@ internal static class I18nGuardScanner
 
     public static bool HasNonLatin(string text) => NonLatin.IsMatch(text);
 
+    /// <summary>The strings written inside the holes of an interpolated literal that are words: $"{(on ? "Start now" : "Stop now")}". Keys (dots, no spaces) and paths are not.</summary>
+    private static List<string> HoleWords(I18nLiteral literal) =>
+        literal.Hole.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(h => Latin.IsMatch(h) && !KeyShape.IsMatch(h) && !NotProse.IsMatch(h)).ToList();
+
     public static bool IsKeyShape(string text) => KeyShape.IsMatch(text);
 
     /// <summary>The words of an English sentence: tokens that carry a letter. 3 or more is a sentence for shape (c).</summary>
@@ -896,7 +900,7 @@ internal static class I18nGuardScanner
 
             var span = sink.IsCall ? CallSpan(src.Flat, index + length) : AssignSpan(src.Flat, index + length);
             var console = sink.Scope == ExitScope.Console;
-            bool Words(I18nLiteral l) => Latin.IsMatch(console ? ProgramLead.Replace(HoleBlock.Replace(l.Text, " "), string.Empty) : l.Text);
+            bool Words(I18nLiteral l) => Latin.IsMatch(console ? ProgramLead.Replace(HoleBlock.Replace(l.Text, " "), string.Empty) : l.Text) || HoleWords(l).Count > 0;
             if (FirstLiteral(src, span, l => Words(l) && !KeyShape.IsMatch(l.Text) && !NotProse.IsMatch(l.Text) && !IsCompared(src, l), claimed) is null)
             {
                 continue;
@@ -937,7 +941,7 @@ internal static class I18nGuardScanner
             }
 
             var span = kind == 0 ? CallSpan(src.Flat, index + length) : kind == 1 ? AssignSpan(src.Flat, index + length) : NamedSpan(src.Flat, index + length);
-            var found = FirstLiteral(src, span, l => !HasNonLatin(l.Text) && WordCount(l.Text) >= 3 && !KeyShape.IsMatch(l.Text) && !NotProse.IsMatch(l.Text), claimed);
+            var found = FirstLiteral(src, span, l => !HasNonLatin(l.Text) && WordCount(l.Text) + HoleWords(l).Sum(WordCount) >= 3 && !KeyShape.IsMatch(l.Text) && !NotProse.IsMatch(l.Text), claimed);
             if (found is null)
             {
                 continue;

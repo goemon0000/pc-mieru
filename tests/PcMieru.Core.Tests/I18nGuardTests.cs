@@ -28,6 +28,14 @@ internal sealed record I18nAreaCeilings(
 ///   d) bilingual pair in code (ja literal next to en literal, Ja() methods)                       -> held by the tables; a new pair is red
 /// Shaped after RepoGuardTests' short-wait ratchet: more than the ceiling is red, fewer than the ceiling is red too ("lower it"), and one line comment
 /// "// i18n-ok: &lt;os-name|protocol|brand|symbol|unit|test-only|model-facing|endonym|todo-table&gt;" (first thing in the comment) excuses a line that must stay as it is.
+///
+/// Known limits (what this guard does NOT see; a lexer, not a compiler):
+///  - A line that looks like an attribute is skipped: "[name, "保存"]" and "[Get("a"), "保存"]" open like [Attr(...)] and their literals are not read (G38, G39).
+///    Only "[X] = ..." (an indexer or dictionary entry) is told apart from an attribute.
+///  - XAML: a Setter Value, an attribute in single quotes and Japanese written as an entity reference (&amp;#x4FDD;) are not detected (X09-X11).
+///  - The marker is not judged for truth: "// i18n-ok: protocol" on an English sentence is green. A marker must only be valid, first in its comment and used; a person decides whether the reason fits.
+///  - Fake*: shape (c) leaves out every file whose NAME starts with "Fake", whatever it holds (IsFake looks at the file name only).
+///  - Shape (b) reads the sinks of ExitSinks only; a literal that reaches a window by another road (a variable, a helper, a field assigned elsewhere) is not followed.
 /// </summary>
 public class I18nGuardTests
 {
@@ -455,6 +463,11 @@ public class I18nGuardTests
         { "console write is not read in a window project", GuiPath, """Console.Error.WriteLine("could not open the file");""", 0 },
         { "window text is not read in a console project", ConsolePath, """label.Text = "Save";""", 0 },
         { "console write in the party project is not read", "src/PcMieru.Party/Win.cs", """Console.Error.WriteLine("could not open the file");""", 0 },
+        // words written inside an interpolation hole are words
+        { "window text with words in a hole", GuiPath, """label.Text = $"{(on ? "Start now" : "Stop now")}";""", 1 },
+        { "console write with words in a hole", ConsolePath, """Console.Error.WriteLine($"{(on ? "Start now" : "Stop now")}");""", 1 },
+        { "a key in a hole is not a word", ConsolePath, """env.Err.WriteLine($"pcmi: {Strings.Get("cli.unknownCommand", language)} '{x}'");""", 0 },
+        { "a key-shaped string in a hole is not a word", GuiPath, """label.Text = $"{(on ? "gui.start" : "gui.stop")}";""", 0 },
     };
 
     [Theory]
@@ -473,6 +486,8 @@ public class I18nGuardTests
         { "Value.Failed", """return Value.Failed<int>(Source, "the call came back empty");""", 1 },
         { "nested generic", """return Value.Unsupported<IReadOnlyList<string>>(Source, "there is no list here");""", 1 },
         { "Refuse", """return Result.Refuse(Fault.X, "the file is not there");""", 1 },
+        { "sentence written inside an interpolation hole", """return Value.Unsupported<string>(Source, $"{(on ? "no battery here" : "no fan here")}");""", 1 },
+        { "a key in a hole is not a sentence", """return Value.Unsupported<string>(Source, $"{Strings.Get("core.no.battery.here")}");""", 0 },
         { "bare Refuse", """return Refuse(Fault.X, "the file is not there");""", 1 },
         { "named detail", """return new Foo(Code: 1, detail: "something went wrong here");""", 1 },
         { "detail assign", """var r = new Foo { Detail = "something went wrong here" };""", 1 },
