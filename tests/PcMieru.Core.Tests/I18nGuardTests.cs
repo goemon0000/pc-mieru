@@ -3,14 +3,18 @@ namespace PcMieru.Core.Tests;
 /// <summary>
 /// One area's ceilings, kept in its own file (I18nCeilings.&lt;Area&gt;.cs) so that the agents of different areas lower their numbers without touching each other's lines.
 /// A key is a path under the repo root with forward slashes. A file that is not listed has a ceiling of 0.
+/// <see cref="Roots"/> are the folders the area owns (with a trailing slash); a file belongs to the area with the longest root that contains it,
+/// so Core/Hardware and Core/Collection are their own areas and the rest of Core is "Core".
+/// <see cref="TodoTable"/> counts the "i18n-ok: todo-table" markers per file: text that waits to move into 0-A's table. It can only go down.
 /// </summary>
 internal sealed record I18nAreaCeilings(
     string Area,
-    string[] Projects,
+    string[] Roots,
     IReadOnlyDictionary<string, int> Japanese,
     IReadOnlyDictionary<string, int> WindowExits,
     IReadOnlyDictionary<string, int> Diagnostics,
-    IReadOnlyDictionary<string, int> Pairs)
+    IReadOnlyDictionary<string, int> Pairs,
+    IReadOnlyDictionary<string, int> TodoTable)
 {
     public string TableFile => $"tests/PcMieru.Core.Tests/I18nCeilings.{Area}.cs";
 }
@@ -19,17 +23,19 @@ internal sealed record I18nAreaCeilings(
 /// Source text that the user will read must reach the screen through the resource tables (Strings.Get with a key), not through a literal in code.
 /// This guard counts the literals that skip the tables, in four shapes, and holds each count at a ceiling that can only go down.
 ///   a) Japanese literal outside a StringEntry table                  -> ceiling goal 0
-///   b) literal passed straight to a window control (WinForms/WPF/XAML) -> ceiling goal 0
+///   b) literal passed straight to a window control (WinForms/WPF/XAML), a console write, or a draw call -> ceiling goal 0
 ///   c) English diagnostic sentence (3+ words) passed to Value.Unsupported/Failed/..., Refuse, detail:, ...Note =  -> held by the tables until reason codes replace them
 ///   d) bilingual pair in code (ja literal next to en literal, Ja() methods)                       -> held by the tables; a new pair is red
 /// Shaped after RepoGuardTests' short-wait ratchet: more than the ceiling is red, fewer than the ceiling is red too ("lower it"), and one line comment
-/// "// i18n-ok: &lt;os-name|protocol|brand|symbol|unit|test-only|model-facing&gt;" excuses a line that must stay as it is.
+/// "// i18n-ok: &lt;os-name|protocol|brand|symbol|unit|test-only|model-facing|endonym|todo-table&gt;" (first thing in the comment) excuses a line that must stay as it is.
 /// </summary>
 public class I18nGuardTests
 {
     private static readonly I18nAreaCeilings[] Areas =
     [
         I18nCeilingsCore.Ceilings,
+        I18nCeilingsCoreHardware.Ceilings,
+        I18nCeilingsCoreCollection.Ceilings,
         I18nCeilingsChecks.Ceilings,
         I18nCeilingsCli.Ceilings,
         I18nCeilingsGui.Ceilings,
@@ -71,7 +77,13 @@ public class I18nGuardTests
     /// <summary>"PcMieru.Gui" for src/PcMieru.Gui/Pages/X.cs.</summary>
     private static string ProjectOf(string relative) => relative.Split('/')[1];
 
-    private static I18nAreaCeilings? AreaOf(string relative) => Areas.FirstOrDefault(a => a.Projects.Contains(ProjectOf(relative)));
+    /// <summary>The area with the longest root that contains the file (Core/Hardware beats Core).</summary>
+    private static I18nAreaCeilings? AreaOf(string relative) =>
+        Areas.Select(a => (Area: a, Root: a.Roots.Where(r => relative.StartsWith(r, StringComparison.Ordinal)).OrderByDescending(r => r.Length).FirstOrDefault()))
+            .Where(x => x.Root is not null)
+            .OrderByDescending(x => x.Root!.Length)
+            .Select(x => x.Area)
+            .FirstOrDefault();
 
     // ---------------------------------------------------------------- the ratchets
 
@@ -90,7 +102,7 @@ public class I18nGuardTests
             {
                 if (count > 0)
                 {
-                    problems.Add($"{file}: project {ProjectOf(file)} is in no I18nCeilings.<Area>.cs; add it to the Projects of one area, then list the file in that area's table.");
+                    problems.Add($"{file}: no I18nCeilings.<Area>.cs owns this folder; add its folder to the Roots of one area, then list the file in that area's table.");
                 }
 
                 continue;
@@ -99,8 +111,9 @@ public class I18nGuardTests
             var allowed = table(area).GetValueOrDefault(file);
             if (count > allowed)
             {
-                var where = string.Join(" | ", pick(result).Take(3).Select(h => $"L{h.Line}: {h.Snippet}"));
-                problems.Add($"{file}: {count} {what}, at most {allowed} allowed. {howToFix} First: {where}");
+                // the newest hits are the ones lower in the file: show the last three, not the first three (which are the old ones that the ceiling already holds).
+                var where = string.Join(" | ", pick(result).TakeLast(3).Select(h => $"L{h.Line}: {h.Snippet}"));
+                problems.Add($"{file}: {count} {what}, at most {allowed} allowed ({count - allowed} more than the list). {howToFix} Last: {where}");
             }
             else if (count < allowed)
             {
@@ -116,9 +129,9 @@ public class I18nGuardTests
                 {
                     problems.Add($"{file}: listed in {area.TableFile} ({allowed}) but there is no such file under src/ any more. Remove the line.");
                 }
-                else if (!area.Projects.Contains(ProjectOf(file)))
+                else if (AreaOf(file) != area)
                 {
-                    problems.Add($"{file}: listed in {area.TableFile}, which holds {string.Join(", ", area.Projects)} only. Move the line to the area of its project.");
+                    problems.Add($"{file}: listed in {area.TableFile}, which holds {string.Join(", ", area.Roots)} only. Move the line to the area that owns its folder.");
                 }
             }
         }
@@ -166,6 +179,79 @@ public class I18nGuardTests
             a => a.Pairs);
     }
 
+    [Fact]
+    public void Text_waiting_for_a_table_is_marked_todo_table_and_the_marks_only_go_down()
+    {
+        Ratchet(
+            "'i18n-ok: todo-table' markers (text that waits to move into 0-A's table)",
+            "Do not add a todo-table marker: put the text in a table. A marker that names a reason that no language changes (symbol, unit, brand) uses that word instead.",
+            r => r.TodoTable,
+            a => a.TodoTable);
+    }
+
+    // ---------------------------------------------------------------- the exits of shape (b)
+
+    /// <summary>What the design (section 3.2) lists as exits of shape (b), with the scope each one is read in. Copy of the design, not of the code.</summary>
+    private static readonly (string Name, I18nGuardScanner.ExitScope Scope)[] DesignExits =
+    [
+        ("Text =", I18nGuardScanner.ExitScope.Window),
+        ("ToolTipText =", I18nGuardScanner.ExitScope.Window),
+        ("HeaderText =", I18nGuardScanner.ExitScope.Window),
+        ("SetToolTip(", I18nGuardScanner.ExitScope.Window),
+        ("MessageBox.Show(", I18nGuardScanner.ExitScope.Window),
+        ("Items.Add(", I18nGuardScanner.ExitScope.Window),
+        ("Columns.Add(", I18nGuardScanner.ExitScope.Window),
+        ("new ToolStripMenuItem(", I18nGuardScanner.ExitScope.Window),
+        ("new Label(", I18nGuardScanner.ExitScope.Window),
+        ("Console.Write*", I18nGuardScanner.ExitScope.Console),
+        ("DrawText(", I18nGuardScanner.ExitScope.Window),
+        ("DrawString(", I18nGuardScanner.ExitScope.Window),
+    ];
+
+    private const string ConsolePath = "src/PcMieru.Cli/Sample.cs";
+
+    private static string SamplePath(I18nGuardScanner.ExitScope scope) => scope == I18nGuardScanner.ExitScope.Window ? GuiPath : ConsolePath;
+
+    [Fact]
+    public void Every_exit_the_design_lists_is_in_the_scanner_and_catches_its_own_sample_once()
+    {
+        var problems = new List<string>();
+        foreach (var (name, scope) in DesignExits)
+        {
+            var sink = I18nGuardScanner.ExitSinks.FirstOrDefault(s => s.Name == name);
+            if (sink is null)
+            {
+                problems.Add($"design exit '{name}' is missing from I18nGuardScanner.ExitSinks: a literal given to it is not counted.");
+                continue;
+            }
+
+            if (sink.Scope != scope)
+            {
+                problems.Add($"design exit '{name}' is read in {sink.Scope} projects but the design says {scope}.");
+            }
+        }
+
+        foreach (var sink in I18nGuardScanner.ExitSinks)
+        {
+            var inScope = I18nGuardScanner.ScanText(SamplePath(sink.Scope), sink.Sample).Exits.Count;
+            if (inScope != 1)
+            {
+                problems.Add($"exit '{sink.Name}': its sample '{sink.Sample}' counts {inScope} in {sink.Scope} projects, expected 1.");
+            }
+
+            var other = sink.Scope == I18nGuardScanner.ExitScope.Window ? I18nGuardScanner.ExitScope.Console : I18nGuardScanner.ExitScope.Window;
+            var outside = I18nGuardScanner.ScanText(SamplePath(other), sink.Sample).Exits.Count;
+            if (outside != 0)
+            {
+                problems.Add($"exit '{sink.Name}': its sample counts {outside} in {other} projects, expected 0 (wrong scope).");
+            }
+        }
+
+        var duplicated = I18nGuardScanner.ExitSinks.GroupBy(s => s.Name).Where(g => g.Count() > 1).Select(g => g.Key);
+        problems.AddRange(duplicated.Select(n => $"exit '{n}' is listed twice."));
+        Assert.True(problems.Count == 0, Environment.NewLine + string.Join(Environment.NewLine, problems));
+    }
+
     // ---------------------------------------------------------------- the marker
 
     [Fact]
@@ -182,22 +268,30 @@ public class I18nGuardTests
     }
 
     [Fact]
-    public void Every_project_under_src_belongs_to_exactly_one_ceiling_area()
+    public void Every_folder_under_src_belongs_to_one_ceiling_area_and_no_root_is_claimed_twice()
     {
         var projects = Directory.GetDirectories(Path.Combine(Root, "src")).Select(d => Path.GetFileName(d)!).ToList();
         var problems = new List<string>();
         foreach (var project in projects)
         {
-            var owners = Areas.Count(a => a.Projects.Contains(project));
-            if (owners != 1)
+            var root = $"src/{project}/";
+            if (!Areas.Any(a => a.Roots.Any(r => root.StartsWith(r, StringComparison.Ordinal))))
             {
-                problems.Add($"{project}: in {owners} ceiling areas, expected exactly 1 (tests/PcMieru.Core.Tests/I18nCeilings.*.cs).");
+                problems.Add($"{project}: in no ceiling area, expected one (tests/PcMieru.Core.Tests/I18nCeilings.*.cs).");
             }
         }
 
-        foreach (var project in Areas.SelectMany(a => a.Projects).Where(p => !projects.Contains(p)))
+        foreach (var root in Areas.SelectMany(a => a.Roots))
         {
-            problems.Add($"{project}: named by a ceiling area but there is no such folder under src/.");
+            if (!Directory.Exists(Path.Combine(Root, root.TrimEnd('/'))))
+            {
+                problems.Add($"{root}: named by a ceiling area but there is no such folder.");
+            }
+        }
+
+        foreach (var group in Areas.SelectMany(a => a.Roots.Select(r => (Root: r, a.Area))).GroupBy(x => x.Root).Where(g => g.Count() > 1))
+        {
+            problems.Add($"{group.Key}: claimed by {string.Join(" and ", group.Select(x => x.Area))}, expected exactly 1.");
         }
 
         Assert.True(problems.Count == 0, Environment.NewLine + string.Join(Environment.NewLine, problems));
@@ -206,7 +300,7 @@ public class I18nGuardTests
     [Fact]
     public void Ceiling_numbers_are_positive()
     {
-        var zero = Areas.SelectMany(a => new[] { a.Japanese, a.WindowExits, a.Diagnostics, a.Pairs }.SelectMany(t => t.Where(p => p.Value <= 0).Select(p => $"{p.Key}: {p.Value}")));
+        var zero = Areas.SelectMany(a => new[] { a.Japanese, a.WindowExits, a.Diagnostics, a.Pairs, a.TodoTable }.SelectMany(t => t.Where(p => p.Value <= 0).Select(p => $"{p.Key}: {p.Value}")));
         Assert.True(!zero.Any(), "A ceiling of 0 is the default; delete the line: " + string.Join("; ", zero));
     }
 
@@ -254,6 +348,18 @@ public class I18nGuardTests
         { "reverse ternary is shape d", """var s = en ? "English" : "日本語";""", 0 },
         { "escape does not hide a japanese literal", """var s = "\n日本語";""", 1 },
         { "japanese inside a comment inside a string-like text", "var s = 1; /* \"日本語\" */", 0 },
+        { "japanese in an interpolation hole", """var s = $"{(on ? "開始" : "停止")}";""", 2 },
+        { "japanese in a hole beside text", """var s = $"state: {(on ? "開始" : "stop")}";""", 1 },
+        { "latin words in a hole are not japanese", """var s = $"state: {(on ? "start" : "stop")}";""", 0 },
+        { "dictionary initializer entry is not an attribute", "var d = new Dictionary<Mode, string>\n{\n    [Mode.Fast] = \"高速\",\n};\n", 1 },
+        { "indexer assignment", """map[Mode.Fast] = "高速";""", 1 },
+        { "attribute with several arguments stays hidden", """[Obsolete("使わない", true)]""", 0 },
+        { "attribute on its own line stays hidden", """[Description("日本語")]""", 0 },
+        { "hangul", """var s = "안녕하세요";""", 1 },
+        { "cyrillic", """var s = "Привет";""", 1 },
+        { "marker in the middle of a comment excuses nothing", """var s = "日本語"; // TODO i18n-ok: unit""", 1 },
+        { "marker with the table reason", """var s = "日本語"; // i18n-ok: todo-table""", 0 },
+        { "marker with the endonym reason", """var s = "日本語"; // i18n-ok: endonym""", 0 },
     };
 
     [Theory]
@@ -308,6 +414,47 @@ public class I18nGuardTests
         { "xaml symbol", "src/PcMieru.Party/Win.xaml", """<Button Content="✕" />""", 0 },
         { "xaml marker", "src/PcMieru.Party/Win.xaml", """<Button Content="EN" /> <!-- i18n-ok: symbol -->""", 0 },
         { "xaml empty", "src/PcMieru.Party/Win.xaml", """<TextBlock Text="" />""", 0 },
+        { "nested menu item is one hit", GuiPath, """menu.Items.Add(new ToolStripMenuItem("Copy"));""", 1 },
+        { "nested menu item with a handler is one hit", GuiPath, """menu.Items.Add(new ToolStripMenuItem("Copy", null, OnCopy));""", 1 },
+        { "two menu items on two lines are two hits", GuiPath, "menu.Items.Add(new ToolStripMenuItem(\"Copy\"));\nmenu.Items.Add(new ToolStripMenuItem(\"Paste\"));\n", 2 },
+        { "DrawText", GuiPath, """TextRenderer.DrawText(g, "Hello there", font, rect, color);""", 1 },
+        { "DrawText of a variable", GuiPath, """TextRenderer.DrawText(g, text, font, rect, color);""", 0 },
+        { "DrawText of a key", GuiPath, """TextRenderer.DrawText(g, Strings.Get("gui.a"), font, rect, color);""", 0 },
+        { "DrawString", GuiPath, """g.DrawString("Hello there", font, brush, 0, 0);""", 1 },
+        { "DrawString in a window project of the party", "src/PcMieru.Party/Win.cs", """dc.DrawString("Hello there", font, brush, 0, 0);""", 1 },
+        { "SubItems.Add", GuiPath, """item.SubItems.Add("Ready");""", 1 },
+        { "new ListViewItem", GuiPath, """var i = new ListViewItem("Ready");""", 1 },
+        { "FolderBrowserDialog.Description", GuiPath, """dialog.Description = "Pick a folder";""", 1 },
+        { "BalloonTipText", GuiPath, """icon.BalloonTipText = "Saved";""", 1 },
+        { "Filter", GuiPath, """dialog.Filter = "Text files|*.txt";""", 1 },
+        { "Clipboard.SetText", GuiPath, """Clipboard.SetText("Copied text");""", 1 },
+        { "Clipboard.SetText of a variable", GuiPath, """Clipboard.SetText(report);""", 0 },
+        { "WPF Run", "src/PcMieru.Party/Win.cs", """paragraph.Inlines.Add(new Run("Hello"));""", 1 },
+        { "DataSource", GuiPath, """box.DataSource = new[] { "One", "Two" };""", 1 },
+        { "Console.Error.WriteLine in the cli", ConsolePath, """Console.Error.WriteLine("could not open the file");""", 1 },
+        { "Console.WriteLine in the cli", ConsolePath, """Console.WriteLine("Saved the report");""", 1 },
+        { "context.Out.WriteLine", ConsolePath, """context.Out.WriteLine("Saved the report");""", 1 },
+        { "context.Error.Write", ConsolePath, """context.Error.Write("Saved the report");""", 1 },
+        { "env.Err.WriteLine", ConsolePath, """env.Err.WriteLine("Saved the report");""", 1 },
+        { "stderr.WriteLine", ConsolePath, """stderr.WriteLine("Saved the report");""", 1 },
+        { "interpolated console line", ConsolePath, """context.Out.WriteLine($"Saved {name}");""", 1 },
+        { "host.Error.WriteLine in the updater", "src/PcMieru.Update/Launch/Run.cs", """host.Error.WriteLine("Update failed badly");""", 1 },
+        { "Console.Error.WriteLine in the swap tool", "src/PcMieru.Swap/Program.cs", """Console.Error.WriteLine("Swap failed badly");""", 1 },
+        { "console write of a key", ConsolePath, """context.Out.WriteLine(Strings.Get("cli.saved"));""", 0 },
+        { "console write of a variable", ConsolePath, """context.Out.WriteLine(line);""", 0 },
+        { "blank console line", ConsolePath, """Console.WriteLine();""", 0 },
+        { "console write of a newline", ConsolePath, """context.Out.Write("\n");""", 0 },
+        { "console write with a marker", ConsolePath, """context.Out.WriteLine("{\"ok\":true}"); // i18n-ok: protocol""", 0 },
+        { "the program name in front of a key is not a word", ConsolePath, """context.Err.WriteLine("pcmi check: " + context.Text("cli.check.stopped"));""", 0 },
+        { "the program name and a hole is not a word", ConsolePath, """context.Err.WriteLine($"pcmi {command.Name}: {ex.Message}");""", 0 },
+        { "the program name and a version is not a word", ConsolePath, """context.Out.WriteLine("pcmi " + CurrentVersion);""", 0 },
+        { "a word after the program name is", ConsolePath, """context.Err.WriteLine("pcmi: " + gate.Reason + (note is { } n ? " (see " + n + ")" : ""));""", 1 },
+        { "an english sentence after the program name is", ConsolePath, """context.Err.WriteLine("swap: the path of this program is not known");""", 1 },
+        { "names of format arguments are not words", ConsolePath, """context.Out.WriteLine(context.Format("cli.kill.multiple", ("name", name), ("count", n)));""", 0 },
+        { "a flag read in the same call is not a word", ConsolePath, """context.Out.Write(args.Has("json") ? Json(report) : Render(report));""", 0 },
+        { "console write is not read in a window project", GuiPath, """Console.Error.WriteLine("could not open the file");""", 0 },
+        { "window text is not read in a console project", ConsolePath, """label.Text = "Save";""", 0 },
+        { "console write in the party project is not read", "src/PcMieru.Party/Win.cs", """Console.Error.WriteLine("could not open the file");""", 0 },
     };
 
     [Theory]
@@ -334,6 +481,8 @@ public class I18nGuardTests
         { "interpolated", """return Result.Refuse(Fault.X, $"no device at {pci}");""", 1 },
         { "literal on the next line", "return Result.Refuse(\n    Fault.X,\n    \"the file is not there\");\n", 1 },
         { "concatenated", """return Result.Refuse(Fault.X, "the file " + name + " is not there");""", 1 },
+        { "a number being formatted is not a word", """return Value.Failed<int>(Source, $"failed with 0x{hr:X8}");""", 0 },
+        { "a format hole is not a word", """return Value.Failed<int>(Source, "failed with {0}");""", 0 },
         { "two sentences claim once each", """var a = Value.Unsupported<string>(S, "no such thing here"); var b = Value.Failed<int>(S, "it did not work");""", 2 },
         // does not count
         { "a reason code", """return Value.Unsupported<string>(Source, "schemaVersion");""", 0 },
@@ -408,6 +557,12 @@ public class I18nGuardTests
         { "marker with nothing to excuse", """var a = 1; // i18n-ok: unit""", 0, 1 },
         { "marker in a string is not a marker", """var a = "i18n-ok: nope";""", 0, 0 },
         { "marker on another line does not reach", "// i18n-ok: unit\nvar a = \"日\";", 0, 1 },
+        { "endonym", """var a = "日"; // i18n-ok: endonym""", 0, 0 },
+        { "todo-table", """var a = "日"; // i18n-ok: todo-table""", 0, 0 },
+        { "after a TODO is not a marker", """var a = "日"; // TODO i18n-ok: unit""", 0, 0 },
+        { "after a TODO is not a marker even with a bad word", """var a = "日"; // TODO i18n-ok: because""", 0, 0 },
+        { "inside a sentence is not a marker", """var a = 1; // the i18n-ok: unit rule""", 0, 0 },
+        { "block comment marker", """var a = "日"; /* i18n-ok: unit */""", 0, 0 },
     };
 
     [Theory]
@@ -417,5 +572,113 @@ public class I18nGuardTests
         var result = I18nGuardScanner.ScanText(CorePath, code);
         Assert.True(result.BadMarkers.Count == bad && result.StaleMarkers.Count == stale,
             $"{name}: expected {bad} bad and {stale} stale, got {result.BadMarkers.Count} and {result.StaleMarkers.Count}");
+    }
+
+    // ---------------------------------------------------------------- XAML, todo-table, Fake, which files are read
+
+    public static TheoryData<string, string, int, int, int, int> XamlShapes => new()
+    {
+        // name, code, exits (b), japanese (a), bad markers, stale markers
+        { "latin Content", """<Button Content="Close" />""", 1, 0, 0, 0 },
+        { "japanese Content", """<Button Content="閉じる" />""", 0, 1, 0, 0 },
+        { "japanese ToolTip", """<Button ToolTip="閉じる" />""", 0, 1, 0, 0 },
+        { "japanese Header", """<GridViewColumn Header="名前" />""", 0, 1, 0, 0 },
+        { "japanese Text", """<TextBlock Text="名前" />""", 0, 1, 0, 0 },
+        { "hangul Text", """<TextBlock Text="안녕하세요" />""", 0, 1, 0, 0 },
+        { "AutomationProperties.Name", """<Button AutomationProperties.Name="Close the window" />""", 1, 0, 0, 0 },
+        { "AutomationProperties.Name in Japanese", """<Button AutomationProperties.Name="閉じる" />""", 0, 1, 0, 0 },
+        { "element content", "<TextBlock>Hello</TextBlock>", 1, 0, 0, 0 },
+        { "element content in Japanese", "<TextBlock>こんにちは</TextBlock>", 0, 1, 0, 0 },
+        { "element content on its own line", "<TextBlock>\n    Hello\n</TextBlock>", 1, 0, 0, 0 },
+        { "element content that is only an entity", "<TextBlock>&#xE72E;</TextBlock>", 0, 0, 0, 0 },
+        { "element content that is only a binding", "<TextBlock>{Binding Name}</TextBlock>", 0, 0, 0, 0 },
+        { "binding", """<TextBlock Text="{Binding Name}" />""", 0, 0, 0, 0 },
+        { "commented out", """<!-- <Button Content="Close" /> -->""", 0, 0, 0, 0 },
+        { "marker endonym", """<Button Content="EN" /> <!-- i18n-ok: endonym -->""", 0, 0, 0, 0 },
+        { "marker on japanese", """<Button Content="日本語" /> <!-- i18n-ok: endonym -->""", 0, 0, 0, 0 },
+        { "marker after a TODO is not a marker", """<Button Content="EN" /> <!-- TODO i18n-ok: symbol -->""", 1, 0, 0, 0 },
+        { "bad marker word", """<Button Content="EN" /> <!-- i18n-ok: nope -->""", 1, 0, 1, 0 },
+        { "no colon", """<Button Content="EN" /> <!-- i18n-ok symbol -->""", 1, 0, 1, 0 },
+        { "stale marker", """<Button Content="{Binding A}" /> <!-- i18n-ok: symbol -->""", 0, 0, 0, 1 },
+        { "two attributes on two lines", "<Button\n    Content=\"Close\"\n    ToolTip=\"Close it\" />", 2, 0, 0, 0 },
+    };
+
+    [Theory]
+    [MemberData(nameof(XamlShapes))]
+    public void Xaml_words_are_counted_in_attributes_and_between_tags(string name, string code, int exits, int japanese, int bad, int stale)
+    {
+        var result = I18nGuardScanner.ScanText("src/PcMieru.Party/Win.xaml", code);
+        var got = (I18nFileResult.Count(result.Exits), I18nFileResult.Count(result.Japanese), result.BadMarkers.Count, result.StaleMarkers.Count);
+        Assert.True(got == (exits, japanese, bad, stale), $"{name}: expected exits {exits}, japanese {japanese}, bad {bad}, stale {stale}; got {got}");
+    }
+
+    public static TheoryData<string, string, string, int> TodoTableShapes => new()
+    {
+        { "counted once per marked line", CorePath, """var s = lang == "en" ? ", " : "・"; // i18n-ok: todo-table""", 1 },
+        { "two marked lines", CorePath, "var a = \"・\"; // i18n-ok: todo-table\nvar b = \"・\"; // i18n-ok: todo-table\n", 2 },
+        { "other reasons are not todo-table", CorePath, """var a = "・"; // i18n-ok: symbol""", 0 },
+        { "a marker that excuses nothing is stale, not counted", CorePath, """var a = 1; // i18n-ok: todo-table""", 0 },
+        { "xaml", "src/PcMieru.Party/Win.xaml", """<Button Content="EN" /> <!-- i18n-ok: todo-table -->""", 1 },
+        { "after a TODO is no marker", CorePath, """var a = "・"; // TODO i18n-ok: todo-table""", 0 },
+    };
+
+    [Theory]
+    [MemberData(nameof(TodoTableShapes))]
+    public void The_todo_table_marks_are_counted(string name, string path, string code, int expected)
+    {
+        var result = I18nGuardScanner.ScanText(path, code);
+        Assert.True(I18nFileResult.Count(result.TodoTable) == expected, $"{name}: expected {expected}, got {I18nFileResult.Count(result.TodoTable)}");
+    }
+
+    public static TheoryData<string, string, int> FakeShapes => new()
+    {
+        { "a real file counts", "src/PcMieru.Core/Hardware/RealHardware.cs", 1 },
+        { "a Fake file does not", "src/PcMieru.Core/Hardware/FakeHardware.cs", 0 },
+        { "a Fake file of the Gui does not", "src/PcMieru.Gui/Checks/FakeCheckRunner.cs", 0 },
+        { "a Fake file of the party does not", "src/PcMieru.Party/FakeBoardFeed.cs", 0 },
+        { "a name that only contains Fake does", "src/PcMieru.Core/Hardware/NotFake.cs", 1 },
+        { "a folder called Fake does not exempt its files", "src/PcMieru.Core/Fake/Real.cs", 1 },
+    };
+
+    [Theory]
+    [MemberData(nameof(FakeShapes))]
+    public void Shape_c_leaves_out_the_Fake_files(string name, string path, int expected)
+    {
+        var result = I18nGuardScanner.ScanText(path, """return Value.Unsupported<string>(Source, "the driver does not say");""");
+        Assert.True(I18nFileResult.Count(result.Diagnostics) == expected, $"{name}: expected {expected}, got {I18nFileResult.Count(result.Diagnostics)}");
+    }
+
+    [Fact]
+    public void Fake_files_still_count_for_the_other_shapes()
+    {
+        var result = I18nGuardScanner.ScanText("src/PcMieru.Gui/Checks/FakeCheckRunner.cs", """label.Text = "Save changes"; var j = "日本語";""");
+        Assert.True(I18nFileResult.Count(result.Exits) == 1 && I18nFileResult.Count(result.Japanese) == 1, "Fake files are left out of shape c only");
+    }
+
+    public static TheoryData<string, string, bool> ScannedFiles => new()
+    {
+        { "a source file", "src/PcMieru.Gui/Pages/HomePage.cs", true },
+        { "a XAML file", "src/PcMieru.Party/MainWindow.xaml", true },
+        { "backslashes", "src\\PcMieru.Gui\\Pages\\HomePage.cs", true },
+        { "the Smoke run of the GUI", "src/PcMieru.Gui/Smoke/SmokeRun.cs", false },
+        { "Measure", "src/PcMieru.Gui/Measure/Probe.cs", false },
+        { "obj", "src/PcMieru.Gui/obj/Release/net10.0-windows/Gen.cs", false },
+        { "obj of another project", "src/PcMieru.Core/obj/Debug/net10.0/Assembly.cs", false },
+        { "bin", "src/PcMieru.Gui/bin/Release/net10.0-windows/Gen.cs", false },
+        { "obj deep in a folder", "src/PcMieru.Core/Hardware/obj/x.cs", false },
+        { "a folder that only starts with obj", "src/PcMieru.Core/objects/X.cs", true },
+        { "a folder that only starts with bin", "src/PcMieru.Core/binary/X.cs", true },
+        { "tests", "tests/PcMieru.Core.Tests/I18nGuardTests.cs", false },
+        { "a file at the top", "Program.cs", false },
+        { "docs", "docs/design.md", false },
+        { "a resource file", "src/PcMieru.Gui/Strings.resx", false },
+        { "a project file", "src/PcMieru.Gui/PcMieru.Gui.csproj", false },
+    };
+
+    [Theory]
+    [MemberData(nameof(ScannedFiles))]
+    public void Which_files_the_guard_reads(string name, string path, bool expected)
+    {
+        Assert.True(I18nGuardScanner.IsScanned(path) == expected, $"{name}: {path} expected {(expected ? "scanned" : "skipped")}");
     }
 }

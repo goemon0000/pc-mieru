@@ -338,7 +338,7 @@ public static class SwapCli
             return null;
         }
 
-        host.Out.WriteLine("result Refused Elevated exit=" + SwapExit.Elevated.ToString(CultureInfo.InvariantCulture));
+        host.Out.WriteLine("result Refused Elevated exit=" + SwapExit.Elevated.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
         host.Error.WriteLine("swap: running as administrator (an elevated token); nothing was changed");
         Say(host, TxReasonText.Ja(TxReason.Elevated), TxReasonText.En(TxReason.Elevated));
         return SwapExit.Elevated;
@@ -375,7 +375,7 @@ public static class SwapCli
             return SwapExit.RunnerUnavailable;
         }
 
-        host.Out.WriteLine("result HandedOver exit=" + SwapExit.HandedOver.ToString(CultureInfo.InvariantCulture));
+        host.Out.WriteLine("result HandedOver exit=" + SwapExit.HandedOver.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
         Say(host, "recover.exe に引き渡しました。結果はそちらの画面に出ます。", "Handed over to recover.exe. It shows the result itself.");
         return SwapExit.HandedOver;
     }
@@ -415,7 +415,7 @@ public static class SwapCli
         {
             // The program that handed over (the start gate window) was told to close and is still there after the wait. Its image is a file of the install that the recovery may have to replace, and the program that
             // is started afterwards would run beside it: do not go on, say so, and start nothing. Nothing was changed; the person closes it and presses Recover again.
-            host.Out.WriteLine("result AfterPid Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture));
+            host.Out.WriteLine("result AfterPid Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
             Say(host, "PCミエルがまだ終了していません。PCミエルをすべて終了してから、もう一度実行してください。", "PC Mieru has not closed yet. Close PC Mieru completely, then run this again.");
             return SwapExit.Busy;
         }
@@ -426,12 +426,12 @@ public static class SwapCli
         {
             if (gate.Outcome == GateOutcome.Busy)
             {
-                host.Out.WriteLine("result Gate Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture));
+                host.Out.WriteLine("result Gate Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
                 Say(host, "PCミエルのファイルが使用中です。PCミエルをすべて終了してから、もう一度実行してください。", "PC Mieru's files are in use. Close PC Mieru completely, then run this again.");
                 return SwapExit.Busy;
             }
 
-            host.Out.WriteLine($"result Gate {gate.Outcome} exit={SwapExit.GateRefused.ToString(CultureInfo.InvariantCulture)}");
+            host.Out.WriteLine($"result Gate {gate.Outcome} exit={SwapExit.GateRefused.ToString(CultureInfo.InvariantCulture)}"); // i18n-ok: protocol
             host.Error.WriteLine("swap: " + gate.Reason + " (" + gate.Detail + ")");
             Say(host, "PCミエルの起動の門を開けませんでした。ZIP を新しいフォルダーに展開して使ってください。", "The start gate could not be opened. Unzip the ZIP into a new folder and use that copy. (" + gate.Reason + ")");
             return SwapExit.GateRefused;
@@ -439,7 +439,7 @@ public static class SwapCli
 
         var result = work(gate);
         var exit = SwapExit.For(result.Outcome);
-        host.Out.WriteLine($"result {result.Outcome} {result.Reason} exit={exit.ToString(CultureInfo.InvariantCulture)}");
+        host.Out.WriteLine($"result {result.Outcome} {result.Reason} exit={exit.ToString(CultureInfo.InvariantCulture)}"); // i18n-ok: protocol
         Say(host, SwapSentences.Ja(result), SwapSentences.En(result));
         return exit;
     }

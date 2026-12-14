@@ -112,7 +112,7 @@ public static class SwapApply
         if (!endpoint.Channel.TryReceive(host.ApplyMessageWait, out var line) || !ApplyMessage.TryParse(line, out var message))
         {
             endpoint.Channel.Send(ApplyAnswer.Refuse(ApplyRefusal.BadMessage));
-            host.Out.WriteLine("result Refused BadMessage exit=" + SwapExit.BadCommandLine.ToString(CultureInfo.InvariantCulture));
+            host.Out.WriteLine("result Refused BadMessage exit=" + SwapExit.BadCommandLine.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
             host.Error.WriteLine("swap: no valid message on the pipe, so nothing was changed");
             return SwapExit.BadCommandLine;
         }
@@ -131,7 +131,7 @@ public static class SwapApply
         if (first is not null)
         {
             endpoint.Channel.Send(ApplyAnswer.Refuse(first.Refusal));
-            host.Out.WriteLine($"result Refused {first.Refusal} exit={SwapExit.Aborted.ToString(CultureInfo.InvariantCulture)}");
+            host.Out.WriteLine($"result Refused {first.Refusal} exit={SwapExit.Aborted.ToString(CultureInfo.InvariantCulture)}"); // i18n-ok: protocol
             host.Error.WriteLine("swap: " + first.Detail);
             SwapCli.Say(host, ApplyAnswer.Ja(first.Refusal), ApplyAnswer.En(first.Refusal));
             return SwapExit.Aborted;
@@ -139,7 +139,7 @@ public static class SwapApply
 
         if (!endpoint.Channel.Send(ApplyAnswer.Accepted))
         {
-            host.Out.WriteLine("result Refused NoAnswer exit=" + SwapExit.Aborted.ToString(CultureInfo.InvariantCulture));
+            host.Out.WriteLine("result Refused NoAnswer exit=" + SwapExit.Aborted.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
             host.Error.WriteLine("swap: the program that asked is gone, so nothing was changed");
             return SwapExit.Aborted;
         }
@@ -150,7 +150,7 @@ public static class SwapApply
             // Keep the pipe open until the originating process has read its answer and exited.
             if (!endpoint.WaitForGuiEnd(host.ApplyGuiExitWait))
             {
-                host.Out.WriteLine("result AfterPid Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture));
+                host.Out.WriteLine("result AfterPid Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
                 SwapCli.Say(host, "PCミエルがまだ終了していません。PCミエルをすべて終了してから、もう一度実行してください。", "PC Mieru has not closed yet. Close PC Mieru completely, then run this again.");
                 return SwapExit.Busy;
             }
@@ -185,12 +185,12 @@ public static class SwapApply
     {
         if (gate.Outcome == GateOutcome.Busy)
         {
-            host.Out.WriteLine("result Gate Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture));
+            host.Out.WriteLine("result Gate Busy exit=" + SwapExit.Busy.ToString(CultureInfo.InvariantCulture)); // i18n-ok: protocol
             SwapCli.Say(host, "PCミエルのファイルが使用中です。PCミエルをすべて終了してから、もう一度実行してください。", "PC Mieru's files are in use. Close PC Mieru completely, then run this again.");
             return SwapExit.Busy;
         }
 
-        host.Out.WriteLine($"result Gate {gate.Outcome} exit={SwapExit.GateRefused.ToString(CultureInfo.InvariantCulture)}");
+        host.Out.WriteLine($"result Gate {gate.Outcome} exit={SwapExit.GateRefused.ToString(CultureInfo.InvariantCulture)}"); // i18n-ok: protocol
         host.Error.WriteLine("swap: " + gate.Reason + " (" + gate.Detail + ")");
         SwapCli.Say(host, "PCミエルの起動の門を開けませんでした。ZIP を新しいフォルダーに展開して使ってください。", "The start gate could not be opened. Unzip the ZIP into a new folder and use that copy. (" + gate.Reason + ")");
         return SwapExit.GateRefused;
@@ -212,7 +212,7 @@ public static class SwapApply
         }
 
         var exit = SwapExit.For(result.Outcome);
-        host.Out.WriteLine($"result {result.Outcome} {result.Reason} exit={exit.ToString(CultureInfo.InvariantCulture)}");
+        host.Out.WriteLine($"result {result.Outcome} {result.Reason} exit={exit.ToString(CultureInfo.InvariantCulture)}"); // i18n-ok: protocol
         SwapCli.Say(host, SwapSentences.Ja(result), SwapSentences.En(result));
         return exit;
     }

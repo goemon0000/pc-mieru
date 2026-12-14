@@ -6,8 +6,11 @@ namespace PcMieru.Core.Tests;
 // The scanner behind I18nGuardTests. No Roslyn: a small lexer that blanks comments and swaps every string literal for a sentinel, then regexes on the result.
 // Reading order for a maintainer: Lex (comments, literals, markers) -> Regions (StringEntry tables, Ja() methods) -> Scan (the four shapes a-d).
 
-/// <summary>One string literal of a C# file. <see cref="Text"/> is the content between the quotes (\uXXXX decoded, interpolation holes written as {}).</summary>
-internal sealed record I18nLiteral(int Index, int Line, int EndLine, string Text, bool Interpolated);
+/// <summary>
+/// One string literal of a C# file. <see cref="Text"/> is the content between the quotes (\uXXXX decoded, interpolation holes written as {}).
+/// <see cref="Hole"/> is the text of the string literals written inside the holes ($"{(on ? "start" : "stop")}"), so that a word in a hole is not lost.
+/// </summary>
+internal sealed record I18nLiteral(int Index, int Line, int EndLine, string Text, bool Interpolated, string Hole = "");
 
 /// <summary>One thing the guard counts. <see cref="Weight"/> is more than 1 only for a multi-line literal (one per line that carries Japanese).</summary>
 internal sealed record I18nHit(int Line, string Snippet, int Weight = 1);
@@ -19,6 +22,9 @@ internal sealed class I18nFileResult
     public List<I18nHit> Exits { get; } = [];
     public List<I18nHit> Diagnostics { get; } = [];
     public List<I18nHit> Pairs { get; } = [];
+
+    /// <summary>The lines whose "i18n-ok: todo-table" marker excused something: text that waits to move into a table. Held by a ceiling that can only go down.</summary>
+    public List<I18nHit> TodoTable { get; } = [];
     public List<string> BadMarkers { get; } = [];
     public List<string> StaleMarkers { get; } = [];
 
@@ -28,18 +34,19 @@ internal sealed class I18nFileResult
 internal static class I18nGuardScanner
 {
     /// <summary>The only words that may follow "i18n-ok:". Anything else (or nothing) fails I18nGuardTests.</summary>
-    public static readonly string[] MarkerVocabulary = ["os-name", "protocol", "brand", "symbol", "unit", "test-only", "model-facing"];
+    public static readonly string[] MarkerVocabulary = ["os-name", "protocol", "brand", "symbol", "unit", "test-only", "model-facing", "endonym", "todo-table"];
 
     private const char LiteralOpen = '\u0001';
     private const char LiteralClose = '\u0002';
 
-    // Kana, kanji, CJK punctuation, fullwidth and halfwidth forms.
-    private static readonly Regex Japanese = new("[　-ヿ㐀-䶿一-鿿＀-￯]", RegexOptions.Compiled);
+    // Scripts that are not Latin: kana, kanji, CJK punctuation, fullwidth and halfwidth forms (Japanese), Hangul and Cyrillic (languages to come).
+    private static readonly Regex NonLatin = new("[\u3000-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uFF00-\uFFEF\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF\u0400-\u052F]", RegexOptions.Compiled);
     private static readonly Regex Latin = new("[A-Za-z]", RegexOptions.Compiled);
     private static readonly Regex KeyShape = new(@"^[a-z][\w-]*(\.[\w{}-]+)+$", RegexOptions.Compiled);
     private static readonly Regex Escape = new(@"\\(?:u(?<h>[0-9A-Fa-f]{4})|U(?<h8>[0-9A-Fa-f]{8})|x(?<x>[0-9A-Fa-f]{1,4})|(?<c>.))", RegexOptions.Compiled | RegexOptions.Singleline);
-    private static readonly Regex MarkerAny = new(@"i18n-ok(?<colon>:?)\s*(?<reason>[A-Za-z0-9_-]*)", RegexOptions.Compiled);
-    private static readonly Regex XamlMarker = new(@"<!--\s*i18n-ok:\s*(?<reason>[A-Za-z0-9_-]*)", RegexOptions.Compiled);
+    // A marker is the first thing in a comment ("// i18n-ok: unit"); the words after a TODO do not count.
+    private static readonly Regex MarkerAny = new(@"^(?://+|/\*+)\s*i18n-ok(?<colon>:?)\s*(?<reason>[A-Za-z0-9_-]*)", RegexOptions.Compiled);
+    private static readonly Regex XamlMarker = new(@"^<!--\s*i18n-ok(?<colon>:?)\s*(?<reason>[A-Za-z0-9_-]*)", RegexOptions.Compiled);
 
     // Text that is not prose: a path, a registry key, a WMI query, a URL.
     private static readonly Regex NotProse = new(
@@ -52,20 +59,75 @@ internal static class I18nGuardScanner
         RegexOptions.Compiled);
 
     private static readonly Regex AttributeLine = new(@"^\s*\[\s*[A-Za-z_][\w.]*\s*(?:\(|\]|,)", RegexOptions.Compiled);
+
+    // "[Mode.Fast] = ..." opens like an attribute but is an indexer or a dictionary initializer entry: its value is shown.
+    private static readonly Regex IndexerAssign = new(@"\]\s*=(?![=>])", RegexOptions.Compiled);
     private static readonly Regex StringEntryToken = new(@"\bStringEntry\b", RegexOptions.Compiled);
     private static readonly Regex JaMethod = new(@"\bstring\s+Ja\s*\(", RegexOptions.Compiled);
     private static readonly Regex AccessorBody = new(@"^(?:\s|;|get|set|init|private|internal|protected|public)*$", RegexOptions.Compiled);
 
-    // shape (b): where a WinForms or WPF control takes its words.
-    private static readonly Regex ExitAssign = new(
-        @"(?<![\w])(?:Text|ToolTipText|HeaderText|PlaceholderText|AccessibleName|AccessibleDescription|Title|Content|Header|ToolTip)\s*=(?![=>])",
-        RegexOptions.Compiled);
-    private static readonly Regex ExitCall = new(
-        @"\b(?:SetToolTip|MessageBox\s*\.\s*Show|Items\s*\.\s*Add|Items\s*\.\s*AddRange|Columns\s*\.\s*Add|Rows\s*\.\s*Add|Dialogs\s*\.\s*(?:Confirm|Info)|new\s+(?:ToolStripMenuItem|ToolStripButton|ToolStripLabel|ToolStripStatusLabel|Label|Button|CheckBox|RadioButton|LinkLabel|GroupBox|ColumnHeader|TabPage|TextBlock|MenuItem))\s*\(",
-        RegexOptions.Compiled);
+    // shape (b): where a window or a console takes its words. ONE table (ExitSinks, below); I18nGuardTests compares it with the list of the design.
     private static readonly Regex XamlAttribute = new(
-        @"\b(?<name>Text|Content|ToolTip|Header|Title|Watermark|Label)\s*=\s*""(?<value>[^""]*)""",
+        @"\b(?<name>Text|Content|ToolTip|Header|Title|Watermark|Label|AutomationProperties\.Name|AutomationProperties\.HelpText)\s*=\s*""(?<value>[^""]*)""",
         RegexOptions.Compiled);
+    private static readonly Regex XamlComment = new(@"<!--.*?-->", RegexOptions.Compiled | RegexOptions.Singleline);
+    private static readonly Regex XamlElementText = new(@">(?<value>[^<>{]+)<", RegexOptions.Compiled);
+    private static readonly Regex XamlEntity = new(@"&#?\w+;", RegexOptions.Compiled);
+
+    /// <summary>The scope of a sink: the programs that draw windows, or the programs that write to a console.</summary>
+    public enum ExitScope { Window, Console }
+
+    /// <summary>One way a literal reaches a person. <see cref="Name"/> is how the design (3.2) names it; <see cref="Sample"/> is a line that must be counted once.</summary>
+    public sealed record ExitSink(string Name, Regex Pattern, bool IsCall, ExitScope Scope, string Sample);
+
+    private static ExitSink Assign(string property) =>
+        new(property + " =", new Regex(@"(?<![\w])" + property + @"\s*\+?=(?![=>])", RegexOptions.Compiled), false, ExitScope.Window, "x." + property + " = \"Save changes\";");
+
+    private static ExitSink Call(string name, string pattern, string sample, ExitScope scope = ExitScope.Window) =>
+        new(name, new Regex(pattern, RegexOptions.Compiled), true, scope, sample);
+
+    /// <summary>
+    /// Every exit that shape (b) knows. The design (3.2) lists: Text =, ToolTipText =, HeaderText =, SetToolTip(, MessageBox.Show(, Items.Add(, Columns.Add(,
+    /// new ToolStripMenuItem(, new Label, Console.Write* (Cli, Update, Swap), DrawString/DrawText(. The rest are exits the design did not name and the code uses.
+    /// </summary>
+    public static readonly ExitSink[] ExitSinks =
+    [
+        Assign("Text"), Assign("ToolTipText"), Assign("HeaderText"), Assign("PlaceholderText"), Assign("AccessibleName"), Assign("AccessibleDescription"),
+        Assign("Title"), Assign("Content"), Assign("Header"), Assign("ToolTip"), Assign("Description"), Assign("BalloonTipText"), Assign("BalloonTipTitle"),
+        Assign("Filter"), Assign("DataSource"),
+        Call("SetToolTip(", @"\bSetToolTip\s*\(", "tip.SetToolTip(button, \"Save changes\");"),
+        Call("MessageBox.Show(", @"\bMessageBox\s*\.\s*Show\s*\(", "MessageBox.Show(\"Save changes\");"),
+        Call("Items.Add(", @"\bItems\s*\.\s*(?:Add|AddRange|Insert)\s*\(", "list.Items.Add(\"Save changes\");"),
+        Call("Columns.Add(", @"\bColumns\s*\.\s*Add\s*\(", "grid.Columns.Add(\"Save changes\", 80);"),
+        Call("Rows.Add(", @"\bRows\s*\.\s*Add\s*\(", "grid.Rows.Add(\"Save changes\");"),
+        Call("SubItems.Add(", @"\bSubItems\s*\.\s*Add\s*\(", "item.SubItems.Add(\"Save changes\");"),
+        Call("Dialogs.Confirm(", @"\bDialogs\s*\.\s*(?:Confirm|Info)\s*\(", "Dialogs.Confirm(form, theme, \"Save changes\");"),
+        Call("Clipboard.SetText(", @"\bClipboard\s*\.\s*SetText\s*\(", "Clipboard.SetText(\"Save changes\");"),
+        Call("DrawText(", @"\bTextRenderer\s*\.\s*DrawText\s*\(", "TextRenderer.DrawText(g, \"Save changes\", font, rect, color);"),
+        Call("DrawString(", @"\.\s*DrawString\s*\(", "g.DrawString(\"Save changes\", font, brush, 0, 0);"),
+        Call("new ToolStripMenuItem(", @"\bnew\s+ToolStripMenuItem\s*\(", "var m = new ToolStripMenuItem(\"Save changes\");"),
+        Call("new Label(", @"\bnew\s+Label\s*\(", "var l = new Label(\"Save changes\");"),
+        Call("new ListViewItem(", @"\bnew\s+ListViewItem\s*\(", "var i = new ListViewItem(\"Save changes\");"),
+        Call("new Run(", @"\bnew\s+Run\s*\(", "var r = new Run(\"Save changes\");"),
+        Call(
+            "new Control(",
+            @"\bnew\s+(?:ToolStripButton|ToolStripLabel|ToolStripStatusLabel|Button|CheckBox|RadioButton|LinkLabel|GroupBox|ColumnHeader|TabPage|TextBlock|MenuItem)\s*\(",
+            "var b = new Button(\"Save changes\");"),
+        Call(
+            "Console.Write*",
+            @"\bConsole\s*\.\s*(?:(?:Out|Error)\s*\.\s*)?Write(?:Line)?\s*\(|\b\w+\s*\.\s*(?:Out|Error|Err)\s*\.\s*Write(?:Line)?\s*\(|\b(?:stderr|stdout|output)\s*\.\s*Write(?:Line)?\s*\(",
+            "Console.Error.WriteLine(\"could not save changes\");",
+            ExitScope.Console),
+    ];
+
+    /// <summary>The projects whose sinks of this scope are read: windows are drawn by Gui and Party; consoles are written by Cli, Update and Swap.</summary>
+    public static bool InScope(ExitScope scope, string relativePath)
+    {
+        var p = relativePath.Replace('\\', '/');
+        return scope == ExitScope.Window
+            ? p.StartsWith("src/PcMieru.Gui/", StringComparison.Ordinal) || p.StartsWith("src/PcMieru.Party/", StringComparison.Ordinal)
+            : p.StartsWith("src/PcMieru.Cli/", StringComparison.Ordinal) || p.StartsWith("src/PcMieru.Update/", StringComparison.Ordinal) || p.StartsWith("src/PcMieru.Swap/", StringComparison.Ordinal);
+    }
 
     // shape (c): where a diagnostic sentence leaves the code.
     private static readonly Regex DiagnosticCall = new(
@@ -77,7 +139,13 @@ internal static class I18nGuardScanner
     private static readonly Regex DiagnosticNamed = new(@"(?<=[(,]\s*)(?:detail|note)\s*:(?!:)", RegexOptions.Compiled);
 
     // calls whose arguments are keys or placeholders, never words: stripped before looking for literals.
-    private static readonly Regex KeyCall = new(@"\b(?:Strings\s*\.\s*(?:Get|Format)|nameof|Fmt\s*\.\s*Dict)\s*\(", RegexOptions.Compiled);
+    // (context.Text / context.Format are the Cli's way to Strings.Get; args.Has("json") reads a flag, it does not show one.)
+    private static readonly Regex KeyCall = new(
+        @"\b(?:Strings\s*\.\s*(?:Get|Format)|nameof|Fmt\s*\.\s*Dict|context\s*\.\s*(?:Text|Format)|args\s*\.\s*\w+)\s*\(",
+        RegexOptions.Compiled);
+
+    // On a console the program's own name in front of a message ("pcmi check: ", "swap: ") is not a word of the message.
+    private static readonly Regex ProgramLead = new(@"^\s*(?:pcmi|swap)(?:\s+[\w.-]+)?\s*:?", RegexOptions.Compiled);
 
     // shape (d): a Japanese literal followed by a literal in another language.
     // The second literal is only looked at (not consumed), so that ("key", "ja", "en") finds the pair ja+en after key+ja was seen.
@@ -89,13 +157,17 @@ internal static class I18nGuardScanner
     private static readonly Regex ComparedBefore = new("(?:==|!=)\\s*$", RegexOptions.Compiled);
     private static readonly Regex ComparedAfter = new("^\\s*(?:==|!=)", RegexOptions.Compiled);
 
-    public static bool HasJapanese(string text) => Japanese.IsMatch(text);
+    // "0x{hr:X8}" is a number being formatted, not a word: the hole goes and the bare 0x with it.
+    private static readonly Regex HoleBlock = new(@"\{[^{}]*\}", RegexOptions.Compiled);
+    private static readonly Regex HexPrefix = new(@"^\W*0[xX]\W*$", RegexOptions.Compiled);
+
+    public static bool HasNonLatin(string text) => NonLatin.IsMatch(text);
 
     public static bool IsKeyShape(string text) => KeyShape.IsMatch(text);
 
     /// <summary>The words of an English sentence: tokens that carry a letter. 3 or more is a sentence for shape (c).</summary>
     public static int WordCount(string text) =>
-        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Count(t => Latin.IsMatch(t));
+        HoleBlock.Replace(text, " ").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Count(t => Latin.IsMatch(t) && !HexPrefix.IsMatch(t));
 
     // ---------------------------------------------------------------- the scanned file
 
@@ -158,13 +230,6 @@ internal static class I18nGuardScanner
         }
 
         return p.EndsWith(".cs", StringComparison.Ordinal) || p.EndsWith(".xaml", StringComparison.Ordinal);
-    }
-
-    /// <summary>Shape (b) looks at the two programs that draw windows: PcMieru.Gui (WinForms) and PcMieru.Party (WPF).</summary>
-    public static bool IsWindowProject(string relativePath)
-    {
-        var p = relativePath.Replace('\\', '/');
-        return p.StartsWith("src/PcMieru.Gui/", StringComparison.Ordinal) || p.StartsWith("src/PcMieru.Party/", StringComparison.Ordinal);
     }
 
     public static I18nFileResult ScanText(string relativePath, string text)
@@ -276,11 +341,11 @@ internal static class I18nGuardScanner
                 continue;
             }
 
-            if ((c == '"' || c == '$' || c == '@') && TryReadString(text, i, out var end2, out var content, out var interpolated, out var verbatim, out var newlines))
+            if ((c == '"' || c == '$' || c == '@') && TryReadString(text, i, out var end2, out var content, out var interpolated, out var verbatim, out var newlines, out var hole))
             {
                 var index = src.Literals.Count;
                 var decoded = verbatim ? content : Decode(content);
-                src.Literals.Add(new I18nLiteral(index, line, line + newlines, decoded, interpolated));
+                src.Literals.Add(new I18nLiteral(index, line, line + newlines, decoded, interpolated, Decode(hole)));
                 flat.Append(LiteralOpen).Append(index).Append(LiteralClose).Append('\n', newlines);
                 line += newlines;
                 i = end2;
@@ -350,8 +415,9 @@ internal static class I18nGuardScanner
         }
     }
 
-    private static bool TryReadString(string text, int start, out int end, out string content, out bool interpolated, out bool verbatim, out int newlines)
+    private static bool TryReadString(string text, int start, out int end, out string content, out bool interpolated, out bool verbatim, out int newlines, out string hole)
     {
+        hole = string.Empty;
         end = start;
         content = string.Empty;
         interpolated = false;
@@ -389,6 +455,7 @@ internal static class I18nGuardScanner
         }
 
         var sb = new StringBuilder();
+        var holes = new StringBuilder();
         if (quotes >= 3 && ats == 0)
         {
             // raw string literal: """ ... """ (more quotes allowed). Interpolation holes are not parsed; they stay in the text.
@@ -465,7 +532,9 @@ internal static class I18nGuardScanner
                     }
                     else if (h == '"')
                     {
+                        // a string written inside the hole: keep its words, so that $"{(on ? "start" : "stop")}" does not hide them
                         k++;
+                        var inner = k;
                         while (k < n && text[k] != '"')
                         {
                             if (text[k] == '\\')
@@ -475,6 +544,8 @@ internal static class I18nGuardScanner
 
                             k++;
                         }
+
+                        holes.Append(text, inner, Math.Min(k, n) - inner).Append('\n');
                     }
                     else if (h == '{')
                     {
@@ -502,6 +573,7 @@ internal static class I18nGuardScanner
         }
 
         content = sb.ToString();
+        hole = holes.ToString();
         end = Math.Min(k + 1, n);
         return true;
     }
@@ -647,12 +719,11 @@ internal static class I18nGuardScanner
     {
         var literalsInPairs = ScanPairs(src, result);
         ScanJapanese(src, result, literalsInPairs);
-        if (IsWindowProject(src.Path))
+        ScanExits(src, result);
+        if (!IsFake(src.Path))
         {
-            ScanExits(src, result);
+            ScanDiagnostics(src, result);
         }
-
-        ScanDiagnostics(src, result);
 
         foreach (var line in src.MarkerLines)
         {
@@ -668,8 +739,19 @@ internal static class I18nGuardScanner
             {
                 result.StaleMarkers.Add($"L{line}: 'i18n-ok' excuses nothing here. Remove it.");
             }
+            else if (src.UsedMarkerLines.Contains(line) && src.Markers[line].Contains(TodoTableReason))
+            {
+                result.TodoTable.Add(new I18nHit(line, src.Snippet(line)));
+            }
         }
     }
+
+    /// <summary>The marker reason for text that waits to move into a table (0-A). It is counted, and the count can only go down.</summary>
+    public const string TodoTableReason = "todo-table";
+
+    /// <summary>Test doubles (Fake*.cs) speak English to nobody: shape (c) leaves them out.</summary>
+    public static bool IsFake(string relativePath) =>
+        Path.GetFileName(relativePath.Replace('\\', '/')).StartsWith("Fake", StringComparison.Ordinal);
 
     /// <summary>A valid marker on the line excuses the hit; the marker is then "used".</summary>
     private static bool Excused(Source src, int line)
@@ -706,7 +788,8 @@ internal static class I18nGuardScanner
         var line = src.LineOf(position);
         var start = src.LineStarts[line - 1];
         var end = line < src.LineStarts.Length ? src.LineStarts[line] : src.Flat.Length;
-        return AttributeLine.IsMatch(src.Flat[start..end]);
+        var text = src.Flat[start..end];
+        return AttributeLine.IsMatch(text) && !IndexerAssign.IsMatch(text);
     }
 
     private static int PositionOf(Source src, I18nLiteral literal) => src.Flat.IndexOf(LiteralOpen + literal.Index.ToString() + LiteralClose, StringComparison.Ordinal);
@@ -718,7 +801,7 @@ internal static class I18nGuardScanner
         {
             var first = src.Literals[japaneseIndex];
             var second = src.Literals[latinIndex];
-            if (!HasJapanese(first.Text) || HasJapanese(second.Text) || !Latin.IsMatch(second.Text))
+            if (!HasNonLatin(first.Text) || HasNonLatin(second.Text) || !Latin.IsMatch(second.Text))
             {
                 return;
             }
@@ -748,7 +831,7 @@ internal static class I18nGuardScanner
     }
 
     private static int JapaneseLines(I18nLiteral literal) =>
-        literal.Text.Split('\n').Count(l => Japanese.IsMatch(l));
+        literal.Text.Split('\n').Count(l => NonLatin.IsMatch(l)) + literal.Hole.Split('\n').Count(l => NonLatin.IsMatch(l));
 
     private static void ScanJapanese(Source src, I18nFileResult result, HashSet<int> inPairs)
     {
@@ -787,26 +870,41 @@ internal static class I18nGuardScanner
 
     private static void ScanExits(Source src, I18nFileResult result)
     {
-        foreach (var (regex, call) in new[] { (ExitAssign, false), (ExitCall, true) })
+        // one literal is one exit: Items.Add(new ToolStripMenuItem("Copy")) is a single hit, found by the outer sink first.
+        var claimed = new HashSet<int>();
+        var found = new List<(int Index, int Length, ExitSink Sink)>();
+        foreach (var sink in ExitSinks)
         {
-            foreach (Match m in regex.Matches(src.Flat))
+            if (!InScope(sink.Scope, src.Path))
             {
-                var line = src.LineOf(m.Index);
-                if (Source.In(src.Tables, line) || Hidden(src, m.Index))
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                var span = call ? CallSpan(src.Flat, m.Index + m.Length) : AssignSpan(src.Flat, m.Index + m.Length);
-                if (FirstLiteral(src, span, l => Latin.IsMatch(l.Text) && !KeyShape.IsMatch(l.Text) && !NotProse.IsMatch(l.Text) && !IsCompared(src, l), claimed: null) is null)
-                {
-                    continue;
-                }
+            foreach (Match m in sink.Pattern.Matches(src.Flat))
+            {
+                found.Add((m.Index, m.Length, sink));
+            }
+        }
 
-                if (!Excused(src, line))
-                {
-                    result.Exits.Add(new I18nHit(line, src.Snippet(line)));
-                }
+        foreach (var (index, length, sink) in found.OrderBy(f => f.Index).ThenByDescending(f => f.Length))
+        {
+            var line = src.LineOf(index);
+            if (Source.In(src.Tables, line) || Hidden(src, index))
+            {
+                continue;
+            }
+
+            var span = sink.IsCall ? CallSpan(src.Flat, index + length) : AssignSpan(src.Flat, index + length);
+            var console = sink.Scope == ExitScope.Console;
+            bool Words(I18nLiteral l) => Latin.IsMatch(console ? ProgramLead.Replace(HoleBlock.Replace(l.Text, " "), string.Empty) : l.Text);
+            if (FirstLiteral(src, span, l => Words(l) && !KeyShape.IsMatch(l.Text) && !NotProse.IsMatch(l.Text) && !IsCompared(src, l), claimed) is null)
+            {
+                continue;
+            }
+
+            if (!Excused(src, line))
+            {
+                result.Exits.Add(new I18nHit(line, src.Snippet(line)));
             }
         }
     }
@@ -839,7 +937,7 @@ internal static class I18nGuardScanner
             }
 
             var span = kind == 0 ? CallSpan(src.Flat, index + length) : kind == 1 ? AssignSpan(src.Flat, index + length) : NamedSpan(src.Flat, index + length);
-            var found = FirstLiteral(src, span, l => !HasJapanese(l.Text) && WordCount(l.Text) >= 3 && !KeyShape.IsMatch(l.Text) && !NotProse.IsMatch(l.Text), claimed);
+            var found = FirstLiteral(src, span, l => !HasNonLatin(l.Text) && WordCount(l.Text) >= 3 && !KeyShape.IsMatch(l.Text) && !NotProse.IsMatch(l.Text), claimed);
             if (found is null)
             {
                 continue;
@@ -961,41 +1059,62 @@ internal static class I18nGuardScanner
 
     // ---------------------------------------------------------------- XAML
 
+    /// <summary>
+    /// A XAML page shows words in attributes (Text, Content, ToolTip, Header, Title, Watermark, Label, AutomationProperties.Name) and between tags
+    /// (&lt;TextBlock&gt;Hello&lt;/TextBlock&gt;). A value in Latin letters is shape (b); a value in Japanese (or another script) is shape (a).
+    /// A marker is a comment on the same line that starts with i18n-ok: reason.
+    /// </summary>
     private static void ScanXaml(string path, string text, I18nFileResult result)
     {
         text = text.Replace("\r\n", "\n");
         var lines = text.Split('\n');
         var used = new HashSet<int>();
-        var markerLines = new Dictionary<int, string>();
-        for (var i = 0; i < lines.Length; i++)
+        var markerLines = new SortedDictionary<int, string>();
+        foreach (Match c in XamlComment.Matches(text))
         {
-            var m = XamlMarker.Match(lines[i]);
+            var m = XamlMarker.Match(c.Value);
             if (m.Success)
             {
-                markerLines[i + 1] = m.Groups["reason"].Value;
-            }
-            else if (lines[i].Contains("i18n-ok", StringComparison.Ordinal))
-            {
-                markerLines[i + 1] = "(no colon)";
+                var line = LineAt(text, c.Index);
+                markerLines[line] = m.Groups["colon"].Value.Length == 0 ? "(no colon)" : m.Groups["reason"].Value;
             }
         }
 
-        foreach (Match m in XamlAttribute.Matches(text))
+        // a comment shows nothing: blank it (keeping its newlines) so that a commented-out Text="..." is not counted.
+        var body = XamlComment.Replace(text, c => new string('\n', c.Value.Count(ch => ch == '\n')));
+
+        void Take(int line, string value)
         {
-            var value = m.Groups["value"].Value;
-            if (value.StartsWith('{') || !Latin.IsMatch(value) || KeyShape.IsMatch(value) || NotProse.IsMatch(value))
+            if (value.StartsWith('{') || KeyShape.IsMatch(value) || NotProse.IsMatch(value))
             {
-                continue;
+                return;
             }
 
-            var line = text.Take(m.Index).Count(ch => ch == '\n') + 1;
+            var target = HasNonLatin(value) ? result.Japanese : Latin.IsMatch(value) ? result.Exits : null;
+            if (target is null)
+            {
+                return;
+            }
+
             if (markerLines.TryGetValue(line, out var reason) && MarkerVocabulary.Contains(reason))
             {
                 used.Add(line);
-                continue;
+                return;
             }
 
-            result.Exits.Add(new I18nHit(line, lines[line - 1].Trim()));
+            target.Add(new I18nHit(line, lines[line - 1].Trim()));
+        }
+
+        foreach (Match m in XamlAttribute.Matches(body))
+        {
+            Take(LineAt(body, m.Index), XamlEntity.Replace(m.Groups["value"].Value, " ").Trim());
+        }
+
+        foreach (Match m in XamlElementText.Matches(body))
+        {
+            var group = m.Groups["value"];
+            var lead = group.Value.Length - group.Value.TrimStart().Length;
+            Take(LineAt(body, group.Index + lead), XamlEntity.Replace(group.Value, " ").Trim());
         }
 
         foreach (var (line, reason) in markerLines)
@@ -1008,6 +1127,24 @@ internal static class I18nGuardScanner
             {
                 result.StaleMarkers.Add($"L{line}: 'i18n-ok' excuses nothing here. Remove it.");
             }
+            else if (reason == TodoTableReason)
+            {
+                result.TodoTable.Add(new I18nHit(line, lines[line - 1].Trim()));
+            }
         }
+    }
+
+    private static int LineAt(string text, int position)
+    {
+        var line = 1;
+        for (var i = 0; i < position && i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                line++;
+            }
+        }
+
+        return line;
     }
 }

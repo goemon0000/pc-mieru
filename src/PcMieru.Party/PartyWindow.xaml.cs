@@ -885,7 +885,7 @@ internal sealed partial class PartyWindow : Window
 
     private void ApplyLanguage()
     {
-        LangButton.Content = Strings.Lang == "ja" ? "JA" : "EN"; // i18n-ok: symbol
+        LangButton.Content = Strings.Lang == "ja" ? "JA" : "EN"; // i18n-ok: endonym
         LangButton.ToolTip = Strings.LangTip;
         CloseButton.ToolTip = Strings.Close;
         SizeButton.ToolTip = Strings.SizeTip;

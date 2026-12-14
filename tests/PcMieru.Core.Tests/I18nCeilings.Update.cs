@@ -1,17 +1,20 @@
 namespace PcMieru.Core.Tests;
 
-/// <summary>Ceilings of the i18n guard for PcMieru.Update, PcMieru.Swap. Only lower these numbers (see I18nGuardTests). Keys are repo-relative paths; a file that is not listed has a ceiling of 0.</summary>
+/// <summary>Ceilings of the i18n guard for src/PcMieru.Update/, src/PcMieru.Swap/. Only lower these numbers (see I18nGuardTests). Keys are repo-relative paths; a file that is not listed has a ceiling of 0.</summary>
 internal static class I18nCeilingsUpdate
 {
     public static readonly I18nAreaCeilings Ceilings = new(
         "Update",
-        ["PcMieru.Update", "PcMieru.Swap"],
+        ["src/PcMieru.Update/", "src/PcMieru.Swap/"],
         Japanese: new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["src/PcMieru.Update/Transaction/RunnerPlacement.cs"] = 9,
         },
         WindowExits: new Dictionary<string, int>(StringComparer.Ordinal)
         {
+            ["src/PcMieru.Swap/Program.cs"] = 1,
+            ["src/PcMieru.Update/Launch/SwapApply.cs"] = 3,
+            ["src/PcMieru.Update/Transaction/SwapCli.cs"] = 6,
         },
         Diagnostics: new Dictionary<string, int>(StringComparer.Ordinal)
         {
@@ -31,5 +34,8 @@ internal static class I18nCeilingsUpdate
             ["src/PcMieru.Update/Launch/SwapApply.cs"] = 3,
             ["src/PcMieru.Update/Transaction/SwapCli.cs"] = 14,
             ["src/PcMieru.Update/Transaction/TxResult.cs"] = 17,
+        },
+        TodoTable: new Dictionary<string, int>(StringComparer.Ordinal)
+        {
         });
 }

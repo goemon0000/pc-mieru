@@ -219,7 +219,7 @@ internal sealed partial class SettingsPage : PageBase
             _theme.Items.AddRange([Strings.Get("gui.settings.theme.system"), Strings.Get("gui.settings.theme.light"), Strings.Get("gui.settings.theme.dark")]);
             _languageLabel.Text = Strings.Get("gui.settings.language");
             _language.Items.Clear();
-            _language.Items.AddRange(["日本語", "English"]); // i18n-ok: brand
+            _language.Items.AddRange(["日本語", "English"]); // i18n-ok: endonym
             _textSizeLabel.Text = Strings.Get("gui.settings.textsize");
             _textSize.Items.Clear();
             _textSize.Items.AddRange([Strings.Get("gui.settings.textsize.small"), Strings.Get("gui.settings.textsize.normal"), Strings.Get("gui.settings.textsize.large")]);
