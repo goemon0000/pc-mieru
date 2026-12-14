@@ -4,6 +4,60 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.7
+
+0.7.6 の変更を含みます。
+
+**報告書（`pcmi report`・GUI の報告書・MCP の出力）で、利用者が名付けられる名前を、さらに伏せるようにしました。**
+
+- ネットワークの詳細にある「説明」（Windows でいう接続名）を伏せるようにしました。0.7.6 までは、この欄は伏せておらず、持ち主の名前などを入れた接続名があれば、そのまま報告書に残りえました。
+- システム情報側のネットワーク機器名（MCP の `get_report` と `get_system_summary`）も伏せるようにしました。`pcmi report` の出力では、0.7.6 でも伏せていました。MCP の 2 つの経路では伏せていませんでした。
+- USB 機器の「親機器」の欄を伏せるようにしました。この欄は親の機器の名前（に VID/PID を添えた文）で、親自身の名前の欄は伏せていたのに、同じ値が子の欄には出ていました。
+- 電源プラン・プロセスの持ち主（owner）・プロセスのパスは、標準のものだけ残し、ほかは伏せるようにしました。
+  - 標準のもの: 標準 4 つの電源プラン（日本語名を含む）、SYSTEM などの標準のアカウント、Windows・Program Files・ProgramData\Microsoft・AppData の下のパス。
+  - `..` を含むパス（`C:\Windows\..\Users\...` のように標準の外へ出るもの）は、標準として扱わず伏せます。
+  - 標準の範囲は、こちらで決めた線です。診断で足りなくなる場合があるので、伏せすぎと感じたときは知らせてください。
+- 伏せが減る変更はありません。手元の比較（この PC 1 台、`pcmi report` を伏せあり・なしで取って比べたもの）では、伏せで変わった欄は、伏せると決めた欄だけでした。
+- 内部の変更として、報告書に出る文字列の欄を全部分類し、新しい欄を足したときに分類しないと試験が落ちるようにしました。分類表は `docs/REDACTION.md` です。
+
+**確かめていないこと**
+
+- GUI の画面の目視。GUI の試験は通っていますが、報告書の画面を見て確かめてはいません。
+- MCP の `get_process` の実機。プロセスの owner とパスの伏せは、合成のデータの試験で確かめました。`pcmi proc` で実在のプロセスの値を読むことはしましたが、これは Redactor を通りません。
+- プリンター名・共有名・ウィンドウタイトル・タスクの名前は、報告書のモデルにその欄が無いので、対象外です。
+- `pcmi proc` と `pcmi perf` は、手元に出すだけで Redactor を通りません。
+- 日本語の Windows でローカライズされた標準アカウント名は、標準と見分けられず、伏せる側になります。
+- 電源プランの日本語名は標準 4 つだけです。メーカー（OEM）の独自のプランは伏せます。
+- 画像名・exe の版情報（会社名・製品名・説明）・署名者・NIC の GUID・SMBIOS の文字列は、これまでどおり残しています（ハードウェアやソフトの作者が決める値として扱っています）。人が付けた exe 名などは、ここから特定される可能性があります。
+- 0.7.6 より前の版で、どこまで漏れていたかは調べていません。
+
+### English
+
+Includes the changes of 0.7.6.
+
+**The report (`pcmi report`, the GUI report and the MCP output) now hides more names that a user can give.**
+
+- The "description" in the network details (what Windows calls the connection name) is now hidden. Up to 0.7.6 this field was not hidden, so a connection name containing the owner's name or the like could stay in a report.
+- The network adapter name on the system-information side (MCP `get_report` and `get_system_summary`) is now hidden as well. In the output of `pcmi report` it was already hidden in 0.7.6; the two MCP paths did not hide it.
+- The "parent device" field of a USB device is now hidden. It holds the parent's name (with its VID/PID), and the parent's own name field was hidden, yet the same value showed up in the child's field.
+- The power plan, the process owner and the process path are kept only when they are standard, and hidden otherwise.
+  - Standard: the 4 stock power plans (including their Japanese names), standard accounts such as SYSTEM, and paths under Windows, Program Files, ProgramData\Microsoft and AppData.
+  - A path with a `..` segment (such as `C:\Windows\..\Users\...`, which climbs out of a standard folder) is not treated as standard and is hidden.
+  - The range of "standard" is a line we drew ourselves. It may leave too little for a diagnosis, so please tell us if you find it hides too much.
+- Nothing is hidden less than before. In a comparison on hand (this one PC, `pcmi report` taken with and without redaction), the fields that differed were only the fields that are meant to be hidden.
+- Internal change: every string field of the report is now classified, and a test fails when a new field is added without being classified. The table is in `docs/REDACTION.md`.
+
+**What was not checked**
+
+- The GUI screen was not looked at. The GUI tests pass, but the report screen was not inspected.
+- MCP `get_process` on a real machine. Hiding the process owner and path was checked with tests on synthetic data. Values of real processes were read with `pcmi proc`, which does not go through the Redactor.
+- Printer names, share names, window titles and scheduled-task names are out of scope: the report model has no such field.
+- `pcmi proc` and `pcmi perf` only print locally and do not go through the Redactor.
+- Localized standard account names on a Japanese Windows cannot be told from other names and are hidden.
+- Only the 4 stock power plans are known in Japanese. A maker's (OEM) own plan is hidden.
+- Image names, the exe's version information (company, product, description), the signer, the NIC GUID and SMBIOS strings are kept as before (treated as values set by the hardware or the software's author). A person-made exe name and the like could identify someone from these.
+- How much was exposed in versions before 0.7.6 was not investigated.
+
 ## 0.7.6
 
 0.7.5 の変更を含みます。

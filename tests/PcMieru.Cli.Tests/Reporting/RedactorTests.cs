@@ -276,7 +276,10 @@ public class RedactorTests
     public void The_blanked_places_are_listed_in_one_place()
     {
         Assert.Equal(
-            ["audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "network[].name", "usb[].name", "volumes[].label"],
+            [
+                "audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "network[].details.description", "network[].name",
+                "system.nics[].name", "usb[].name", "usb[].parentId", "volumes[].label",
+            ],
             SimpleRedactor.BlankedPaths.Order().ToArray());
         Assert.True(SimpleRedactor.IsBlankedPath("storage[].volumes[].label"));
         Assert.True(SimpleRedactor.IsBlankedPath("volumes[].label"));

@@ -46,11 +46,41 @@ public sealed partial class SimpleRedactor : IRedactor
     /// endpoint however deep the hardware tree sits in a report. The match is on the end of the path.
     /// These are names that a person, a pairing wizard or a monitor's own EDID carries: a drive label ("Tatsuki's backup"),
     /// the endpoint name Windows builds from a Bluetooth device ("Headphones (Tatsuki's AirPods)"), a USB product string,
-    /// a network adapter the owner renamed ("Tatsuki Wi-Fi"), the monitor name a person set in its OSD, and the audio
+    /// a network adapter the owner renamed ("Tatsuki Wi-Fi"), the monitor's EDID name descriptor (the same value as displays[].model, which is kept: hidden for continuity
+    /// with 0.7.6, not for protection), and the audio
     /// device's adapter name. "label", "name" and "adapter" mean other things elsewhere, so each is blanked by its place.
     /// </summary>
     public static readonly IReadOnlyList<string> BlankedPaths =
-        ["volumes[].label", "network[].name", "displays[].details.monitorName", "audio[].name", "audio[].details.adapter", "usb[].name"];
+    [
+        "volumes[].label", "network[].name", "displays[].details.monitorName", "audio[].name", "audio[].details.adapter", "usb[].name",
+        // The parent of a USB device is written as the parent's NAME plus its VID/PID ("Tatsuki's Hub (VID_1234&PID_5678)"), so it carries
+        // the same renameable text as the parent's own usb[].name.
+        "usb[].parentId",
+        // The connection name ("Tatsuki's Wi-Fi", "Ethernet 2"): the part of a network adapter that its owner renames most often.
+        "network[].details.description",
+        // The live summary's adapter name is the same renameable InterfaceAlias; the MCP path never goes through ReportBuilder.Prepare.
+        "system.nics[].name",
+    ];
+
+    /// <summary>
+    /// Free text that is usually made by Windows or an installer but that a person can also make (a custom power plan, another
+    /// account's name, a folder the person created). Such a field keeps its value only when it is one of the known shapes below and
+    /// is replaced by the placeholder otherwise, so the report still says "High performance" or "SYSTEM" or "C:\Windows\..." and never
+    /// says "Tatsuki's plan". The test is made on the text after the content pass (so the user name is already &lt;user&gt;).
+    /// Same path syntax as <see cref="BlankedPaths"/>; see docs/REDACTION.md.
+    /// </summary>
+    private static readonly (string Path, Func<string, bool> IsKnown)[] KeptWhenKnown =
+    [
+        ("os.powerPlan", IsStockPowerPlan),
+        ("details.owner", IsSystemOrOwnAccount),
+        ("details.path", IsStockImagePath),
+    ];
+
+    private static readonly HashSet<string> StockPowerPlans = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Balanced", "High performance", "Power saver", "Ultimate Performance",
+        "バランス", "高パフォーマンス", "省電力", "究極のパフォーマンス",
+    };
 
     /// <summary>
     /// Version-like fields: a four-part number such as 1.2.3.4 is a firmware version here, not an IPv4 address,
@@ -102,8 +132,7 @@ public sealed partial class SimpleRedactor : IRedactor
     {
         foreach (var blanked in BlankedPaths)
         {
-            if (path.Equals(blanked, StringComparison.OrdinalIgnoreCase)
-                || (path.Length > blanked.Length && path.EndsWith(blanked, StringComparison.OrdinalIgnoreCase) && path[path.Length - blanked.Length - 1] == '.'))
+            if (PathEndsWith(path, blanked))
             {
                 return true;
             }
@@ -111,6 +140,37 @@ public sealed partial class SimpleRedactor : IRedactor
 
         return false;
     }
+
+    /// <summary>The four plans Windows ships, in English and Japanese. Any other name was typed by a person or an OEM tool.</summary>
+    internal static bool IsStockPowerPlan(string name) => StockPowerPlans.Contains(name.Trim());
+
+    /// <summary>A process owner that names no person: a Windows service account, a session helper account, or the user already hidden by the content pass.</summary>
+    internal static bool IsSystemOrOwnAccount(string owner) => KnownAccountRegex().IsMatch(owner);
+
+    /// <summary>An image under the folders that only an installer or Windows writes to (the user folder is already %USERPROFILE%).</summary>
+    internal static bool IsStockImagePath(string path) => StockPathRegex().IsMatch(path) && !ParentSegmentRegex().IsMatch(path);
+
+    private static string KeepOnlyKnown(string path, string text)
+    {
+        if (text.Length == 0 || text == Placeholder)
+        {
+            return text;
+        }
+
+        foreach (var (rulePath, isKnown) in KeptWhenKnown)
+        {
+            if (PathEndsWith(path, rulePath))
+            {
+                return isKnown(text) ? text : Placeholder;
+            }
+        }
+
+        return text;
+    }
+
+    private static bool PathEndsWith(string path, string suffix) =>
+        path.Equals(suffix, StringComparison.OrdinalIgnoreCase)
+        || (path.Length > suffix.Length && path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && path[path.Length - suffix.Length - 1] == '.');
 
     private string Redact(string text, bool hideIpv4)
     {
@@ -195,7 +255,8 @@ public sealed partial class SimpleRedactor : IRedactor
                     }
                     else if (child is JsonValue value && value.TryGetValue<string>(out var s))
                     {
-                        obj[name] = Redact(s, hideIpv4 && !VersionKeys.Contains(name));
+                        // A Value<T> wrapper's "value" shares its path, so a keep-if-known rule reaches the plain and the wrapped form alike.
+                        obj[name] = KeepOnlyKnown(childPath, Redact(s, hideIpv4 && !VersionKeys.Contains(name)));
                     }
                     else
                     {
@@ -266,6 +327,18 @@ public sealed partial class SimpleRedactor : IRedactor
 
     /// <summary>A device instance such as 5&amp;2a1b3c4d&amp;0&amp;2 is made by Windows; a real serial number is anything else.</summary>
     private static bool IsWindowsMadeInstance(string instance) => WindowsInstanceRegex().IsMatch(instance);
+
+    /// <summary>NT AUTHORITY\SYSTEM and friends, per-service and per-session helper accounts, or the user and PC already replaced by the content pass.</summary>
+    [GeneratedRegex(@"^(?:NT AUTHORITY\\(?:SYSTEM|LOCAL SERVICE|NETWORK SERVICE)|NT SERVICE\\[^\\]+|Window Manager\\DWM-\d+|Font Driver Host\\UMFD-\d+|<host>\\<user>|<user>)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex KnownAccountRegex();
+
+    /// <summary>X:\Windows\, X:\Program Files\, X:\Program Files (x86)\, X:\ProgramData\Microsoft\ and %USERPROFILE%\AppData\.</summary>
+    [GeneratedRegex(@"^(?:[A-Za-z]:\\(?:Windows|Program Files(?: \(x86\))?|ProgramData\\Microsoft)\\|%USERPROFILE%\\AppData\\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StockPathRegex();
+
+    /// <summary>A ".." segment (C:\Windows\..\Users\bob): the prefix says stock but the path climbs out of it, so it is not stock.</summary>
+    [GeneratedRegex(@"(?:^|[\\/])\.\.(?:[\\/]|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex ParentSegmentRegex();
 
     /// <summary>Another account's folder (X:\Users\bob\...) hides the name, but the shared folders stay readable.</summary>
     [GeneratedRegex(@"(\b[A-Za-z]:[\\/]Users[\\/])([^\\/\s""':*?<>|%]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

@@ -1,6 +1,7 @@
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Native;
+using PcMieru.Core.Reporting;
 
 namespace PcMieru.Core.Tests.Hardware;
 
@@ -118,6 +119,24 @@ public class UsbTests
         Assert.DoesNotContain(FakeSerial, json);
         Assert.DoesNotContain("USB\\\\VID_", json);
         Assert.DoesNotContain("5&AAAA", json);
+    }
+
+    [Fact]
+    public void A_hub_name_a_person_gave_does_not_come_out_of_the_Redactor_through_the_child_parentId()
+    {
+        // The parent text is the parent's NAME (plus VID/PID), so a renamed hub that usb[].name hides would come back through the child.
+        const string Marker = "ZZ-HUB-QQ";
+        var root = Root();
+        var hub = Device("Tatsuki's " + Marker, "05E3", "0608", root.InstanceId) with { DeviceDescription = "Tatsuki's " + Marker };
+        var kid = Device("Test Mouse", "046D", "C52B", hub.InstanceId);
+        var list = UsbBuilder.Build([root, hub, kid]);
+        Assert.Contains(Marker, list.Single(d => d.Name.Data == "Test Mouse").ParentId.Data, StringComparison.Ordinal);
+
+        var node = new System.Text.Json.Nodes.JsonObject { ["usb"] = System.Text.Json.Nodes.JsonNode.Parse(PcMieru.Core.PcMieruJson.Serialize(list)) };
+        var redacted = new SimpleRedactor(new RedactionContext("alice", "ALICE-PC", @"C:\Users\alice"), enabled: true).RedactJson(node)!.ToJsonString();
+        Assert.DoesNotContain(Marker, redacted, StringComparison.Ordinal);
+        // the rest of the entry is still there
+        Assert.Contains("046D", redacted, StringComparison.Ordinal);
     }
 
     [Fact]
