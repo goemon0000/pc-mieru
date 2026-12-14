@@ -41,7 +41,7 @@ English follows the Japanese part (see "English" below).
 
 ### 管理者で増えるもの
 
-「コード」欄は読んで言えること、「実測」欄は司会役が `tools/admin-diff.ps1` と実機で埋める（今は空）。
+「コード」欄は読んで言えること。「実測」欄は表の下の「この PC での実測」にまとめた（表の実測欄は空のまま）。
 
 | 項目 | 通常の権限 | 管理者 | コードの根拠 | 実測 |
 |---|---|---|---|---|
@@ -54,6 +54,16 @@ English follows the Japanese part (see "English" below).
 | CPU の ACPI 温度ゾーン（WMI） | 拒否は権限なし（`0x80041003`／`0x80070005`） | 読める可能性 | `CpuThermalZones`（拒否を `Denied` に写す） | |
 | セキュリティ状態・一部のイベント ログ（Security ログ、起動・終了時間の記録など） | 権限なし（`Denied`／`accessDenied`） | 読める可能性 | `OsCollector`（セキュリティ状態の WMI）、`docs/SPEC-1211-DIAG.md`（Diagnostics-Performance は本機の通常権限で `denied`）、MCP の `get_windows_admin_guidance` | |
 | 保護されたプロセスの詳細（`PROCESS_QUERY_LIMITED_INFORMATION` が拒否されるもの） | `Denied` | **コードだけでは差が言えない**（`SeDebugPrivilege` は使っていない。管理者でも保護プロセスは開けない場合がある） | `ProcessHandle`（`ProcessAccess.cs`） | |
+
+#### この PC での実測（2026-12-14・`tools/admin-diff.ps1`）
+
+Windows 11 10.0.26300、0.7.4 の `pcmi.exe`。通常の PowerShell と管理者の PowerShell で、読み取りだけの 14 コマンドを 1 回ずつ（通常 10:14:26・管理者 10:14:57）。読み取り 1,868 項目のうち、状態が違ったのは 88 項目。1 台・1 回だけの取得で、ほかの PC や別の時刻の値は測っていない。
+
+- **権限なし → 読めた（29 項目）**: ストレージの健康状態 2 台（CSSD-S6L1TMGAX 1TB・TOSHIBA MG04ACA200E）。システム側のプロセス 7 個の詳細のうち、実行形式（architecture）・コマンドライン・効率モード・持ち主の 27 項目。
+- 権限なし → 非対応（1 項目）: System プロセス（PID 4）のコマンドライン（管理者でも持たない）。
+- 差があっても権限の話ではないもの（約 58 項目）: 上位プロセスの一覧は取るたびに入れ替わる（Code・svchost・DS4Windows・dwm・MsMpEng・System など）ので、その行が出た・消えた分。
+- **管理者でも変わらなかった**: CPU 温度、GPU のファン回転率・制限理由・温度上限、バッテリー（この PC に無い）は両方とも「非対応」。プロセスごとの通信量は両方とも「未取得」。ただし `pcmi` はプロセスごとの通信量の計測（ETW）を走らせないので、**この比較ではプロセスごとの通信量が管理者で増えるかは測れていない**（GUI の「通信量を計測」で別に確かめる）。
+- 台本が拾うのは `pcmi` の読み取りだけで、サービスやスタートアップの切り替え、プロセスの終了などの「操作」は比べていない。
 
 **画面の表示（根拠のある項目だけ）**: 通常の権限で動いているとき、次の 2 か所に「管理者で起動すると読めます」を足す。昇格済みのときは出さない。
 
@@ -146,7 +156,7 @@ The task-manager route brings an existing PC Mieru window forward **before** any
 
 ### What administrator rights add
 
-"Code" is what reading the code says. "Measured" is for the person with the machine to fill in (empty now).
+"Code" is what reading the code says. The measurements are in "Measured on this PC" below the table (the Measured column of the table stays empty).
 
 | Item | Normal rights | Administrator | Code evidence | Measured |
 |---|---|---|---|---|
@@ -159,6 +169,16 @@ The task-manager route brings an existing PC Mieru window forward **before** any
 | CPU ACPI thermal zones (WMI) | Refusal is denied (`0x80041003`/`0x80070005`) | May be readable | `CpuThermalZones` | |
 | Security state, some event logs (Security log, boot/shutdown records) | Denied (`Denied`/`accessDenied`) | May be readable | `OsCollector`, `docs/SPEC-1211-DIAG.md` (Diagnostics-Performance is `denied` under normal rights on the developer machine), MCP `get_windows_admin_guidance` | |
 | Details of protected processes (where `PROCESS_QUERY_LIMITED_INFORMATION` is refused) | `Denied` | **The code alone does not show a difference** (no `SeDebugPrivilege` is used; protected processes may stay closed even to administrators) | `ProcessHandle` (`ProcessAccess.cs`) | |
+
+#### Measured on this PC (2026-12-14, `tools/admin-diff.ps1`)
+
+Windows 11 10.0.26300, `pcmi.exe` of 0.7.4. Fourteen read-only commands, once in a normal PowerShell and once in an administrator PowerShell (normal 10:14:26, administrator 10:14:57). Of 1,868 readings, 88 had a different status. One machine, one capture each; other PCs and other times were not measured.
+
+- **No rights -> readable (29 readings)**: storage health of 2 drives (CSSD-S6L1TMGAX 1TB, TOSHIBA MG04ACA200E); 27 readings (architecture, command line, efficiency mode, owner) in the details of 7 system-side processes.
+- No rights -> unsupported (1 reading): the command line of the System process (PID 4), which it does not have even as administrator.
+- Differences that are not about rights (about 58 readings): the list of top processes changes each time it is taken (Code, svchost, DS4Windows, dwm, MsMpEng, System, ...), so those rows appeared or disappeared.
+- **Unchanged as administrator**: CPU temperature, GPU fan percent, limit reasons and temperature limit, and the battery (this PC has none) are "unsupported" in both. Per-process network traffic is "not collected" in both. But `pcmi` does not run the per-process network meter (ETW), so **this comparison did not measure whether administrator rights add per-process network traffic** (check it separately with "Measure traffic" in the GUI).
+- The script only picks up the reads of `pcmi`; operations (switching a service or startup item, ending a process) were not compared.
 
 **What the screen shows (only where there is evidence)**: when running with normal rights, "Readable when started as administrator" is added in two places, and never when elevated:
 
