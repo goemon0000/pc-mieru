@@ -42,6 +42,31 @@ public partial class PartsShareTests
         Assert.DoesNotContain("KBC", json, StringComparison.Ordinal);
     }
 
+    // ---- a serial an OEM wrote into a model field (0.7.10: the same rule as the report, the MCP detail and the GUI copy) ----
+
+    [Theory]
+    [InlineData("ZQKMXPWRTV", "zqk-mxp-wrtv")] // letters only, the whole product: the whole-value rule
+    [InlineData("ZQ7KMXPWRTV", "Board ZQ7KMXPWRTV")] // with digits, inside the text: the echo
+    public void ASerialCopiedIntoTheBoardProductIsNotExported(string serial, string product)
+    {
+        var loaded = Loaded(new Marks());
+        var info = loaded with { Board = Plain(loaded.Board.Data! with { SerialNumber = Plain(serial), Product = Plain(product) }) };
+
+        var json = Json(info, includeUsb: true);
+        Assert.DoesNotContain(serial, json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(product, json, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(serial.Contains('7') ? "Board <redacted>" : null, Parse(json).GetProperty("board").TryGetProperty("product", out var kept) ? kept.GetString() : null);
+    }
+
+    [Fact]
+    public void ABoardProductThatIsAModelNameIsExportedEvenWhenTheBoardHasASerial()
+    {
+        var loaded = Loaded(new Marks());
+        var info = loaded with { Board = Plain(loaded.Board.Data! with { SerialNumber = Plain("ZQKMXPWRTV"), Product = Plain("ROG STRIX X670E-F") }) };
+
+        Assert.Contains("ROG STRIX X670E-F", Json(info, includeUsb: true), StringComparison.Ordinal);
+    }
+
     // ---- storage that is not part of the PC ----
 
     private static HardwareInfo WithDrives(HardwareInfo loaded, params StorageDevice[] drives) =>

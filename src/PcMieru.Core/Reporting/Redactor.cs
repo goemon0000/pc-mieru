@@ -207,7 +207,7 @@ public sealed partial class SimpleRedactor : IRedactor
     }
 
     /// <summary>The text of a model field with the words that look like a serial number replaced; any other field is returned as it is.</summary>
-    private static string ScrubSerialShape(string path, string text) =>
+    internal static string ScrubSerialShape(string path, string text) =>
         IsSerialShapedPath(path) ? SerialMatcher.ScrubShapedWords(text, Placeholder) : text;
 
     private static string KeepOnlyKnown(string path, string text)
@@ -317,9 +317,7 @@ public sealed partial class SimpleRedactor : IRedactor
                     else if (child is JsonValue value && value.TryGetValue<string>(out var s))
                     {
                         // A Value<T> wrapper's "value" shares its path, so a keep-if-known rule reaches the plain and the wrapped form alike.
-                        obj[name] = IsWholeValuePath(childPath) && serials.IsWholeValue(s)
-                            ? Placeholder
-                            : serials.Apply(ScrubSerialShape(childPath, KeepOnlyKnown(childPath, Redact(s, hideIpv4 && !VersionKeys.Contains(name)))), Placeholder);
+                        obj[name] = serials.ScrubField(childPath, s, KeepOnlyKnown(childPath, Redact(s, hideIpv4 && !VersionKeys.Contains(name))), Placeholder);
                     }
                     else
                     {

@@ -206,6 +206,27 @@ internal static class PartsModel
         }
     }
 
+    /// <summary>
+    /// Runs every text of the static details through the matcher's one field entry (<see cref="PcMieru.Core.Reporting.SerialMatcher.ScrubField(string, string, string)"/>),
+    /// with the path the report uses for the same field (<c>board.product</c>, <c>memory.partNumber</c>). The details are put back into a copy
+    /// after the tree was redacted and are not in it, so the tree's own pass never saw them.
+    /// </summary>
+    public static void ScrubStaticFields(PartsNode node, PcMieru.Core.Reporting.SerialMatcher serials, string placeholder)
+    {
+        if (node.StaticFields.Count > 0)
+        {
+            node.StaticFields = node.StaticFields.Select(field =>
+                field.Value.Data?.Text is { } text
+                    ? field with { Value = field.Value with { Data = field.Value.Data with { Text = serials.ScrubField(node.CategoryKey + "." + field.Key, text, placeholder) } } }
+                    : field).ToList();
+        }
+
+        foreach (var child in node.Children)
+        {
+            ScrubStaticFields(child, serials, placeholder);
+        }
+    }
+
     /// <summary>The rows of one node, in the model's order. Expert rows are marked, not removed: the page decides whether to fold them.</summary>
     public static List<PartsRow> Rows(PartsNode node, StaticHardwareStrings? labels = null)
     {

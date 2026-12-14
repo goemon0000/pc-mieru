@@ -75,7 +75,8 @@ public sealed partial class SerialMatcher
         _whole = whole;
     }
 
-    public bool IsEmpty => _regex is null;
+    /// <summary>True when this matcher can hide nothing: it has neither an echo pattern nor a set of letters-only serials for the whole-value rule.</summary>
+    public bool IsEmpty => _regex is null && _whole is null;
 
     /// <summary>The matcher for every serial in this tree (the values under <c>serialNumber</c> and <c>uniqueId</c>, plain or in a Value&lt;T&gt; wrapper).</summary>
     public static SerialMatcher FromTree(JsonNode? node) => FromTree(node, DefaultTimeout);
@@ -141,6 +142,26 @@ public sealed partial class SerialMatcher
         var word = LettersOnly(text);
         return word is not null && _whole.Contains(word);
     }
+
+    /// <summary>True when <paramref name="path"/> is one of <see cref="SimpleRedactor.WholeValuePaths"/> and the whole of <paramref name="text"/> is a letters-only serial of this hardware.</summary>
+    public bool IsWholeValueAt(string path, string text) => SimpleRedactor.IsWholeValuePath(path) && IsWholeValue(text);
+
+    /// <summary>
+    /// The one entry every output uses for a string field of the hardware (the report JSON, the Markdown, the MCP detail, the GUI copy):
+    /// the whole-value rule, then the shape rule, then the echo. See <see cref="ScrubField(string, string, string, string)"/>.
+    /// </summary>
+    public string ScrubField(string path, string text, string placeholder) => ScrubField(path, text, text, placeholder);
+
+    /// <summary>
+    /// <paramref name="original"/> is the text as the hardware wrote it, <paramref name="cleaned"/> the same text after the content pass
+    /// (user name, host name and so on). The whole-value rule is asked of the original (a cleaned text no longer equals the serial); the
+    /// shape rule and the echo cut work on the cleaned one. A field outside <see cref="SimpleRedactor.WholeValuePaths"/> and
+    /// <see cref="SimpleRedactor.SerialShapedPaths"/> only has the echo.
+    /// </summary>
+    public string ScrubField(string path, string original, string cleaned, string placeholder) =>
+        IsWholeValueAt(path, original)
+            ? placeholder
+            : Apply(SimpleRedactor.ScrubSerialShape(path, cleaned), placeholder);
 
     /// <summary>The upper-case letters of a serial that is worth hiding whole: letters only, 6 or more, 3 different at least, not a word that is no secret.</summary>
     internal static string? WholeValueCore(string? serial)
