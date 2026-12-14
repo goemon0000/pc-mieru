@@ -154,7 +154,7 @@ OEM によっては、型番を入れる欄（SKU・version・family・product�
 
 - 隠しすぎる例: 4 つの欄に入る `NP930XED-KA2US` のような長い型番（実在の PC の SKU 欄にある形）は伏せる。4 つの欄に `21HD00FJJP` が入った場合も伏せる（Lenovo の型番は product 欄に入り、形の規則の対象外）。
 - 隠れない例: 7 文字の Dell サービスタグのような短いシリアルは、形の規則では拾えない（写しの突き合わせでだけ拾う）。BIOS の版・部品番号・product に、そのレポートのシリアルと無関係に入ったシリアルの形は残る。
-- 隠れない例（文字だけのシリアル）: 数字を含まないシリアルは写しの突き合わせの元にしないので、5 つの欄の値の全体と同じとき（上の「全体一致」）を除き、別の欄や、欄の一部に写されても伏せない。形の規則も数字が無い単語は拾わない。
+- 隠れない例（文字だけのシリアル）: 数字を含まないシリアルは写しの突き合わせの元にしないので、5 つの欄の値の全体と同じとき（上の「全体一致」）を除き、別の欄や、欄の一部に写されても伏せない。全体一致は JSON と Markdown の報告書だけに効く。MCP の `get_hardware_details` と GUI のテキストコピーでは、文字だけのシリアルが基板の product などに丸ごと入っていても残る（合成値とコードの読みからの判断。この PC の実機には文字だけのシリアルが無く、実機では確かめていない）。形の規則も数字が無い単語は拾わない。
 - 隠れない例（`get_hardware_details` の元）: ストレージ・ディスプレイのシリアルは、このツールのページの写しの元にしない（読み取りを足さないため。ページにストレージ・ディスプレイの欄は無く、この 2 つのシリアルがメモリ・基板の欄に写される場合は取りこぼす）。ファームウェアの文字列を持たない GPU のページと cpu の live のページは突き合わせない。
 - 隠しすぎる例（1 行ずつ）: 数字 8 桁のシリアルは、同じ数字の並び（区切りを挟んでよい）の `biosDate`（`2025-10-01` と `20251001`）も伏せる。モデル名の頭と同じ文字列がシリアルのとき（例: シリアルが `X670E1234` で、モデルが `X670E1234 PRO`）は、モデル名のその部分が伏せられる。
 - 未対応（以前から）: PartsShare の「型番だけコピー」（型番の文字列だけをコピーする経路）は、この突き合わせの対象外。0.7.8 でも対象外で、今回も変えていない。
@@ -339,7 +339,7 @@ Limits and guesses:
 
 - Over-hiding: a long model such as `NP930XED-KA2US` in one of the four fields is hidden. `21HD00FJJP` would also be hidden if it were in one of the four fields (a Lenovo model normally goes in the product field, which the shape rule does not cover).
 - Under-hiding: a short serial such as a 7-character service tag is not caught by shape, only by the echo match. A serial-shaped value in the BIOS version, a part number or a product that does not equal a serial of the same report stays.
-- Under-hiding (serials of letters only): a serial with no digit is not an echo source, so a copy of it in another field, or in a part of a field, stays (except the whole-value match above: the whole value of one of the five fields), and the shape rule does not look at a word with no digit either.
+- Under-hiding (serials of letters only): a serial with no digit is not an echo source, so a copy of it in another field, or in a part of a field, stays (except the whole-value match above: the whole value of one of the five fields; that match applies to the JSON and Markdown reports only, so in the MCP `get_hardware_details` pages and the GUI text copy a letters-only serial that is the whole board product or the like stays; judged from synthetic values and the code, not checked on a real machine because this PC has no letters-only serial), and the shape rule does not look at a word with no digit either.
 - Under-hiding (the source of `get_hardware_details`): the serials of storage devices and displays are not an echo source for this tool's pages (the price of adding no read; the page has no storage or display field, so only a copy of one of those two serials in a memory or board field is missed). The GPU page and the live cpu page carry no firmware text and are not matched.
 - Over-hiding (one example each): an 8-digit serial also hides a `biosDate` with the same digits (`2025-10-01` and `20251001`); a serial that equals the head of a model (serial `X670E1234`, model `X670E1234 PRO`) hides that part of the model.
 - Not covered (as before this change): PartsShare "copy the model only" is outside this match. It was outside in 0.7.8 too and is not changed here.
