@@ -172,6 +172,43 @@ public class ReportRedactionMarkerTests
         Assert.Contains("Spooler", kept, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(@"C:\Windows\..\Users\bob\x.exe")]
+    [InlineData(@"C:\Windows\System32\drivers\..\..\..\Users\bob\x.exe")]
+    [InlineData(@"C:\Users\alice\AppData\..\Desktop\Tatsuki\x.exe")]
+    [InlineData(@"C:\ProgramData\Microsoft\..\Tatsuki\x.exe")]
+    [InlineData(@"C:\Windows\System32\..")]
+    [InlineData(@"C:\Program Files\App/../../Users/bob/x.exe")]
+    public void A_path_that_climbs_out_of_a_stock_folder_with_dot_dot_is_not_stock(string path)
+    {
+        var hidden = RedactedWithPath(path);
+        Assert.DoesNotContain(JsonEscape(path), hidden, StringComparison.Ordinal);
+        Assert.Contains("\"path\":{\"value\":\"" + JsonEscape(SimpleRedactor.Placeholder), hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tatsuki", hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("bob", hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("Desktop", hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("drivers", hidden, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Windows\System32\svchost.exe")]
+    [InlineData(@"C:\Program Files\nodejs\node.exe")]
+    [InlineData(@"C:\Program Files (x86)\Some App\app.exe")]
+    [InlineData(@"C:\ProgramData\Microsoft\Windows Defender\Platform\MsMpEng.exe")]
+    [InlineData(@"%USERPROFILE%\AppData\Local\Programs\App\app.exe")]
+    [InlineData(@"C:\Program Files\My..App\app.exe")]
+    public void A_normal_stock_path_stays_readable(string path) =>
+        Assert.Contains(JsonEscape(path), RedactedWithPath(path), StringComparison.Ordinal);
+
+    private static string RedactedWithPath(string path)
+    {
+        var process = Synth.Process(10, "x.exe");
+        var details = new ProcessDetails(
+            process.Key, Ok(path), Ok("x.exe"), Ok(@"NT AUTHORITY\SYSTEM"), Ok("Product"), Ok("Description"), Ok("Company"), Ok("x64"), Ok(false),
+            Value.NotCollected<SignatureInfo>("test"), [], null);
+        return Redactor().RedactJson(PcMieruJson.ToNode(new ProcessDetail(process, details))!)!.ToJsonString();
+    }
+
     [Fact]
     public async Task The_four_stock_power_plans_and_the_model_names_stay_readable()
     {

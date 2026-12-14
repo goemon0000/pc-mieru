@@ -42,6 +42,16 @@ internal static class ReportFieldWalker
             return;
         }
 
+        // A field whose type says nothing about what is in it cannot be classified by looking at the type: it could hold free text a
+        // person named. Fail instead of walking past it, so adding one forces a decision (give it a real type).
+        if (type == typeof(object) || type == typeof(JsonElement) || type == typeof(JsonDocument)
+            || typeof(System.Text.Json.Nodes.JsonNode).IsAssignableFrom(type))
+        {
+            throw new InvalidOperationException(
+                $"The report model has a field of the untyped kind {type.Name} at '{path}'. Its content cannot be classified from its type: "
+                + "give it a concrete type (so each string in it is a field of its own) and classify those strings.");
+        }
+
         if (type.IsPrimitive || type.IsEnum || type == typeof(decimal) || type == typeof(DateTime) || type == typeof(TimeSpan)
             || type == typeof(Guid) || type == typeof(DateTimeOffset) || type.GetCustomAttribute<JsonConverterAttribute>() is not null)
         {

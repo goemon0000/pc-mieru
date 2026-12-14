@@ -46,12 +46,16 @@ public sealed partial class SimpleRedactor : IRedactor
     /// endpoint however deep the hardware tree sits in a report. The match is on the end of the path.
     /// These are names that a person, a pairing wizard or a monitor's own EDID carries: a drive label ("Tatsuki's backup"),
     /// the endpoint name Windows builds from a Bluetooth device ("Headphones (Tatsuki's AirPods)"), a USB product string,
-    /// a network adapter the owner renamed ("Tatsuki Wi-Fi"), the monitor name a person set in its OSD, and the audio
+    /// a network adapter the owner renamed ("Tatsuki Wi-Fi"), the monitor's EDID name descriptor (the same value as displays[].model, which is kept: hidden for continuity
+    /// with 0.7.6, not for protection), and the audio
     /// device's adapter name. "label", "name" and "adapter" mean other things elsewhere, so each is blanked by its place.
     /// </summary>
     public static readonly IReadOnlyList<string> BlankedPaths =
     [
         "volumes[].label", "network[].name", "displays[].details.monitorName", "audio[].name", "audio[].details.adapter", "usb[].name",
+        // The parent of a USB device is written as the parent's NAME plus its VID/PID ("Tatsuki's Hub (VID_1234&PID_5678)"), so it carries
+        // the same renameable text as the parent's own usb[].name.
+        "usb[].parentId",
         // The connection name ("Tatsuki's Wi-Fi", "Ethernet 2"): the part of a network adapter that its owner renames most often.
         "network[].details.description",
         // The live summary's adapter name is the same renameable InterfaceAlias; the MCP path never goes through ReportBuilder.Prepare.
@@ -144,7 +148,7 @@ public sealed partial class SimpleRedactor : IRedactor
     internal static bool IsSystemOrOwnAccount(string owner) => KnownAccountRegex().IsMatch(owner);
 
     /// <summary>An image under the folders that only an installer or Windows writes to (the user folder is already %USERPROFILE%).</summary>
-    internal static bool IsStockImagePath(string path) => StockPathRegex().IsMatch(path);
+    internal static bool IsStockImagePath(string path) => StockPathRegex().IsMatch(path) && !ParentSegmentRegex().IsMatch(path);
 
     private static string KeepOnlyKnown(string path, string text)
     {
@@ -331,6 +335,10 @@ public sealed partial class SimpleRedactor : IRedactor
     /// <summary>X:\Windows\, X:\Program Files\, X:\Program Files (x86)\, X:\ProgramData\Microsoft\ and %USERPROFILE%\AppData\.</summary>
     [GeneratedRegex(@"^(?:[A-Za-z]:\\(?:Windows|Program Files(?: \(x86\))?|ProgramData\\Microsoft)\\|%USERPROFILE%\\AppData\\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StockPathRegex();
+
+    /// <summary>A ".." segment (C:\Windows\..\Users\bob): the prefix says stock but the path climbs out of it, so it is not stock.</summary>
+    [GeneratedRegex(@"(?:^|[\\/])\.\.(?:[\\/]|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex ParentSegmentRegex();
 
     /// <summary>Another account's folder (X:\Users\bob\...) hides the name, but the shared folders stay readable.</summary>
     [GeneratedRegex(@"(\b[A-Za-z]:[\\/]Users[\\/])([^\\/\s""':*?<>|%]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

@@ -217,7 +217,7 @@ public class HardwareRedactionTests
         Assert.Equal(
             [
                 "audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "network[].details.description", "network[].name",
-                "system.nics[].name", "usb[].name", "volumes[].label",
+                "system.nics[].name", "usb[].name", "usb[].parentId", "volumes[].label",
             ],
             SimpleRedactor.BlankedPaths.Order().ToArray());
         Assert.NotNull(typeof(StorageVolume).GetProperty("Label"));
@@ -225,6 +225,7 @@ public class HardwareRedactionTests
         Assert.NotNull(typeof(PcMieru.Core.NicInfo).GetProperty("Name"));
         Assert.NotNull(typeof(AudioEndpoint).GetProperty("Name"));
         Assert.NotNull(typeof(UsbDevice).GetProperty("Name"));
+        Assert.NotNull(typeof(UsbDevice).GetProperty("ParentId"));
         Assert.NotNull(typeof(NetworkAdapter).GetProperty("Name"));
         Assert.NotNull(typeof(DisplayDetails).GetProperty("MonitorName"));
         Assert.NotNull(typeof(AudioDetails).GetProperty("Adapter"));

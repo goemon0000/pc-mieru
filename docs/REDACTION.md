@@ -34,13 +34,14 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 | パス | 根拠 |
 |---|---|
 | `hardware.network[].details.description` | 接続名（"○○のWi-Fi"）。Windows で所有者が付け替えられる。**今回追加** |
-| `hardware.network[].name` | アダプタの表示名（setupapi の friendly name / InterfaceAlias）。付け替え可 |
-| `summary.system.nics[].name` / `system.nics[].name` | live の NIC 名（InterfaceAlias）。付け替え可。**今回追加** |
+| `hardware.network[].name` | setupapi の機器名（アダプターの型番）。0.7.6 から隠しており、そのまま隠す（型番そのものなので、守りとしては控えめな扱い） |
+| `summary.system.nics[].name` / `system.nics[].name` | live の NIC 名（InterfaceAlias）。所有者が付け替える。`details.description` も同じ InterfaceAlias。**今回追加** |
 | `hardware.network[].ssid` / `macAddress` / `ipAddresses[]` / `dnsServers[]` | 自分のネットワーク・機器を特定する |
 | `hardware.storage[].volumes[].label` | ドライブのラベル（人が入力） |
 | `hardware.audio[].name` / `details.adapter` | Bluetooth / USB の機器名から Windows が作る名前。付け替え可 |
-| `hardware.displays[].details.monitorName` | モニターの OSD で付けた名前 |
+| `hardware.displays[].details.monitorName` | EDID の名前記述子（0xFC）。残している `displays[].model` と同じ値なので、伏せても守りとしては意味がないが無害。0.7.6 から隠しているので継続 |
 | `hardware.usb[].name` | USB 製品文字列（iPhone は「○○のiPhone」） |
+| `hardware.usb[].parentId` | 親デバイスの**名前**（hub の BusReportedName / DeviceDescription / FriendlyName）に VID/PID を添えた文。デバイスインスタンス id ではない。親の `usb[].name` と同じ値が子に出るので同じく隠す。**今回追加** |
 | `serialNumber`（board / chassis / system / displays / memory modules / storage の 6 か所） | 1 台に固有 |
 | `details.commandLine`（プロセス） | パス・ユーザー名・秘密を含みうる |
 
@@ -50,7 +51,7 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 |---|---|---|
 | `hardware.os.powerPlan` | Balanced / High performance / Power saver / Ultimate Performance（と日本語の 4 つ: バランス / 高パフォーマンス / 省電力 / 究極のパフォーマンス） | カスタム電源プランは所有者か OEM ツールが名付ける |
 | `details.owner`（プロセス） | `NT AUTHORITY\SYSTEM` / `LOCAL SERVICE` / `NETWORK SERVICE`、`NT SERVICE\*`、`Window Manager\DWM-n`、`Font Driver Host\UMFD-n`、既に `<host>\<user>` / `<user>` に直したもの | 他人のアカウント名は隠す |
-| `details.path`（プロセス） | `X:\Windows\`、`X:\Program Files\`、`X:\Program Files (x86)\`、`X:\ProgramData\Microsoft\`、`%USERPROFILE%\AppData\` の下 | それ以外のフォルダは人が名付ける |
+| `details.path`（プロセス） | `X:\Windows\`、`X:\Program Files\`、`X:\Program Files (x86)\`、`X:\ProgramData\Microsoft\`、`%USERPROFILE%\AppData\` の下。ただし `..` の区間を含むパスは標準とみなさず隠す | それ以外のフォルダは人が名付ける |
 
 #### 残す（主なもの）
 
@@ -59,15 +60,15 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 | `hardware.board.*`（manufacturer / product / BIOS / chassis / system の各文字列。シリアルを除く） | SMBIOS / BIOS に製造元が書く。診断の本体 |
 | `hardware.cpu.*` | CPUID / SMBIOS の型番・ベンダー・ソケット |
 | `hardware.gpus[].*` | モデル・ベンダー・ドライバ版・PCI id |
-| `hardware.displays[]` の manufacturer / model / pnpId / 解像度 | モニター製造元の EDID（OSD 名は別で隠す） |
+| `hardware.displays[]` の manufacturer / model / pnpId / 解像度 | モニター製造元の EDID（名前記述子の `monitorName` は同じ値だが別に隠している） |
 | `hardware.memory` のモジュール情報（シリアルを除く） | SMBIOS |
 | `hardware.network[]` の driverVersion / wifiBand / wifiStandard | アダプタが決める |
 | `hardware.os.*`（powerPlan を除く） | Windows の版・ビルド・ロケール・起動時刻 |
 | `hardware.storage[]` の model / firmware / driver / パーティション / fileSystem / letter | ドライブの製造元と Windows が決める |
-| `hardware.usb[]` の vendorId / productId / class / location / service / parentId | デバイスが決める。parentId はデバイスインスタンス id で、シリアル部分は内容除去が消す |
+| `hardware.usb[]` の vendorId / productId / class / location / service | デバイスとドライバが決める |
 | `hardware.audio[]` の formFactor / state、`hardware.battery` の chemistry / status | Windows の列挙値 / バッテリー |
 | 各 `schemaVersion`、SMART 属性名、ドライブ model | 定数・製造元 |
-| live の disk / gpu / nic の id と name、batteryState | 計測値の名札 |
+| live の disk / gpu の id と name、nic の id（GUID）、batteryState | 計測値の名札。NIC の name は隠す（上の表） |
 | 所見（observations）の id / messageKey / args / evidence | キー + 計測数値。args はドライブ名・プロセス名 |
 | プロセスのイメージ名（`name`） | 診断の対象そのもの |
 | `details.company` / `product` / `description` / `signature.signer` / `known.*` / `serviceNames[]` | ソフトの作者が書く版情報・証明書・カタログ文 |
@@ -78,7 +79,7 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 - `details.serviceNames[]` は残した（svchost の中身が診断になる）。
 - `details.description` / `product` / `company`（exe の版リソース）は残した。
 - 所見の `args.*`（ドライブ名・プロセス名）は残した。
-- NIC の GUID（`system.nics[].id`）と `usb[].parentId` は残した。
+- NIC の GUID（`system.nics[].id`）は残した。
 - 標準パスの判定（Windows / Program Files / ProgramData\Microsoft / AppData のみ）は推測。
 - 電源プランの日本語は標準 4 つだけ。OEM のプランは隠す。
 - `NT AUTHORITY` などは英語表記だけ。ローカライズされたアカウント名は隠れる。
@@ -128,13 +129,14 @@ That is why the live NIC name (`system.nics[].name`) is also in `BlankedPaths`.
 | Path | Evidence |
 |---|---|
 | `hardware.network[].details.description` | The connection name ("Tatsuki's Wi-Fi"); the owner can rename it in Windows. **Added now** |
-| `hardware.network[].name` | Adapter display name (setupapi friendly name / InterfaceAlias); renameable |
-| `summary.system.nics[].name` / `system.nics[].name` | Live NIC name (InterfaceAlias); renameable. **Added now** |
+| `hardware.network[].name` | The setupapi device name (the adapter's model name). Hidden since 0.7.6 and kept hidden (it is a model name, so this is protection of a conservative kind) |
+| `summary.system.nics[].name` / `system.nics[].name` | Live NIC name (InterfaceAlias), which its owner renames; `details.description` is the same InterfaceAlias. **Added now** |
 | `hardware.network[].ssid` / `macAddress` / `ipAddresses[]` / `dnsServers[]` | Identify the person's network and device |
 | `hardware.storage[].volumes[].label` | A drive label a person typed |
 | `hardware.audio[].name` / `details.adapter` | Windows builds the name from a Bluetooth / USB device name; renameable |
-| `hardware.displays[].details.monitorName` | A name set in the monitor's OSD |
+| `hardware.displays[].details.monitorName` | The EDID name descriptor (0xFC). It is the same value as `displays[].model`, which is kept, so hiding it protects nothing but does no harm; hidden since 0.7.6, so kept hidden |
 | `hardware.usb[].name` | USB product string (an iPhone is "Tatsuki's iPhone") |
+| `hardware.usb[].parentId` | The parent device's **name** (hub BusReportedName / DeviceDescription / FriendlyName) plus its VID/PID; not a device instance id. The same value as the parent's `usb[].name` shows up in the child, so it is hidden too. **Added now** |
 | `serialNumber` (board / chassis / system / displays / memory modules / storage, 6 places) | Unique to one unit |
 | `details.commandLine` (process) | May carry paths, user names, secrets |
 
@@ -144,7 +146,7 @@ That is why the live NIC name (`system.nics[].name`) is also in `BlankedPaths`.
 |---|---|---|
 | `hardware.os.powerPlan` | Balanced / High performance / Power saver / Ultimate Performance (and the 4 Japanese names) | A custom plan is named by its owner or an OEM tool |
 | `details.owner` (process) | `NT AUTHORITY\SYSTEM` / `LOCAL SERVICE` / `NETWORK SERVICE`, `NT SERVICE\*`, `Window Manager\DWM-n`, `Font Driver Host\UMFD-n`, or what was already turned into `<host>\<user>` / `<user>` | Another person's account name is hidden |
-| `details.path` (process) | Under `X:\Windows\`, `X:\Program Files\`, `X:\Program Files (x86)\`, `X:\ProgramData\Microsoft\`, `%USERPROFILE%\AppData\` | Any other folder was named by a person |
+| `details.path` (process) | Under `X:\Windows\`, `X:\Program Files\`, `X:\Program Files (x86)\`, `X:\ProgramData\Microsoft\`, `%USERPROFILE%\AppData\`; a path with a `..` segment is never stock | Any other folder was named by a person |
 
 #### Kept (main ones)
 
@@ -153,15 +155,15 @@ That is why the live NIC name (`system.nics[].name`) is also in `BlankedPaths`.
 | `hardware.board.*` (manufacturer / product / BIOS / chassis / system strings, not serials) | Written by the board maker in SMBIOS / BIOS; this is the diagnosis |
 | `hardware.cpu.*` | Model, vendor, socket from CPUID / SMBIOS |
 | `hardware.gpus[].*` | Model, vendor, driver version, PCI ids |
-| `hardware.displays[]` manufacturer / model / pnpId / resolutions | The monitor maker's EDID (the OSD name is hidden separately) |
+| `hardware.displays[]` manufacturer / model / pnpId / resolutions | The monitor maker's EDID (the name descriptor, `monitorName`, holds the same value but is hidden separately) |
 | `hardware.memory` module facts (not serials) | SMBIOS |
 | `hardware.network[]` driverVersion / wifiBand / wifiStandard | Decided by the adapter |
 | `hardware.os.*` (except powerPlan) | Windows edition, build, locale, boot time |
 | `hardware.storage[]` model / firmware / driver / partitions / fileSystem / letter | The drive maker and Windows |
-| `hardware.usb[]` vendorId / productId / class / location / service / parentId | Decided by the device; parentId is a device instance id whose serial part the content pass removes |
+| `hardware.usb[]` vendorId / productId / class / location / service | Decided by the device and its driver |
 | `hardware.audio[]` formFactor / state, `hardware.battery` chemistry / status | Windows enums / the battery |
 | Every `schemaVersion`, SMART attribute names, drive model | Constants / the maker |
-| Live disk / gpu / nic ids and names, batteryState | Labels of measurements |
+| Live disk / gpu ids and names, NIC id (GUID), batteryState | Labels of measurements; the NIC name is hidden (table above) |
 | Observation id / messageKey / args / evidence | A key plus measured numbers; args are drive and process names |
 | A process's image name (`name`) | What a diagnosis is about |
 | `details.company` / `product` / `description` / `signature.signer` / `known.*` / `serviceNames[]` | Version info, certificate and catalog text written by the software's author |
@@ -172,7 +174,7 @@ That is why the live NIC name (`system.nics[].name`) is also in `BlankedPaths`.
 - `details.serviceNames[]` is kept (what a svchost hosts is the diagnosis).
 - `details.description` / `product` / `company` (the exe's version resource) are kept.
 - Observation `args.*` (drive and process names) are kept.
-- The NIC GUID (`system.nics[].id`) and `usb[].parentId` are kept.
+- The NIC GUID (`system.nics[].id`) is kept.
 - The stock-path rule (only Windows / Program Files / ProgramData\Microsoft / AppData) is a guess.
 - Only the 4 stock power plans are known in Japanese; OEM plans are hidden.
 - `NT AUTHORITY` etc. are English only, so localized account names are hidden.

@@ -49,15 +49,17 @@ public class ReportRedactionClassificationTests
         // ---- hidden: a person names it --------------------------------------------------------------------------------
         Hidden("The connection name (\"Tatsuki's Wi-Fi\"): Windows lets the owner rename it, and the adapter's own description is not what this holds.",
             "hardware.network[].details.description");
-        Hidden("The adapter name an owner renames (setupapi friendly name / InterfaceAlias).",
+        Hidden("network[].name is the setupapi device name (the adapter's model name); the live nics[].name is the InterfaceAlias a person renames. Both are hidden (the setupapi name is the adapter model and is conservative, the alias is the part a person renames).",
             "hardware.network[].name", "summary.system.nics[].name", "system.nics[].name");
         Hidden("The Wi-Fi network name, MAC address and addresses identify a person's network and device.",
             "hardware.network[].ssid", "hardware.network[].macAddress", "hardware.network[].ipAddresses[]", "hardware.network[].dnsServers[]");
         Hidden("A drive label a person typed.", "hardware.storage[].volumes[].label");
         Hidden("The endpoint name Windows builds from a Bluetooth or USB device name, and the audio adapter name.",
             "hardware.audio[].name", "hardware.audio[].details.adapter");
-        Hidden("The monitor name a person set in its OSD, and a USB product string (an iPhone is \"Tatsuki's iPhone\").",
-            "hardware.displays[].details.monitorName", "hardware.usb[].name");
+        Hidden("A USB product string (an iPhone is \"Tatsuki's iPhone\"), and the name of the device a USB device hangs from: parentId is that parent's name plus its VID/PID, not an instance id.",
+            "hardware.usb[].name", "hardware.usb[].parentId");
+        Hidden("The monitor's EDID name descriptor (0xFC). It is the same value as displays[].model, which stays, so hiding it is meaningless as protection but harmless (kept hidden: it was hidden in 0.7.6).",
+            "hardware.displays[].details.monitorName");
         Hidden("A serial number belongs to one unit.",
             "hardware.board.serialNumber", "hardware.board.details.chassis.serialNumber", "hardware.board.details.system.serialNumber",
             "hardware.displays[].details.serialNumber", "hardware.memory.modules[].serialNumber", "hardware.storage[].serialNumber");
@@ -94,8 +96,8 @@ public class ReportRedactionClassificationTests
         Kept("The drive's model, firmware, driver and partition facts; a file system and a drive letter are Windows's.", "hardware.storage[]",
             "model", "firmware", "partitionStyle", "details.driverVersion", "details.mediaType", "details.partitions[].style",
             "details.partitions[].type", "volumes[].fileSystem", "volumes[].letter");
-        Kept("USB ids and class come from the device; parentId is a device instance id (its serial part is cleaned by the content pass).",
-            "hardware.usb[]", "vendorId", "productId", "manufacturer", "parentId", "details.class", "details.location", "details.service");
+        Kept("USB ids and class come from the device and its driver (the parent's name is hidden with parentId).",
+            "hardware.usb[]", "vendorId", "productId", "manufacturer", "details.class", "details.location", "details.service");
         Kept("The endpoint's state and form factor are Windows enums as text.", "hardware.audio[]", "details.formFactor", "details.state");
         Kept("Battery chemistry and status come from the battery.", "hardware.battery", "details.chemistry", "details.status");
         Kept("Schema versions are constants.", string.Empty, "schemaVersion", "hardware.schemaVersion", "summary.schemaVersion", "storage.schemaVersion");
@@ -138,6 +140,25 @@ public class ReportRedactionClassificationTests
             + "KeptWhenKnown), then add them to the table and to docs/REDACTION.md: " + string.Join(", ", unclassified));
         var stale = Table.Keys.Except(found).ToList();
         Assert.True(stale.Count == 0, "These classified fields no longer exist in the models: " + string.Join(", ", stale));
+    }
+
+    private sealed record UntypedObject(string Label, object? Extra);
+
+    private sealed record UntypedNode(string Label, JsonNode? Extra);
+
+    private sealed record UntypedElement(string Label, System.Text.Json.JsonElement? Extra);
+
+    private sealed record UntypedList(string Label, IReadOnlyList<object> Extras);
+
+    [Theory]
+    [InlineData(typeof(UntypedObject))]
+    [InlineData(typeof(UntypedNode))]
+    [InlineData(typeof(UntypedElement))]
+    [InlineData(typeof(UntypedList))]
+    public void A_field_of_an_untyped_kind_fails_the_walk_instead_of_being_skipped(Type model)
+    {
+        var failure = Assert.Throws<InvalidOperationException>(() => ReportFieldWalker.StringPaths(model));
+        Assert.Contains("extra", failure.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
