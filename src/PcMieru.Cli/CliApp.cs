@@ -266,7 +266,7 @@ public static class CliApp
         }
     }
 
-    /// <summary>--lang ja|en is accepted anywhere before a literal "--" and removed from the arguments.</summary>
+    /// <summary>--lang ja|en (or qps, the pseudo-locale; a language that is not provided yet is refused with a reason) is accepted anywhere before a literal "--" and removed from the arguments.</summary>
     private static (Language Language, List<string> Remaining) ExtractLanguage(string[] args, Language language)
     {
         var rest = new List<string>(args.Length);
@@ -293,12 +293,9 @@ public static class CliApp
                 continue;
             }
 
-            language = value.ToLowerInvariant() switch
-            {
-                "ja" => Language.Ja,
-                "en" => Language.En,
-                _ => throw new ArgException("option '--lang' must be ja or en"),
-            };
+            language = Strings.CheckSelectable(value, allowPseudo: true, out var chosen) is { } problem
+                ? throw new ArgException("option '--lang' " + problem)
+                : chosen;
         }
 
         return (language, rest);

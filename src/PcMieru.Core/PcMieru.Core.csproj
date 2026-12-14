@@ -11,6 +11,11 @@
     <ProjectReference Include="..\PcMieru.Wire\PcMieru.Wire.csproj" />
   </ItemGroup>
 
+  <!-- Translations of the languages that are not in the C# string table (Localization/Strings.cs): one UTF-8 JSON per language, read by TranslationOverlay. Empty stubs until the language ships. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\i18n\*.json" LogicalName="PcMieru.Core.i18n.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="PcMieru.Core.Tests" />
     <InternalsVisibleTo Include="PcMieru.Gui.Tests" />
