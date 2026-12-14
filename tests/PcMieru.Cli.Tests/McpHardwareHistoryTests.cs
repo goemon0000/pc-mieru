@@ -284,8 +284,8 @@ public class McpHardwareHistoryTests
         var result = await McpRun.HardwareHistoryToolAsync(stub, CpuClock, redact: serverRedacts, historyRedactor: Alice);
 
         Assert.True(IsError(result));
-        Assert.Contains("InvalidOperationException", Text(result), StringComparison.Ordinal);
-        Assert.Contains("%USERPROFILE%", Text(result), StringComparison.Ordinal);
+        // 12-15: the type of the exception only (one rule for every tool); the message, with its path, is dropped whole.
+        Assert.Equal("InvalidOperationException", Text(result));
         Assert.DoesNotContain("alice", Text(result), StringComparison.OrdinalIgnoreCase);
         Assert.Null(result["structuredContent"]);
     }

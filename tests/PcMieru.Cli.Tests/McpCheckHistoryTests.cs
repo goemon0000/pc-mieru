@@ -689,10 +689,10 @@ public class McpCheckHistoryTests
 
         Assert.True(IsError(result), result.ToJsonString());
         var text = Text(result);
-        Assert.StartsWith("IOException: ", text, StringComparison.Ordinal);
+        // 12-15: the text of an error is the type of the exception only (one rule for every tool); the message is dropped whole.
+        Assert.Equal("IOException", text);
         Assert.DoesNotContain("alice", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("192.168.1.20", text, StringComparison.Ordinal);
-        Assert.Contains("<ip>", text, StringComparison.Ordinal);
         Assert.Null(result["structuredContent"]);
     }
 
@@ -704,7 +704,7 @@ public class McpCheckHistoryTests
         var result = await McpRun.HistoryToolAsync(stub, Args(CheckSamples.Id(1)), redact: false, historyRedactor: Alice);
 
         Assert.True(IsError(result), result.ToJsonString());
-        Assert.StartsWith("UnauthorizedAccessException: ", Text(result), StringComparison.Ordinal);
+        Assert.Equal("UnauthorizedAccessException", Text(result));
         Assert.DoesNotContain("alice", Text(result), StringComparison.OrdinalIgnoreCase);
     }
 

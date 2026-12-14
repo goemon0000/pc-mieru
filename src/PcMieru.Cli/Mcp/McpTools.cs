@@ -77,7 +77,7 @@ internal sealed class McpTools
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
         IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null,
-        IReadOnlyWindowsDefender? defender = null)
+        IReadOnlyWindowsDefender? defender = null, bool redactionEnabled = true, TimeSpan? serialReadLimit = null)
     {
         var displayTool = new DisplayProtectionTool(displayProtection);
         var timelineTool = new WindowsCrashTimelineTool(crashTimeline, historyRedactor);
@@ -146,16 +146,37 @@ internal sealed class McpTools
                 {
                     var a = new ToolArgs(args, "category");
                     var category = a.Enum<HardwareCategory>("category") ?? HardwareCategory.All;
+                    // The redactor learns the serials from the tree it hides. A narrowed tree has only one category's, so a serial of another
+                    // category copied into this one would stay: the serials of the categories that hold one are read too, started together with
+                    // the asked one (not all of them: the gpu read waits for the sensor host, about a second). The provider keeps what it read,
+                    // so a later call costs nothing. --no-redact hides nothing, so it reads nothing extra. A read that fails or runs past the limit
+                    // does not fail the call: the text values of the answer are hidden whole and the answer says so (the same way as the
+                    // hardware details: hide, do not guess).
+                    var extra = redactionEnabled && category != HardwareCategory.All
+                        ? ReadOtherSerialsAsync(insights, category, serialReadLimit ?? SerialReadLimit, ct)
+                        : null;
                     var node = PcMieruJson.ToNode(await insights.GetHardwareAsync(category, ct).ConfigureAwait(false));
-                    if (category != HardwareCategory.All && node is not null)
+                    if (extra is null)
                     {
-                        // The redactor learns the serials from the tree it hides. A narrowed tree has only one category's, so a serial of another
-                        // category copied into this one would stay. The serials are therefore also taken from the categories that hold one (not all:
-                        // the gpu read waits for the sensor host, about a second). The provider keeps what it read, so a later call costs nothing.
-                        // If one of those reads fails the call fails with it, and nothing is returned.
-                        var others = SerialMatcher.HardwareSerialCategories.Except([category]).ToArray();
-                        var infos = await Task.WhenAll(others.Select(c => insights.GetHardwareAsync(c, ct))).ConfigureAwait(false);
-                        SerialMatcher.WithSerialsFrom(node, new JsonArray(infos.Select(i => PcMieruJson.ToNode(i)).ToArray()));
+                        return node;
+                    }
+
+                    var others = await extra.ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (node is not null)
+                    {
+                        if (others.Failed.Count == 0)
+                        {
+                            SerialMatcher.WithSerialsFrom(node, others.Sources);
+                        }
+                        else
+                        {
+                            HideTextValues(node);
+                            if (node is JsonObject answer)
+                            {
+                                answer[SerialNoteKey] = SerialNote(others.Failed);
+                            }
+                        }
                     }
 
                     return node;
@@ -316,6 +337,96 @@ internal sealed class McpTools
         return [.. kinds];
     }
 
+    /// <summary>How long get_hardware waits for the extra reads of the serials. A read that does not stop when asked cannot be cancelled, so it is left behind.</summary>
+    internal static readonly TimeSpan SerialReadLimit = TimeSpan.FromSeconds(8);
+
+    /// <summary>The key of the note get_hardware adds when it could not read the serials of the other categories.</summary>
+    internal const string SerialNoteKey = "redactionNote";
+
+    internal static string SerialNote(IReadOnlyList<HardwareCategory> failed) =>
+        "Every text value of this answer is hidden: the serial numbers of the other hardware categories ("
+        + string.Join(", ", failed.Select(static c => c.ToString().ToLowerInvariant()))
+        + ") could not be read, so a copy of one could not be found. Call again.";
+
+    /// <summary>
+    /// Reads the categories that hold a serial, other than <paramref name="category"/>, together. Never throws: a failed, cancelled or slow read is said
+    /// in the list of those that failed. The read is not asked to stop at the limit: the task is left to finish by itself.
+    /// </summary>
+    private static async Task<(JsonArray Sources, IReadOnlyList<HardwareCategory> Failed)> ReadOtherSerialsAsync(
+        IReadOnlyInsights insights, HardwareCategory category, TimeSpan limit, CancellationToken ct)
+    {
+        var others = SerialMatcher.HardwareSerialCategories.Where(c => c != category).ToArray();
+        var reads = others.Select(c => ReadOneAsync(c)).ToArray();
+        var done = await Task.WhenAll(reads).ConfigureAwait(false);
+        var sources = new JsonArray();
+        var failed = new List<HardwareCategory>();
+        for (var i = 0; i < others.Length; i++)
+        {
+            if (done[i] is { } node)
+            {
+                sources.Add(node);
+            }
+            else
+            {
+                failed.Add(others[i]);
+            }
+        }
+
+        return (sources, failed);
+
+        async Task<JsonNode?> ReadOneAsync(HardwareCategory other)
+        {
+            try
+            {
+                // started on the pool so that a read that blocks before it returns a task cannot hold up the asked category
+                var read = Task.Run(() => insights.GetHardwareAsync(other, ct), CancellationToken.None);
+                return PcMieruJson.ToNode(await read.WaitAsync(limit, ct).ConfigureAwait(false));
+            }
+            catch (Exception)
+            {
+                // an exception message can carry the serial itself: it is not kept, only that this category could not be read
+                // (the caller's own cancellation is looked at after, where the answer is made)
+                return null;
+            }
+        }
+    }
+
+    /// <summary>Every text value of the tree (anything that is written as a JSON string: a date and a name of a state too) replaced by the placeholder. Keys, numbers, flags and the shape stay.</summary>
+    private static void HideTextValues(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject members:
+                foreach (var (key, child) in members.ToArray())
+                {
+                    if (child is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String)
+                    {
+                        members[key] = SimpleRedactor.Placeholder;
+                    }
+                    else
+                    {
+                        HideTextValues(child);
+                    }
+                }
+
+                break;
+            case JsonArray items:
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (items[i] is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String)
+                    {
+                        items[i] = SimpleRedactor.Placeholder;
+                    }
+                    else
+                    {
+                        HideTextValues(items[i]);
+                    }
+                }
+
+                break;
+        }
+    }
+
     public IReadOnlyList<McpTool> All { get; }
 
     /// <summary>
@@ -374,8 +485,8 @@ internal sealed class McpTools
         catch (Exception ex) when (ex is not (ToolException or OperationCanceledException or OutOfMemoryException))
         {
             // Anything else from the history (a fault of the reader, an I/O error with a path in its message) would reach the server's catch-all
-            // and be redacted only by the server's own setting. This tool's text is always redacted.
-            throw new ToolException(redactor.RedactText(ex.GetType().Name + ": " + ex.Message));
+            // and be redacted only by the server's own setting. This tool's text is always redacted, and carries the type of the fault only.
+            throw new ToolException(redactor.RedactText(ex.GetType().Name));
         }
     }
 
@@ -426,8 +537,8 @@ internal sealed class McpTools
         catch (Exception ex) when (ex is not (ToolException or OperationCanceledException or OutOfMemoryException))
         {
             // A fault of the live source or the store would reach the server's catch-all and be redacted only by the server's own setting.
-            // This tool's text is always redacted, and never carries the text of a driver or Windows error.
-            throw new ToolException(redactor.RedactText(ex.GetType().Name + ": " + ex.Message));
+            // This tool's text is always redacted, and never carries the text of a driver or Windows error (the type of the fault only).
+            throw new ToolException(redactor.RedactText(ex.GetType().Name));
         }
     }
 

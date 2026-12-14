@@ -69,6 +69,7 @@ public sealed class McpServer
     /// <paramref name="partyView"/> null (tests that do not ask for the game) is a view with no save, never the real one of this user.
     /// <paramref name="gpuOffered"/> null is the product (the gate in CheckFeatures); a test may pass true or false to see either surface.
     /// <paramref name="hardwareHistory"/> null (tests that do not ask for live values) is a history with nothing in it, never the real one.
+    /// <paramref name="serialReadLimit"/> is how long get_hardware of one category waits for the reads of the other categories' serials (null: 8 seconds).
     /// </summary>
     internal McpServer(IReadOnlyInsights insights, IRedactor redactor, string version, IReadOnlyCheckHistory history, TimeSpan callTimeout,
         IRedactor? historyRedactor = null, IReadOnlyPartyView? partyView = null, bool? gpuOffered = null,
@@ -76,7 +77,7 @@ public sealed class McpServer
         IReadOnlyHardwareHistory? hardwareHistory = null, IReadOnlyWindowsCrashTimeline? crashTimeline = null,
         IReadOnlyWindowsReliability? reliability = null, IReadOnlyWindowsFailures? failures = null,
         IReadOnlyWindowsBootDurations? bootDurations = null, IReadOnlyWindowsStartup? startup = null,
-        IReadOnlyWindowsDefender? defender = null)
+        IReadOnlyWindowsDefender? defender = null, TimeSpan? serialReadLimit = null)
     {
         _callTimeout = callTimeout;
         _redactor = redactor;
@@ -85,10 +86,10 @@ public sealed class McpServer
         var view = partyView ?? new NoPartyView();
         var liveHistory = hardwareHistory ?? new NoHardwareHistory();
 
-        // The product never passes the gate: McpTools takes it from CheckFeatures. A test may offer or withhold gpu to see either surface.
-        _tools = gpuOffered is { } offered
-            ? new McpTools(insights, history, _alwaysRedactor, view, offered, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures, bootDurations, startup, defender)
-            : new McpTools(insights, history, _alwaysRedactor, view, hardwareDetails, displayProtection, liveHistory, crashTimeline, reliability, failures, bootDurations, startup, defender);
+        // The product never passes the gate: it is CheckFeatures' own. A test may offer or withhold gpu to see either surface.
+        // get_hardware reads the serials of the other categories only when this server redacts (--no-redact hides nothing, so it reads nothing).
+        _tools = new McpTools(insights, history, _alwaysRedactor, view, gpuOffered ?? CheckFeatures.GpuLoadOpen, hardwareDetails, displayProtection, liveHistory,
+            crashTimeline, reliability, failures, bootDurations, startup, defender, redactor.Enabled, serialReadLimit);
     }
 
     /// <summary>Serves until the input ends (the client closed stdin) or <paramref name="ct"/> is cancelled.</summary>
@@ -523,7 +524,7 @@ public sealed class McpServer
                 : adminGuidance ? "Windows administrator guidance could not be prepared"
                 : diagnostic ? "Windows reliability could not be read"
                 : display ? "display protection could not be read; call again"
-                : details ? "hardware details could not be read; call again" : ex.GetType().Name + ": " + ex.Message);
+                : details ? "hardware details could not be read; call again" : ex.GetType().Name);
         }
         finally
         {
