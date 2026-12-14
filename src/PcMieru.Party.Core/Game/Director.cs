@@ -393,7 +393,7 @@ public sealed class Director
             var (o, ol) = _levelUps[lead == 0 ? 1 : 0];
             string name = DisplayName(o.CharacterId, lang);
             if (lang == "en" && name.StartsWith("The ", StringComparison.Ordinal)) name = "the " + name[4..];
-            line += (lang == "en" ? ", " : "・") + name + $" Lv.{ol}";
+            line += (lang == "en" ? ", " : "・") + name + $" Lv.{ol}"; // i18n-ok: symbol
         }
         else if (others > 1)
             line += lang == "en" ? $", and {others} others" : $"・ほか{others}名";

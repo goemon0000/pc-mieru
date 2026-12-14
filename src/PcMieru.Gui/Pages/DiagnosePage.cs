@@ -21,8 +21,8 @@ internal sealed class DiagnosePage : PageBase
     private readonly ComboBox _duration = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "diagnoseDuration", Width = 110 };
     private readonly Button _start = new() { AutoSize = true, Name = "diagnoseStart" };
     private readonly ToggleButton _viewPreview = new() { Name = "diagnoseViewPreview" };
-    private readonly ToggleButton _viewMarkdown = new() { Name = "diagnoseViewMarkdown", Text = "Markdown" };
-    private readonly ToggleButton _viewJson = new() { Name = "diagnoseViewJson", Text = "JSON" };
+    private readonly ToggleButton _viewMarkdown = new() { Name = "diagnoseViewMarkdown", Text = "Markdown" }; // i18n-ok: protocol
+    private readonly ToggleButton _viewJson = new() { Name = "diagnoseViewJson", Text = "JSON" }; // i18n-ok: protocol
     private readonly FlowLayoutPanel _views = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Name = "diagnoseViews" };
     private readonly CheckBox _redact = new() { AutoSize = true, Name = "diagnoseRedact", Checked = true };
     private readonly Button _copy = new() { AutoSize = true, Enabled = false, Name = "diagnoseCopy" };

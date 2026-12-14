@@ -24,7 +24,7 @@ internal static class Program
             }
             else
             {
-                MessageBox.Show(problem, "PCMieru", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(problem, "PCMieru", MessageBoxButtons.OK, MessageBoxIcon.Error); // i18n-ok: brand
             }
 
             return 1;

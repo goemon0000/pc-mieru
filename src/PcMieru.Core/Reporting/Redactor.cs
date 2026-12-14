@@ -106,7 +106,7 @@ public sealed partial class SimpleRedactor : IRedactor
     private static readonly HashSet<string> StockPowerPlans = new(StringComparer.OrdinalIgnoreCase)
     {
         "Balanced", "High performance", "Power saver", "Ultimate Performance",
-        "バランス", "高パフォーマンス", "省電力", "究極のパフォーマンス",
+        "バランス", "高パフォーマンス", "省電力", "究極のパフォーマンス", // i18n-ok: os-name
     };
 
     /// <summary>

@@ -964,7 +964,7 @@ public sealed class AdventureEngine
         var names = new List<string>(3);
         foreach (var id in eq)
             if (_book.Item(id) is { } it) names.Add(lang == "en" ? WithoutArticle(it.Name.En) : it.Name.For(lang));
-        return string.Join(lang == "en" ? ", " : "・", names);
+        return string.Join(lang == "en" ? ", " : "・", names); // i18n-ok: symbol
     }
 
     /// <summary>英語の道具名は文中に置くため冠詞付きで持っている。一覧では外す。</summary>

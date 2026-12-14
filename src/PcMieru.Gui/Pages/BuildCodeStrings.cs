@@ -134,10 +134,10 @@ internal static class BuildCodeText
     }
 
     /// <summary>The mark that starts a line of a list: "・" in Japanese, "• " (with its space) in English.</summary>
-    public static string Bullet => Strings.Current == Language.Ja ? "・" : "• ";
+    public static string Bullet => Strings.Current == Language.Ja ? "・" : "• "; // i18n-ok: symbol
 
     /// <summary>What stands between the details of a part: " ・ " in Japanese, " · " in English.</summary>
-    public static string DetailSeparator => Strings.Current == Language.Ja ? " ・ " : " · ";
+    public static string DetailSeparator => Strings.Current == Language.Ja ? " ・ " : " · "; // i18n-ok: symbol
 
     /// <summary>The name of a storage interface as it is written on the box: NVMe, SATA, USB; one that has no usual spelling is upper-cased.</summary>
     public static string TypeName(string type) => type.ToLowerInvariant() switch

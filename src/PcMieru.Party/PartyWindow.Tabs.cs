@@ -191,7 +191,7 @@ internal sealed partial class PartyWindow
                 GroupName = "PartyTabs",
                 Style = (Style)FindResource("TabButton"),
                 IsChecked = tab == _tab,
-                ToolTip = $"{TabTitle(tab)}  (Ctrl+{i + 1})\n{Strings.TabsTip}",
+                ToolTip = $"{TabTitle(tab)}  (Ctrl+{i + 1})\n{Strings.TabsTip}", // i18n-ok: symbol
             };
             AutomationProperties.SetName(b, TabTitle(tab));
             b.Click += (_, _) => SelectTab(MenuMap.Toggle(_tab, tab));
@@ -272,7 +272,7 @@ internal sealed partial class PartyWindow
         SettingsStack.Children.Add(Heading(Strings.LanguageHeader));
         var lang = Row();
         // 言語は 2 択の切り替えだが、欄では「いまどちらか」が見える形にする
-        foreach (var (code, name) in new[] { ("ja", "日本語"), ("en", "English") })
+        foreach (var (code, name) in new[] { ("ja", "日本語"), ("en", "English") }) // i18n-ok: brand
         {
             var b = new RadioButton { Content = name, Style = (Style)FindResource("OptionToggle"), IsChecked = Strings.Lang == code };
             b.Click += (_, _) => { if (Strings.Lang != code) Execute(MenuCommand.Language); else RefreshSettings(); };
@@ -334,7 +334,7 @@ internal sealed partial class PartyWindow
             var row = Row();
             row.Children.Add(new TextBlock
             {
-                Text = $"GPU{slot}  {name}  {memory}  {state}", FontSize = 11, Margin = new Thickness(0, 0, 6, 0),
+                Text = $"GPU{slot}  {name}  {memory}  {state}", FontSize = 11, Margin = new Thickness(0, 0, 6, 0), // i18n-ok: symbol
                 VerticalAlignment = VerticalAlignment.Center, Foreground = (System.Windows.Media.Brush)FindResource("Accent"),
             });
             if (r.Retired)
