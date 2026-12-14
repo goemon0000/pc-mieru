@@ -20,6 +20,8 @@ internal sealed partial class SettingsPage : PageBase
     private readonly ComboBox _netUnit = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "settingsNetUnit" };
     private readonly CheckBox _onTop = new() { AutoSize = true, Name = "settingsOnTop" };
     private readonly CheckBox _netAutostart = new() { AutoSize = true, Name = "settingsNetAutostart" };
+    private readonly CheckBox _adminAlways = new() { AutoSize = true, Name = "settingsAdminAlways" };
+    private readonly ToneLabel _adminList = new() { AutoSize = true, Name = "settingsAdminList" };
     private readonly Label _about = new() { AutoSize = true, Name = "settingsAbout" };
     private readonly ToneLabel _privacy = new() { AutoSize = true, Name = "settingsPrivacy" };
     private readonly ToolTip _tips = new() { ShowAlways = true };
@@ -63,6 +65,13 @@ internal sealed partial class SettingsPage : PageBase
         AddWide(grid, _netAutostart, 7);
         BuildLogonRow(grid, 8);
         var next = BuildUpdateSection(grid, 9);
+        AddWide(grid, _adminAlways, next);
+        _adminList.SetTone(CellTone.Dim);
+        _adminList.MaximumSize = new Size(Px(640), 0);
+        _adminList.Margin = new Padding(0, 0, 0, Px(14));
+        grid.Controls.Add(_adminList, 0, next + 1);
+        grid.SetColumnSpan(_adminList, 2);
+        next += 2;
         _about.Margin = new Padding(0, Px(20), 0, Px(4));
         _privacy.Margin = new Padding(0, 0, 0, 0);
         _privacy.SetTone(CellTone.Dim);
@@ -83,6 +92,7 @@ internal sealed partial class SettingsPage : PageBase
         _netUnit.TabIndex = 5;
         _onTop.TabIndex = 6;
         _netAutostart.TabIndex = 7;
+        _adminAlways.TabIndex = 12;
         _interval.SelectedIndexChanged += (_, _) =>
         {
             if (!_filling && _interval.SelectedIndex >= 0)
@@ -139,6 +149,13 @@ internal sealed partial class SettingsPage : PageBase
                 Context.SetNetMeterAutostart(_netAutostart.Checked);
             }
         };
+        _adminAlways.CheckedChanged += (_, _) =>
+        {
+            if (!_filling)
+            {
+                Context.SetAdminAlways(_adminAlways.Checked);
+            }
+        };
         context.NetworkUnitChanged += Sync;
         // The theme box follows the theme however it was changed (this box, a command-line option, the Windows setting in "Follow Windows", the smoke run's looks).
         context.Theme.Changed += OnThemeChanged;
@@ -163,6 +180,11 @@ internal sealed partial class SettingsPage : PageBase
     internal ComboBox NetUnitBox => _netUnit;
 
     internal CheckBox NetAutostartBox => _netAutostart;
+
+    /// <summary>The "always start as administrator" check box and the list of what administrator rights add (for the smoke run and tests).</summary>
+    internal CheckBox AdminAlwaysBox => _adminAlways;
+
+    internal ToneLabel AdminList => _adminList;
 
     /// <summary>The controls are brought back in line with the live state every time the page opens (the theme or language may have been changed by a switch, a command-line option or the status bar).</summary>
     public override void OnActivated()
@@ -206,6 +228,8 @@ internal sealed partial class SettingsPage : PageBase
             _netUnit.Items.Clear();
             _netUnit.Items.AddRange([.. NetworkUnits.All.Select(NetworkUnits.Label).Cast<object>()]);
             _netAutostart.Text = Strings.Get("gui.settings.netmeter.autostart");
+            _adminAlways.Text = Strings.Get("gui.settings.admin.always");
+            _adminList.Text = Strings.Get("gui.settings.admin.list");
             ApplyLogonLanguage();
             ApplyUpdateLanguage();
             ShowCurrent();
@@ -219,6 +243,7 @@ internal sealed partial class SettingsPage : PageBase
             _tips.SetToolTip(_textSize, Strings.Get("gui.settings.textsize.tip"));
             _tips.SetToolTip(_netUnit, Strings.Get("gui.settings.netunit.tip"));
             _tips.SetToolTip(_netAutostart, Strings.Get("gui.settings.netmeter.autostart.tip"));
+            _tips.SetToolTip(_adminAlways, Strings.Get("gui.settings.admin.always.tip"));
             _tips.SetToolTip(_pause, Strings.Get("gui.pause.tip"));
             _tips.SetToolTip(_onTop, Strings.Get("gui.settings.ontop.tip"));
         }
@@ -282,6 +307,7 @@ internal sealed partial class SettingsPage : PageBase
         _onTop.Checked = Context.Settings.AlwaysOnTop;
         _netUnit.SelectedIndex = Math.Max(0, Array.IndexOf(NetworkUnits.All, Context.Settings.NetworkUnit));
         _netAutostart.Checked = Context.Settings.NetMeterAutostart;
+        _adminAlways.Checked = Context.Settings.AdminAlways;
         ShowLogon();
         ShowUpdate();
     }
@@ -338,6 +364,10 @@ internal static class SettingsStrings
         new("gui.settings.netunit.tip", "ネットワークの速さの書き方です。「自動」は大きさに合わせて単位が変わり、「固定」はいつも同じ単位にそろえます。プロセス・パフォーマンス・概要のすべてに効きます", "How network speeds are written. Auto changes the unit to fit the size; fixed always uses the same unit. It applies to Processes, Performance and Overview"),
         new("gui.settings.netmeter.autostart", "起動時に通信量の計測を始める（管理者の確認が出ます）", "Start measuring network traffic when the app opens (asks for administrator permission)"),
         new("gui.settings.netmeter.autostart.tip", "オンにすると、PCミエルを開くたびに Windows の管理者の確認が出て、許可するとプロセスごとの通信量が計測されます。オフのままなら、プロセス画面の「通信量を計測」を押したときだけ計測します", "When on, Windows asks for administrator permission each time PC Mieru opens, and if you allow it, traffic is measured per process. When off, it is measured only after you press Measure network on the Processes page"),
+        new("gui.admin.hint", "管理者で起動すると読めます", "Readable when started as administrator"),
+        new("gui.settings.admin.always", "常に管理者で起動する（起動のたびに Windows の確認が出ます）", "Always start as administrator (Windows asks each time it starts)"),
+        new("gui.settings.admin.always.tip", "オンにすると、通常の権限で開いたときに PCミエル自身が管理者として開き直します。起動のたびに Windows の確認（UAC）が 1 回出ます。「いいえ」を選ぶと、通常の権限のまま開きます。元に戻すにはチェックを外します。次回の起動から効きます", "When on, PC Mieru that was opened with normal rights opens itself again as administrator. Windows (UAC) asks once each time it starts; if you answer No, it opens with normal rights. Uncheck to go back. It takes effect from the next start"),
+        new("gui.settings.admin.list", "管理者で起動すると増える項目\n・プロセスごとの通信量（計測のたびの確認が要らなくなります）\n・通常の権限では読めないディスクの健康状態（SMART）\n・プロセス・サービス・スタートアップの操作（その都度の確認が要らなくなります）\n管理者で開いている間は、自動更新と、更新が途中で止まったときの回復はできません。メモリのタイミングや温度など、ドライバが要るものは管理者でも読めません", "What you get when started as administrator\n- Network traffic per process (no prompt each time you measure)\n- The health (SMART) of disks that normal rights cannot read\n- Actions on processes, services and startup items (no prompt each time)\nWhile it is open as administrator, automatic update and the recovery of an interrupted update are not available. Anything that needs a driver, such as memory timings or temperatures, is not readable even as administrator"),
         new("gui.settings.ontop", "常に最前面に表示", "Always on top"),
         new("gui.settings.ontop.tip", "ほかのウィンドウの前に出したままにします", "Keeps this window in front of the others"),
         // The sign-in setting (DESIGN-C 3 item 5). "Parts Life" is the product's own name; the status lines say why the box is not simply on or off.

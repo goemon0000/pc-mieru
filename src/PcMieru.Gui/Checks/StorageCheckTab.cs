@@ -54,6 +54,8 @@ internal sealed class StorageCheckTab : RunCheckTab
         _elevate.Text = Strings.Get("gui.chk.sto.elevate");
         _tips.SetToolTip(_elevate, Strings.Get("gui.chk.sto.elevate.tip"));
         _notice.Text = Strings.Get("gui.chk.sto.denied");
+        // Why the disk was denied: Windows asks for administrator rights for a drive's health data (StorageHealthReader). Not shown to an elevated process.
+        _tips.SetToolTip(_notice, AdminHint.ForDeniedDisk(AdminHint.Elevated));
     }
 
     protected override void StateRefreshed(CheckKindState state)

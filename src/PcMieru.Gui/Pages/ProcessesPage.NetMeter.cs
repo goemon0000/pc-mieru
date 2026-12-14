@@ -19,7 +19,7 @@ internal sealed partial class ProcessesPage
         _meter.Enabled = button.Enabled;
         _meter.Visible = button.Visible;
         _meter.Image = button.Shield ? Shield() : null;
-        _tips.SetToolTip(_meter, NetMeterUi.ButtonTip(state));
+        _tips.SetToolTip(_meter, AdminHint.ForNetMeter(NetMeterUi.ButtonTip(state), state.Status));
     }
 
     /// <summary>

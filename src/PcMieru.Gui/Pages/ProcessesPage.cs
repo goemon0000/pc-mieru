@@ -240,7 +240,7 @@ internal sealed partial class ProcessesPage : PageBase
         _pane.FolderRequested += OpenSelectedFolder;
         _pane.WebRequested += SearchSelectedOnWeb;
         _pane.NetworkUnit = context.Settings.NetworkUnit;
-        _pane.NetworkMissingTip = value => NetMeterUi.MissingTip(Context.NetMeter.State, value);
+        _pane.NetworkMissingTip = value => AdminHint.ForNetMeter(NetMeterUi.MissingTip(Context.NetMeter.State, value), Context.NetMeter.State.Status);
         _meter.Click += (_, _) => OnMeterClick();
         context.NetMeter.StateChanged += OnMeterStateChanged;
         context.NetworkUnitChanged += OnNetworkUnitChanged;
@@ -1237,9 +1237,9 @@ internal sealed partial class ProcessesPage : PageBase
             ProcessColumn.Name => NameTip(p),
             ProcessColumn.Disk when !p.IoReadBytesPerSec.IsOk && !p.IoWriteBytesPerSec.IsOk => Fmt.MissingTip(p.IoReadBytesPerSec),
             ProcessColumn.Disk => Strings.Get("gui.proc.col.disk.hint"),
-            ProcessColumn.Network when !p.NetSendBytesPerSec.IsOk && !p.NetReceiveBytesPerSec.IsOk => NetMeterUi.MissingTip(Context.NetMeter.State, p.NetSendBytesPerSec),
-            ProcessColumn.NetSend when !p.NetSendBytesPerSec.IsOk => NetMeterUi.MissingTip(Context.NetMeter.State, p.NetSendBytesPerSec),
-            ProcessColumn.NetReceive when !p.NetReceiveBytesPerSec.IsOk => NetMeterUi.MissingTip(Context.NetMeter.State, p.NetReceiveBytesPerSec),
+            ProcessColumn.Network when !p.NetSendBytesPerSec.IsOk && !p.NetReceiveBytesPerSec.IsOk => AdminHint.ForNetMeter(NetMeterUi.MissingTip(Context.NetMeter.State, p.NetSendBytesPerSec), Context.NetMeter.State.Status),
+            ProcessColumn.NetSend when !p.NetSendBytesPerSec.IsOk => AdminHint.ForNetMeter(NetMeterUi.MissingTip(Context.NetMeter.State, p.NetSendBytesPerSec), Context.NetMeter.State.Status),
+            ProcessColumn.NetReceive when !p.NetReceiveBytesPerSec.IsOk => AdminHint.ForNetMeter(NetMeterUi.MissingTip(Context.NetMeter.State, p.NetReceiveBytesPerSec), Context.NetMeter.State.Status),
             ProcessColumn.Network => Strings.Get("gui.proc.col.network.hint"),
             ProcessColumn.NetSend or ProcessColumn.NetReceive => Strings.Get("gui.proc.col.netdir.hint"),
             ProcessColumn.Cpu when !p.CpuPercent.IsOk => Fmt.MissingTip(p.CpuPercent),

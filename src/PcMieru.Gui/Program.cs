@@ -41,6 +41,16 @@ internal static class Program
             return 0;
         }
 
+        // Opt-in "always start as administrator": a start with normal rights opens itself again elevated (one UAC prompt) and ends. Here, after the hand-off (which needs an elevated process
+        // anyway) and after an existing task-manager window was brought forward, and before the start-up mutex. Off (the default) = nothing below is called: the start is what it was.
+        if (options.SmokeOutput is null && options.MeasureOutput is null && !options.ForceFakes &&
+            AdminRelaunch.TryRelaunch(args, GuiIniFile.ReadAdminAlways(GuiIniFile.DefaultPath), PcMieru.Update.Transaction.ProcessElevation.IsElevated,
+                static name => Environment.GetEnvironmentVariable(name), new ShellRunasStarter(), Environment.ProcessPath, Environment.CurrentDirectory,
+                static line => System.Diagnostics.Trace.TraceWarning(line)))
+        {
+            return 0;
+        }
+
         // Serialize cold starts from the shortcuts until the first window is visible. A launch that cannot get the mutex in time (another one is stuck) starts anyway:
         // when this exe is the task manager, a frozen sibling must not leave the user with no window at all.
         using var taskManagerStartup = options.FromTaskManager ? OpenTaskManagerStartupMutex() : null;
