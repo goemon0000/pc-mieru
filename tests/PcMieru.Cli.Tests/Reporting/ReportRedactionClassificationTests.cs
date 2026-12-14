@@ -56,7 +56,8 @@ public class ReportRedactionClassificationTests
         Hidden("A drive label a person typed.", "hardware.storage[].volumes[].label");
         Hidden("The endpoint name Windows builds from a Bluetooth or USB device name, and the audio adapter name.",
             "hardware.audio[].name", "hardware.audio[].details.adapter");
-        Hidden("A USB product string (an iPhone is \"Tatsuki's iPhone\"), and the name of the device a USB device hangs from: parentId is that parent's name plus its VID/PID, not an instance id.",
+        Hidden("A USB product string (an iPhone is \"Tatsuki's iPhone\"), and the name of the device a USB device hangs from: parentId is that parent's name "
+            + "(FriendlyName, else DeviceDesc, else BusReportedName, else \"USB device\"), plus its VID/PID when it has them or \"on <controller name>\" when it has not; it is not an instance id.",
             "hardware.usb[].name", "hardware.usb[].parentId");
         Hidden("The monitor's EDID name descriptor (0xFC). It is the same value as displays[].model, which stays, so hiding it is meaningless as protection but harmless (kept hidden: it was hidden in 0.7.6).",
             "hardware.displays[].details.monitorName");
@@ -64,6 +65,12 @@ public class ReportRedactionClassificationTests
             "hardware.board.serialNumber", "hardware.board.details.chassis.serialNumber", "hardware.board.details.system.serialNumber",
             "hardware.displays[].details.serialNumber", "hardware.memory.modules[].serialNumber", "hardware.storage[].serialNumber");
         Hidden("The command line carries paths, user names and secrets.", "details.commandLine");
+
+        // ---- hidden: tells one machine from another (0.7.8) -----------------------------------------------------------
+        Hidden("A GPU's LUID (luid_0x..._0x...) is the adapter's id for this boot and the live summary's GPU id is that same text: no name, but it identifies one machine's card.",
+            "hardware.gpus[].luid", "summary.system.gpus[].id", "system.gpus[].id");
+        Hidden("A network card's id is its NetCfgInstanceId GUID: made once for that card in that Windows install, it names no person but tells one machine from another.",
+            "summary.system.nics[].id", "system.nics[].id");
 
         // ---- kept only when it has a known shape ----------------------------------------------------------------------
         table.Add("hardware.os.powerPlan", new Entry(Fate.KeptWhenKnown,
@@ -84,7 +91,7 @@ public class ReportRedactionClassificationTests
         Kept("The monitor maker's EDID: manufacturer, model, PnP id, resolutions (the OSD name is separate and hidden).", "hardware.displays[]",
             "manufacturer", "model", "gpuName", "currentResolution", "preferredResolution", "details.edidVersion", "details.inputType", "details.pnpId");
         Kept("The graphics card's model, vendor, driver, PCI ids: what a diagnosis needs.", "hardware.gpus[]",
-            "name", "vendor", "driverVersion", "driverDate", "luid", "pciId", "vbios",
+            "name", "vendor", "driverVersion", "driverDate", "pciId", "vbios",
             "details.driverProvider", "details.kind", "details.pciLocation", "details.subsystemId");
         Kept("Memory module and slot facts from SMBIOS (the serial number is hidden).", "hardware.memory",
             "details.eccType", "details.location", "modules[].slot", "modules[].formFactor", "modules[].manufacturer", "modules[].partNumber",
@@ -107,9 +114,9 @@ public class ReportRedactionClassificationTests
         // ---- kept: the live summary (also the MCP get_system_summary root) --------------------------------------------
         foreach (var root in new[] { "summary.", string.Empty })
         {
-            const string Live = "Live counters: drive model and letters, GPU model, engine type, NIC GUID, battery state.";
-            Kept(Live, root.TrimEnd('.'), "system.disks[].id", "system.disks[].name", "system.gpus[].id", "system.gpus[].name",
-                "system.gpus[].engines[].type", "system.nics[].id", "system.power.batteryState");
+            const string Live = "Live counters: drive number and model and letters, GPU model, engine type, battery state (the GPU and NIC ids are hidden above).";
+            Kept(Live, root.TrimEnd('.'), "system.disks[].id", "system.disks[].name", "system.gpus[].name",
+                "system.gpus[].engines[].type", "system.power.batteryState");
             Kept("A finding is a key plus arguments built from drive models and process names; the metric, unit and value are measured numbers.",
                 root.TrimEnd('.'), "observations[].id", "observations[].messageKey", "observations[].args.*",
                 "observations[].evidence[].metric", "observations[].evidence[].unit", "observations[].evidence[].value");
@@ -150,15 +157,67 @@ public class ReportRedactionClassificationTests
 
     private sealed record UntypedList(string Label, IReadOnlyList<object> Extras);
 
+    private sealed record UntypedEnumerable(string Label, System.Collections.IEnumerable Extras);
+
+    private sealed record UntypedIList(string Label, System.Collections.IList Extras);
+
+    private sealed record UntypedICollection(string Label, System.Collections.ICollection Extras);
+
+    private sealed record UntypedIDictionary(string Label, System.Collections.IDictionary Extras);
+
+    private sealed record UntypedHashtable(string Label, System.Collections.Hashtable Extras);
+
+    private sealed record Payload(string Text);
+
+    private sealed class PayloadConverter : System.Text.Json.Serialization.JsonConverter<Payload>
+    {
+        public override Payload? Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) => null;
+
+        public override void Write(System.Text.Json.Utf8JsonWriter writer, Payload value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value.Text);
+    }
+
+    private sealed record ConvertedObjectProperty(string Label, [property: System.Text.Json.Serialization.JsonConverter(typeof(PayloadConverter))] Payload Extra);
+
+    [System.Text.Json.Serialization.JsonConverter(typeof(PayloadConverter))]
+    private sealed record ConvertedObjectType(string Text);
+
+    private sealed record HoldsConvertedObjectType(string Label, ConvertedObjectType Extra);
+
+    private enum Shade { Light, Dark }
+
+    private sealed record ConvertedValueProperty(string Label,
+        [property: System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] Shade Extra);
+
+    private sealed record HoldsGuid(Guid Device, Guid? Partner, string Label);
+
     [Theory]
     [InlineData(typeof(UntypedObject))]
     [InlineData(typeof(UntypedNode))]
     [InlineData(typeof(UntypedElement))]
     [InlineData(typeof(UntypedList))]
+    [InlineData(typeof(UntypedEnumerable))]
+    [InlineData(typeof(UntypedIList))]
+    [InlineData(typeof(UntypedICollection))]
+    [InlineData(typeof(UntypedIDictionary))]
+    [InlineData(typeof(UntypedHashtable))]
+    [InlineData(typeof(ConvertedObjectProperty))]
+    [InlineData(typeof(HoldsConvertedObjectType))]
     public void A_field_of_an_untyped_kind_fails_the_walk_instead_of_being_skipped(Type model)
     {
         var failure = Assert.Throws<InvalidOperationException>(() => ReportFieldWalker.StringPaths(model));
         Assert.Contains("extra", failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_converter_on_a_value_type_is_not_untyped_because_a_number_or_a_token_is_not_free_text()
+    {
+        Assert.Equal(new[] { "label" }, ReportFieldWalker.StringPaths(typeof(ConvertedValueProperty)).ToArray());
+    }
+
+    [Fact]
+    public void A_Guid_field_is_listed_like_a_string_because_it_is_written_as_one_and_is_the_shape_of_an_id()
+    {
+        Assert.Equal(new[] { "device", "label", "partner" }, ReportFieldWalker.StringPaths(typeof(HoldsGuid)).ToArray());
     }
 
     [Fact]

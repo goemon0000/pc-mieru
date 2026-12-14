@@ -150,7 +150,7 @@
       "nics": [],
       "gpus": [
         {
-          "id": "gpu0",
+          "id": "\u003Credacted\u003E",
           "name": "GPU gpu0",
           "utilizationPercent": {
             "value": 100,
@@ -806,7 +806,7 @@
             "source": "fake"
           },
           "luid": {
-            "value": "luid_0x00000000_0x0000d1a2",
+            "value": "\u003Credacted\u003E",
             "status": "ok",
             "source": "fake"
           },

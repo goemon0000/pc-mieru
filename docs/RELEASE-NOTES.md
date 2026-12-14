@@ -4,6 +4,58 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.8
+
+0.7.7 の変更を含みます。
+
+**報告書（`pcmi report`・GUI の報告書・MCP の出力）で、その 1 台を特定できる識別子を、さらに伏せるようにしました。**
+
+- GPU の LUID（`hardware.gpus[].luid`、システム情報側の GPU の `id`）を伏せるようにしました。0.7.7 までは残っていました。
+- ネットワーク機器の GUID（システム情報側の NIC の `id`）を伏せるようにしました。0.7.7 の注では「残す」としていたものを、「伏せる」に改めました。
+- 所見の id や、GPU に名前が無いときの代わりの名前に LUID が入ることがあるため、文字列の中の `luid_0x…_0x…` の形も `luid_<id>` に置き換えるようにしました。GPU が 2 枚あると、伏せた後の所見 id は同じ文字になります（所見の種類と GPU 名は残ります）。
+- すでに伏せていたもの（変更なし）: SMBIOS のシリアル（system・baseboard・chassis）、メモリ・ストレージのシリアル、モニターの EDID シリアル、MAC アドレス、SSID・BSSID、IP。
+- 残すもの: メーカー・モデル・ベンダー名、プロセスのイメージ名、exe の版情報（会社名・製品名・説明・版）、署名者、ドライバ版、OS 版、BIOS の情報、USB の VID/PID。診断の本体で、1 台ごとには変わらない値として扱っています。
+- Windows のプロダクト ID・システム UUID・資産タグ・ボリュームのシリアルと GUID などは、報告書のモデルにその欄が無く、集めていません（モデルの定義で確かめました。一部は収集のコードも読みましたが、全項目ではありません）。
+- GUID の形を一括で伏せる規則は入れていません。チェック履歴の runId・パーティションの種類・デバイスのクラスなど、診断に要る GUID があるためです。
+- 伏せが減る変更はありません。手元の比較（この PC 1 台、`pcmi report` を伏せあり・なしで取ったもの）では、伏せたパスは 28 から 31 に増え、減ったものは 0 でした。
+- 内部の変更として、各識別子に目印の値を入れて、伏せなければ見えることと、伏せれば消えることを確かめる試験を足しました。分類表の試験の表も更新しました。試験の補助（`ReportFieldWalker`）は、総称でないコレクションや辞書、`Guid` の欄を見逃さないようにしました。
+- `usb[].parentId` の説明を、実装どおりに直しました（親の名前は FriendlyName、なければ DeviceDesc、なければ BusReportedName）。
+
+**確かめていないこと**
+
+- SKU（`board.details.system.skuNumber`）・version・partNumber などに、OEM がシリアルを入れていた場合は、そのまま残ります（型番として残す方針のため）（合成の値で確かめました。実在の OEM がそうしているかは未確認）。
+- 根の USB ハブの親（ホストコントローラー名）は、0.7.7 から伏せているため、どのコントローラーの下かは報告書から読めません。
+- GPU が 2 枚ある機械、GUI のコピー、MCP の `get_check_history`・`get_parts_life`・`get_hardware_history`・Windows* 系のツールの実機は、確かめていません。
+- 所見に GPU 温度のものが実機で出なかったため、所見 id に LUID が入る経路は、実機では確かめていません（合成データの試験のみ）。
+- `pcmi hw`・`health`・`proc`・`perf` の画面は、手元に出すだけで Redactor を通りません。
+- 0.7.7 以前に共有された報告書には、これらの識別子が残っている場合があります。
+
+### English
+
+Includes the changes of 0.7.7.
+
+**The report (`pcmi report`, the GUI report and the MCP output) now hides more identifiers that single out one machine.**
+
+- The GPU LUID (`hardware.gpus[].luid` and the GPU `id` on the system-information side) is now hidden. It was kept up to 0.7.7.
+- The network adapter GUID (the NIC `id` on the system-information side) is now hidden. The 0.7.7 notes said it was kept; this changes it to hidden.
+- A LUID can appear in an observation id, or in the stand-in name used when a GPU has no name, so the `luid_0x…_0x…` shape inside any string is also replaced with `luid_<id>`. With two GPUs, the observation ids look the same after redaction (the observation kind and the GPU name are kept).
+- Already hidden (unchanged): SMBIOS serials (system, baseboard, chassis), memory and storage serials, the monitor EDID serial, MAC addresses, SSID and BSSID, IP addresses.
+- Kept: maker, model and vendor names, process image names, the exe's version information (company, product, description, version), the signer, driver versions, OS version, BIOS information, USB VID/PID. These are the core of a diagnosis and are treated as values that do not differ per unit.
+- The Windows product id, system UUID, asset tag, volume serial and GUID and the like have no field in the report models and are not collected (checked in the model definitions; the collection code was read for some of them, not for all).
+- No rule hides every GUID-shaped value. Some GUIDs are needed for a diagnosis, such as the check-history run id, the partition type and the device class.
+- Nothing is hidden less than before. In a comparison on hand (this one PC, `pcmi report` taken with and without redaction), the number of hidden paths went from 28 to 31 and none became visible.
+- Internal change: a test now puts a marker value into each identifier and checks that it shows up without redaction and is gone with it. The classification test table is updated. The test helper (`ReportFieldWalker`) no longer misses non-generic collections, dictionaries and `Guid` fields.
+- The description of `usb[].parentId` now matches the implementation (the parent's name is FriendlyName, else DeviceDesc, else BusReportedName).
+
+**What was not checked**
+
+- If an OEM puts a serial into the SKU (`board.details.system.skuNumber`), version, partNumber or the like, it stays in the report, because these are kept by the owner's instruction (checked with synthetic values; whether any real OEM does this is not checked).
+- The parent of a root USB hub (the host controller name) has been hidden since 0.7.7, so the report no longer shows which controller a device is under.
+- A machine with two GPUs, the GUI copy, and a real machine for MCP `get_check_history`, `get_parts_life`, `get_hardware_history` and the Windows* tools were not checked.
+- No GPU temperature observation appeared on the real machine, so the path where a LUID enters an observation id was checked with synthetic data only.
+- The screens of `pcmi hw`, `health`, `proc` and `perf` only print locally and do not go through the Redactor.
+- Reports shared with 0.7.7 or earlier may still contain these identifiers.
+
 ## 0.7.7
 
 0.7.6 の変更を含みます。

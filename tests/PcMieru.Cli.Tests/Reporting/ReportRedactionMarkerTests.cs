@@ -24,6 +24,25 @@ public class ReportRedactionMarkerTests
     private const string CustomPlan = "ZZ-PLAN-QQ Tatsuki's plan";
     private const string OwnerMarker = "ZZ-OWNER-NAME-QQ";
 
+    // Machine identifiers (0.7.8): nobody names them, but each one tells this PC from another. The GUID, MAC and LUID are in the real form of the field
+    // (so a content rule that looks for a shape sees what it would see on a real machine), the serials in a plain unique spelling.
+    private const string BoardSerial = "ZZ-BOARDSN-QQ";
+    private const string SystemSerial = "ZZ-SYSTEMSN-QQ";
+    private const string ChassisSerial = "ZZ-CHASSISSN-QQ";
+    private const string MemorySerial = "ZZ-MEMSN-QQ";
+    private const string DiskSerial = "ZZ-DISKSN-QQ";
+    private const string EdidSerial = "ZZ-EDIDSN-QQ";
+    private const string Mac = "5a:b1:c2:d3:e4:f5";
+    private const string LuidText = "luid_0x0badf00d_0x5eed1e55";
+    private const string NicGuid = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+    private static readonly string[] MachineIdMarkers =
+        [BoardSerial, SystemSerial, ChassisSerial, MemorySerial, DiskSerial, EdidSerial, Mac, LuidText, NicGuid];
+
+    /// <summary>The distinctive pieces of the shaped ones, checked without regard to case (a hex id may come back upper-cased or cut in two).</summary>
+    private static readonly string[] MachineIdParts =
+        ["0badf00d", "5eed1e55", "7c9e6679", "e07fc1f90ae7", "b1:c2:d3", "b1-c2-d3", "b1c2d3"];
+
     private static readonly string[] DocumentMarkers =
         [NetDescription, NetName, Ssid, VolumeLabel, AudioName, AudioAdapter, UsbName, MonitorName, LiveNic, CustomPlan];
 
@@ -68,10 +87,36 @@ public class ReportRedactionMarkerTests
         var displays = hardware.Displays.Data!.Select(d => d with
         {
             Details = new DisplayDetails(
-                Ok("MONITOR\\FAKE1234"), Ok(0x1234), Ok("FAKE-DISPLAY-SERIAL"), Ok("1.4"), Ok(true), Ok(1), Ok(27.0),
+                Ok("MONITOR\\FAKE1234"), Ok(0x1234), Ok(EdidSerial), Ok("1.4"), Ok(true), Ok(1), Ok(27.0),
                 Ok("Digital"), Ok(8), Ok(MonitorName), Ok(48.0), Ok(165.0), Ok(false), Ok(false), Ok(0)),
         }).ToList();
         var os = hardware.Os.Data! with { PowerPlan = Ok(CustomPlan) };
+
+        // machine identifiers: every field a serial, MAC or LUID lives in
+        var board = hardware.Board.Data!;
+        var boardDetails = board.Details ?? new BoardDetails(
+            new SystemIdentity(Ok("Maker"), Ok("Product"), Ok("Family"), Ok("SKU"), Ok("1"), Ok("")),
+            new ChassisIdentity(Ok("Desktop"), Ok("Maker"), Ok("1"), Ok("")),
+            Ok("3.4"), Ok(16L), Ok("1.0"));
+        board = board with
+        {
+            SerialNumber = Ok(BoardSerial),
+            Details = boardDetails with
+            {
+                System = boardDetails.System with { SerialNumber = Ok(SystemSerial) },
+                Chassis = boardDetails.Chassis with { SerialNumber = Ok(ChassisSerial) },
+            },
+        };
+        var memory = hardware.Memory.Data! with { Modules = hardware.Memory.Data!.Modules.Select(m => m with { SerialNumber = Ok(MemorySerial) }).ToList() };
+        storage = storage.Select(d => d with { SerialNumber = Ok(DiskSerial) }).ToList();
+        network = network.Select(n => n with { MacAddress = Ok(Mac) }).ToList();
+        var gpus = hardware.Gpus.Data!.Select(g => g with { Luid = Ok(LuidText) }).ToList();
+        hardware = hardware with
+        {
+            Board = Ok(board),
+            Memory = Ok(memory),
+            Gpus = Ok<IReadOnlyList<GpuHardware>>(gpus),
+        };
         hardware = hardware with
         {
             Network = Ok<IReadOnlyList<NetworkAdapter>>(network),
@@ -81,8 +126,23 @@ public class ReportRedactionMarkerTests
             Displays = Ok<IReadOnlyList<DisplayDevice>>(displays),
             Os = Ok(os),
         };
-        var system = document.Summary.System with { Nics = document.Summary.System.Nics.Select(n => n with { Name = LiveNic }).ToList() };
-        return document with { Hardware = hardware, Summary = document.Summary with { System = system } };
+        var system = document.Summary.System with
+        {
+            Nics = document.Summary.System.Nics.Select(n => n with { Id = NicGuid, Name = LiveNic }).ToList(),
+            Gpus = document.Summary.System.Gpus.Select(g => g with { Id = LuidText }).ToList(),
+        };
+
+        // the GPU temperature finding carries the card's id in its own id, and the card's name when the driver gave none is its LUID text
+        var finding = new Observation(
+            "gpu.temperatureHigh:" + LuidText,
+            ObservationSeverity.Warning,
+            ObservationCertainty.Fact,
+            "gpu.temperatureHigh",
+            new Dictionary<string, string> { ["gpu"] = LuidText },
+            [new Evidence("gpu.temperatureC", "90", "C")],
+            []);
+        var summary = document.Summary with { System = system, Observations = document.Summary.Observations.Append(finding).ToList() };
+        return document with { Hardware = hardware, Summary = summary };
     }
 
     [Fact]
@@ -91,10 +151,176 @@ public class ReportRedactionMarkerTests
         // Guards the test itself: a marker that never reaches the output proves nothing when it is absent from the redacted one.
         var (builder, document) = await BuildMarkedAsync();
         var json = builder.RenderJson(document, redact: false).ToJsonString();
-        foreach (var marker in DocumentMarkers)
+        foreach (var marker in DocumentMarkers.Concat(MachineIdMarkers))
         {
             Assert.Contains(JsonEscape(marker), json, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task No_machine_identifier_survives_the_report_JSON()
+    {
+        var (builder, document) = await BuildMarkedAsync();
+        var json = builder.RenderJson(document, redact: true).ToJsonString();
+        AssertNoMarker(json, MachineIdMarkers);
+        AssertNoPart(json, MachineIdParts);
+    }
+
+    [Fact]
+    public async Task No_machine_identifier_survives_the_report_Markdown()
+    {
+        var (builder, document) = await BuildMarkedAsync();
+        foreach (var language in new[] { Language.En, Language.Ja })
+        {
+            var markdown = builder.RenderMarkdown(document, language, redact: true);
+            AssertNoMarker(markdown, MachineIdMarkers);
+            AssertNoPart(markdown, MachineIdParts);
+        }
+    }
+
+    [Fact]
+    public async Task No_machine_identifier_survives_the_MCP_paths_that_call_the_redactor_on_the_tree()
+    {
+        var (_, document) = await BuildMarkedAsync();
+        foreach (var node in new[] { PcMieruJson.ToNode(document)!, PcMieruJson.ToNode(document.Summary)!, PcMieruJson.ToNode(document.Hardware!)! })
+        {
+            var hidden = Redactor().RedactJson(node)!.ToJsonString();
+            AssertNoMarker(hidden, MachineIdMarkers);
+            AssertNoPart(hidden, MachineIdParts);
+        }
+    }
+
+    /// <summary>The same, through the real MCP server: a server given the marked machine answers get_report, get_hardware and get_system_summary.</summary>
+    [Fact]
+    public async Task No_machine_identifier_survives_the_real_MCP_tools_get_report_get_hardware_and_get_system_summary()
+    {
+        var (_, document) = await BuildMarkedAsync();
+        foreach (var (tool, arguments) in new[] { ("get_report", "{\"duration\":0}"), ("get_hardware", "{}"), ("get_system_summary", "{}") })
+        {
+            // one call per server: an observation (get_report) refuses to run beside another
+            var result = await CallAsync(document, tool, arguments, redact: true);
+            Assert.False((bool)result["isError"]!, tool + ": " + result.ToJsonString());
+            var text = result.ToJsonString();
+            Assert.True(text.Length > 200, tool + " is not an empty answer");
+            AssertNoMarker(text, MachineIdMarkers);
+            AssertNoPart(text, MachineIdParts);
+        }
+
+        // the markers do reach the tools when nothing is hidden: the test is not passing because the server never saw them
+        Assert.Contains(BoardSerial, (await CallAsync(document, "get_hardware", "{}", redact: false)).ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains(NicGuid, (await CallAsync(document, "get_system_summary", "{}", redact: false)).ToJsonString(), StringComparison.Ordinal);
+    }
+
+    private static async Task<JsonNode> CallAsync(ReportDocument document, string tool, string arguments, bool redact)
+    {
+        using var services = McpRun.Services(redact);
+        var messages = await McpRun.RunAsync(
+            new MarkedInsights(services.Insights, document),
+            services.Redactor,
+            McpRun.InitializeWith("2025-06-18"),
+            McpRun.Initialized,
+            McpRun.Call("c", tool, arguments));
+        return McpRun.Reply(messages, "c")["result"]!;
+    }
+
+    [Fact]
+    public void A_LUID_in_free_text_is_masked_wherever_it_sits_and_a_word_that_only_starts_like_one_is_not()
+    {
+        var redactor = Redactor();
+        Assert.DoesNotContain("0badf00d", redactor.RedactText("gpu.temperatureHigh:" + LuidText), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("0badf00d", redactor.RedactText("The GPU " + LuidText.ToUpperInvariant() + " is hot"), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("5eed1e55", redactor.RedactText("[" + LuidText + "]"), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("luid_0xzz_0x12", redactor.RedactText("luid_0xzz_0x12"));
+        Assert.Equal("xluid_0x0badf00d_0x5eed1e55x", redactor.RedactText("xluid_0x0badf00d_0x5eed1e55x"));
+    }
+
+    [Fact]
+    public void A_GUID_a_diagnosis_needs_is_not_hidden_by_its_shape_because_a_run_id_and_a_partition_type_are_GUIDs_too()
+    {
+        // This is why the Redactor has no content rule for GUIDs: the runId of a check run (the key get_check_history takes back), the type
+        // of a partition and a device class are all GUID-shaped and all are what a reader needs. The NIC id is hidden by its place instead.
+        const string runId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const string basicData = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
+        const string classGuid = "4d36e972-e325-11ce-bfc1-08002be10318";
+        var node = new JsonObject
+        {
+            ["runId"] = runId,
+            ["details"] = new JsonObject { ["partitions"] = new JsonArray(new JsonObject { ["type"] = basicData }) },
+            ["classGuid"] = classGuid,
+        };
+        var kept = Redactor().RedactJson(node)!.ToJsonString();
+        Assert.Contains(runId, kept, StringComparison.Ordinal);
+        Assert.Contains(basicData, kept, StringComparison.Ordinal);
+        Assert.Contains(classGuid, kept, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_a_diagnosis_reads_stays_when_the_machine_identifiers_are_hidden()
+    {
+        var (builder, document) = await BuildMarkedAsync();
+        var json = builder.RenderJson(document, redact: true).ToJsonString();
+        var hardware = document.Hardware!;
+        var kept = new List<string?>
+        {
+            hardware.Cpu.Data!.Name.Data,
+            hardware.Cpu.Data.Vendor.Data,
+            hardware.Gpus.Data![0].Name.Data,
+            hardware.Gpus.Data[0].Vendor.Data,
+            hardware.Gpus.Data[0].DriverVersion.Data,
+            hardware.Gpus.Data[0].PciId.Data,
+            hardware.Board.Data!.Manufacturer.Data,
+            hardware.Board.Data.Product.Data,
+            hardware.Board.Data.BiosVendor.Data,
+            hardware.Board.Data.BiosVersion.Data,
+            hardware.Board.Data.BiosDate.Data,
+            hardware.Storage.Data![0].Model.Data,
+            hardware.Storage.Data[0].Firmware.Data,
+            hardware.Memory.Data!.Modules[0].Manufacturer.Data,
+            hardware.Memory.Data.Modules[0].PartNumber.Data,
+            hardware.Network.Data![0].DriverVersion.Data,
+            hardware.Usb.Data![0].VendorId.Data,
+            hardware.Usb.Data[0].ProductId.Data,
+            hardware.Usb.Data[0].Manufacturer.Data,
+            hardware.Displays.Data![0].Manufacturer.Data,
+            hardware.Displays.Data[0].Model.Data,
+            hardware.Os.Data!.Version.Data,
+            hardware.Os.Data.Build.Data,
+            document.Summary.System.Gpus[0].Name,
+            document.Summary.TopProcesses[0].Name,
+        };
+        foreach (var value in kept)
+        {
+            Assert.False(string.IsNullOrEmpty(value), "the fake machine has a value to look for");
+            Assert.Contains(JsonEscape(value!), json, StringComparison.Ordinal);
+        }
+
+        // the finding stays too: its kind is in the id, only the card's id inside it is masked
+        Assert.Contains("gpu.temperatureHigh", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_process_image_name_the_version_resources_and_the_signer_stay_readable()
+    {
+        var process = Synth.Process(10, "ZZ-IMAGE-QQ.exe");
+        var details = new ProcessDetails(
+            process.Key, Ok(@"C:\Program Files\Maker\ZZ-IMAGE-QQ.exe"), Ok("ZZ-IMAGE-QQ.exe"), Ok(@"NT AUTHORITY\SYSTEM"),
+            Ok("ZZ-PRODUCT-QQ"), Ok("ZZ-DESCRIPTION-QQ"), Ok("ZZ-COMPANY-QQ"), Ok("x64"), Ok(false),
+            Ok(new SignatureInfo(SignatureState.SignedEmbedded, "ZZ-SIGNER-QQ Ltd.")), [], null);
+        var json = Redactor().RedactJson(PcMieruJson.ToNode(new ProcessDetail(process, details))!)!.ToJsonString();
+        foreach (var text in new[] { "ZZ-IMAGE-QQ.exe", "ZZ-PRODUCT-QQ", "ZZ-DESCRIPTION-QQ", "ZZ-COMPANY-QQ", "ZZ-SIGNER-QQ Ltd." })
+        {
+            Assert.Contains(text, json, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The fake machine, except that its report, hardware and summary are the marked ones.</summary>
+    private sealed class MarkedInsights(IReadOnlyInsights inner, ReportDocument document) : DelegatingInsights(inner)
+    {
+        public override Task<ReportDocument> GetReportAsync(ReportOptions options, CancellationToken ct = default) => Task.FromResult(document);
+
+        public override Task<HardwareInfo> GetHardwareAsync(HardwareCategory category, CancellationToken ct = default) => Task.FromResult(document.Hardware!);
+
+        public override Task<SystemSummary> GetSystemSummaryAsync(CancellationToken ct = default) => Task.FromResult(document.Summary);
     }
 
     [Fact]
@@ -229,6 +455,14 @@ public class ReportRedactionMarkerTests
     }
 
     private static string JsonEscape(string text) => JsonValue.Create(text)!.ToJsonString().Trim('"');
+
+    private static void AssertNoPart(string output, string[] parts)
+    {
+        foreach (var part in parts)
+        {
+            Assert.DoesNotContain(part, output, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     private static void AssertNoMarker(string output, string[] markers)
     {
