@@ -1,4 +1,5 @@
 using PcMieru.Core.Collection;
+using PcMieru.Core.Tests.Collection;
 using PcMieru.Wire;
 
 namespace PcMieru.Core.Tests.NetMeter;
@@ -197,7 +198,7 @@ public sealed class NetMeterControlTests : IDisposable
         }
     }
 
-    private async Task<NetMeterState> StartAsync() => await _control.StartAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    private async Task<NetMeterState> StartAsync() => await _control.StartAsync().WaitAsync(Pulse.SafetyNet);
 
     private async Task<NetMeterState> StartRunningAsync()
     {
@@ -208,7 +209,7 @@ public sealed class NetMeterControlTests : IDisposable
 
     private static void WaitFor(Func<bool> condition, string what)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
+        var deadline = DateTime.UtcNow + Pulse.SafetyNet;
         while (!condition())
         {
             Assert.True(DateTime.UtcNow < deadline, "timed out waiting for: " + what);
@@ -512,17 +513,17 @@ public sealed class NetMeterControlTests : IDisposable
         _launcher.Before = () =>
         {
             inPrompt.Set();
-            Assert.True(answer.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(answer.Wait(Pulse.SafetyNet));
         };
 
         var first = _control.StartAsync();
-        Assert.True(inPrompt.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(inPrompt.Wait(Pulse.SafetyNet));
         var second = _control.StartAsync();
         Assert.Equal(NetMeterStatus.Starting, _control.State.Status);
         answer.Set();
 
-        Assert.Equal(NetMeterStatus.Running, (await first.WaitAsync(TimeSpan.FromSeconds(10))).Status);
-        Assert.Equal(NetMeterStatus.Running, (await second.WaitAsync(TimeSpan.FromSeconds(10))).Status);
+        Assert.Equal(NetMeterStatus.Running, (await first.WaitAsync(Pulse.SafetyNet)).Status);
+        Assert.Equal(NetMeterStatus.Running, (await second.WaitAsync(Pulse.SafetyNet)).Status);
         Assert.Single(_launcher.Calls);
         Assert.Equal([NetMeterStatus.Starting, NetMeterStatus.Running], Seen);
     }
@@ -546,12 +547,12 @@ public sealed class NetMeterControlTests : IDisposable
         _launcher.Before = () =>
         {
             inPrompt.Set();
-            Assert.True(answer.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(answer.Wait(Pulse.SafetyNet));
         };
         using var cts = new CancellationTokenSource();
 
         var waiting = _control.StartAsync(cts.Token);
-        Assert.True(inPrompt.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(inPrompt.Wait(Pulse.SafetyNet));
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
         answer.Set();
@@ -579,16 +580,16 @@ public sealed class NetMeterControlTests : IDisposable
         _launcher.Before = () =>
         {
             inPrompt.Set();
-            Assert.True(answer.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(answer.Wait(Pulse.SafetyNet));
         };
 
         var start = _control.StartAsync();
-        Assert.True(inPrompt.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(inPrompt.Wait(Pulse.SafetyNet));
         _control.Stop();
         Assert.Equal(NetMeterStatus.Off, _control.State.Status);
         answer.Set();
 
-        var result = await start.WaitAsync(TimeSpan.FromSeconds(10));
+        var result = await start.WaitAsync(Pulse.SafetyNet);
 
         Assert.Equal(NetMeterStatus.Off, result.Status);
         Assert.Equal(NetMeterStatus.Off, _control.State.Status);
@@ -882,18 +883,18 @@ public sealed class NetMeterControlTests : IDisposable
                 }
 
                 inRead.Set();
-                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(release.Wait(Pulse.SafetyNet));
                 return FakeMeterChannel.Failure(NetMeterFailure.Broken);
             };
         };
         _ = await StartRunningAsync();
 
-        var read = Task.Run(() => Reader.TryRead(TimeSpan.FromSeconds(5), out _, out _));
-        Assert.True(inRead.Wait(TimeSpan.FromSeconds(10)));
+        var read = Task.Run(() => Reader.TryRead(Pulse.SafetyNet, out _, out _));
+        Assert.True(inRead.Wait(Pulse.SafetyNet));
         _control.Stop();
         release.Set();
 
-        Assert.False(await read.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(await read.WaitAsync(Pulse.SafetyNet));
         Assert.Equal(NetMeterStatus.Off, _control.State.Status);
     }
 }

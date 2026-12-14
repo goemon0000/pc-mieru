@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 using PcMieru.Core.Siblings;
+using PcMieru.Core.Tests.Collection;
 using PcMieru.Wire;
 using Xunit;
 
@@ -409,12 +410,12 @@ public sealed class RunSwitchTests
         using var release = new ManualResetEventSlim();
         var holder = Task.Run(() =>
         {
-            using var taken = RunSwitchLock.TryAcquire(name, TimeSpan.FromSeconds(5));
+            using var taken = RunSwitchLock.TryAcquire(name, Pulse.SafetyNet);
             Assert.NotNull(taken);
             held.Set();
-            release.Wait(TimeSpan.FromSeconds(10));
+            release.Wait(Pulse.SafetyNet);
         });
-        Assert.True(held.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(held.Wait(Pulse.SafetyNet));
 
         var inner = Seeded();
         var store = new FaultStore(inner);

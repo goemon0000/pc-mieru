@@ -339,4 +339,238 @@ public class RepoGuardTests
             Assert.False(Regex.IsMatch(expression, @"<<\s*(?:8|9)\b"), $"{path} uses job memory limit flags in {flags.Value}");
         }
     }
+
+    // ---- a test must not lose a race against the thread pool -------------------------------------------------------
+    //
+    // CI runs on 4 vCPUs with several test hosts at once. A Task.Run start, a timer or a thread hand-off can then be
+    // late by seconds. A test that waits for something to happen with a short real-time limit (the answer, the
+    // "entered" signal, a deadline loop) loses that race now and then and goes red with no code change. The cure is a
+    // hand-off that is released by the test and a hang guard that is long (Pulse.SafetyNet, 30 s), so the limit is
+    // never what the test measures. Waits that expect the TIMEOUT (inside Assert.False) are fine and not counted.
+    //
+    // This is a ratchet: the places that still carry a short limit are listed below with their count per file. A file
+    // may not gain one, and when a fix removes one the bound must come down in the same commit (so it cannot creep
+    // back). A line that is right as it is says why in a comment, "short-wait-ok: <reason>", and is not counted.
+    // WaitForExit on a child process is a wait on the operating system, not on the pool, and is not looked at.
+
+    private static readonly Regex ShortWaitCall = new(@"\.(?:Wait|WaitAsync|WaitOne|WaitAny|WaitAll|Join)\(", RegexOptions.CultureInvariant);
+    private static readonly Regex ElapsedBelow = new(@"\bElapsed\s*<\s*(?:TimeSpan\.)?FromSeconds\(\s*(\d+(?:\.\d+)?)\s*\)|\bElapsed\.TotalSeconds\s*<\s*(\d+(?:\.\d+)?)\b|\bElapsed\.TotalMilliseconds\s*<\s*(\d[\d_]*)\b", RegexOptions.CultureInvariant);
+    private static readonly Regex DeadlineAfter = new(@"\b(?:UtcNow|Now)\.Add(Seconds|Milliseconds)\(\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
+    private static readonly Regex TimerCancel = new(@"(?:new\s+CancellationTokenSource|\.CancelAfter)\(\s*(?:TimeSpan\.)?From(Seconds|Milliseconds)\(\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
+    private static readonly Regex ArgSeconds = new(@"FromSeconds\(\s*(\d+(?:\.\d+)?)\s*\)", RegexOptions.CultureInvariant);
+    private static readonly Regex ArgMillis = new(@"FromMilliseconds\(\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
+    private static readonly Regex ArgBareMillis = new(@"^\s*(\d[\d_]*)\s*(?:,|$)", RegexOptions.CultureInvariant);
+
+    // Per file: how many short positive waits are still there. Fixed ones are not listed; a file not listed has none.
+    private static readonly Dictionary<string, int> ShortWaitBounds = new(StringComparer.Ordinal)
+    {
+        ["tests/PcMieru.Checks.Tests/Load/CpuCheckProcedureTests.cs"] = 2,
+        ["tests/PcMieru.Checks.Tests/Load/CpuRealMachineTests.cs"] = 1,
+        ["tests/PcMieru.Checks.Tests/Load/GpuCheckProcedureTests.cs"] = 3,
+        ["tests/PcMieru.Checks.Tests/Load/GpuLoadWarpTests.cs"] = 3,
+        ["tests/PcMieru.Checks.Tests/Load/MemoryCheckProcedureTests.cs"] = 3,
+        ["tests/PcMieru.Checks.Tests/Load/MemoryRealMachineTests.cs"] = 1,
+        ["tests/PcMieru.Checks.Tests/Recording/RecordKit.cs"] = 1,
+        ["tests/PcMieru.Checks.Tests/Recording/RunRecorderReviewTests.cs"] = 1,
+        ["tests/PcMieru.Checks.Tests/Run/StorageCheckRunTests.cs"] = 3,
+        ["tests/PcMieru.Checks.Tests/Run/SystemCheckRunTests.cs"] = 1,
+        ["tests/PcMieru.Checks.Tests/Storage/BaselineLockTests.cs"] = 4,
+        ["tests/PcMieru.Cli.Tests/Harness.cs"] = 1,
+        ["tests/PcMieru.Cli.Tests/McpCheckHistoryTests.cs"] = 3,
+        ["tests/PcMieru.Cli.Tests/McpDisplayProtectionTests.cs"] = 7,
+        ["tests/PcMieru.Cli.Tests/McpHardwareDetailsTests.cs"] = 8,
+        ["tests/PcMieru.Cli.Tests/McpPartyLifeTests.cs"] = 2,
+        ["tests/PcMieru.Cli.Tests/McpServerTests.cs"] = 11,
+        ["tests/PcMieru.Cli.Tests/WatchCommandTests.cs"] = 1,
+        ["tests/PcMieru.Core.Tests/Collection/RecordingValuesTests.cs"] = 1,
+        ["tests/PcMieru.Core.Tests/Collection/WindowProbeTests.cs"] = 2,
+        ["tests/PcMieru.Core.Tests/Hardware/HardwareModuleTests.cs"] = 1,
+        ["tests/PcMieru.Core.Tests/Hardware/IgclBreakerTests.cs"] = 1,
+        ["tests/PcMieru.Core.Tests/Hardware/SensorHostClientDetailTests.cs"] = 1,
+        ["tests/PcMieru.Core.Tests/Hardware/SensorHostClientTests.cs"] = 1,
+        ["tests/PcMieru.Core.Tests/Management/ProcessControlTests.cs"] = 1,
+        ["tests/PcMieru.Gate.Tests/GateKit.cs"] = 2,
+        ["tests/PcMieru.GpuTrial.Tests/TrialLog.cs"] = 1,
+        ["tests/PcMieru.Gui.Tests/CpuLiveDeadlineTests.cs"] = 5,
+        ["tests/PcMieru.Gui.Tests/CpuLiveNativeCallFixtures.cs"] = 14,
+        ["tests/PcMieru.Gui.Tests/DataAndPagesTests.cs"] = 2,
+        ["tests/PcMieru.Gui.Tests/ProcessIconCacheTests.cs"] = 1,
+        ["tests/PcMieru.Gui.Tests/UpdateReviewFixTests.cs"] = 2,
+        ["tests/PcMieru.Gui.Tests/VerifyUpdateEntryTests.cs"] = 1,
+        ["tests/PcMieru.Party.Core.Tests/Import/ImportEngineFreshAndLockTests.cs"] = 3,
+        ["tests/PcMieru.Party.Core.Tests/Import/StateImportHoldTests.cs"] = 1,
+        ["tests/PcMieru.Update.Tests/FeedReviewFixTests.cs"] = 1,
+    };
+
+    /// <summary>How many lines of one source text wait for something to happen with a short real-time limit.</summary>
+    internal static int CountShortWaits(string source)
+    {
+        var count = 0;
+        foreach (var raw in source.Split('\n'))
+        {
+            var line = raw.TrimStart();
+            if (line.StartsWith("//", StringComparison.Ordinal)
+                || line.Contains("short-wait-ok:", StringComparison.Ordinal)
+                || line.Contains("Assert.False(", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            foreach (Match call in ShortWaitCall.Matches(line))
+            {
+                if (IsShortLimit(ArgumentAfter(line, call.Index + call.Length)))
+                {
+                    count++;
+                }
+            }
+
+            foreach (Match below in ElapsedBelow.Matches(line))
+            {
+                var seconds = below.Groups[1].Success ? ParseNumber(below.Groups[1].Value)
+                    : below.Groups[2].Success ? ParseNumber(below.Groups[2].Value)
+                    : ParseNumber(below.Groups[3].Value) / 1000;
+                if (seconds >= 1 && seconds < 20)
+                {
+                    count++;
+                }
+            }
+
+            foreach (Match deadline in DeadlineAfter.Matches(line))
+            {
+                if (IsShortSpan(deadline.Groups[1].Value == "Seconds" ? ParseNumber(deadline.Groups[2].Value) : ParseNumber(deadline.Groups[2].Value) / 1000, 1))
+                {
+                    count++;
+                }
+            }
+
+            foreach (Match timer in TimerCancel.Matches(line))
+            {
+                var seconds = timer.Groups[1].Value == "Seconds" ? ParseNumber(timer.Groups[2].Value) : ParseNumber(timer.Groups[2].Value) / 1000;
+                if (seconds > 0 && seconds < 30)
+                {
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private static double ParseNumber(string text) => double.Parse(text.Replace("_", string.Empty, StringComparison.Ordinal), CultureInfo.InvariantCulture);
+
+    private static bool IsShortSpan(double seconds, double floor) => seconds >= floor && seconds < 30;
+
+    private static bool IsShortLimit(string argument)
+    {
+        var seconds = ArgSeconds.Match(argument);
+        if (seconds.Success)
+        {
+            return IsShortSpan(ParseNumber(seconds.Groups[1].Value), 1);
+        }
+
+        var millis = ArgMillis.Match(argument);
+        if (millis.Success)
+        {
+            return IsShortSpan(ParseNumber(millis.Groups[1].Value) / 1000, 1);
+        }
+
+        var bare = ArgBareMillis.Match(argument);
+        return bare.Success && IsShortSpan(ParseNumber(bare.Groups[1].Value) / 1000, 1);
+    }
+
+    /// <summary>The text of one call's argument list, from just after its "(" to the matching ")".</summary>
+    private static string ArgumentAfter(string line, int start)
+    {
+        var depth = 1;
+        for (var i = start; i < line.Length; i++)
+        {
+            if (line[i] == '(')
+            {
+                depth++;
+            }
+            else if (line[i] == ')' && --depth == 0)
+            {
+                return line[start..i];
+            }
+        }
+
+        return line[start..];
+    }
+
+    private static Dictionary<string, int> ShortWaitsInTests()
+    {
+        var tests = Path.Combine(Root, "tests");
+        var found = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var path in Directory.EnumerateFiles(tests, "*.cs", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(Root, path).Replace('\\', '/');
+            if (relative.Contains("/obj/", StringComparison.Ordinal)
+                || relative.Contains("/bin/", StringComparison.Ordinal)
+                || relative == "tests/PcMieru.Core.Tests/RepoGuardTests.cs")
+            {
+                continue;
+            }
+
+            var count = CountShortWaits(File.ReadAllText(path));
+            if (count > 0)
+            {
+                found[relative] = count;
+            }
+        }
+
+        return found;
+    }
+
+    [Fact]
+    public void No_test_gains_a_short_real_time_wait_and_a_fixed_one_comes_off_the_list()
+    {
+        var found = ShortWaitsInTests();
+        var problems = new List<string>();
+        foreach (var (file, count) in found.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var allowed = ShortWaitBounds.GetValueOrDefault(file);
+            if (count > allowed)
+            {
+                problems.Add($"{file}: {count} short waits, at most {allowed} allowed. Wait on a hand-off the test releases, with Pulse.SafetyNet as the hang guard.");
+            }
+        }
+
+        foreach (var (file, allowed) in ShortWaitBounds.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var count = found.GetValueOrDefault(file);
+            if (count < allowed)
+            {
+                problems.Add($"{file}: {count} short waits left, the list says {allowed}. Lower it (remove the line at 0) so it cannot come back.");
+            }
+        }
+
+        Assert.True(problems.Count == 0, Environment.NewLine + string.Join(Environment.NewLine, problems));
+    }
+
+    [Theory]
+    [InlineData("Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));", 1)]
+    [InlineData("var r = await task.WaitAsync(TimeSpan.FromSeconds(5));", 1)]
+    [InlineData("release.Wait(10_000);", 1)]
+    [InlineData("release.Wait(5000);", 1)]
+    [InlineData("_ = thread.Join(TimeSpan.FromMilliseconds(15000));", 1)]
+    [InlineData("var until = DateTime.UtcNow.AddSeconds(15);", 1)]
+    [InlineData("Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));", 1)]
+    [InlineData("using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));", 1)]
+    [InlineData("cts.CancelAfter(TimeSpan.FromSeconds(5));", 1)]
+    [InlineData("Assert.True(a.Wait(TimeSpan.FromSeconds(5)) && b.Wait(TimeSpan.FromSeconds(6)));", 2)]
+    // Not counted: a hang guard, the timeout that is expected, a child process, a reason given, a comment, a short pause.
+    [InlineData("Assert.True(entered.Wait(Pulse.SafetyNet));", 0)]
+    [InlineData("await task.WaitAsync(TimeSpan.FromSeconds(30));", 0)]
+    [InlineData("release.Wait(TimeSpan.FromMinutes(2));", 0)]
+    [InlineData("Assert.False(gate.Wait(TimeSpan.FromSeconds(1)));", 0)]
+    [InlineData("Assert.True(child.WaitForExit(10_000));", 0)]
+    [InlineData("entered.Wait(TimeSpan.FromSeconds(10)); // short-wait-ok: only bounds a broken test", 0)]
+    [InlineData("// release.Wait(TimeSpan.FromSeconds(10));", 0)]
+    [InlineData("release.Wait(250);", 0)]
+    [InlineData("var text = string.Join(\", \", names);", 0)]
+    [InlineData("Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30));", 0)]
+    public void The_short_wait_scan_sees_each_forbidden_shape_and_lets_the_allowed_ones_through(string line, int expected)
+    {
+        Assert.Equal(expected, CountShortWaits(line));
+    }
 }

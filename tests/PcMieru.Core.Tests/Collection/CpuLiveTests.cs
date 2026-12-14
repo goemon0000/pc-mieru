@@ -92,6 +92,11 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         Assert.Equal(expected, CpuLiveSession.ClockReadingState(status, 0x800007D5, 0, true).Status);
     }
 
+    // The blocking read runs on a thread of its own: the test waits for it to be inside the blocked call, so a thread pool that other
+    // tests have kept busy may be slow to start it but must not be able to make the wait run out first.
+    private static Task OnOwnThread(Action work) =>
+        Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -102,10 +107,10 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         using var release = new ManualResetEventSlim();
         var query = new BlockingPdhQuery(blockedAdd, entered, release);
         using var session = new CpuLiveSession(() => query);
-        var read = Task.Run(() => session.Sample(stop.Token));
+        var read = OnOwnThread(() => session.Sample(stop.Token));
         try
         {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(entered.Wait(Pulse.SafetyNet), "the read never reached the blocked add"); // a hang guard, not a measurement
             stop.Cancel();
         }
         finally
@@ -128,7 +133,7 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         var service = new WmiService();
         var locator = new BlockingWmiLocator(service, entered, release);
         var released = new List<object>();
-        var read = Task.Run(() => CpuThermalZones.Read(stop.Token, () => locator, value =>
+        var read = OnOwnThread(() => CpuThermalZones.Read(stop.Token, () => locator, value =>
         {
             if (value is not null)
             {
@@ -137,7 +142,7 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         }));
         try
         {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(entered.Wait(Pulse.SafetyNet), "the read never reached the blocked connect"); // a hang guard, not a measurement
             stop.Cancel();
         }
         finally
@@ -431,7 +436,7 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
             if (++Adds == blockedAdd)
             {
                 entered.Set();
-                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(release.Wait(Pulse.SafetyNet));
             }
 
             status = 0;
@@ -458,7 +463,7 @@ public sealed class CpuLiveTests(ITestOutputHelper output)
         public WmiService ConnectServer(string server, string scope)
         {
             entered.Set();
-            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(release.Wait(Pulse.SafetyNet));
             return service;
         }
     }

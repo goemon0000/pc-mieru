@@ -298,7 +298,7 @@ public sealed class ProcessIconSourceTests(ITestOutputHelper output)
         var source = new ProcessIconSource((_, _) =>
         {
             Interlocked.Increment(ref calls);
-            release.Wait(5000);
+            release.Wait(Pulse.SafetyNet);
             return Value.Ok(new byte[] { 1, 2, 3 }, "test");
         });
         var path = typeof(ProcessIconSource).Assembly.Location;
