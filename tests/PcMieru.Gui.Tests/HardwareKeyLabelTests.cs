@@ -201,13 +201,7 @@ public class HardwareKeyLabelTests
     public async Task No_row_of_any_part_is_named_by_its_cut_up_key(Language language)
     {
         using var locale = Harness.Locale(language);
-        var nodes = PartsModel.Build(FullModel());
-        var strings = new StaticHardwareStrings();
-        var session = FakeStaticParts.CreateSession();
-        foreach (var (id, category) in new[] { ("cpu", HardwareCategory.Cpu), ("memory", HardwareCategory.Memory), ("board", HardwareCategory.Board) })
-        {
-            PartsModel.ApplyStaticDetails(PartsModel.Find(nodes, id)!, await session.GetAsync(category), strings);
-        }
+        var (nodes, strings) = await ModelWithStaticDetails();
 
         var table = PartsModel.LabelKeys.Concat(StaticLabelKeys()).ToHashSet(StringComparer.Ordinal);
         var rowsSeen = 0;
@@ -240,5 +234,57 @@ public class HardwareKeyLabelTests
 
         Assert.True(rowsSeen > 200, "only " + rowsSeen + " rows were looked at");
         Assert.True(raw.Count == 0, "rows named by their cut-up key (" + language + "):" + Environment.NewLine + string.Join(Environment.NewLine, raw));
+    }
+
+    /// <summary>
+    /// The label without what is in brackets. A row whose label is the bare words while another says the same words with a bracket ("Maximum
+    /// clock" beside "Maximum clock (SMBIOS)") cannot be told from it; two that each carry their own bracket ("(CPUID)", "(SMBIOS)") can.
+    /// </summary>
+    private static string Bare(string label) =>
+        System.Text.RegularExpressions.Regex.Replace(label, @"\s*[（(][^）)]*[）)]", string.Empty).Trim();
+
+    private static async Task<(List<PartsNode> Nodes, StaticHardwareStrings Strings)> ModelWithStaticDetails()
+    {
+        var nodes = PartsModel.Build(FullModel());
+        var strings = new StaticHardwareStrings();
+        var session = FakeStaticParts.CreateSession();
+        foreach (var (id, category) in new[] { ("cpu", HardwareCategory.Cpu), ("memory", HardwareCategory.Memory), ("board", HardwareCategory.Board) })
+        {
+            PartsModel.ApplyStaticDetails(PartsModel.Find(nodes, id)!, await session.GetAsync(category), strings);
+        }
+
+        return (nodes, strings);
+    }
+
+    /// <summary>Two rows of one part with the same words in front of them cannot be told apart (the CPU had "Maximum clock" twice).</summary>
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    public async Task No_two_rows_of_one_part_carry_the_same_label(Language language)
+    {
+        using var locale = Harness.Locale(language);
+        var (nodes, strings) = await ModelWithStaticDetails();
+        var same = new SortedSet<string>(StringComparer.Ordinal);
+        void Check(PartsNode node)
+        {
+            // The board's system and chassis records repeat the names of the board's own fields (Manufacturer, Serial number ...): a separate matter.
+            var rows = node.Id == "board" ? [] : PartsModel.Rows(node, strings).Where(r => !r.Key.StartsWith('#')).ToArray();
+            foreach (var group in rows.GroupBy(r => Bare(r.Label)).Where(g => g.Count() > 1 && g.Any(r => r.Label == g.Key)))
+            {
+                same.Add(node.Id + ": \"" + group.Key + "\" <- " + string.Join(", ", group.Select(r => r.Key + " [" + r.Label + "]")));
+            }
+
+            foreach (var child in node.Children)
+            {
+                Check(child);
+            }
+        }
+
+        foreach (var node in nodes)
+        {
+            Check(node);
+        }
+
+        Assert.True(same.Count == 0, "rows with the same label (" + language + "):" + Environment.NewLine + string.Join(Environment.NewLine, same));
     }
 }

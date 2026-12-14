@@ -68,6 +68,13 @@ public static class PcMieruJson
     public static string Serialize<T>(T value, bool indented = false) =>
         JsonSerializer.Serialize(value, (JsonTypeInfo<T>)GetTypeInfo(typeof(T), indented));
 
+    /// <summary>
+    /// Whether a JSON object is a Value&lt;T&gt; wrapper { "status": "ok", "source": ..., "value"?: ..., "detail"?: ... }: its "status" is a string.
+    /// A details record can have a member of its own called "status" (the battery's); that member is itself a Value, an object, so the
+    /// record is not a wrapper. The one judgement shared by the grid (PartsModel) and the redactor.
+    /// </summary>
+    public static bool IsValueWrapper(JsonObject value) => value["status"] is JsonValue status && status.TryGetValue<string>(out _);
+
     public static JsonNode? ToNode<T>(T value) =>
         JsonSerializer.SerializeToNode(value, Info<T>());
 

@@ -269,6 +269,7 @@ internal static class PartsModel
                 "configuredStaticMillivolts" => "configuredVoltageMillivolts",
                 "l2StaticBytes" => "l2CacheBytes",
                 "l3StaticBytes" => "l3CacheBytes",
+                "smbiosMaxMhz" => "maxClockMhz", // both are SMBIOS Type 4 offset 0x14: one row, the one that says where it comes from
                 _ => field.Key,
             };
             var index = rows.FindIndex(r => r.Key == legacyKey);
@@ -398,7 +399,7 @@ internal static class PartsModel
     /// A details record can have a member of its own called "status" (the battery's); that member is itself a Value, so it is an object, and the
     /// record is not a wrapper.
     /// </summary>
-    internal static bool IsValueWrapper(JsonObject value) => value["status"] is JsonValue status && status.TryGetValue<string>(out _);
+    internal static bool IsValueWrapper(JsonObject value) => PcMieruJson.IsValueWrapper(value);
 
     public static ValueStatus StatusOf(JsonObject value)
     {
