@@ -74,7 +74,7 @@ Windows 11 10.0.26300、0.7.4 の `pcmi.exe`。通常の PowerShell と管理者
 - **管理者でも変わらなかった**: CPU 温度、GPU のファン回転率・制限理由・温度上限、バッテリー（この PC に無い）は両方とも「非対応」。プロセスごとの通信量は両方とも「未取得」。ただし `pcmi` はプロセスごとの通信量の計測（ETW）を走らせないので、**この比較ではプロセスごとの通信量が管理者で増えるかは測れていない**（GUI の「通信量を計測」で別に確かめる）。
 - 台本が拾うのは `pcmi` の読み取りだけで、サービスやスタートアップの切り替え、プロセスの終了などの「操作」は比べていない。
 
-**画面の表示（根拠のある項目だけ）**: 通常の権限で動いているとき、次の 2 か所に「管理者で起動すると読めます」を足す。昇格済みのときは出さない。
+**画面の表示（根拠のある項目だけ）**: 通常の権限で動いているとき、次の 2 か所に管理者で起動することの説明を足す（言い方は場所ごとに違う。通信量は「確認が出なくなる」、ディスクは「読める場合がある」）。昇格済みのときは出さない。
 
 - プロセス画面のネットワーク列の「-」の説明と「通信量を計測」ボタンの説明（計測が許可待ちの状態: 停止中・拒否された）。文言は「管理者で起動すると、計測のたびの Windows の確認（UAC）が出なくなります」。**確認が出なくなるだけ**で、読める項目が増えるとは言っていない。計測の開始に失敗した状態（`Failed`）は、原因が権限とは言えないので出さない。
 - 点検画面のストレージ タブの「通常の権限では読めなかったディスクがあります」の説明（吹き出し）。文言は「管理者で起動すると読める場合があります」（断定しない）。
@@ -199,7 +199,7 @@ Windows 11 10.0.26300, `pcmi.exe` of 0.7.4. Fourteen read-only commands, once in
 - **Unchanged as administrator**: CPU temperature, GPU fan percent, limit reasons and temperature limit, and the battery (this PC has none) are "unsupported" in both. Per-process network traffic is "not collected" in both. But `pcmi` does not run the per-process network meter (ETW), so **this comparison did not measure whether administrator rights add per-process network traffic** (check it separately with "Measure traffic" in the GUI).
 - The script only picks up the reads of `pcmi`; operations (switching a service or startup item, ending a process) were not compared.
 
-**What the screen shows (only where there is evidence)**: when running with normal rights, "Readable when started as administrator" is added in two places, and never when elevated:
+**What the screen shows (only where there is evidence)**: when running with normal rights, a short note on starting as administrator is added in two places (worded differently in each: for network traffic, that the prompt goes away; for disks, that they "may be readable"), and never when elevated:
 
 - The Processes page: the tooltip of the "-" in the network columns and the tooltip of the Measure network button, in the states that wait for the user's permission (off, declined). The words: "When started as administrator, Windows no longer asks (UAC) each time you measure". It says only that the prompt goes away, not that more becomes readable. A failed meter start (`Failed`) gets no hint, since its cause is not known to be rights.
 - The Checks page, storage tab: the tooltip of the notice "Some disks could not be read with normal rights". The words: "May be readable when started as administrator" (not stated as a fact).
