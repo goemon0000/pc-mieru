@@ -51,4 +51,37 @@ public static class GuiIniFile
             return null;
         }
     }
+
+    /// <summary>The key of the "always start as administrator" choice, as GuiSettings writes it.</summary>
+    public const string AdminAlwaysKey = "admin.always";
+
+    /// <summary>
+    /// Whether gui.ini says <c>admin.always=1</c> (the last such line wins, as in GuiSettings). False when the file is missing, cannot be read or says anything else: the
+    /// option is off unless it was turned on. Read at the very start of the GUI, before the settings object exists; the file is opened for reading with sharing and never written.
+    /// </summary>
+    public static bool ReadAdminAlways(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var on = false;
+            for (var i = 0; i < MaxLines && reader.ReadLine() is { } line; i++)
+            {
+                var eq = line.IndexOf('=');
+                if (eq <= 0 || !line.AsSpan(0, eq).Trim().Equals(AdminAlwaysKey, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                on = line.AsSpan(eq + 1).Trim().Equals("1", StringComparison.Ordinal);
+            }
+
+            return on;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
 }

@@ -393,6 +393,18 @@ internal sealed class GuiContext
         NetworkUnitChanged?.Invoke();
     }
 
+    /// <summary>Remembers "always start as administrator". It changes nothing now: the next start reads it.</summary>
+    public void SetAdminAlways(bool always)
+    {
+        if (Settings.AdminAlways == always)
+        {
+            return;
+        }
+
+        Settings.AdminAlways = always;
+        Settings.Save();
+    }
+
     public void SetNetMeterAutostart(bool autostart)
     {
         if (Settings.NetMeterAutostart == autostart)

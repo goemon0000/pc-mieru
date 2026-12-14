@@ -567,9 +567,47 @@ public class NetworkUiTests
         Assert.Contains(bars, x => ProcessTableModel.NetRate(x.Info) > 0 && x.Cell.Bar > 0);
     }
 
+    /// <summary>Makes the process count as elevated (or not) for the admin hint; the tests of the plain reasons below do not depend on the token of whoever runs them.</summary>
+    private static IDisposable AsElevated(bool elevated)
+    {
+        var before = AdminHint.ElevatedProbe;
+        AdminHint.ElevatedProbe = () => elevated;
+        return new ProbeRestore(before);
+    }
+
+    private sealed class ProbeRestore(Func<bool> before) : IDisposable
+    {
+        public void Dispose() => AdminHint.ElevatedProbe = before;
+    }
+
+    [Theory]
+    [InlineData(NetMeterStatus.Off, "gui.proc.net.tip.off", true)]
+    [InlineData(NetMeterStatus.Declined, "gui.proc.net.tip.declined", true)]
+    [InlineData(NetMeterStatus.Starting, "gui.proc.net.tip.starting", false)]
+    [InlineData(NetMeterStatus.Failed, "gui.proc.net.tip.failed", false)]
+    public void Without_elevation_the_cell_tip_adds_that_administrator_rights_read_it_and_with_elevation_it_does_not(NetMeterStatus status, string key, bool hinted)
+    {
+        using var rig = new Rig(status);
+        rig.Fill(withRates: true);
+        var row = rig.ProcessRows().First();
+        var column = rig.Page.VisibleColumns.ToList().IndexOf(ProcessColumn.Network);
+        var hint = Strings.Get(AdminHint.NetKey);
+        using (AsElevated(false))
+        {
+            var tip = rig.Page.List.CellTip?.Invoke(row, column);
+            Assert.Equal(hinted ? Strings.Get(key) + Environment.NewLine + hint : Strings.Get(key), tip);
+        }
+
+        using (AsElevated(true))
+        {
+            Assert.Equal(Strings.Get(key), rig.Page.List.CellTip?.Invoke(row, column));
+        }
+    }
+
     [Fact]
     public void While_the_meter_is_off_the_cell_is_a_dash_whose_tip_says_how_to_start()
     {
+        using var elevated = AsElevated(true);
         using var rig = new Rig(NetMeterStatus.Off);
         rig.Fill(withRates: true);
         var row = rig.ProcessRows().First();
@@ -585,6 +623,7 @@ public class NetworkUiTests
     [InlineData(NetMeterStatus.Declined, "gui.proc.net.tip.declined")]
     public void Each_state_of_the_meter_puts_its_own_reason_in_the_cell_tip(NetMeterStatus status, string key)
     {
+        using var elevated = AsElevated(true);
         using var rig = new Rig(status);
         rig.Fill(withRates: true);
         var row = rig.ProcessRows().First();

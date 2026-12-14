@@ -1,4 +1,5 @@
 using System.Text;
+using PcMieru.Core.Siblings;
 using PcMieru.Update.Feed;
 
 namespace PcMieru.Gui;
@@ -75,6 +76,12 @@ internal sealed class GuiSettings
 
     /// <summary>Whether the network meter is started when the window opens (one UAC prompt each time). Off unless the user turns it on.</summary>
     public bool NetMeterAutostart { get; set; }
+
+    /// <summary>
+    /// Whether a start with normal rights opens itself again elevated (one UAC prompt per start, see AdminRelaunch). Off unless the user turns it on; takes effect at the next start.
+    /// The first thing Main does is read this one key straight from the file (GuiIniFile.ReadAdminAlways), before this object exists.
+    /// </summary>
+    public bool AdminAlways { get; set; }
 
     /// <summary>Whether the sampler is paused. Not remembered across runs: opening the app should always show live numbers.</summary>
     public bool Paused { get; set; }
@@ -296,6 +303,9 @@ internal sealed class GuiSettings
             case "net.meter.autostart":
                 NetMeterAutostart = value == "1";
                 break;
+            case GuiIniFile.AdminAlwaysKey:
+                AdminAlways = value == "1";
+                break;
             case UpdateModes.IniKey:
                 UpdateMode = UpdateModes.FromIni(value);
                 _unknownModeWord = UpdateMode == UpdateMode.Ask && value.Trim() is { Length: > 0 } word && !word.Equals("ask", StringComparison.OrdinalIgnoreCase) ? word : null;
@@ -323,6 +333,7 @@ internal sealed class GuiSettings
             $"textsize={TextSize.ToString().ToLowerInvariant()}",
             $"net.unit={NetworkUnit.ToString().ToLowerInvariant()}",
             $"net.meter.autostart={(NetMeterAutostart ? 1 : 0)}",
+            $"{GuiIniFile.AdminAlwaysKey}={(AdminAlways ? 1 : 0)}",
         };
 
         // Ask has no word: the key is simply absent until the owner has chosen.
@@ -502,5 +513,5 @@ internal sealed class GuiSettings
 
     private static bool IsSharingViolation(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;
 
-    private static bool IsReserved(string key) => key is "language" or "theme" or "interval" or "alwaysontop" or "textsize" or "net.unit" or "net.meter.autostart" or UpdateModes.IniKey;
+    private static bool IsReserved(string key) => key is "language" or "theme" or "interval" or "alwaysontop" or "textsize" or "net.unit" or "net.meter.autostart" or GuiIniFile.AdminAlwaysKey or UpdateModes.IniKey;
 }

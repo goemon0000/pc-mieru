@@ -145,4 +145,27 @@ public class TaskManagerTests
         Assert.True(launcher.Open());
         Assert.Equal(["marker", "start"], order);
     }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void The_button_leaves_the_hand_off_marker_only_when_it_is_not_elevated(bool elevated, bool markerExpected)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "pcmieru-gui-tests-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var launcher = new TaskManagerLauncher(@"C:WindowsSystem32", _ => true, (_, _) => true,
+                TaskManagerLauncher.MarkerBeforeStart(() => elevated, folder, () => DateTime.UtcNow));
+            Assert.True(launcher.Open());
+            Assert.Equal(markerExpected, File.Exists(Path.Combine(folder, TaskManagerHandOff.MarkerFileName)));
+            Assert.Equal(markerExpected, TaskManagerHandOff.ReadMarkerAge(folder, DateTime.UtcNow) is not null);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
 }
