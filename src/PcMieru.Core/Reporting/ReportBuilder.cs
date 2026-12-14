@@ -101,10 +101,20 @@ public sealed class ReportBuilder : IReportBuilder
             system = system with { Nics = blanked };
         }
 
+        // The power plan is printed in the Markdown too, and a custom plan carries the name its owner gave it. The JSON pass applies the
+        // same keep-if-known rule (SimpleRedactor.KeptWhenKnown); the Markdown has no such pass, so apply it here.
+        var hardware = document.Hardware;
+        if (hardware is not null && hardware.Os.TryGet(out var os) && os.PowerPlan.TryGet(out var plan) && !SimpleRedactor.IsStockPowerPlan(plan))
+        {
+            var hidden = os with { PowerPlan = Value.Ok(SimpleRedactor.Placeholder, os.PowerPlan.Source) };
+            hardware = hardware with { Os = new Value<OsHardware>(hidden, ValueStatus.Ok, hardware.Os.Source, hardware.Os.Detail) };
+        }
+
         return document with
         {
             Redacted = true,
             Summary = document.Summary with { System = system },
+            Hardware = hardware,
         };
     }
 }

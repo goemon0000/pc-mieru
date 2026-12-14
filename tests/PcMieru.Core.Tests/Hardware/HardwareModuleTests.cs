@@ -215,9 +215,14 @@ public class HardwareRedactionTests
 
         // Each blanked path ends in a property that really exists on the type that sits at that place in the model.
         Assert.Equal(
-            ["audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "network[].name", "usb[].name", "volumes[].label"],
+            [
+                "audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "network[].details.description", "network[].name",
+                "system.nics[].name", "usb[].name", "volumes[].label",
+            ],
             SimpleRedactor.BlankedPaths.Order().ToArray());
         Assert.NotNull(typeof(StorageVolume).GetProperty("Label"));
+        Assert.NotNull(typeof(NetworkDetails).GetProperty("Description"));
+        Assert.NotNull(typeof(PcMieru.Core.NicInfo).GetProperty("Name"));
         Assert.NotNull(typeof(AudioEndpoint).GetProperty("Name"));
         Assert.NotNull(typeof(UsbDevice).GetProperty("Name"));
         Assert.NotNull(typeof(NetworkAdapter).GetProperty("Name"));
@@ -257,7 +262,7 @@ public class HardwareRedactionTests
         }
 
         // The fake data does not fill every place; make sure the walk really found each one before trusting the result.
-        foreach (var path in SimpleRedactor.BlankedPaths)
+        foreach (var path in SimpleRedactor.BlankedPaths.Where(p => !p.StartsWith("system.", StringComparison.Ordinal)))
         {
             Assert.True(placed.GetValueOrDefault(path) > 0, $"the sample report has nothing at '{path}' to test with");
         }
@@ -375,8 +380,8 @@ public class HardwareRedactionTests
         System.Text.Json.JsonSerializer.SerializeToNode(info, PcMieruJson.Compact)!;
 
     /// <summary>
-    /// Attach a details record to the sample display and audio endpoints so a report walk can reach the two blanked paths that
-    /// live under details: <c>displays[].details.monitorName</c> (the monitor's OSD name) and <c>audio[].details.adapter</c>.
+    /// Attach a details record to the sample display, audio and network entries so a report walk can reach the blanked paths that
+    /// live under details: <c>displays[].details.monitorName</c> (the monitor's OSD name), <c>audio[].details.adapter</c> and <c>network[].details.description</c>.
     /// </summary>
     private static HardwareInfo WithDisplayAndAudioDetails(HardwareInfo info)
     {
@@ -393,10 +398,14 @@ public class HardwareRedactionTests
         var audio = info.Audio.Data!
             .Select(a => a with { Details = new AudioDetails(Ok("active"), Ok("Speakers"), Ok("Realtek(R) Audio"), Ok(2)) })
             .ToList();
+        var network = info.Network.Data!
+            .Select(n => n with { Details = new NetworkDetails(Ok("tatsuki's connection"), Ok(true), Ok(1500), Ok(true), Ok("Wi-Fi 6"), Ok(1L), Ok(1L)) })
+            .ToList();
         return info with
         {
             Displays = Value.Ok<IReadOnlyList<DisplayDevice>>(displays, "test"),
             Audio = Value.Ok<IReadOnlyList<AudioEndpoint>>(audio, "test"),
+            Network = Value.Ok<IReadOnlyList<NetworkAdapter>>(network, "test"),
         };
     }
 

@@ -674,7 +674,7 @@ public class McpServerTests
             OnProcess = (pid, _) =>
             {
                 var process = Samples.Process(pid, "tool.exe");
-                var details = Samples.Details(process.Key, @"C:\Users\alice\tool.exe", @"C:\Users\alice\tool.exe --token secret123 \\ALICE-PC\share");
+                var details = Samples.Details(process.Key, @"C:\Users\alice\AppData\Local\tool\tool.exe", @"C:\Users\alice\tool.exe --token secret123 \\ALICE-PC\share");
                 return Task.FromResult<ProcessDetail?>(new ProcessDetail(process, details));
             },
         };
