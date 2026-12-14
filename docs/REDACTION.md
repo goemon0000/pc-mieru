@@ -33,19 +33,19 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 
 | パス | 根拠 |
 |---|---|
-| `hardware.network[].details.description` | 接続名（"○○のWi-Fi"）。Windows で所有者が付け替えられる。**今回追加** |
-| `hardware.network[].name` | setupapi の機器名（アダプターの型番）。0.7.6 から隠しており、そのまま隠す（型番そのものなので、守りとしては控えめな扱い） |
-| `summary.system.nics[].name` / `system.nics[].name` | live の NIC 名（InterfaceAlias）。所有者が付け替える。`details.description` も同じ InterfaceAlias。**今回追加** |
+| `hardware.network[].details.description` | 接続名（"○○のWi-Fi"）。Windows で所有者が付け替えられる。**0.7.7 で追加** |
+| `hardware.network[].name` | setupapi の機器名（アダプターの型番）。0.7.6 の時点で既に隠しており、そのまま隠す（型番そのものなので、守りとしては控えめな扱い） |
+| `summary.system.nics[].name` / `system.nics[].name` | live の NIC 名（InterfaceAlias）。所有者が付け替える。`details.description` も同じ InterfaceAlias。**0.7.7 で追加** |
 | `hardware.network[].ssid` / `macAddress` / `ipAddresses[]` / `dnsServers[]` | 自分のネットワーク・機器を特定する |
 | `hardware.storage[].volumes[].label` | ドライブのラベル（人が入力） |
 | `hardware.audio[].name` / `details.adapter` | Bluetooth / USB の機器名から Windows が作る名前。付け替え可 |
-| `hardware.displays[].details.monitorName` | EDID の名前記述子（0xFC）。残している `displays[].model` と同じ値なので、伏せても守りとしては意味がないが無害。0.7.6 から隠しているので継続 |
+| `hardware.displays[].details.monitorName` | EDID の名前記述子（0xFC）。残している `displays[].model` と同じ値なので、伏せても守りとしては意味がないが無害。0.7.6 の時点で隠していたので継続 |
 | `hardware.usb[].name` | USB 製品文字列（iPhone は「○○のiPhone」） |
-| `hardware.usb[].parentId` | 親デバイスの**名前**（hub の BusReportedName / DeviceDescription / FriendlyName）に VID/PID を添えた文。デバイスインスタンス id ではない。親の `usb[].name` と同じ値が子に出るので同じく隠す。**今回追加** |
+| `hardware.usb[].parentId` | 親デバイスの**名前**（hub の BusReportedName / DeviceDescription / FriendlyName）に VID/PID を添えた文。デバイスインスタンス id ではない。親の `usb[].name` と同じ値が子に出るので同じく隠す。**0.7.7 で追加** |
 | `serialNumber`（board / chassis / system / displays / memory modules / storage の 6 か所） | 1 台に固有 |
 | `details.commandLine`（プロセス） | パス・ユーザー名・秘密を含みうる |
 
-#### 既知なら残す（今回追加）
+#### 既知なら残す（0.7.7 で追加）
 
 | パス | 残す条件 | 根拠 |
 |---|---|---|
@@ -73,7 +73,7 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 | プロセスのイメージ名（`name`） | 診断の対象そのもの |
 | `details.company` / `product` / `description` / `signature.signer` / `known.*` / `serviceNames[]` | ソフトの作者が書く版情報・証明書・カタログ文 |
 
-### 決めきれなかったもの（オーナー確認用）
+### 判断が割れたもの
 
 - プロセスのイメージ名は残した。人が付けた exe 名は特定につながりうる。
 - `details.serviceNames[]` は残した（svchost の中身が診断になる）。
@@ -89,6 +89,7 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 - Windows* 診断 MCP ツール: 独自の常時伏せ字と項目の台帳を持つ。
 - CLI の services / startup（`ServiceInfo` / `StartupItem` / `SessionInfo`）: レポートにも Redactor にも入らない。
 - レポートのモデルに、プリンタ名・共有名・ウィンドウタイトル・タスクスケジューラ名は無い。
+- `pcmi proc` と `pcmi perf`: 手元に出すだけで Redactor を通らない（MCP の `get_process` は通る）。
 
 ### 守る仕組み（テスト）
 
@@ -128,19 +129,19 @@ That is why the live NIC name (`system.nics[].name`) is also in `BlankedPaths`.
 
 | Path | Evidence |
 |---|---|
-| `hardware.network[].details.description` | The connection name ("Tatsuki's Wi-Fi"); the owner can rename it in Windows. **Added now** |
-| `hardware.network[].name` | The setupapi device name (the adapter's model name). Hidden since 0.7.6 and kept hidden (it is a model name, so this is protection of a conservative kind) |
-| `summary.system.nics[].name` / `system.nics[].name` | Live NIC name (InterfaceAlias), which its owner renames; `details.description` is the same InterfaceAlias. **Added now** |
+| `hardware.network[].details.description` | The connection name ("Alice's Wi-Fi"); the owner can rename it in Windows. **Added in 0.7.7** |
+| `hardware.network[].name` | The setupapi device name (the adapter's model name). Already hidden in 0.7.6, and kept hidden (it is a model name, so this is protection of a conservative kind) |
+| `summary.system.nics[].name` / `system.nics[].name` | Live NIC name (InterfaceAlias), which its owner renames; `details.description` is the same InterfaceAlias. **Added in 0.7.7** |
 | `hardware.network[].ssid` / `macAddress` / `ipAddresses[]` / `dnsServers[]` | Identify the person's network and device |
 | `hardware.storage[].volumes[].label` | A drive label a person typed |
 | `hardware.audio[].name` / `details.adapter` | Windows builds the name from a Bluetooth / USB device name; renameable |
-| `hardware.displays[].details.monitorName` | The EDID name descriptor (0xFC). It is the same value as `displays[].model`, which is kept, so hiding it protects nothing but does no harm; hidden since 0.7.6, so kept hidden |
-| `hardware.usb[].name` | USB product string (an iPhone is "Tatsuki's iPhone") |
-| `hardware.usb[].parentId` | The parent device's **name** (hub BusReportedName / DeviceDescription / FriendlyName) plus its VID/PID; not a device instance id. The same value as the parent's `usb[].name` shows up in the child, so it is hidden too. **Added now** |
+| `hardware.displays[].details.monitorName` | The EDID name descriptor (0xFC). It is the same value as `displays[].model`, which is kept, so hiding it protects nothing but does no harm; already hidden in 0.7.6, so kept hidden |
+| `hardware.usb[].name` | USB product string (an iPhone is "Alice's iPhone") |
+| `hardware.usb[].parentId` | The parent device's **name** (hub BusReportedName / DeviceDescription / FriendlyName) plus its VID/PID; not a device instance id. The same value as the parent's `usb[].name` shows up in the child, so it is hidden too. **Added in 0.7.7** |
 | `serialNumber` (board / chassis / system / displays / memory modules / storage, 6 places) | Unique to one unit |
 | `details.commandLine` (process) | May carry paths, user names, secrets |
 
-#### Kept when known (added now)
+#### Kept when known (added in 0.7.7)
 
 | Path | Kept when | Evidence |
 |---|---|---|
@@ -168,7 +169,7 @@ That is why the live NIC name (`system.nics[].name`) is also in `BlankedPaths`.
 | A process's image name (`name`) | What a diagnosis is about |
 | `details.company` / `product` / `description` / `signature.signer` / `known.*` / `serviceNames[]` | Version info, certificate and catalog text written by the software's author |
 
-### Uncertain choices (for the owner to confirm)
+### Choices that could go either way
 
 - Process image names are kept. A person-made exe name could identify them.
 - `details.serviceNames[]` is kept (what a svchost hosts is the diagnosis).
@@ -184,6 +185,7 @@ That is why the live NIC name (`system.nics[].name`) is also in `BlankedPaths`.
 - The Windows* diagnostic MCP tools: they have their own always-on redaction and field catalog.
 - CLI services / startup (`ServiceInfo` / `StartupItem` / `SessionInfo`): not in the report and not through the Redactor.
 - The report models contain no printer name, share name, window title or scheduled-task name.
+- `pcmi proc` and `pcmi perf`: they only print locally and do not go through the Redactor (the MCP `get_process` does).
 
 ### What keeps this true (tests)
 
