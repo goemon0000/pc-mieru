@@ -74,6 +74,14 @@ Windows 11 10.0.26300、0.7.4 の `pcmi.exe`。通常の PowerShell と管理者
 - **管理者でも変わらなかった**: CPU 温度、GPU のファン回転率・制限理由・温度上限、バッテリー（この PC に無い）は両方とも「非対応」。プロセスごとの通信量は両方とも「未取得」。ただし `pcmi` はプロセスごとの通信量の計測（ETW）を走らせないので、**この比較ではプロセスごとの通信量が管理者で増えるかは測れていない**（GUI の「通信量を計測」で別に確かめる）。
 - 台本が拾うのは `pcmi` の読み取りだけで、サービスやスタートアップの切り替え、プロセスの終了などの「操作」は比べていない。
 
+#### プロセスごとの通信量の測定（2026-12-14・0.7.5・GUI の「通信量を計測」）
+
+上の比較では測れなかった、プロセスごとの通信量（ETW）を、別に測った。この PC（Windows 11・1 台）で、同じ通信を繰り返す 1 つのプロセス（`powershell.exe` を別名にした写し）について、通常の権限の窓と管理者の窓のそれぞれで、プロセス画面の「通信量を計測」を押して約 30 秒見た。各 1 回。
+
+- どちらの窓でも計測は始まり、そのプロセスの行に値が出た。測った範囲では、値に差は見られなかった（どちらも約 25 kbps 前後。管理者側で 1 回だけ 46 kbps の読みがあり、外れ値として扱った）。
+- 通常の権限の窓では、計測が管理者の NetMeter を起こした。この PC は確認なしで昇格する設定なので、UAC の画面そのものは見ていない。管理者の窓では、起こす手順なしに計測が始まった。コードの読みとも合う（管理者だと UAC が出ない）。
+- 測っていないこと: ほかのユーザーやシステム側のプロセスの通信量、ほかの PC、ほかの種類の通信、UAC の画面と「いいえ」。1 台・1 種類のプロセスの結果なので、「管理者で通信量が増えない」とは言い切らない。
+
 **画面の表示（根拠のある項目だけ）**: 通常の権限で動いているとき、次の 2 か所に管理者で起動することの説明を足す（言い方は場所ごとに違う。通信量は「確認が出なくなる」、ディスクは「読める場合がある」）。昇格済みのときは出さない。
 
 - プロセス画面のネットワーク列の「-」の説明と「通信量を計測」ボタンの説明（計測が許可待ちの状態: 停止中・拒否された）。文言は「管理者で起動すると、計測のたびの Windows の確認（UAC）が出なくなります」。**確認が出なくなるだけ**で、読める項目が増えるとは言っていない。計測の開始に失敗した状態（`Failed`）は、原因が権限とは言えないので出さない。
@@ -198,6 +206,14 @@ Windows 11 10.0.26300, `pcmi.exe` of 0.7.4. Fourteen read-only commands, once in
 - Differences that are not about rights (about 58 readings): the list of top processes changes each time it is taken (Code, svchost, DS4Windows, dwm, MsMpEng, System, ...), so those rows appeared or disappeared.
 - **Unchanged as administrator**: CPU temperature, GPU fan percent, limit reasons and temperature limit, and the battery (this PC has none) are "unsupported" in both. Per-process network traffic is "not collected" in both. But `pcmi` does not run the per-process network meter (ETW), so **this comparison did not measure whether administrator rights add per-process network traffic** (check it separately with "Measure traffic" in the GUI).
 - The script only picks up the reads of `pcmi`; operations (switching a service or startup item, ending a process) were not compared.
+
+#### Per-process network traffic (2026-12-14, 0.7.5, "Measure traffic" in the GUI)
+
+The comparison above could not measure per-process network traffic (ETW), so it was measured separately. On this PC (Windows 11, one PC), for one process that repeats the same requests (a copy of `powershell.exe` under another name), "Measure traffic" on the Processes page was pressed in a normal-rights window and in an administrator window, and watched for about 30 seconds each. One capture each.
+
+- Measuring started in both windows and a value appeared on that process's row. In what was measured, no difference in the values was seen (around 25 kbps in both; one 46 kbps reading on the administrator side, treated as an outlier).
+- In the normal-rights window, the measurement started an administrator NetMeter. This PC elevates without showing a prompt, so the UAC prompt itself was not seen. In the administrator window, measuring started without that step. This agrees with what the code says (as administrator, no UAC).
+- Not measured: the traffic of other users' and system-side processes, other PCs, other kinds of traffic, the UAC prompt and answering "No". This is one PC and one kind of process, so it is not stated that administrator rights add no traffic.
 
 **What the screen shows (only where there is evidence)**: when running with normal rights, a short note on starting as administrator is added in two places (worded differently in each: for network traffic, that the prompt goes away; for disks, that they "may be readable"), and never when elevated:
 

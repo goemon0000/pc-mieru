@@ -4,6 +4,78 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.6
+
+0.7.5 の変更を含みます。
+
+**「PCの構成」で、詳細の項目名が英語のキー名のまま出ていたものに、表示名を付けました。**
+
+- 詳細の一覧で、項目名が `biosRomSizeBytes` を単語に切った形（「Bios Rom Size Bytes」など）のまま、日本語表示でも出ていた約 77 項目に、日本語と英語の表示名を付けました。表示の変更だけで、値や読み方は変えていません。
+- 同じ部品の中で、同じ表示名の行が 2 つ並ばないようにしました（CPU の最大クロックの行など。複数の CPU パッケージの PC の形も、試験用のデータで確かめました）。基板の部品の「システム」「シャーシ」の記録と基板自身の項目で、表示名が重なる件は直していません。
+
+**「PCの構成」でバッテリーの部品を選ぶと例外になる不具合を直しました。**
+
+- 原因は、バッテリーの詳細にある「status（充電の状況）」の項目を、値の包み（status・source・value を持つ入れ物）と取り違えていたことです。包みの判定を、status が文字列のものだけに改めました。この項目の表示名は「充電の状況」です。
+- **この PC にはバッテリーが無く、実機のバッテリーでは確かめていません。** 試験は合成のデータ（バッテリーの詳細をすべて入れた架空の値）だけです。
+
+**報告書の伏せ字の判定を、値の包みの判定とそろえました。**
+
+- 伏せ字の処理も、包みを「status という名前の項目があるもの」で見分けていたため、詳細に status 項目を持つ部品と取り違える余地がありました（いまのデータの形では、取り違えは起きていませんでした）。上と同じ判定（status が文字列）にそろえました。
+- 伏せるキー（シリアル番号など）の包みは、値を伏せるだけで、その source と detail は読み飛ばしていました。これらにも、文の中身による伏せ（ユーザー名・PC 名・パス・MAC・IP）を掛けるようにしました。
+- 伏せが減る変更はありません。手元の比較では、変更の前後で違いが出たのは伏せが増える側だけでした。
+
+**CPU の「現在のクロック」の表示名を「起動時のクロック（SMBIOS）」に直しました（GUI と `pcmi`）。**
+
+- この値は、SMBIOS（ファームウェアの記録）にある起動時の速度で、いまの速度ではありません。表示名の変更だけで、値は同じです。同じ値の「最大クロック」にも「（SMBIOS）」を添えました（GUI）。
+
+**管理者での起動について、プロセスごとの通信量の測定を `docs/ADMIN.md` に足しました。**
+
+- この PC（1 台・通信量の計測は 1 種類のプロセスだけ）で、通常の権限と管理者の窓の両方から「通信量を計測」を実行しました。測った範囲では、同じ通信を繰り返すプロセス 1 つの表示は、どちらも同じ程度（約 25 kbps 前後。管理者側の 1 回だけ 46 kbps）で、差は見られませんでした。管理者にして変わったのは、計測のたびの Windows の確認（UAC）が出なくなる点でした（この PC は確認なしで昇格する設定のため、確認の画面は見ていません）。
+- ほかのユーザーやシステム側のプロセスの通信量は測っていません。
+
+**確かめていないこと**
+
+- 実機のバッテリー（この PC に無い）。
+- UAC の確認の画面と、そこで「いいえ」を選んだとき（この PC の設定では画面が出ません）。別のユーザーの管理者アカウントでの昇格。
+- 通信量の測定は、1 台・1 種類のプロセス・各 1 回です。ほかの PC、ほかのプロセスでは測っていません。
+- 2 つのバッチ（`.cmd`）は、この版の zip にも入れていません。理由は 0.7.4・0.7.5 と同じです。
+
+### English
+
+Includes the changes of 0.7.5.
+
+**"PC Parts": details rows that showed an English key name now have display names.**
+
+- About 77 rows of the details list showed their JSON key cut into words ("Bios Rom Size Bytes" and so on), in Japanese too. They now have Japanese and English display names. Only the display changed; values and how they are read did not.
+- Two rows of one part no longer carry the same display name (the CPU maximum clock row, for one; the shape of a PC with several CPU packages was checked with test data). Where the board's "system" and "chassis" records repeat the names of the board's own fields, that was not fixed.
+
+**Choosing the battery part in "PC Parts" no longer throws an exception.**
+
+- The cause: the battery's details have a member called "status" (charge status), and it was taken for a value wrapper (the container with status, source and value). A wrapper is now recognised only when its status is a string. The display name of that member is "Charge status".
+- **This PC has no battery, and this was not checked on a real battery.** The tests use synthetic data only (an invented battery with all its details filled in).
+
+**The report redaction now judges a value wrapper the same way.**
+
+- Redaction also recognised a wrapper by "has a member named status", so a part whose details have a status member could be mistaken for one (with the data as shaped today, no such mix-up happened). It now uses the same rule (status is a string).
+- For a wrapper under a hidden key (a serial number and the like), only the value was hidden and its source and detail were skipped. They now also get the content-based hiding (user name, PC name, paths, MAC, IP).
+- Nothing is hidden less than before. In a comparison on hand, the only differences before and after were where more was hidden.
+
+**The CPU "Current clock" is now "Boot-time clock (SMBIOS)" (GUI and `pcmi`).**
+
+- The value is the boot-time speed recorded in SMBIOS (firmware), not the speed now. Only the display name changed; the value is the same. The "Maximum clock" row, which has the same source, also got "(SMBIOS)" (GUI).
+
+**Per-process network traffic as administrator: a measurement added to `docs/ADMIN.md`.**
+
+- On this PC (one PC, and one process that generates traffic), "Measure traffic" was run from a normal-rights window and from an administrator window. In what was measured, the display for that one process, which repeats the same requests, was about the same in both (around 25 kbps; one 46 kbps reading on the administrator side), and no difference was seen. What changed with administrator rights was that the Windows prompt (UAC) at each measurement no longer appears (this PC elevates without showing a prompt, so the prompt itself was not seen).
+- The traffic of other users' and system-side processes was not measured.
+
+**What was not checked**
+
+- A real battery (this PC has none).
+- The UAC prompt itself and answering "No" at it (this PC's setting shows no prompt). Elevating from another administrator account.
+- The traffic measurement is one PC, one process, one capture each. Other PCs and other processes were not measured.
+- The two batches (`.cmd`) are not in this version's zip either, for the same reason as 0.7.4 and 0.7.5.
+
 ## 0.7.5
 
 0.7.4 の変更を含みます。
