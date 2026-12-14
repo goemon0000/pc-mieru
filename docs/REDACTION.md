@@ -21,7 +21,7 @@ Collector / Contract のモデルに出てくる文字列フィールドを全�
 ### 仕組み（既存のものを使う。新しいのは 1 つだけ）
 
 1. `SimpleRedactor.BlankedPaths`: JSON の木のパス（末尾一致、`[]` は配列）で隠す。`Value<T>` の `value` はパスの一部に数えない。隠した `Value` は status を残し、値だけ `<redacted>` にする。
-2. 内容による除去: すべての文字列に、ユーザー名・PC 名・ホームフォルダ・IP・シリアル風の並びの正規表現をかける（これまでと同じ）。
+2. 内容による除去: すべての文字列に、ユーザー名・PC 名・ホームフォルダ・IP・MAC・LUID などの形の正規表現をかける。シリアル番号の形を探す規則は無い（シリアルは欄の名前で隠す）。
 3. 新規: `KeptWhenKnown`（パス + 判定）。内容除去のあとの文字が既知の形に合うときだけ残す。`Value<T>` の `value` は包みと同じパスなので、1 か所の判定で素の文字列にも包みにも効く。
 
 MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だけを呼ぶ。
@@ -88,7 +88,7 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 - `details.description` / `product` / `company`（exe の版リソース）は残した。
 - 所見の `args.*`（ドライブ名・プロセス名）は残した。
 - NIC の GUID（`system.nics[].id`）は 0.7.8 で隠すことに変えた（0.7.7 までは残していた）。
-- `hardware.board.details.system.skuNumber` は残した。機種（型番）を決める値で、1 台ごとには変わらない。シリアル風の SKU を載せる OEM は内容除去のシリアル風の並びが拾う。
+- `hardware.board.details.system.skuNumber` は残した。機種（型番）を決める値で、1 台ごとには変わらない。OEM が SKU や version にシリアルを入れた場合は、内容除去では拾えず、そのまま残る（合成値で確かめた。実在の OEM がそうしているかは未確認）。
 - `hardware.os.details.bootTimeUtc` は残した。アップタイムの診断に要り、他の PC と見分ける目的には弱い。
 - live の disk の `id`（`PhysicalDriveN` の形: ディスク番号）と `name`（モデル名）は残した。
 - 2 枚の GPU の所見 id は、LUID を `luid_<id>` にすると同じ文字になる。区別が要る所見でも、種類（`gpu.temperatureHigh`）と GPU 名（args）は残る。
@@ -110,7 +110,7 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 | システム UUID、MachineGuid、プロダクトキー、ディスクの uniqueId（WWN/EUI） | **既に隠れている**（キー名 `uuid` / `machineGuid` / `productKey` / `uniqueId`）。いまのモデルにはこれらのフィールドは無い。後から入っても隠れる |
 | 機種の SKU（`board.details.system.skuNumber`） | **残す**。機種を決める値 |
 | メーカー・モデル・ベンダー名、プロセスのイメージ名、版リソース（company / product / description / version）、`signature.signer`、ドライバ版、OS 版、BIOS のメーカー・版・日付、USB の VID/PID とクラス | **残す**。診断の本体 |
-| 資産タグ、Windows の ProductId / DigitalProductId / インストール ID、ボリュームのシリアルと GUID、ディスク / パーティションの GUID、GPU の UUID / シリアル、CPU の ID / シリアル（PPIN）、バッテリーのシリアル、USB のシリアルとデバイスインスタンス id、Bluetooth アドレス、HwProfile GUID、ドライバの一意 id、DeviceInstanceId | **そもそも集めない**。レポートのモデルにフィールドが無い。リフレクションの分類テストが、文字列（と、文字列として書かれる Guid）のフィールドが増えたら失敗するので、足されれば分類を迫られる |
+| 資産タグ、Windows の ProductId / DigitalProductId / インストール ID、ボリュームのシリアルと GUID、ディスク / パーティションの GUID、GPU の UUID / シリアル、CPU の ID / シリアル（PPIN）、バッテリーのシリアル、USB のシリアルとデバイスインスタンス id、Bluetooth アドレス、HwProfile GUID、ドライバの一意 id、DeviceInstanceId | **そもそも集めない**（モデルの定義の確認。一部の項目は収集コードも読んだが、全項目の収集コードを確認したわけではない）。レポートのモデルにフィールドが無い。リフレクションの分類テストが、文字列（と、文字列として書かれる Guid）のフィールドが増えたら失敗するので、足されれば分類を迫られる |
 
 **GUID の形による内容除去は入れなかった。** GUID の形の値は診断に要るものが多い。チェック履歴の `runId`（`get_check_history` が受け取る鍵）、パーティションの種類 GUID（Basic data など）、デバイスのクラス GUID は、どれも GUID の形で、隠すと履歴が引けなくなったり、パーティションの読み取りが壊れたりする。Windows* 診断ツールは伏せ字の前後を比べて変わった項目を「収集できなかった / 伏せた」に直すので、GUID を全部伏せるとそれらも黙って変わる。そこで、1 台に固有の GUID（NIC の id）は**パスで**隠した。MAC の形（`xx:xx:xx:xx:xx:xx`）は従来どおり内容除去が拾う。
 
@@ -150,7 +150,7 @@ Every string field in the Collector / Contract models was counted and put into o
 ### Mechanism (existing ones, plus one new)
 
 1. `SimpleRedactor.BlankedPaths`: hides by path in the JSON tree (suffix match, `[]` for arrays). A `Value<T>` wrapper's `value` is not a path segment. A hidden wrapper keeps its status and only its value becomes `<redacted>`.
-2. Content-based removal: every string goes through the regexes for user name, PC name, home folder, IP and serial-like runs (unchanged).
+2. Content-based removal: every string goes through the regexes for user name, PC name, home folder, IP, MAC and LUID shapes. There is no rule that looks for serial-number shapes (serials are hidden by field name).
 3. New: `KeptWhenKnown` (path + predicate). The value, after content removal, is kept only if it matches a known shape. A wrapper's `value` shares the wrapper's path, so one check covers both the plain and the wrapped form.
 
 MCP `get_report` does not go through `ReportBuilder.Prepare`; it only calls `RedactJson`.
@@ -217,7 +217,7 @@ Added in 0.7.8:
 - `details.description` / `product` / `company` (the exe's version resource) are kept.
 - Observation `args.*` (drive and process names) are kept.
 - The NIC GUID (`system.nics[].id`) became hidden in 0.7.8 (it was kept up to 0.7.7).
-- `hardware.board.details.system.skuNumber` is kept. It says which model, not which unit; an OEM that puts a serial-like SKU there is caught by the serial-like run of the content pass.
+- `hardware.board.details.system.skuNumber` is kept. It says which model, not which unit; if an OEM puts a serial in the SKU or version, the content pass does not catch it and it stays (checked with synthetic values; whether any real OEM does this is not checked).
 - `hardware.os.details.bootTimeUtc` is kept. Uptime diagnosis needs it, and it is a weak way to tell one PC from another.
 - The live disk `id` (`PhysicalDriveN`: the disk number) and `name` (the model name) are kept.
 - On a machine with two GPUs, the findings' ids both become the same text once the LUID is `luid_<id>`. A finding's kind (`gpu.temperatureHigh`) and the GPU name (in args) still tell them apart.
@@ -239,7 +239,7 @@ Every value that tells one machine from another was checked on every way the rep
 | System UUID, MachineGuid, product key, disk uniqueId (WWN/EUI) | **Already hidden** (key names `uuid` / `machineGuid` / `productKey` / `uniqueId`). The present models have no such fields; they would be hidden if added |
 | Model SKU (`board.details.system.skuNumber`) | **Kept**: it names the model |
 | Maker / model / vendor names, process image names, version resources (company / product / description / version), `signature.signer`, driver version, OS version, BIOS maker / version / date, USB VID/PID and class | **Kept**: the diagnosis itself |
-| Asset tag, Windows ProductId / DigitalProductId / install id, volume serial and GUID, disk and partition GUID, GPU UUID / serial, CPU id / serial (PPIN), battery serial, USB serial and device instance id, Bluetooth address, HwProfile GUID, driver unique id, DeviceInstanceId | **Never collected**: the report models have no field for them. The reflection test fails when a string field (or a Guid, which is written as a string) is added, so adding one forces a class to be given |
+| Asset tag, Windows ProductId / DigitalProductId / install id, volume serial and GUID, disk and partition GUID, GPU UUID / serial, CPU id / serial (PPIN), battery serial, USB serial and device instance id, Bluetooth address, HwProfile GUID, driver unique id, DeviceInstanceId | **Never collected** (checked in the model definitions; the collection code was read for some of these, not for all): the report models have no field for them. The reflection test fails when a string field (or a Guid, which is written as a string) is added, so adding one forces a class to be given |
 
 **There is no content rule for GUID shapes.** Many GUID-shaped values are what a diagnosis needs: the check history's `runId` (the key `get_check_history` takes back), a partition's type GUID (Basic data and so on), a device class GUID. Hiding them would make a history entry impossible to look up or break the reading of partitions. The Windows* diagnostic tools compare the output before and after redaction and turn changed fields into "not collected / redacted", so masking every GUID would silently change those too. The one GUID that is unique to a machine, the NIC id, is therefore hidden **by its path**. MAC-shaped text (`xx:xx:xx:xx:xx:xx`) is still caught by the content pass as before.
 
