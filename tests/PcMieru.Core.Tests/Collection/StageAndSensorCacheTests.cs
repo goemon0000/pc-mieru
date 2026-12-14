@@ -23,16 +23,55 @@ public sealed class GuardedStageTests
         return true;
     }
 
+    // The call runs on a thread of its own: a thread pool that other tests have kept busy must not decide when it starts (the join
+    // limit is the thing under test in some of these tests, so the start must not eat into it).
+    private static GuardedStage<string> OnOwnThread() =>
+        new(run: static work => Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+
     [Fact]
     public void A_call_that_returns_in_time_gives_its_result()
     {
-        var stage = new GuardedStage<string>();
+        var stage = OnOwnThread();
 
         Assert.True(stage.Start(static () => "done"));
-        Assert.True(stage.TryJoin(TimeSpan.FromSeconds(5), out var result, out var failure, out _));
+        Assert.True(stage.TryJoin(Pulse.SafetyNet, out var result, out var failure, out _)); // a hang guard: nothing here measures how long the call takes
 
         Assert.Equal("done", result);
         Assert.Null(failure);
+    }
+
+    [Fact]
+    public void A_given_run_hook_decides_where_the_call_starts_and_the_default_still_uses_the_pool()
+    {
+        var hooked = 0;
+        var viaHook = new GuardedStage<string>(run: work =>
+        {
+            Interlocked.Increment(ref hooked);
+            return Task.FromResult(work()); // runs on the calling thread: no pool involved at all
+        });
+        var callerThread = Environment.CurrentManagedThreadId;
+        var ranOn = -1;
+
+        Assert.True(viaHook.Start(() =>
+        {
+            ranOn = Environment.CurrentManagedThreadId;
+            return "hooked";
+        }));
+        Assert.True(viaHook.TryJoin(Pulse.SafetyNet, out var hookedResult, out _, out _));
+        Assert.Equal("hooked", hookedResult);
+        Assert.Equal(1, hooked);
+        Assert.Equal(callerThread, ranOn);
+
+        var plain = new GuardedStage<string>();
+        var onPool = false;
+        Assert.True(plain.Start(() =>
+        {
+            onPool = Thread.CurrentThread.IsThreadPoolThread;
+            return "pooled";
+        }));
+        Assert.True(plain.TryJoin(Pulse.SafetyNet, out var plainResult, out _, out _));
+        Assert.Equal("pooled", plainResult);
+        Assert.True(onPool);
     }
 
     [Fact]
@@ -50,10 +89,10 @@ public sealed class GuardedStageTests
     [Fact]
     public void An_exception_is_a_failure_with_the_exception_named_and_not_a_throw()
     {
-        var stage = new GuardedStage<string>();
+        var stage = OnOwnThread();
         _ = stage.Start(static () => throw new InvalidOperationException("boom"));
 
-        Assert.False(stage.TryJoin(TimeSpan.FromSeconds(5), out var result, out var failure, out var status));
+        Assert.False(stage.TryJoin(Pulse.SafetyNet, out var result, out var failure, out var status));
 
         Assert.Null(result);
         Assert.Equal("InvalidOperationException: boom", failure);
@@ -65,7 +104,7 @@ public sealed class GuardedStageTests
     {
         using var release = new ManualResetEventSlim(false);
         using var entered = new ManualResetEventSlim(false);
-        var stage = new GuardedStage<string>();
+        var stage = OnOwnThread();
         var started = 0;
         Assert.True(stage.Start(() =>
         {
@@ -99,7 +138,7 @@ public sealed class GuardedStageTests
         Assert.True(await WaitUntil(() => !stage.IsBusy));
 
         Assert.True(stage.Start(static () => "third"));
-        Assert.True(stage.TryJoin(TimeSpan.FromSeconds(5), out var third, out _, out _));
+        Assert.True(stage.TryJoin(Pulse.SafetyNet, out var third, out _, out _));
         Assert.Equal("third", third);
     }
 
@@ -121,7 +160,7 @@ public sealed class GuardedStageTests
         try
         {
             using var release = new ManualResetEventSlim(false);
-            var stage = new GuardedStage<string>();
+            var stage = OnOwnThread();
             _ = stage.Start(() =>
             {
                 release.Wait();
@@ -222,7 +261,9 @@ public sealed class GpuSensorCacheTests
     public async Task A_good_answer_is_served_from_the_next_call()
     {
         using var client = new FakeSensors(static _ => Ok());
-        var cache = new GpuSensorCache(() => client);
+        // A clock that stands still: the refresh interval never elapses while Settled polls, so "one read" does not depend on how
+        // fast the machine gets the first answer back (on a loaded runner two seconds can pass, and a second read then is correct).
+        var cache = new GpuSensorCache(() => client, static () => 1_000_000);
 
         var settled = await Settled(cache);
 

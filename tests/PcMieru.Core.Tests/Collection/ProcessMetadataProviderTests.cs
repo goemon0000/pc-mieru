@@ -556,19 +556,25 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
     public async Task A_caller_that_gives_up_does_not_cancel_the_read_others_are_waiting_for()
     {
         var release = new ManualResetEventSlim(false);
+        var entered = new ManualResetEventSlim(false);
         var reader = new FakeReader
         {
             Stable = _ =>
             {
-                release.Wait(5000);
+                entered.Set();
+                release.Wait(Pulse.SafetyNet); // a hang guard: the test releases the read itself
                 return Facts(@"C:\Test\shared.exe");
             },
         };
         var provider = Make(reader);
-        using var cts = new CancellationTokenSource(100);
+        using var cts = new CancellationTokenSource();
 
         var impatient = provider.GetAsync(Key(90), cts.Token);
         var patient = provider.GetAsync(Key(90));
+        // Give up only once the shared read is really running, and do it by hand: a timer would race a thread pool that is slow to
+        // start the read (or to fire the timer), and a read that finished first would make the impatient caller succeed.
+        Assert.True(entered.Wait(Pulse.SafetyNet), "the shared read never started"); // a hang guard, not a measurement
+        await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => impatient);
         release.Set();
         var details = await patient;

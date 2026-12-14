@@ -12,13 +12,16 @@ internal sealed class GuardedStage<T>
     public const string StillRunning = "the previous call has not returned yet";
 
     private readonly Func<Task, TimeSpan, bool> _wait;
+    private readonly Func<Func<T>, Task<T>>? _run;
     private Task<T>? _task;
     private bool _skipped;
 
     /// <param name="wait">The join itself: true when the task finished within the limit. Tests give their own to decide when a join gives up; null keeps <c>task.Wait(limit)</c>.</param>
-    public GuardedStage(Func<Task, TimeSpan, bool>? wait = null)
+    /// <param name="run">Where the call runs. Tests give their own (a dedicated thread) so that a busy thread pool cannot delay the start; null keeps <c>Task.Run</c>.</param>
+    public GuardedStage(Func<Task, TimeSpan, bool>? wait = null, Func<Func<T>, Task<T>>? run = null)
     {
         _wait = wait ?? (static (task, limit) => task.Wait(limit));
+        _run = run;
     }
 
     /// <summary>True while a call that was started earlier has not returned (it timed out on a previous tick).</summary>
@@ -33,7 +36,7 @@ internal sealed class GuardedStage<T>
             return false;
         }
 
-        var task = Task.Run(work);
+        var task = _run is null ? Task.Run(work) : _run(work);
 
         // A call that failed after its tick gave up on it must not surface later as an unobserved exception.
         _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
