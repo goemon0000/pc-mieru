@@ -105,6 +105,7 @@ internal sealed class HardwarePage : PageBase
             (string.Empty, Px(380), HorizontalAlignment.Left),
             (string.Empty, Px(130), HorizontalAlignment.Left));
         _grid.FillColumn = ValueColumn;
+        _grid.ScrollsBackWhenWhole = true;
         _grid.Cells = Cell;
         _grid.RowStyles = row => row >= 0 && row < _lines.Count && _lines[row].Row is null ? RowStyle.Header : RowStyle.Normal;
         _grid.CellTip = CellTip;
@@ -616,9 +617,23 @@ internal sealed class HardwarePage : PageBase
         return null;
     }
 
+    private string? _shownId;
+
     private void ShowNode(PartsNode? node)
     {
         _displayProtection.Visible = node?.CategoryKey == "display";
+
+        // A different part starts at its first row; the same part again (a reload, the expert block) keeps its place. This comes first, while the
+        // list still has the rows it was scrolled in. WinForms' VirtualListSize setter takes the top row before it sets the new count and then puts
+        // the list back on that row (kept inside the new count): a long list scrolled to row 5 followed by a short one left the short list on its
+        // row 5, with its first rows above the window and the pane empty. With the top row already at 0, the setter has nothing to put back.
+        var shownId = node?.Id;
+        if (shownId != _shownId)
+        {
+            _shownId = shownId;
+            _grid.ScrollToFirstRow();
+        }
+
         _lines.Clear();
         if (node is not null)
         {
@@ -655,7 +670,7 @@ internal sealed class HardwarePage : PageBase
             }
         }
 
-        _grid.VirtualListSize = _lines.Count;
+        _grid.SetRowCount(_lines.Count);
         _grid.Invalidate();
         UpdateHint();
         SyncGpuDetail(node);
