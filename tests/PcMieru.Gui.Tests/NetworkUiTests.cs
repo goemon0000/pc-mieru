@@ -584,13 +584,14 @@ public class NetworkUiTests
     [InlineData(NetMeterStatus.Off, "gui.proc.net.tip.off", true)]
     [InlineData(NetMeterStatus.Declined, "gui.proc.net.tip.declined", true)]
     [InlineData(NetMeterStatus.Starting, "gui.proc.net.tip.starting", false)]
+    [InlineData(NetMeterStatus.Failed, "gui.proc.net.tip.failed", false)]
     public void Without_elevation_the_cell_tip_adds_that_administrator_rights_read_it_and_with_elevation_it_does_not(NetMeterStatus status, string key, bool hinted)
     {
         using var rig = new Rig(status);
         rig.Fill(withRates: true);
         var row = rig.ProcessRows().First();
         var column = rig.Page.VisibleColumns.ToList().IndexOf(ProcessColumn.Network);
-        var hint = Strings.Get("gui.admin.hint");
+        var hint = Strings.Get(AdminHint.NetKey);
         using (AsElevated(false))
         {
             var tip = rig.Page.List.CellTip?.Invoke(row, column);

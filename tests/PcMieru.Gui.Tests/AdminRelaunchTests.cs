@@ -22,75 +22,159 @@ public sealed class AdminRelaunchTests
         }
     }
 
+    private sealed class ThrowingStarter : IElevatedStarter
+    {
+        public ElevatedStart Start(string exePath, string arguments, string workingDirectory, string markName, string markValue) =>
+            throw new InvalidOperationException("the start blew up");
+    }
+
+    private sealed class FakeMark(bool fresh = false) : IRelaunchMark
+    {
+        public bool Fresh { get; set; } = fresh;
+
+        public int Writes { get; private set; }
+
+        public int Clears { get; private set; }
+
+        public bool IsFresh() => Fresh;
+
+        public void Write()
+        {
+            Writes++;
+            Fresh = true;
+        }
+
+        public void Clear()
+        {
+            Clears++;
+            Fresh = false;
+        }
+    }
+
     private static string Exe => Path.Combine(Path.GetTempPath(), "PC Mieru test", "PCMieru.exe");
 
-    // ---- the decision: every combination ----
+    // ---- the decision: every combination (option x elevated x environment mark x marker file) ----
+
+    public static TheoryData<bool, bool, bool, bool, bool> DecisionTable()
+    {
+        var data = new TheoryData<bool, bool, bool, bool, bool>();
+        foreach (var optionOn in new[] { true, false })
+        {
+            foreach (var elevated in new[] { true, false })
+            {
+                foreach (var environmentMark in new[] { true, false })
+                {
+                    foreach (var fileMark in new[] { true, false })
+                    {
+                        // Yes only when the option is on, this process is NOT elevated, and neither helper mark is present.
+                        data.Add(optionOn, elevated, environmentMark, fileMark, optionOn && !elevated && !environmentMark && !fileMark);
+                    }
+                }
+            }
+        }
+
+        return data;
+    }
 
     [Theory]
-    [InlineData(true, false, false, true)]
-    [InlineData(true, false, true, false)]
-    [InlineData(true, true, false, false)]
-    [InlineData(true, true, true, false)]
-    [InlineData(false, false, false, false)]
-    [InlineData(false, false, true, false)]
-    [InlineData(false, true, false, false)]
-    [InlineData(false, true, true, false)]
-    public void The_decision_is_yes_only_for_option_on_not_elevated_and_no_mark(bool optionOn, bool elevated, bool mark, bool expected)
+    [MemberData(nameof(DecisionTable))]
+    public void The_decision_is_yes_only_for_option_on_not_elevated_and_no_mark_of_either_kind(bool optionOn, bool elevated, bool environmentMark, bool fileMark, bool expected)
     {
-        Assert.Equal(expected, AdminRelaunch.ShouldRelaunch(optionOn, elevated, mark));
+        Assert.Equal(expected, AdminRelaunch.ShouldRelaunch(optionOn, elevated, environmentMark, fileMark));
 
         // The same table through the whole routine, with a fake start: it starts exactly when the decision is yes, and then the caller ends.
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
-        var ended = AdminRelaunch.TryRelaunch(["--page", "processes"], optionOn, () => elevated, name => name == AdminRelaunch.MarkVariable && mark ? "1" : null,
-            starter, Exe, "C:\\work", _ => Assert.Fail("nothing should be logged"));
+        var mark = new FakeMark(fileMark);
+        var ended = AdminRelaunch.TryRelaunch(["--page", "processes"], () => optionOn, () => elevated, name => name == AdminRelaunch.MarkVariable && environmentMark ? "1" : null,
+            mark, starter, Exe, "C:\\work", _ => Assert.Fail("nothing should be logged"));
         Assert.Equal(expected, ended);
         Assert.Equal(expected ? 1 : 0, starter.Calls.Count);
+    }
+
+    [Fact]
+    public void An_elevated_process_is_the_main_guard_even_when_no_mark_of_any_kind_arrived()
+    {
+        // Windows rebuilt the child's environment and no file is there: the child is elevated, so it stops by itself.
+        var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
+        Assert.False(AdminRelaunch.TryRelaunch(["a"], () => true, () => true, _ => null, new FakeMark(), starter, Exe, @"C:\work", _ => Assert.Fail("nothing should be logged")));
+        Assert.Empty(starter.Calls);
     }
 
     [Fact]
     public void With_the_option_off_nothing_is_asked_or_started()
     {
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
-        var ended = AdminRelaunch.TryRelaunch(["a"], optionOn: false,
+        var mark = new FakeMark(fresh: true);
+        var ended = AdminRelaunch.TryRelaunch(["a"], () => false,
             () => throw new InvalidOperationException("the token must not be read"),
             _ => throw new InvalidOperationException("the environment must not be read"),
-            starter, Exe, "C:\\work", _ => throw new InvalidOperationException("nothing is logged"));
+            mark, starter, Exe, "C:\\work", _ => throw new InvalidOperationException("nothing is logged"));
         Assert.False(ended);
         Assert.Empty(starter.Calls);
+        Assert.Equal((0, 0), (mark.Writes, mark.Clears));
+        Assert.True(mark.Fresh);
     }
 
     [Fact]
     public void The_start_gets_the_same_arguments_the_loop_mark_and_the_working_folder()
     {
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
-        Assert.True(AdminRelaunch.TryRelaunch([@"C:\Windows\system32\taskmgr.exe", "/4"], true, () => false, _ => null, starter, Exe, @"C:\work", _ => { }));
+        var mark = new FakeMark();
+        Assert.True(AdminRelaunch.TryRelaunch([@"C:\Windows\system32\taskmgr.exe", "/4"], () => true, () => false, _ => null, mark, starter, Exe, @"C:\work", _ => { }));
         var call = Assert.Single(starter.Calls);
         Assert.Equal(Exe, call.Exe);
         Assert.Equal(@"C:\Windows\system32\taskmgr.exe /4", call.Arguments);
         Assert.Equal(@"C:\work", call.Directory);
         Assert.Equal(("PCMI_ADMIN_RELAUNCH", "1"), (call.Name, call.Value));
+
+        // The marker file is written before the start and stays for the elevated copy, which removes it.
+        Assert.Equal(1, mark.Writes);
+        Assert.True(mark.Fresh);
+    }
+
+    [Fact]
+    public void An_elevated_copy_removes_the_marker_file_when_it_starts()
+    {
+        var mark = new FakeMark(fresh: true);
+        Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => true, _ => null, mark, new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started)), Exe, @"C:\work", _ => { }));
+        Assert.False(mark.Fresh);
+        Assert.Equal(1, mark.Clears);
+    }
+
+    [Fact]
+    public void A_fresh_marker_file_stops_a_start_with_normal_rights_without_asking_again()
+    {
+        var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
+        var mark = new FakeMark(fresh: true);
+        Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, starter, Exe, @"C:\work", _ => Assert.Fail("silent")));
+        Assert.Empty(starter.Calls);
+        Assert.Equal(0, mark.Writes);
     }
 
     // ---- a refused prompt and other failures: carry on with normal rights ----
 
     [Fact]
-    public void A_refused_prompt_carries_on_without_a_word()
+    public void A_refused_prompt_carries_on_without_a_word_and_takes_the_marker_back()
     {
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Declined));
         var logged = new List<string>();
-        Assert.False(AdminRelaunch.TryRelaunch([], true, () => false, _ => null, starter, Exe, @"C:\work", logged.Add));
+        var mark = new FakeMark();
+        Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, starter, Exe, @"C:\work", logged.Add));
         Assert.Single(starter.Calls);
         Assert.Empty(logged);
+        Assert.False(mark.Fresh);
     }
 
     [Fact]
-    public void Another_failure_carries_on_and_leaves_one_line()
+    public void Another_failure_carries_on_leaves_one_line_and_takes_the_marker_back()
     {
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Failed, "Win32Exception the file is gone"));
         var logged = new List<string>();
-        Assert.False(AdminRelaunch.TryRelaunch([], true, () => false, _ => null, starter, Exe, @"C:\work", logged.Add));
+        var mark = new FakeMark();
+        Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, starter, Exe, @"C:\work", logged.Add));
         var line = Assert.Single(logged);
         Assert.Contains("the file is gone", line, StringComparison.Ordinal);
+        Assert.False(mark.Fresh);
     }
 
     [Fact]
@@ -98,9 +182,156 @@ public sealed class AdminRelaunchTests
     {
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
         var logged = new List<string>();
-        Assert.False(AdminRelaunch.TryRelaunch([], true, () => false, _ => null, starter, null, @"C:\work", logged.Add));
+        Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, new FakeMark(), starter, null, @"C:\work", logged.Add));
         Assert.Empty(starter.Calls);
         Assert.Single(logged);
+    }
+
+    // ---- the catch-all: whatever throws, the start carries on as a normal one with one log line ----
+
+    [Fact]
+    public void An_exception_from_the_start_the_token_the_option_the_environment_or_the_marker_never_escapes()
+    {
+        var okStarter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
+        var cases = new (string Name, Func<List<string>, bool> Run)[]
+        {
+            ("start", log => AdminRelaunch.TryRelaunch(["a"], () => true, () => false, _ => null, new FakeMark(), new ThrowingStarter(), Exe, @"C:\work", log.Add)),
+            ("token", log => AdminRelaunch.TryRelaunch(["a"], () => true, () => throw new UnauthorizedAccessException("token"), _ => null, new FakeMark(), okStarter, Exe, @"C:\work", log.Add)),
+            ("option", log => AdminRelaunch.TryRelaunch(["a"], () => throw new IOException("gui.ini"), () => false, _ => null, new FakeMark(), okStarter, Exe, @"C:\work", log.Add)),
+            ("environment", log => AdminRelaunch.TryRelaunch(["a"], () => true, () => false, _ => throw new InvalidOperationException("env"), new FakeMark(), okStarter, Exe, @"C:\work", log.Add)),
+            ("marker", log => AdminRelaunch.TryRelaunch(["a"], () => true, () => false, _ => null, new ThrowingMark(), okStarter, Exe, @"C:\work", log.Add)),
+        };
+
+        foreach (var (name, run) in cases)
+        {
+            var logged = new List<string>();
+            Assert.False(run(logged), name);
+            var line = Assert.Single(logged);
+            Assert.Contains("admin relaunch failed", line, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(okStarter.Calls);
+    }
+
+    [Fact]
+    public void Even_a_log_that_throws_does_not_stop_the_normal_start()
+    {
+        Assert.False(AdminRelaunch.TryRelaunch(["a"], () => true, () => false, _ => null, new FakeMark(), new ThrowingStarter(), Exe, @"C:\work",
+            _ => throw new IOException("the log is gone")));
+    }
+
+    private sealed class ThrowingMark : IRelaunchMark
+    {
+        public bool IsFresh() => throw new IOException("marker");
+
+        public void Write() => throw new IOException("marker");
+
+        public void Clear() => throw new IOException("marker");
+    }
+
+    // ---- the marker file: fresh for 30 s, never throws ----
+
+    private static string TempFolder() => Path.Combine(Path.GetTempPath(), "pcmieru-gui-tests-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public void The_marker_file_is_fresh_for_thirty_seconds_and_then_not_and_clear_removes_it()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var now = new DateTime(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc);
+            var mark = new FileRelaunchMark(folder, () => now);
+            Assert.False(mark.IsFresh());
+
+            mark.Write();
+            Assert.True(File.Exists(Path.Combine(folder, FileRelaunchMark.FileName)));
+            Assert.True(mark.IsFresh());
+
+            now += TimeSpan.FromSeconds(29);
+            Assert.True(mark.IsFresh());
+            now += TimeSpan.FromSeconds(2);
+            Assert.False(mark.IsFresh());
+
+            now = new DateTime(2026, 12, 14, 11, 59, 59, DateTimeKind.Utc); // a clock a second behind: still within the skew
+            Assert.True(mark.IsFresh());
+            now = new DateTime(2026, 12, 14, 11, 0, 0, DateTimeKind.Utc); // an hour behind: not
+            Assert.False(mark.IsFresh());
+
+            now = new DateTime(2026, 12, 14, 12, 0, 5, DateTimeKind.Utc);
+            Assert.True(mark.IsFresh());
+            mark.Clear();
+            Assert.False(File.Exists(Path.Combine(folder, FileRelaunchMark.FileName)));
+            Assert.False(mark.IsFresh());
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void A_marker_file_with_garbage_in_it_is_not_fresh_and_a_bad_folder_never_throws()
+    {
+        var folder = TempFolder();
+        try
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, FileRelaunchMark.FileName), "not a time");
+            Assert.False(new FileRelaunchMark(folder, () => DateTime.UtcNow).IsFresh());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        var bad = new FileRelaunchMark("Z:\\no*such?folder", () => DateTime.UtcNow);
+        bad.Write();
+        bad.Clear();
+        Assert.False(bad.IsFresh());
+    }
+
+    [Fact]
+    public void The_start_writes_the_marker_before_the_prompt_and_a_second_start_in_that_window_does_not_ask_again()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var now = new DateTime(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc);
+            var mark = new FileRelaunchMark(folder, () => now);
+            var seenDuringPrompt = false;
+            var starter = new DuringStarter(() => seenDuringPrompt = File.Exists(Path.Combine(folder, FileRelaunchMark.FileName)));
+            Assert.True(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, starter, Exe, @"C:\work", _ => { }));
+            Assert.True(seenDuringPrompt);
+
+            // A second, normal-rights start while the first prompt is still open (or just after it): the marker is fresh, so it does not ask again.
+            var second = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
+            Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, second, Exe, @"C:\work", _ => { }));
+            Assert.Empty(second.Calls);
+
+            // After 30 s with no answer the marker has expired and a later start asks again.
+            now += TimeSpan.FromSeconds(31);
+            Assert.True(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, second, Exe, @"C:\work", _ => { }));
+            Assert.Single(second.Calls);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    private sealed class DuringStarter(Action during) : IElevatedStarter
+    {
+        public ElevatedStart Start(string exePath, string arguments, string workingDirectory, string markName, string markValue)
+        {
+            during();
+            return new ElevatedStart(ElevatedStartStatus.Started);
+        }
     }
 
     // ---- the real starter, with the process-starting call replaced ----
@@ -147,6 +378,19 @@ public sealed class AdminRelaunchTests
         env.Set(AdminRelaunch.MarkVariable, "earlier");
         new ShellRunasStarter(_ => null, env.Get, env.Set).Start(Exe, "", @"C:\work", AdminRelaunch.MarkVariable, "1");
         Assert.Equal("earlier", env.Get(AdminRelaunch.MarkVariable));
+    }
+
+    private sealed class ThrowingDispose : IDisposable
+    {
+        public void Dispose() => throw new InvalidOperationException("handle");
+    }
+
+    [Fact]
+    public void A_failed_release_of_the_handle_after_a_good_start_is_still_a_start()
+    {
+        var env = new FakeEnvironment();
+        var result = new ShellRunasStarter(_ => new ThrowingDispose(), env.Get, env.Set).Start(Exe, "", @"C:work", AdminRelaunch.MarkVariable, "1");
+        Assert.Equal(ElevatedStartStatus.Started, result.Status);
     }
 
     [Fact]
@@ -310,7 +554,7 @@ public sealed class AdminRelaunchTests
     [Fact]
     public void Every_new_string_has_both_languages()
     {
-        foreach (var key in new[] { "gui.admin.hint", "gui.settings.admin.always", "gui.settings.admin.always.tip", "gui.settings.admin.list" })
+        foreach (var key in new[] { "gui.admin.hint.net", "gui.admin.hint.disk", "gui.settings.admin.always", "gui.settings.admin.always.tip", "gui.settings.admin.list" })
         {
             var entry = Assert.Single(SettingsStrings.All, e => e.Key == key);
             Assert.False(string.IsNullOrWhiteSpace(entry.Ja), key);
@@ -324,15 +568,15 @@ public sealed class AdminRelaunchTests
     [Theory]
     [InlineData(NetMeterStatus.Off, true)]
     [InlineData(NetMeterStatus.Declined, true)]
-    [InlineData(NetMeterStatus.Failed, true)]
+    [InlineData(NetMeterStatus.Failed, false)]
     [InlineData(NetMeterStatus.Starting, false)]
     [InlineData(NetMeterStatus.Running, false)]
     [InlineData(NetMeterStatus.Unsupported, false)]
-    public void The_network_hint_is_for_the_states_that_wait_for_a_permission_and_not_when_elevated(NetMeterStatus status, bool hinted)
+    public void The_network_hint_is_for_the_states_that_wait_for_a_permission_not_for_a_failure_and_not_when_elevated(NetMeterStatus status, bool hinted)
     {
         using var _ = Harness.Locale(Language.Ja);
-        var hint = Strings.Get("gui.admin.hint");
-        Assert.Equal("管理者で起動すると読めます", hint);
+        var hint = Strings.Get(AdminHint.NetKey);
+        Assert.Equal("管理者で起動すると、計測のたびの Windows の確認（UAC）が出なくなります", hint);
 
         var shown = AdminHint.ForNetMeter("tip", status, elevated: false);
         Assert.Equal(hinted, shown.Contains(hint, StringComparison.Ordinal));
@@ -354,8 +598,9 @@ public sealed class AdminRelaunchTests
             Assert.Equal("tip", AdminHint.ForNetMeter("tip", NetMeterStatus.Off));
 
             AdminHint.ElevatedProbe = () => false;
-            Assert.Equal("Readable when started as administrator", AdminHint.ForDeniedDisk(AdminHint.Elevated));
-            Assert.Equal("tip" + Environment.NewLine + "Readable when started as administrator", AdminHint.ForNetMeter("tip", NetMeterStatus.Declined));
+            Assert.Equal("May be readable when started as administrator", AdminHint.ForDeniedDisk(AdminHint.Elevated));
+            Assert.Equal("tip" + Environment.NewLine + "When started as administrator, Windows no longer asks (UAC) each time you measure", AdminHint.ForNetMeter("tip", NetMeterStatus.Declined));
+            Assert.Equal("tip", AdminHint.ForNetMeter("tip", NetMeterStatus.Failed));
         }
         finally
         {
@@ -374,7 +619,7 @@ public sealed class AdminRelaunchTests
             AdminHint.ElevatedProbe = () => true;
             Assert.Equal(plain, AdminHint.ForNetMeter(plain, NetMeterStatus.Off));
             AdminHint.ElevatedProbe = () => false;
-            Assert.EndsWith(Strings.Get("gui.admin.hint"), AdminHint.ForNetMeter(plain, NetMeterStatus.Off), StringComparison.Ordinal);
+            Assert.EndsWith(Strings.Get(AdminHint.NetKey), AdminHint.ForNetMeter(plain, NetMeterStatus.Off), StringComparison.Ordinal);
         }
         finally
         {

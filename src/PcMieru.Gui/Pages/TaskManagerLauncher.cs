@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using PcMieru.Update.Transaction;
 
 namespace PcMieru.Gui;
 
@@ -14,7 +15,19 @@ internal sealed class TaskManagerLauncher(string systemDirectory, Func<string, b
 
     /// <summary>The button's launcher: it leaves the hand-off marker first, because the real Task Manager relaunches itself elevated and exits before the hijacked elevation can see its parent.</summary>
     public static TaskManagerLauncher Real() => new(Environment.SystemDirectory, File.Exists, Native.StartAndDetach,
-        () => TaskManagerHandOff.WriteMarker(TaskManagerHandOff.MarkerFolder(), DateTime.UtcNow));
+        MarkerBeforeStart(ProcessElevation.IsElevated, TaskManagerHandOff.MarkerFolder(), static () => DateTime.UtcNow));
+
+    /// <summary>
+    /// What the button does just before it starts the real Task Manager: leave the hand-off marker, but only when this process is NOT elevated. An elevated process starts a Task Manager that keeps its token and
+    /// never relaunches itself, so the marker would stay behind and hand off a later, unrelated start (with "always start as administrator" on, that start is the relaunched elevated PCMieru).
+    /// </summary>
+    internal static Action MarkerBeforeStart(Func<bool> isElevated, string folder, Func<DateTime> utcNow) => () =>
+    {
+        if (!isElevated())
+        {
+            TaskManagerHandOff.WriteMarker(folder, utcNow());
+        }
+    };
 
     /// <summary>The hand-off's launcher: already elevated, so no marker (it would hand off a later, unrelated start).</summary>
     public static TaskManagerLauncher RealElevated() => new(Environment.SystemDirectory, File.Exists, Native.StartAndDetach);

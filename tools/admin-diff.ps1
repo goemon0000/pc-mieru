@@ -17,7 +17,7 @@
 
   What -Compare writes: a table of every reading whose status differs between the two captures (path, status normal, status admin), counts of each kind of change,
   and the readings that are the same but not ok in BOTH (those are the ones a driver or a missing sensor explains, not rights). Readings are the JSON objects
-  that have both "status" and "source" (the shape of Value in the docs). Array elements are matched by name/id/pid when they have one, else by position.
+  that have both "status" and "source" (the shape of Value in the docs). Array elements are matched by pid (a process), else id, name, slot, model or letter when they have one, else by position.
 
   Writes nothing except into the scratch folder (-OutDir, default: %TEMP%\pcmi-admin-diff). Writes no registry, no settings, no folder of PC Mieru.
   Windows PowerShell 5.1 and pwsh. The file is UTF-8 with BOM and CRLF.
@@ -56,7 +56,7 @@ function Get-Readings($node, [string]$path, [hashtable]$into) {
             $item = $node[$i]
             $key = "$i"
             if ($item -is [pscustomobject]) {
-                foreach ($name in 'name', 'id', 'pid', 'slot', 'model', 'letter') {
+                foreach ($name in 'pid', 'id', 'name', 'slot', 'model', 'letter') {
                     $prop = $item.PSObject.Properties[$name]
                     if ($null -ne $prop -and ($prop.Value -is [ValueType] -or $prop.Value -is [string])) { $key = "$($prop.Value)"; break }
                 }

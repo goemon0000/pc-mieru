@@ -43,10 +43,8 @@ internal static class Program
 
         // Opt-in "always start as administrator": a start with normal rights opens itself again elevated (one UAC prompt) and ends. Here, after the hand-off (which needs an elevated process
         // anyway) and after an existing task-manager window was brought forward, and before the start-up mutex. Off (the default) = nothing below is called: the start is what it was.
-        if (options.SmokeOutput is null && options.MeasureOutput is null && !options.ForceFakes &&
-            AdminRelaunch.TryRelaunch(args, GuiIniFile.ReadAdminAlways(GuiIniFile.DefaultPath), PcMieru.Update.Transaction.ProcessElevation.IsElevated,
-                static name => Environment.GetEnvironmentVariable(name), new ShellRunasStarter(), Environment.ProcessPath, Environment.CurrentDirectory,
-                static line => System.Diagnostics.Trace.TraceWarning(line)))
+        // The call never throws: any failure falls through to a normal start.
+        if (options.SmokeOutput is null && options.MeasureOutput is null && !options.ForceFakes && AdminRelaunch.RunAtStart(args))
         {
             return 0;
         }
