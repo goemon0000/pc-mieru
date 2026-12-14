@@ -105,6 +105,7 @@ internal sealed class HardwarePage : PageBase
             (string.Empty, Px(380), HorizontalAlignment.Left),
             (string.Empty, Px(130), HorizontalAlignment.Left));
         _grid.FillColumn = ValueColumn;
+        _grid.ScrollsBackWhenWhole = true;
         _grid.Cells = Cell;
         _grid.RowStyles = row => row >= 0 && row < _lines.Count && _lines[row].Row is null ? RowStyle.Header : RowStyle.Normal;
         _grid.CellTip = CellTip;
@@ -616,6 +617,8 @@ internal sealed class HardwarePage : PageBase
         return null;
     }
 
+    private string? _shownId;
+
     private void ShowNode(PartsNode? node)
     {
         _displayProtection.Visible = node?.CategoryKey == "display";
@@ -655,7 +658,16 @@ internal sealed class HardwarePage : PageBase
             }
         }
 
-        _grid.VirtualListSize = _lines.Count;
+        // A different part starts at its first row: the native list keeps the place the previous list was scrolled to, and a shorter list then sat
+        // above the window (a pane with only its headers). The same part again (a reload, the expert block) keeps its place.
+        var shownId = node?.Id;
+        if (shownId != _shownId)
+        {
+            _shownId = shownId;
+            _grid.ScrollToFirstRow();
+        }
+
+        _grid.SetRowCount(_lines.Count);
         _grid.Invalidate();
         UpdateHint();
         SyncGpuDetail(node);
