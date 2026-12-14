@@ -53,13 +53,20 @@ public sealed partial class SimpleRedactor : IRedactor
     public static readonly IReadOnlyList<string> BlankedPaths =
     [
         "volumes[].label", "network[].name", "displays[].details.monitorName", "audio[].name", "audio[].details.adapter", "usb[].name",
-        // The parent of a USB device is written as the parent's NAME plus its VID/PID ("Tatsuki's Hub (VID_1234&PID_5678)"), so it carries
-        // the same renameable text as the parent's own usb[].name.
+        // The parent of a USB device is written as the parent's NAME: FriendlyName, else DeviceDesc, else BusReportedName, else "USB device";
+        // plus " (VID_xxxx&PID_xxxx)" when the parent has those ids, else " on <the parent's own parent>" (a root hub's child reads
+        // "<hub name> on <controller name>"), and a root hub's own parentId is just the host controller's name. It carries the same renameable
+        // text as the parent's own usb[].name, so it is hidden too.
         "usb[].parentId",
         // The connection name ("Tatsuki's Wi-Fi", "Ethernet 2"): the part of a network adapter that its owner renames most often.
         "network[].details.description",
         // The live summary's adapter name is the same renameable InterfaceAlias; the MCP path never goes through ReportBuilder.Prepare.
         "system.nics[].name",
+        // Machine identifiers (0.7.8). A LUID is the adapter's own id for this boot, and the live summary's adapter id is that LUID text; a NIC's
+        // id is its NetCfgInstanceId GUID, which Windows makes once for the install of that card and never changes. None of them is
+        // something a person names, but each tells one machine from another, and no diagnosis needs it: the model, vendor, PCI id and
+        // driver say which card it is. The JSON keys "serialNumber", "uuid", "macAddress", "machineGuid" and "productKey" are blanked by BlankKeys.
+        "gpus[].luid", "system.gpus[].id", "system.nics[].id",
     ];
 
     /// <summary>
@@ -192,6 +199,7 @@ public sealed partial class SimpleRedactor : IRedactor
         }
 
         text = UncRegex().Replace(text, @"\\<host>\");
+        text = LuidRegex().Replace(text, "luid_<id>");
         text = DeviceInstanceRegex().Replace(text, static m => IsWindowsMadeInstance(m.Groups[3].Value) ? m.Value : m.Groups[1].Value + "\\" + m.Groups[2].Value + "\\<id>");
         text = BluetoothAddressRegex().Replace(text, "$1<mac>");
         text = MacRegex().Replace(text, "<mac>");
@@ -360,6 +368,14 @@ public sealed partial class SimpleRedactor : IRedactor
     /// <summary>USB\VID_xxxx&amp;PID_xxxx\instance and friends: the last part is the device's own serial number when it has one.</summary>
     [GeneratedRegex(@"\b(USB|USBSTOR|BTHENUM|BTHLE|HID|SCSI|IDE|NVME|SWD)\\([^\\\s""'<>|]+)\\([^\\\s""'<>|]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DeviceInstanceRegex();
+
+    /// <summary>
+    /// An adapter's LUID in the text form the GPU code uses everywhere (luid_0x00000000_0x0000a001): it also ends up inside a finding's id
+    /// ("gpu.temperatureHigh:luid_...") and in the name of a GPU that DXGI did not list. The shape is used for nothing else, so it is safe to mask by content.
+    /// A GUID-shaped value is deliberately not masked by content: the saved check's runId, a partition's type GUID and a class GUID are GUIDs a report must keep.
+    /// </summary>
+    [GeneratedRegex(@"(?<![0-9A-Za-z])luid_0x[0-9a-f]{8}_0x[0-9a-f]{8}(?![0-9A-Za-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LuidRegex();
 
     [GeneratedRegex(@"^\d+&[0-9a-f]+&\d+&[0-9a-f]+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WindowsInstanceRegex();

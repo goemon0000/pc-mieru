@@ -216,13 +216,16 @@ public class HardwareRedactionTests
         // Each blanked path ends in a property that really exists on the type that sits at that place in the model.
         Assert.Equal(
             [
-                "audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "network[].details.description", "network[].name",
-                "system.nics[].name", "usb[].name", "usb[].parentId", "volumes[].label",
+                "audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "gpus[].luid", "network[].details.description", "network[].name",
+                "system.gpus[].id", "system.nics[].id", "system.nics[].name", "usb[].name", "usb[].parentId", "volumes[].label",
             ],
             SimpleRedactor.BlankedPaths.Order().ToArray());
         Assert.NotNull(typeof(StorageVolume).GetProperty("Label"));
         Assert.NotNull(typeof(NetworkDetails).GetProperty("Description"));
         Assert.NotNull(typeof(PcMieru.Core.NicInfo).GetProperty("Name"));
+        Assert.NotNull(typeof(PcMieru.Core.NicInfo).GetProperty("Id"));
+        Assert.NotNull(typeof(PcMieru.Core.GpuInfo).GetProperty("Id"));
+        Assert.NotNull(typeof(GpuHardware).GetProperty("Luid"));
         Assert.NotNull(typeof(AudioEndpoint).GetProperty("Name"));
         Assert.NotNull(typeof(UsbDevice).GetProperty("Name"));
         Assert.NotNull(typeof(UsbDevice).GetProperty("ParentId"));

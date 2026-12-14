@@ -277,8 +277,8 @@ public class RedactorTests
     {
         Assert.Equal(
             [
-                "audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "network[].details.description", "network[].name",
-                "system.nics[].name", "usb[].name", "usb[].parentId", "volumes[].label",
+                "audio[].details.adapter", "audio[].name", "displays[].details.monitorName", "gpus[].luid", "network[].details.description", "network[].name",
+                "system.gpus[].id", "system.nics[].id", "system.nics[].name", "usb[].name", "usb[].parentId", "volumes[].label",
             ],
             SimpleRedactor.BlankedPaths.Order().ToArray());
         Assert.True(SimpleRedactor.IsBlankedPath("storage[].volumes[].label"));

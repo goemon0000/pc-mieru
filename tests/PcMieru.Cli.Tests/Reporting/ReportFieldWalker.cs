@@ -30,7 +30,9 @@ internal static class ReportFieldWalker
     private static void Visit(Type type, string path, List<Type> stack, SortedSet<string> found)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
-        if (type == typeof(string))
+        // A Guid is written as text, and it is the shape a NIC id, a disk GUID or a machine id takes: it is a string field for this purpose,
+        // so adding one forces a class to be given to it (it was skipped as a number before 0.7.8).
+        if (type == typeof(string) || type == typeof(Guid))
         {
             found.Add(path);
             return;
@@ -52,10 +54,23 @@ internal static class ReportFieldWalker
                 + "give it a concrete type (so each string in it is a field of its own) and classify those strings.");
         }
 
+        // A type with a converter of its own writes whatever the converter writes. For a value type (a date, a process key, a 128-bit counter, an
+        // enum as text) that is a number or a short token and not free text; for a class or record it can be anything, so it is as untyped as object.
+        if (type.GetCustomAttribute<JsonConverterAttribute>() is not null && !type.IsValueType)
+        {
+            throw Untyped(type, path, "a type with a converter of its own");
+        }
+
         if (type.IsPrimitive || type.IsEnum || type == typeof(decimal) || type == typeof(DateTime) || type == typeof(TimeSpan)
-            || type == typeof(Guid) || type == typeof(DateTimeOffset) || type.GetCustomAttribute<JsonConverterAttribute>() is not null)
+            || type == typeof(DateTimeOffset) || type.GetCustomAttribute<JsonConverterAttribute>() is not null)
         {
             return;
+        }
+
+        // A collection that does not say what it holds (IEnumerable, IList, ICollection, IDictionary, ArrayList, Hashtable, Array) is a list of object.
+        if (IsUntypedCollection(type))
+        {
+            throw Untyped(type, path, "a collection that does not name its item type");
         }
 
         if (ItemTypeOfDictionary(type) is { } dictionaryValue)
@@ -85,17 +100,49 @@ internal static class ReportFieldWalker
         foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (property.GetIndexParameters().Length > 0 || !property.CanRead
-                || property.GetCustomAttribute<JsonIgnoreAttribute>() is { Condition: JsonIgnoreCondition.Always }
-                || property.GetCustomAttribute<JsonConverterAttribute>() is not null)
+                || property.GetCustomAttribute<JsonIgnoreAttribute>() is { Condition: JsonIgnoreCondition.Always })
             {
                 continue;
             }
 
             var name = property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? JsonNamingPolicy.CamelCase.ConvertName(property.Name);
-            Visit(property.PropertyType, path.Length == 0 ? name : path + "." + name, stack, found);
+            var propertyPath = path.Length == 0 ? name : path + "." + name;
+            if (property.GetCustomAttribute<JsonConverterAttribute>() is not null)
+            {
+                // A property with its own converter: a number, a date or an enum as text is not free text, but a string or an object
+                // (a class, a record, a list) can be written as anything, so it cannot be classified from its type.
+                var propertyType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                if (propertyType.IsValueType)
+                {
+                    continue;
+                }
+
+                throw Untyped(propertyType, propertyPath, "a property with a converter of its own");
+            }
+
+            Visit(property.PropertyType, propertyPath, stack, found);
         }
 
         stack.RemoveAt(stack.Count - 1);
+    }
+
+    private static InvalidOperationException Untyped(Type type, string path, string why) =>
+        new($"The report model has a field of the untyped kind {type.Name} at '{path}' ({why}). Its content cannot be classified from its type: "
+            + "give it a concrete type (so each string in it is a field of its own) and classify those strings.");
+
+    private static bool IsUntypedCollection(Type type)
+    {
+        if (type == typeof(string) || type.IsArray && type.GetElementType() is not null)
+        {
+            return false;
+        }
+
+        if (type == typeof(Array) || (typeof(IDictionary).IsAssignableFrom(type) && ItemTypeOfDictionary(type) is null))
+        {
+            return true;
+        }
+
+        return typeof(IEnumerable).IsAssignableFrom(type) && ItemTypeOfDictionary(type) is null && ItemTypeOfEnumerable(type) is null;
     }
 
     private static Type? ItemTypeOfDictionary(Type type)
