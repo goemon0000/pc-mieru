@@ -97,6 +97,32 @@ public static class PluralRules
         _ => "#other",
     };
 
+    /// <summary>The category a plural-form key names by its suffix (<c>files#few</c> is Few), or null for a key that is not a form.</summary>
+    public static PluralCategory? OfFormKey(string key)
+    {
+        var hash = key.LastIndexOf('#');
+        if (hash < 0)
+        {
+            return null;
+        }
+
+        return key.AsSpan(hash) switch
+        {
+            "#one" => PluralCategory.One,
+            "#few" => PluralCategory.Few,
+            "#many" => PluralCategory.Many,
+            "#other" => PluralCategory.Other,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// True when the category stands for the whole number 1 and nothing else in this language (en, de, es: <c>one</c>), so a text for it may say "one file" without the count.
+    /// ru one also covers 21 and 101, fr and pt-BR one also cover 0 and 1.5, and every other category covers many numbers: those texts must show the count.
+    /// </summary>
+    public static bool IsExactlyOne(Language language, PluralCategory category) =>
+        category == PluralCategory.One && language is Language.En or Language.De or Language.Es or Language.Qps;
+
     /// <summary>The keys to try for a count, best first: <c>key#&lt;category&gt;</c>, <c>key#other</c>, then the plain key (no duplicates).</summary>
     public static IReadOnlyList<string> Candidates(string key, PluralCategory category) =>
         category == PluralCategory.Other

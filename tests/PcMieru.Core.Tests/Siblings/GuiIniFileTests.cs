@@ -39,26 +39,36 @@ public sealed class GuiIniFileTests : IDisposable
     [Theory]
     [InlineData("ja", Language.Ja)]
     [InlineData("en", Language.En)]
-    [InlineData("zh-Hans", Language.ZhHans)]
-    [InlineData("zh-hant", Language.ZhHant)]
-    [InlineData("ko", Language.Ko)]
-    [InlineData("es", Language.Es)]
-    [InlineData("pt-BR", Language.PtBr)]
-    [InlineData("pt_br", Language.PtBr)]
-    [InlineData("de", Language.De)]
-    [InlineData("fr", Language.Fr)]
-    [InlineData("ru", Language.Ru)]
+    [InlineData("qps", Language.Qps)]
     [InlineData("qps-ploc", Language.Qps)]
-    public void Every_language_tag_is_read_from_the_language_line(string value, Language expected)
+    public void The_languages_that_may_be_chosen_are_read_from_the_language_line(string value, Language expected)
     {
         Assert.Equal(expected, GuiIniFile.ReadLanguage(Write("theme=dark\nlanguage=" + value + "\n")));
     }
 
-    [Fact]
-    public void A_tag_that_means_nothing_after_a_good_one_does_not_unseat_it()
+    [Theory]
+    [InlineData("zh-Hans")]
+    [InlineData("zh-hant")]
+    [InlineData("ko")]
+    [InlineData("es")]
+    [InlineData("pt-BR")]
+    [InlineData("pt_br")]
+    [InlineData("de")]
+    [InlineData("fr")]
+    [InlineData("ru")]
+    [InlineData("  Ru  ")]
+    [InlineData("DE")]
+    public void A_language_that_is_not_provided_yet_is_read_as_no_language_like_the_command_lines_refuse_it(string value)
     {
-        Assert.Equal(Language.Ru, GuiIniFile.ReadLanguage(Write("language=ru\nlanguage=tlh\n")));
-        Assert.Equal(Language.De, GuiIniFile.ReadLanguage(Write("language=ja\nlanguage=de\n")));
+        Assert.Null(GuiIniFile.ReadLanguage(Write("theme=dark\nlanguage=" + value + "\n")));
+    }
+
+    [Fact]
+    public void A_tag_that_means_nothing_or_is_not_provided_after_a_good_one_does_not_unseat_it()
+    {
+        Assert.Equal(Language.En, GuiIniFile.ReadLanguage(Write("language=en\nlanguage=tlh\n")));
+        Assert.Equal(Language.Ja, GuiIniFile.ReadLanguage(Write("language=ja\nlanguage=de\n")));
+        Assert.Equal(Language.En, GuiIniFile.ReadLanguage(Write("language=ru\nlanguage=en\nlanguage=zh-Hans\n")));
     }
 
     [Fact]

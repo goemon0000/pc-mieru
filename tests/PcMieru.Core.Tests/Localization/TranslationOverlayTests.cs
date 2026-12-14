@@ -14,6 +14,9 @@ public class TranslationOverlayTests
     private const string NoHolder = "core.i18ntest.noholder";
     private const string Files = "core.i18ntest.files";
     private const string PlainOnly = "core.i18ntest.plainonly";
+    private const string FormsOnly = "core.i18ntest.formsonly";
+    private const string FormsOneEn = "{count} item";
+    private const string FormsOtherEn = "{count} items";
 
     private const string PlainEn = "Hello {n}";
     private const string FilesEn = "{count} files";
@@ -29,7 +32,10 @@ public class TranslationOverlayTests
             new StringEntry(Files + "#one", "{count} 個", FileOneEn),
             new StringEntry(Files + "#other", "{count} 個", FilesEn),
             new StringEntry(PlainOnly, "{n} 件を実行", "Run {n} items"),
+            new StringEntry(FormsOnly + "#one", "{count} 件", FormsOneEn),
+            new StringEntry(FormsOnly + "#other", "{count} 件", FormsOtherEn),
         ]);
+        Strings.Register(Enumerable.Range(0, 150).Select(k => new StringEntry("core.i18ntest.race" + k.ToString(CultureInfo.InvariantCulture), "競争 {n}", "Race {n}")).ToArray());
     }
 
     private static string Doc(string lang, params (string Key, string Text, string Src)[] entries)
@@ -234,6 +240,77 @@ public class TranslationOverlayTests
     }
 
     [Fact]
+    public void A_failure_of_any_kind_while_opening_or_reading_gives_english_every_time_and_never_throws()
+    {
+        // The reading is a Lazy: an exception it did not catch would be kept and thrown again at every later Get, for the rest of the run.
+        Func<Exception>[] failures = [() => new InvalidCastException("x"), () => new NullReferenceException(), () => new ArithmeticException(), () => new TimeoutException(), () => new InvalidDataException("y")];
+        foreach (var make in failures)
+        {
+            var opens = new TranslationOverlay(_ => throw make());
+            for (var i = 0; i < 3; i++)
+            {
+                Assert.Equal(PlainEn, Strings.Get(Plain, Language.Ko, opens));
+            }
+
+            var diagnostic = Assert.Single(opens.Diagnostics);
+            Assert.StartsWith("ko:", diagnostic, StringComparison.Ordinal);
+            Assert.Equal(0, opens.EntryCount(Language.Ko));
+        }
+    }
+
+    [Fact]
+    public void Diagnostics_asked_for_by_many_threads_at_once_are_kept_once_each_and_none_is_lost()
+    {
+        // 8 threads start together (a Barrier, no waiting on the clock) and each asks for the same 150 stale translations in its own order; the 150 reasons must come out exactly once each.
+        const int Keys = 150;
+        const int Threads = 8;
+        var entries = Enumerable.Range(0, Keys).Select(k => (RaceKey(k), "Hallo {n}", "0000000000000000")).ToArray();
+        var json = Doc("de", entries);
+
+        for (var round = 0; round < 60; round++)
+        {
+            var overlay = Over(Language.De, json);
+            using var barrier = new Barrier(Threads);
+            var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+            var threads = Enumerable.Range(0, Threads).Select(t => new Thread(() =>
+            {
+                try
+                {
+                    barrier.SignalAndWait();
+                    for (var k = 0; k < Keys; k++)
+                    {
+                        if (Strings.Get(RaceKey((k * 7 + t * 19) % Keys), Language.De, overlay) != "Race {n}")
+                        {
+                            throw new InvalidOperationException("not English for a stale translation");
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    failures.Enqueue(e);
+                }
+            })).ToArray();
+            foreach (var thread in threads)
+            {
+                thread.Start();
+            }
+
+            foreach (var thread in threads)
+            {
+                thread.Join();
+            }
+
+            Assert.Empty(failures);
+
+            var seen = overlay.Diagnostics;
+            Assert.Equal(Keys, seen.Count);
+            Assert.Equal(Keys, seen.Distinct(StringComparer.Ordinal).Count());
+        }
+    }
+
+    private static string RaceKey(int k) => "core.i18ntest.race" + k.ToString(CultureInfo.InvariantCulture);
+
+    [Fact]
     public void Entries_that_are_damaged_are_skipped_and_the_good_ones_still_work()
     {
         var json = "{ \"_lang\": \"de\", \"entries\": {"
@@ -430,16 +507,93 @@ public class TranslationOverlayTests
         Assert.Equal("[core.i18ntest.nope]", Strings.GetPlural("core.i18ntest.nope", 2m, Language.Qps, overlay));
     }
 
-    [Fact]
-    public void A_variant_may_leave_out_the_count_but_never_add_a_placeholder()
+    [Theory]
+    [InlineData(Language.De, "ein Datei")]
+    [InlineData(Language.Es, "un archivo")]
+    public void A_one_form_may_leave_the_count_out_where_one_means_the_number_1_alone(Language language, string text)
     {
-        var left = Over(Language.Ru, Doc("ru", (Files + "#one", "один файл", H(FileOneEn))));
-        Assert.Equal("один файл", Strings.GetPlural(Files, 1m, Language.Ru, left));
-        Assert.Empty(left.Diagnostics);
+        var overlay = Over(language, Doc(LanguageTags.ToTag(language), (Files + "#one", text, H(FileOneEn))));
 
+        Assert.Equal(text, Strings.GetPlural(Files, 1m, language, overlay));
+        Assert.Empty(overlay.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(Language.Ru, "#one", "21")]
+    [InlineData(Language.Ru, "#one", "101")]
+    [InlineData(Language.Ru, "#one", "1")]
+    [InlineData(Language.Fr, "#one", "0")]
+    [InlineData(Language.Fr, "#one", "1.5")]
+    [InlineData(Language.PtBr, "#one", "0")]
+    [InlineData(Language.PtBr, "#one", "1.5")]
+    [InlineData(Language.Ru, "#few", "22")]
+    [InlineData(Language.Ru, "#many", "5")]
+    [InlineData(Language.Ru, "#other", "1.5")]
+    [InlineData(Language.De, "#other", "5")]
+    [InlineData(Language.Ko, "#other", "5")]
+    public void A_form_that_is_also_used_for_other_numbers_may_not_leave_the_count_out(Language language, string suffix, string count)
+    {
+        var english = suffix == "#one" ? FileOneEn : FilesEn;
+        var overlay = Over(language, Doc(LanguageTags.ToTag(language), (Files + suffix, "ohne Zahl", H(english))));
+
+        // the text without the count is refused, so English (under the English rule) is shown and the reason is recorded
+        var number = decimal.Parse(count, CultureInfo.InvariantCulture);
+        Assert.Equal(number == 1m ? FileOneEn : FilesEn, Strings.GetPlural(Files, number, language, overlay));
+        Assert.Contains("leaves out {count}", Assert.Single(overlay.Diagnostics), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_forms_of_a_language_that_keep_the_count_are_all_used()
+    {
+        var fr = Over(Language.Fr, Doc("fr", (Files + "#one", "{count} fichier", H(FileOneEn)), (Files + "#other", "{count} fichiers", H(FilesEn))));
+
+        Assert.Equal("{count} fichier", Strings.GetPlural(Files, 0m, Language.Fr, fr));
+        Assert.Equal("{count} fichier", Strings.GetPlural(Files, 1.5m, Language.Fr, fr));
+        Assert.Equal("{count} fichiers", Strings.GetPlural(Files, 2m, Language.Fr, fr));
+        Assert.Empty(fr.Diagnostics);
+    }
+
+    [Fact]
+    public void A_variant_never_adds_a_placeholder()
+    {
         var added = Over(Language.Ru, Doc("ru", (Files + "#one", "{count} файл {extra}", H(FileOneEn))));
         Assert.Equal(FileOneEn, Strings.GetPlural(Files, 1m, Language.Ru, added));
         Assert.Contains("placeholders", Assert.Single(added.Diagnostics), StringComparison.Ordinal);
+
+        var swapped = Over(Language.De, Doc("de", (Files + "#one", "{extra} Datei", H(FileOneEn))));
+        Assert.Equal(FileOneEn, Strings.GetPlural(Files, 1m, Language.De, swapped));
+        Assert.Contains("placeholders", Assert.Single(swapped.Diagnostics), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("1", "{count} элемент")]
+    [InlineData("21", "{count} элемент")]
+    [InlineData("2", "{count} элемента")]
+    [InlineData("22", "{count} элемента")]
+    [InlineData("5", "{count} элементов")]
+    [InlineData("11", "{count} элементов")]
+    [InlineData("0", "{count} элементов")]
+    [InlineData("1.5", "{count} другого элемента")]
+    public void A_key_whose_english_is_written_only_as_forms_gets_every_russian_form(string count, string expected)
+    {
+        // English has FormsOnly#one and FormsOnly#other and NO plain key and no #few/#many: the Russian #few and #many are made from the #other English, and must not be dropped.
+        var overlay = Over(Language.Ru, Doc("ru",
+            (FormsOnly + "#one", "{count} элемент", H(FormsOneEn)),
+            (FormsOnly + "#few", "{count} элемента", H(FormsOtherEn)),
+            (FormsOnly + "#many", "{count} элементов", H(FormsOtherEn)),
+            (FormsOnly + "#other", "{count} другого элемента", H(FormsOtherEn))));
+
+        Assert.Equal(expected, Strings.GetPlural(FormsOnly, decimal.Parse(count, CultureInfo.InvariantCulture), Language.Ru, overlay));
+        Assert.Empty(overlay.Diagnostics);
+    }
+
+    [Fact]
+    public void A_form_of_a_forms_only_key_made_from_older_english_is_still_caught()
+    {
+        var overlay = Over(Language.Ru, Doc("ru", (FormsOnly + "#few", "{count} элемента", H("some older words")), (FormsOnly + "#other", "{count} другое", H(FormsOtherEn))));
+
+        Assert.Equal("{count} другое", Strings.GetPlural(FormsOnly, 2m, Language.Ru, overlay));
+        Assert.Contains("older English", Assert.Single(overlay.Diagnostics), StringComparison.Ordinal);
     }
 
     [Fact]

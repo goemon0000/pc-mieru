@@ -134,6 +134,45 @@ public class CliLanguageTests
     }
 
     [Theory]
+    [InlineData("""{"language":"de"}""", "'de' is not available yet (この言語はまだ提供されていません); use ja or en")]
+    [InlineData("""{"language":"pt_br"}""", "'pt-BR' is not available yet (この言語はまだ提供されていません); use ja or en")]
+    [InlineData("""{"language":"qps"}""", "must be ja or en")]
+    [InlineData("""{"language":"qps-ploc"}""", "must be ja or en")]
+    [InlineData("""{"language":"klingon"}""", "must be ja or en")]
+    public async Task The_mcp_refusal_says_not_available_yet_for_a_language_to_come_and_must_be_for_everything_else_qps_included(string arguments, string reason)
+    {
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Call("guidance", "get_windows_admin_guidance", arguments));
+        var result = McpRun.Reply(messages, "guidance")["result"]!;
+
+        Assert.True((bool)result["isError"]!);
+        Assert.Contains(reason, (string?)result["content"]![0]!["text"], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"category":"systemFiles","language":"JA"}""")]
+    [InlineData("""{"category":"systemFiles","language":" ja "}""")]
+    [InlineData("""{"category":"systemFiles","language":"En"}""")]
+    public async Task The_mcp_tool_takes_ja_and_en_in_any_case_and_trimmed_which_0_7_9_refused(string arguments)
+    {
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Call("guidance", "get_windows_admin_guidance", arguments));
+
+        Assert.False((bool)McpRun.Reply(messages, "guidance")["result"]!["isError"]!);
+    }
+
+    [Theory]
+    [InlineData("de", "'de'")]
+    [InlineData("DE", "'de'")]
+    [InlineData("pt_br", "'pt-BR'")]
+    [InlineData("zh-hans", "'zh-Hans'")]
+    public async Task The_command_line_refusal_keeps_its_exact_words_and_names_the_language_by_its_tag(string typed, string tag)
+    {
+        var r = await CliRun.RunAsync(["--lang", typed, "version"]);
+
+        Assert.Equal(2, r.ExitCode);
+        Assert.Contains(tag + " is not available yet (この言語はまだ提供されていません); use ja or en", r.Err, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("ja", "管理者として開いたターミナルでご自身で実行してください。")]
     [InlineData("en", "run this yourself in a terminal opened as administrator.")]
     public async Task The_mcp_tool_still_answers_in_ja_and_en(string language, string expectedPhrase)

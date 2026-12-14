@@ -80,7 +80,8 @@ public sealed class TranslationOverlay
 
     /// <summary>
     /// The translation of a key, or false when the caller should show English: no file, no entry, an entry whose <c>src</c> is not the hash of <paramref name="english"/> (stale), or a
-    /// translation that lost or invented a placeholder. A plural variant (<paramref name="isVariant"/>, a <c>#</c> key) may leave a placeholder out ("one process"), never add one.
+    /// translation that lost or invented a placeholder. A plural variant (<paramref name="isVariant"/>, a <c>#</c> key) may leave a placeholder out, never add one; it may leave {count} out ("one process") only
+    /// where its form means the number 1 alone (<see cref="PluralRules.IsExactlyOne"/>), otherwise the text would be shown for numbers it does not describe.
     /// </summary>
     public bool TryGet(Language language, string key, string english, bool isVariant, out string text)
     {
@@ -113,6 +114,13 @@ public sealed class TranslationOverlay
         var wanted = Strings.Placeholders(english);
         var found = Strings.Placeholders(entry.Text);
         var same = isVariant ? found.All(wanted.Contains) : wanted.Count == found.Count && wanted.All(found.Contains);
+        if (same && isVariant && wanted.Contains("count") && !found.Contains("count")
+            && !PluralRules.IsExactlyOne(language, PluralRules.OfFormKey(key) ?? PluralCategory.Other))
+        {
+            Note($"{Tag(language)}: '{key}' leaves out {{count}} but this form is also used for other numbers; English is shown.");
+            return null;
+        }
+
         if (!same)
         {
             Note($"{Tag(language)}: '{key}' does not use the same placeholders as the English; English is shown.");
@@ -169,8 +177,9 @@ public sealed class TranslationOverlay
             using var document = JsonDocument.Parse(bytes, options);
             Fill(language, tag, document.RootElement, table);
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
+        catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException or ThreadAbortException))
         {
+            // Any other failure of the opener or the reader (a file system or a stream of any kind) is the same story: a Lazy would keep the exception and throw it at every Get.
             table.Clear();
             Note($"{tag}: the translation file is not valid ({e.GetType().Name}); English is shown.");
         }

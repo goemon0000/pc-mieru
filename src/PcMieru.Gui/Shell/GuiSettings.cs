@@ -269,7 +269,7 @@ internal sealed class GuiSettings
         return settings;
     }
 
-    /// <summary>A BCP-47 tag of any language (ja, en, zh-Hans ...), or one of the two names/numbers older code accepted for ja and en ("Ja", "1"). Anything else is not a language.</summary>
+    /// <summary>A BCP-47 tag of any language (ja, en, zh-Hans ...), or one of the two names/numbers older code accepted for ja and en ("Ja", "1"). Anything else is not a language. The caller also drops a language that is not provided yet (a gui.ini of a later version, or edited by hand): the default stays.</summary>
     private static bool TryParseLanguage(string value, out Language language)
     {
         if (LanguageTags.TryParse(value, out language))
@@ -293,7 +293,7 @@ internal sealed class GuiSettings
         var value = line[(eq + 1)..].Trim();
         switch (key)
         {
-            case "language" when TryParseLanguage(value, out var language):
+            case "language" when TryParseLanguage(value, out var language) && Strings.CanSelect(language):
                 Language = language;
                 break;
             case "theme" when Enum.TryParse<ThemeMode>(value, ignoreCase: true, out var theme) && Enum.IsDefined(theme):

@@ -15,8 +15,8 @@ public static class GuiIniFile
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCMieru", "gui.ini");
 
     /// <summary>
-    /// The <c>language</c> key of the file at <paramref name="path"/>: one of the tags of <see cref="LanguageTags"/> (<c>ja</c>, <c>en</c>, <c>zh-Hans</c> ... any case), whether or not that language is
-    /// provided yet (the caller decides what to do with one it cannot show; Parts Life takes only ja and en). Null when the file is missing, cannot be read or says anything else; the caller then
+    /// The <c>language</c> key of the file at <paramref name="path"/>: the tag of a language that may be chosen (<see cref="Strings.CanSelect"/>: <c>ja</c>, <c>en</c>, and <c>qps</c> for developers; any case). A tag of a language
+    /// that is not provided yet (<c>de</c>) is read as no language, exactly as the command lines and the MCP tool refuse it. Null when the file is missing, cannot be read or says anything else; the caller then
     /// changes nothing. The file is opened for reading with sharing, so a save of the GUI at the same moment neither blocks nor is blocked. Like GuiSettings, the last valid line wins.
     /// </summary>
     public static Language? ReadLanguage(string path)
@@ -34,7 +34,7 @@ public static class GuiIniFile
                     continue;
                 }
 
-                if (LanguageTags.TryParse(line.AsSpan(eq + 1).Trim().ToString(), out var parsed))
+                if (LanguageTags.TryParse(line.AsSpan(eq + 1).Trim().ToString(), out var parsed) && Strings.CanSelect(parsed))
                 {
                     found = parsed;
                 }

@@ -83,13 +83,15 @@ public static class Strings
 
     /// <summary>
     /// Checks a language a person typed (<c>--lang</c>, an MCP argument): returns null and the language when it may be used, otherwise a short reason to put after the option name.
-    /// An unknown word gives "must be ja or en" (the provided tags); a language that exists but is not provided yet gives a plain "not available yet" (the Japanese is part of the
-    /// text, so the refusal reads in either language). <paramref name="allowPseudo"/> lets qps through (the command lines of the app, not the MCP tool). The reason never repeats the typed text.
+    /// An unknown word gives "must be ja or en" (the provided tags); so does qps where <paramref name="allowPseudo"/> is false; a language that exists but is not provided yet gives
+    /// "not available yet" (the text of <c>core.lang.notavailable</c>, which carries both languages). Spelling is tolerant: the tag is trimmed and case does not matter (" JA" is ja;
+    /// before 0.8.0 only exactly "ja" and "en" were accepted, so this is a change). <paramref name="allowPseudo"/> lets qps through (the command lines of the app, not the MCP tool). The reason never repeats the typed text.
     /// </summary>
     public static string? CheckSelectable(string? text, bool allowPseudo, out Language language)
     {
         var provided = string.Join(" or ", ProvidedSet.Select(LanguageTags.ToTag));
-        if (!LanguageTags.TryParse(text, out language))
+        // The pseudo-locale is a developer's tool: where it is not allowed (the MCP tool) it is no more a language than any unknown word, and is refused the same way.
+        if (!LanguageTags.TryParse(text, out language) || (language == Language.Qps && !allowPseudo))
         {
             return "must be " + provided;
         }
@@ -99,7 +101,7 @@ public static class Strings
             return null;
         }
 
-        return $"'{LanguageTags.ToTag(language)}' is not available yet (この言語はまだ提供されていません); use {provided}";
+        return Format("core.lang.notavailable", new Dictionary<string, string> { ["tag"] = LanguageTags.ToTag(language), ["provided"] = provided }, Language.En);
     }
 
     public static void Register(IEnumerable<StringEntry> entries)
@@ -190,7 +192,7 @@ public static class Strings
         var category = PluralRules.Category(language, count);
         foreach (var candidate in PluralRules.Candidates(key, category))
         {
-            var english = Table.TryGetValue(candidate, out var own) ? own.En : Table.TryGetValue(key, out var plain) ? plain.En : null;
+            var english = EnglishOfForm(key, candidate);
             if (english is not null && overlay.TryGet(language, candidate, english, isVariant: candidate != key, out var translated))
             {
                 return translated;
@@ -199,6 +201,16 @@ public static class Strings
 
         return TryPluralFromTable(key, PluralRules.Category(Language.En, count), Language.En, out var fallback) ? fallback : "[" + key + "]";
     }
+
+    /// <summary>
+    /// The English a translation of <paramref name="candidate"/> is made from and hashed against: the form's own English if it has one, else the English of <c>key#other</c> (a key whose English
+    /// is written only as forms has no plain text), else the English of the plain key. Null when the key has no English at all.
+    /// </summary>
+    private static string? EnglishOfForm(string key, string candidate) =>
+        Table.TryGetValue(candidate, out var own) ? own.En
+        : Table.TryGetValue(key + "#other", out var other) ? other.En
+        : Table.TryGetValue(key, out var plain) ? plain.En
+        : null;
 
     private static bool TryPluralFromTable(string key, PluralCategory category, Language column, out string text)
     {
@@ -310,5 +322,7 @@ internal static class CoreStrings
         new("core.fake.notice", "サンプルデータで動作中（実測値ではありません）", "Running on sample data (not real measurements)"),
         new("core.unit.percent", "%", "%"),
         new("core.unit.bytesPerSec", "B/秒", "B/s"),
+        // A refused --lang / MCP language is reported before any language is chosen, so this one sentence is deliberately the same, in both languages, in both columns.
+        new("core.lang.notavailable", "'{tag}' is not available yet (この言語はまだ提供されていません); use {provided}", "'{tag}' is not available yet (この言語はまだ提供されていません); use {provided}"),
     ];
 }

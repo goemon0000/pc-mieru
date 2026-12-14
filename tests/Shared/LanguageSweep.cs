@@ -27,8 +27,7 @@ public static class LanguageSweep
                 var text = Strings.Get(entry.Key, language);
                 Assert.False(string.IsNullOrEmpty(text), where + " is empty");
                 Assert.NotEqual("[" + entry.Key + "]", text);
-                Assert.Equal(wanted, Strings.Placeholders(Strings.Get(entry.Key, Language.En)));
-                Assert.Equal(Strings.Placeholders(entry.Ja), Strings.Placeholders(Strings.Get(entry.Key, Language.Ja)));
+                Assert.Equal(wanted, Strings.Placeholders(entry.Ja));
 
                 switch (language)
                 {
