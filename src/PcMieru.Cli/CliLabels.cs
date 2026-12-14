@@ -112,7 +112,7 @@ public static class CliLabels
         // The "details" blocks (shown by `pcmi hw --details`).
         ("details", "詳細", "Details"),
         ("maxClockMhz", "最大クロック", "Max clock"),
-        ("currentClockMhz", "いまのクロック", "Current clock"),
+        ("currentClockMhz", "起動時のクロック（SMBIOS）", "Boot-time clock (SMBIOS)"),
         ("threadsPerCore", "コアあたりのスレッド数", "Threads per core"),
         ("numaNodes", "NUMA ノード数", "NUMA nodes"),
         ("processorGroups", "プロセッサグループ数", "Processor groups"),

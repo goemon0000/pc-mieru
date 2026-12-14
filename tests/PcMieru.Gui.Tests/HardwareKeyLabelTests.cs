@@ -287,4 +287,36 @@ public class HardwareKeyLabelTests
 
         Assert.True(same.Count == 0, "rows with the same label (" + language + "):" + Environment.NewLine + string.Join(Environment.NewLine, same));
     }
+
+    /// <summary>
+    /// A machine with two packages (two Type 4 records): the SMBIOS maximum clock cannot be tied to one socket, so its static row is "unsupported" and
+    /// does not replace the dynamic one; the dynamic row stays beside the CPUID one. The dynamic row says where its number comes from, so no two rows
+    /// of the CPU read the same.
+    /// </summary>
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    public async Task A_machine_with_two_packages_has_no_two_cpu_rows_with_the_same_label(Language language)
+    {
+        using var locale = Harness.Locale(language);
+        var nodes = PartsModel.Build(FullModel());
+        var strings = new StaticHardwareStrings();
+        var single = await FakeStaticParts.CreateSession().GetAsync(HardwareCategory.Cpu);
+        var fields = single.Fields.Select(f => f.Key switch
+        {
+            "smbiosMaxMhz" => f with { Value = Value.Unsupported<StaticPartData>("firmware:SMBIOS", "no unambiguous Type 4 socket mapping") },
+            "packageCount" => f with { Value = Value.Ok(new StaticPartData(Int32: 2), "topology") },
+            _ => f,
+        }).ToArray();
+        var cpu = PartsModel.Find(nodes, "cpu")!;
+        PartsModel.ApplyStaticDetails(cpu, new StaticPartDetails(fields, []), strings);
+
+        var rows = PartsModel.Rows(cpu, strings);
+
+        Assert.Contains(rows, r => r.Key == "maxClockMhz");
+        Assert.DoesNotContain(rows, r => r.Key == "smbiosMaxMhz");
+        var clocks = rows.Where(r => r.Key is "maxClockMhz" or "cpuidMaxMhz" or "smbiosMaxMhz").Select(r => r.Label).ToArray();
+        Assert.Equal(clocks.Length, clocks.Distinct().Count());
+        Assert.DoesNotContain(rows.GroupBy(r => Bare(r.Label)), g => g.Count() > 1 && g.Any(r => r.Label == g.Key));
+    }
 }

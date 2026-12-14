@@ -110,16 +110,38 @@ internal static class Ui
     [ThreadStatic]
     private static List<Exception>? _uiErrors;
 
+    /// <summary>
+    /// Application.ThreadException keeps one handler per thread: adding one REPLACES the one there, and removing one leaves none. So the handler is
+    /// attached once per thread and never removed; a nested Run only changes which list it fills (<see cref="_uiErrors"/>).
+    /// </summary>
+    [ThreadStatic]
+    private static bool _threadHandlerAttached;
+
+    /// <summary>What a handler threw when no Run was open on the thread: the next Run (or pump) fails with it instead of the box hanging the run.</summary>
+    [ThreadStatic]
+    private static List<Exception>? _strayErrors;
+
+    private static void AttachThreadHandler()
+    {
+        if (_threadHandlerAttached)
+        {
+            return;
+        }
+
+        Application.ThreadException += static (_, e) => (_uiErrors ?? (_strayErrors ??= [])).Add(e.Exception);
+        _threadHandlerAttached = true;
+    }
+
     /// <summary>Runs the body with a queue context installed as the thread's UI context; the old one is put back afterwards.</summary>
     public static void Run(Action<QueueContext> body)
     {
         var previous = SynchronizationContext.Current;
         var previousErrors = _uiErrors;
-        var errors = _uiErrors = [];
+        AttachThreadHandler();
+        var errors = _uiErrors = _strayErrors ?? [];
+        _strayErrors = null;
         var context = new QueueContext();
         SynchronizationContext.SetSynchronizationContext(context);
-        ThreadExceptionEventHandler onError = (_, e) => errors.Add(e.Exception);
-        Application.ThreadException += onError;
         try
         {
             body(context);
@@ -130,7 +152,6 @@ internal static class Ui
         }
         finally
         {
-            Application.ThreadException -= onError;
             _uiErrors = previousErrors;
             SynchronizationContext.SetSynchronizationContext(previous);
         }
@@ -141,7 +162,7 @@ internal static class Ui
         }
     }
 
-    private static void ThrowIfUiHandlerFailed()
+    internal static void ThrowIfUiHandlerFailed()
     {
         if (_uiErrors is { Count: > 0 } errors)
         {
@@ -198,6 +219,7 @@ internal static class Ui
         {
             (SynchronizationContext.Current as QueueContext)?.Pump();
             Application.DoEvents();
+            ThrowIfUiHandlerFailed();
             var now = state();
             steady = now == last && !PeekMessage(out _, IntPtr.Zero, 0, 0, 0) ? steady + 1 : 0;
             last = now;

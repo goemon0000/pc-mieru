@@ -143,7 +143,7 @@ internal static class HardwareStrings
         new("gui.hw.f.powerPlan", "電源プラン", "Power plan"),
         new("gui.hw.f.virtualizationBasedSecurity", "仮想化ベースのセキュリティ", "Virtualization-based security"),
         new("gui.hw.f.hvci", "メモリ整合性 (HVCI)", "Memory integrity (HVCI)"),
-        new("gui.hw.f.maxClockMhz", "最大クロック", "Maximum clock"),
+        new("gui.hw.f.maxClockMhz", "最大クロック（SMBIOS）", "Maximum clock (SMBIOS)"),
         new("gui.hw.f.currentClockMhz", "起動時のクロック（SMBIOS）", "Boot-time clock (SMBIOS)"),
         new("gui.hw.f.threadsPerCore", "コアあたりのスレッド数", "Threads per core"),
         new("gui.hw.f.numaNodes", "NUMA ノード数", "NUMA nodes"),
