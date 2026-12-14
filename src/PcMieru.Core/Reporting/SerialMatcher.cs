@@ -52,9 +52,28 @@ public sealed partial class SerialMatcher
     private static readonly string[] JunkParts =
         ["SERIALNUMBER", "TOBEFILLED", "DEFAULTSTRING", "NOTSPECIFIED", "NOTAVAILABLE", "NOTAPPLICABLE", "NOTPROVIDED", "NOTDEFINED", "FILLEDBYOEM", "FILLBYOEM"];
 
-    private readonly Regex? _regex;
+    // A word with no digit is no echo source (see Core), but a serial that is made of letters only and is the whole value of one of the few fields
+    // named in SimpleRedactor.WholeValuePaths is still hidden there: such a field holds a model name or nothing, never a plain word of the
+    // maker's. These are the words that are not secrets either: what a maker writes for "no serial", and the makers' own names.
+    private static readonly HashSet<string> JunkWords = new(StringComparer.Ordinal)
+    {
+        "UNKNOWN", "NOTPRESENT", "INVALID", "NOSERIAL", "SERIAL", "SYSTEMSKU", "DEFAULT", "UNSPECIFIED", "UNDEFINED", "STANDARD", "NOTEBOOK",
+        "DESKTOP", "LAPTOP", "CHASSIS", "CHASSISSERIAL", "SYSTEMPRODUCTNAME", "SYSTEMVERSION", "INVALIDSERIAL", "ABCDEF", "ABCDEFGH", "GENERIC",
+        "NONE", "OTHER", "MOTHERBOARD", "BASEBOARD", "COMPUTER", "SYSTEM", "PRODUCT", "VERSION",
+        "SAMSUNG", "KINGSTON", "CORSAIR", "CRUCIAL", "MICRON", "HYNIX", "SKHYNIX", "MICROSOFT", "LENOVO", "ASUS", "ASUSTEK", "GIGABYTE", "ASROCK",
+        "BIOSTAR", "ACER", "DELL", "INTEL", "NVIDIA", "SEAGATE", "TOSHIBA", "SANDISK", "ADATA", "GSKILL", "PATRIOT", "TEAMGROUP", "WESTERNDIGITAL",
+        "FUJITSU", "PANASONIC", "SAMSUNGELECTRONICS", "MICROSTAR", "ELPIDA", "NANYA", "APACER", "TRANSCEND", "LEXAR", "SILICONPOWER", "PNY",
+        "HEWLETTPACKARD", "APPLE", "SONY", "HITACHI", "EIZO", "BENQ", "VIEWSONIC", "PHILIPS",
+    };
 
-    private SerialMatcher(Regex? regex) => _regex = regex;
+    private readonly Regex? _regex;
+    private readonly HashSet<string>? _whole;
+
+    private SerialMatcher(Regex? regex, HashSet<string>? whole = null)
+    {
+        _regex = regex;
+        _whole = whole;
+    }
 
     public bool IsEmpty => _regex is null;
 
@@ -75,10 +94,21 @@ public sealed partial class SerialMatcher
     {
         var patterns = new List<(int Length, string Pattern)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string>? whole = null;
         foreach (var serial in serials)
         {
             var core = Core(serial);
-            if (core is null || !seen.Add(core.ToUpperInvariant()))
+            if (core is null)
+            {
+                if (WholeValueCore(serial) is { } word)
+                {
+                    (whole ??= new HashSet<string>(StringComparer.Ordinal)).Add(word);
+                }
+
+                continue;
+            }
+
+            if (!seen.Add(core.ToUpperInvariant()))
             {
                 continue;
             }
@@ -88,12 +118,65 @@ public sealed partial class SerialMatcher
 
         if (patterns.Count == 0)
         {
-            return Empty;
+            return whole is null ? Empty : new SerialMatcher(null, whole);
         }
 
         // the longest first, so a serial that holds another is cut out whole
         var pattern = string.Join("|", patterns.OrderByDescending(p => p.Length).Select(p => p.Pattern));
-        return new SerialMatcher(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout));
+        return new SerialMatcher(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout), whole);
+    }
+
+    /// <summary>
+    /// True when the whole of <paramref name="text"/> is a serial of this hardware that is made of letters only (any case, with or without
+    /// " ", ".", "_" or "-" in it). Asked only for the fields of <see cref="SimpleRedactor.WholeValuePaths"/>: anywhere else a plain word
+    /// would be damaged for nothing.
+    /// </summary>
+    public bool IsWholeValue(string text)
+    {
+        if (_whole is null || text.Length == 0)
+        {
+            return false;
+        }
+
+        var word = LettersOnly(text);
+        return word is not null && _whole.Contains(word);
+    }
+
+    /// <summary>The upper-case letters of a serial that is worth hiding whole: letters only, 6 or more, 3 different at least, not a word that is no secret.</summary>
+    internal static string? WholeValueCore(string? serial)
+    {
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return null;
+        }
+
+        var word = LettersOnly(serial);
+        if (word is null || word.Length < MinSerialLength || word.Distinct().Count() < 3
+            || JunkWords.Contains(word) || JunkSerials.Contains(word) || JunkParts.Any(part => word.Contains(part, StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        return word;
+    }
+
+    // upper-case letters of a text made of letters and the separators " ", ".", "_", "-" only; null when it has a digit or any other character
+    private static string? LettersOnly(string text)
+    {
+        var word = new StringBuilder(text.Length);
+        foreach (var c in text.Trim())
+        {
+            if (char.IsLetter(c))
+            {
+                word.Append(char.ToUpperInvariant(c));
+            }
+            else if (c is not (' ' or '.' or '_' or '-'))
+            {
+                return null;
+            }
+        }
+
+        return word.ToString();
     }
 
     /// <summary>The text with every echo of a serial replaced by <paramref name="placeholder"/>; the rest of the text stays.</summary>

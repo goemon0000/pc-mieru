@@ -293,6 +293,28 @@ public class ReportRedactionMarkerTests
     }
 
     [Fact]
+    public async Task A_serial_of_letters_only_that_is_the_whole_board_name_is_hidden_in_the_JSON_and_the_Markdown_and_only_then()
+    {
+        const string LettersOnly = "ZQKMXPWRTV";
+        var (builder, marked) = await BuildMarkedAsync();
+        var hardware = marked.Hardware!;
+        var withSerial = hardware.Board.Data! with { SerialNumber = Ok(LettersOnly), Product = Ok("zqk-mxp-wrtv") };
+        var document = marked with { Hardware = hardware with { Board = Ok(withSerial) } };
+
+        Assert.Contains("zqk-mxp-wrtv", builder.RenderJson(document, redact: false).ToJsonString(), StringComparison.Ordinal); // the copy is really there
+        Assert.Contains("zqk-mxp-wrtv", builder.RenderMarkdown(document, Language.En, redact: false), StringComparison.Ordinal);
+        AssertNoMarker(builder.RenderJson(document, redact: true).ToJsonString(), ["zqk-mxp-wrtv", LettersOnly]);
+        foreach (var language in new[] { Language.En, Language.Ja })
+        {
+            AssertNoMarker(builder.RenderMarkdown(document, language, redact: true), ["zqk-mxp-wrtv", LettersOnly]);
+        }
+
+        // a board name that only has the serial as a part of it is left (a letters-only word is no echo source)
+        var partial = document with { Hardware = hardware with { Board = Ok(withSerial with { Product = Ok("Board " + LettersOnly) }) } };
+        Assert.Contains("Board " + LettersOnly, builder.RenderMarkdown(partial, Language.En, redact: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_models_a_diagnosis_reads_stay_when_a_serial_is_hidden_from_the_model_fields()
     {
         var (builder, document) = await BuildMarkedAsync();

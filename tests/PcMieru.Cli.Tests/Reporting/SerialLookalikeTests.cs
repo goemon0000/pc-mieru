@@ -227,6 +227,93 @@ public class SerialLookalikeTests
         Assert.Equal("1234567890A", SerialMatcher.Core("1234567890A"));
     }
 
+    // ---- a serial of letters only, when it is the whole value of one of five fields ------------------------------------------
+
+    [Theory]
+    [InlineData("hardware.board.product", "ZQKMXPWRTV")]
+    [InlineData("hardware.board.product", "zqkmxpwrtv")]
+    [InlineData("hardware.board.product", "ZQK-MXP-WRTV")]
+    [InlineData("hardware.board.product", "ZQK MXPWRTV")]
+    [InlineData("hardware.board.product", "zqk_mxp.wrtv")]
+    [InlineData("hardware.board.details.system.skuNumber", "ZQKMXPWRTV")]
+    [InlineData("hardware.board.details.system.version", "ZQKMXPWRTV")]
+    [InlineData("hardware.board.details.system.family", "ZQKMXPWRTV")]
+    [InlineData("hardware.board.details.chassis.version", "ZQKMXPWRTV")]
+    public void A_serial_of_letters_only_is_hidden_when_it_is_the_whole_value_of_one_of_the_five_fields(string path, string value)
+    {
+        foreach (var wrapped in new[] { false, true })
+        {
+            var node = Build(path, value, wrapped);
+            node["hardware"]!["board"]!["serialNumber"] = JsonValue.Create("ZQKMXPWRTV");
+            On.RedactJson(node);
+            Assert.Equal(Placeholder, Read(node, path, wrapped));
+        }
+    }
+
+    [Theory]
+    [InlineData("hardware.board.product", "Board ZQKMXPWRTV")] // a part of the value: only the echo of a serial with a digit cuts into a value
+    [InlineData("hardware.board.product", "ZQKMXPWRTV-2")]
+    [InlineData("hardware.board.biosVersion", "ZQKMXPWRTV")] // not one of the five fields
+    [InlineData("hardware.board.revision", "ZQKMXPWRTV")]
+    [InlineData("hardware.memory.modules[].partNumber", "ZQKMXPWRTV")]
+    [InlineData("hardware.board.details.system.product", "ZQKMXPWRTV")]
+    [InlineData("hardware.gpus[].name", "ZQKMXPWRTV")]
+    public void A_serial_of_letters_only_stays_where_it_is_a_part_of_the_value_or_in_another_field(string path, string value)
+    {
+        foreach (var wrapped in new[] { false, true })
+        {
+            var node = Build(path, value, wrapped);
+            node["hardware"]!["board"] ??= new JsonObject();
+            node["hardware"]!["board"]!["serialNumber"] = JsonValue.Create("ZQKMXPWRTV");
+            On.RedactJson(node);
+            Assert.Equal(value, Read(node, path, wrapped));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(JunkSerials))]
+    [InlineData("ABCDE")] // shorter than 6
+    [InlineData("AAAAAAAA")] // one repeated character
+    public void A_placeholder_or_a_maker_name_that_is_a_whole_value_stays(string serial)
+    {
+        foreach (var path in new[] { "hardware.board.product", "hardware.board.details.system.skuNumber", "hardware.board.details.chassis.version" })
+        {
+            var node = Build(path, serial, wrapped: false);
+            node["hardware"]!["board"]!["serialNumber"] = JsonValue.Create(serial);
+            On.RedactJson(node);
+            Assert.Equal(serial, Read(node, path, wrapped: false));
+        }
+    }
+
+    [Fact]
+    public void A_serial_of_letters_only_is_not_hidden_whole_when_redaction_is_off_or_when_the_report_has_none()
+    {
+        var node = Build("hardware.board.product", "ZQKMXPWRTV", wrapped: true);
+        node["hardware"]!["board"]!["serialNumber"] = JsonValue.Create("ZQKMXPWRTV");
+        Off.RedactJson(node);
+        Assert.Equal("ZQKMXPWRTV", Read(node, "hardware.board.product", wrapped: true));
+
+        var other = Build("hardware.board.product", "ZQKMXPWRTV", wrapped: true);
+        On.RedactJson(other);
+        Assert.Equal("ZQKMXPWRTV", Read(other, "hardware.board.product", wrapped: true));
+    }
+
+    [Fact]
+    public void The_whole_value_fields_are_the_five_and_the_matcher_answers_only_for_a_serial_of_letters_only()
+    {
+        Assert.Equal(
+            ["board.product", "details.chassis.version", "details.system.family", "details.system.skuNumber", "details.system.version"],
+            SimpleRedactor.WholeValuePaths.Order().ToArray());
+
+        var matcher = SerialMatcher.FromSerials(["ZQKMXPWRTV", "ZQ7KMXPWRTV", "Samsung"]);
+        Assert.True(matcher.IsWholeValue("zqk-mxp-wrtv"));
+        Assert.False(matcher.IsWholeValue("ZQ7KMXPWRTV")); // a serial with a digit is the echo's: not a whole-value one
+        Assert.False(matcher.IsWholeValue("Samsung"));
+        Assert.False(matcher.IsWholeValue("Board ZQKMXPWRTV"));
+        Assert.False(matcher.IsWholeValue(""));
+        Assert.False(SerialMatcher.Empty.IsWholeValue("ZQKMXPWRTV"));
+    }
+
     // ---- a match that takes too long hides the whole text ----------------------------------------------------------------
 
     [Fact]

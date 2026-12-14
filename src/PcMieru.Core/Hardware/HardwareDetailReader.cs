@@ -5,6 +5,7 @@ using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Native;
+using PcMieru.Core.Hardware.Smbios;
 using PcMieru.Core.Hardware.Sensors;
 using PcMieru.Core.Reporting;
 
@@ -28,11 +29,17 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
     // retains the worker slot until it comes back, even if its MCP caller has timed out.
     private static readonly TimeSpan AcquisitionBudget = TimeSpan.FromMilliseconds(7200);
 
-    internal HardwareDetailReader(IHardwareProvider hardware, ISensorClient sensors, PcMieruOptions options)
+    private readonly Func<StaticPartsSession>? _newSession;
+    private readonly Func<Value<SmbiosTable>, SerialMatcher> _serialsOf;
+
+    internal HardwareDetailReader(IHardwareProvider hardware, ISensorClient sensors, PcMieruOptions options,
+        Func<StaticPartsSession>? newSession = null, Func<Value<SmbiosTable>, SerialMatcher>? serialsOf = null)
     {
         _hardware = hardware;
         _sensors = sensors;
         _options = options;
+        _newSession = newSession;
+        _serialsOf = serialsOf ?? FirmwareSerials;
     }
 
     public async Task<HardwareDetailPage> ReadAsync(HardwareDetailQuery query, CancellationToken ct = default)
@@ -50,10 +57,8 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
                 deadline.CancelAfter(AcquisitionBudget);
                 try
                 {
-                    // the serial numbers are read next to the page, so the copy of one in a model field can be found in it
-                    var serials = CollectSerialsAsync(deadline.Token);
                     var page = await ReadCoreAsync(query, deadline.Token).ConfigureAwait(false);
-                    return page with { Serials = await serials.ConfigureAwait(false) };
+                    return await WithSerialsAsync(query, page, deadline.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -70,31 +75,76 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
     }
 
     /// <summary>
-    /// The serial numbers of the board, the memory modules, the drives and the displays. A detail page holds only whitelisted model fields and no
-    /// serial number, so the tool that hides a serial copied into one of them needs them from here. A read that fails gives no matcher (the
-    /// page is then as it was before this check), never an error for the caller.
+    /// A detail page holds only whitelisted model fields and no serial number, so the tool that hides a serial copied into one of them needs the
+    /// serials from here. They come from the firmware snapshot the page itself was made from (SMBIOS types 1, 2, 3, 4 and 17), which every static
+    /// category has read by now: no further read, no new wait, nothing that can fail on its own. When the serials cannot be had after all, the
+    /// text values of the page are hidden whole instead of passed on unchecked.
     /// </summary>
-    private async Task<SerialMatcher> CollectSerialsAsync(CancellationToken ct)
+    private async Task<HardwareDetailPage> WithSerialsAsync(HardwareDetailQuery query, HardwareDetailPage page, CancellationToken ct)
     {
+        // The GPU and live CPU pages carry no firmware text, and have no firmware snapshot to take serials from.
+        var fromFirmware = query.Category is HardwareCategory.Cpu or HardwareCategory.Memory or HardwareCategory.Board
+            && !(query.Category == HardwareCategory.Cpu && query.View == HardwareDetailView.Live);
+        if (!fromFirmware || page.Items.Count == 0)
+        {
+            return page;
+        }
+
         try
         {
-            var reads = new[] { HardwareCategory.Board, HardwareCategory.Memory, HardwareCategory.Storage, HardwareCategory.Display }
-                .Select(c => _hardware.GetAsync(c, ct)).ToArray();
-            var trees = new JsonArray();
-            foreach (var info in await Task.WhenAll(reads).ConfigureAwait(false))
+            if (_static is { } session && await session.GetFirmwareAsync(ct).ConfigureAwait(false) is { Data: not null } firmware)
             {
-                trees.Add(PcMieruJson.ToNode(info));
+                return page with { Serials = _serialsOf(firmware) };
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // fall through: hide, do not guess
+        }
+
+        foreach (var item in page.Items)
+        {
+            HideTextValues(item.Fields, query.Category);
+        }
+        return page;
+    }
+
+    // The SMBIOS fields that hold a serial number: type 1 (system), 2 (board), 3 (chassis) and 4 (processor) at their own offsets, type 17 (memory device).
+    internal static SerialMatcher FirmwareSerials(Value<SmbiosTable> firmware)
+    {
+        var serials = new List<string>();
+        foreach (var structure in firmware.Data?.Structures ?? [])
+        {
+            var offset = structure.Type switch { 1 or 2 or 3 => 0x07, 4 => 0x20, 17 => 0x18, _ => -1 };
+            if (offset >= 0 && structure.Str(offset) is { } serial)
+            {
+                serials.Add(serial);
+            }
+        }
+
+        return SerialMatcher.FromSerials(serials);
+    }
+
+    /// <summary>The words of a reading ("value") replaced whole. Numbers and flags are not text a serial can be copied into, and stay.</summary>
+    private static void HideTextValues(JsonObject fields, HardwareCategory category)
+    {
+        foreach (var (key, reading) in fields.ToArray())
+        {
+            // The CPU page has one firmware string, the socket; its other text comes from CPUID, not from SMBIOS.
+            if (category == HardwareCategory.Cpu && key != "socket")
+            {
+                continue;
             }
 
-            return SerialMatcher.FromTree(trees);
-        }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            return SerialMatcher.Empty;
-        }
-        catch (OperationCanceledException)
-        {
-            return SerialMatcher.Empty;
+            if (reading is JsonObject field && field["reading"] is JsonObject value && value["value"] is JsonValue text
+                && text.TryGetValue<string>(out _))
+            {
+                value["value"] = SimpleRedactor.Placeholder;
+            }
         }
     }
 
@@ -119,7 +169,7 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
         {
             return new(_options.Clock(), generation, ValueStatus.Gone, []);
         }
-        _static ??= _options.ForceFakes ? FakeStaticParts.CreateSession() : new StaticPartsSession();
+        _static ??= _newSession?.Invoke() ?? (_options.ForceFakes ? FakeStaticParts.CreateSession() : new StaticPartsSession());
         ct.ThrowIfCancellationRequested();
         // The MCP waiter is cancellable. Keep this worker occupied until an already
         // started native firmware/topology read releases its slot.

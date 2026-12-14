@@ -96,6 +96,13 @@ public sealed partial class SimpleRedactor : IRedactor
         "details.system.skuNumber", "details.system.version", "details.system.family", "details.chassis.version",
     ];
 
+    /// <summary>
+    /// The fields where a serial number that is made of letters only is hidden when it is the whole value (see <see cref="SerialMatcher.IsWholeValue"/>):
+    /// the four of <see cref="SerialShapedPaths"/> and the board product. A letters-only serial is not an echo source anywhere else, because a word
+    /// ("Default", "Samsung") would be cut out of every field that has it; here the value is the serial or it is not.
+    /// </summary>
+    public static readonly IReadOnlyList<string> WholeValuePaths = [.. SerialShapedPaths, "board.product"];
+
     private static readonly HashSet<string> StockPowerPlans = new(StringComparer.OrdinalIgnoreCase)
     {
         "Balanced", "High performance", "Power saver", "Ultimate Performance",
@@ -170,6 +177,20 @@ public sealed partial class SimpleRedactor : IRedactor
 
     /// <summary>An image under the folders that only an installer or Windows writes to (the user folder is already %USERPROFILE%).</summary>
     internal static bool IsStockImagePath(string path) => StockPathRegex().IsMatch(path) && !ParentSegmentRegex().IsMatch(path);
+
+    /// <summary>True when a key at this tree path is one of <see cref="WholeValuePaths"/>.</summary>
+    internal static bool IsWholeValuePath(string path)
+    {
+        foreach (var whole in WholeValuePaths)
+        {
+            if (PathEndsWith(path, whole))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>True when a key at this tree path is one of <see cref="SerialShapedPaths"/>.</summary>
     internal static bool IsSerialShapedPath(string path)
@@ -296,7 +317,9 @@ public sealed partial class SimpleRedactor : IRedactor
                     else if (child is JsonValue value && value.TryGetValue<string>(out var s))
                     {
                         // A Value<T> wrapper's "value" shares its path, so a keep-if-known rule reaches the plain and the wrapped form alike.
-                        obj[name] = serials.Apply(ScrubSerialShape(childPath, KeepOnlyKnown(childPath, Redact(s, hideIpv4 && !VersionKeys.Contains(name)))), Placeholder);
+                        obj[name] = IsWholeValuePath(childPath) && serials.IsWholeValue(s)
+                            ? Placeholder
+                            : serials.Apply(ScrubSerialShape(childPath, KeepOnlyKnown(childPath, Redact(s, hideIpv4 && !VersionKeys.Contains(name)))), Placeholder);
                     }
                     else
                     {
