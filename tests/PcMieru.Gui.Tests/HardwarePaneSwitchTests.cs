@@ -6,8 +6,7 @@ namespace PcMieru.Gui.Tests;
 /// <summary>
 /// The detail list of the "PC configuration" page after the selection moves from a long list (the motherboard, scrolled) to a short one (a drive,
 /// a volume): the native list keeps the place it was scrolled to when its row count changes, so the new rows sat above the top of the window and
-/// the pane showed only its column headers. The page is shown (off screen, low enough that the motherboard list needs a scroll bar): the native
-/// layout is only there for a window that has been shown.
+/// the pane showed only its column headers. The page is shown (off screen): the native layout is only there for a window that has been shown.
 /// </summary>
 public class HardwarePaneSwitchTests
 {
@@ -36,6 +35,7 @@ public class HardwarePaneSwitchTests
             };
             Page = new HardwarePage(Context) { Dock = DockStyle.Fill };
             _form.Controls.Add(Page);
+            _theme.Apply(_form); // the palette: without it the grid draws with the system default and reports nothing
             _form.Show();
             Assert.NotEqual(nint.Zero, Page.Tree.Handle); // AfterSelect requires a native tree handle.
             Page.OnActivated();
@@ -44,6 +44,13 @@ public class HardwarePaneSwitchTests
             Page.Grid.EnsureVisible(0);
             RestTop = Page.Grid.RowRect(0)?.Top ?? -1;
             Assert.True(RestTop > 0, "no first row: " + Facts);
+            Page.Grid.PaintObserver = cells =>
+            {
+                foreach (var (row, _) in cells)
+                {
+                    Painted.Add(row);
+                }
+            };
         }
 
         public Form Host => _form;
@@ -59,12 +66,42 @@ public class HardwarePaneSwitchTests
         /// <summary>Where the first row sits when the list is not scrolled.</summary>
         public int RestTop { get; }
 
+        /// <summary>The rows the grid drew in the last <see cref="PaintNow"/> (reported by the grid after each paint).</summary>
+        public HashSet<int> Painted { get; } = [];
+
+        /// <summary>
+        /// Has the list draw what it shows now, and returns what it drew. A window that is entirely off the screen has no visible region, so Windows
+        /// never sends it a WM_PAINT of its own: the message is sent here with a memory device context in wParam (the same way MeasureTests does), and the
+        /// native list runs its owner-draw pass into that context. This says which rows the list draws; it cannot see pixels left over on screen.
+        /// </summary>
+        public void PaintNow()
+        {
+            Painted.Clear();
+            Page.Grid.Invalidate();
+            Page.Grid.Update();
+            Application.DoEvents();
+            using var bitmap = new Bitmap(Page.Grid.ClientSize.Width, Page.Grid.ClientSize.Height);
+            using var graphics = Graphics.FromImage(bitmap);
+            var hdc = graphics.GetHdc();
+            try
+            {
+                HardwarePaneSwitchTests.SendMessage(Page.Grid.Handle, 0x000F, hdc, IntPtr.Zero);
+            }
+            finally
+            {
+                graphics.ReleaseHdc(hdc);
+            }
+        }
+
         public void Settle() => Ui.Settle(() => Facts);
 
-        public string Facts => $"selected {(Page.Tree.SelectedNode?.Tag as PartsNode)?.Id}, {Page.LineCount} lines, top row {Page.Grid.TopRow}, fit {Page.Grid.RowsThatFit(Page.Grid.Height)}, first row at {Page.Grid.RowRect(0)?.Top} px";
+        public string Facts => $"selected {(Page.Tree.SelectedNode?.Tag as PartsNode)?.Id}, {Page.LineCount} lines, top row {Page.Grid.TopRow}, fit {Fit}, first row at {Page.Grid.RowRect(0)?.Top} px";
+
+        public int Fit => Page.Grid.RowsThatFit(Page.Grid.Height);
 
         public void Dispose()
         {
+            Page.Grid.PaintObserver = null;
             Page.Dispose();
             _form.Dispose();
             Dialogs.AutoAnswer = null;
@@ -75,6 +112,9 @@ public class HardwarePaneSwitchTests
             _locale.Dispose();
         }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
 
     private static IEnumerable<TreeNode> Flatten(TreeNodeCollection nodes)
     {
@@ -96,14 +136,41 @@ public class HardwarePaneSwitchTests
         rig.Settle();
     }
 
-    /// <summary>What a person sees of the pane after a switch: rows, all of them with their words, the first one under the header and on show.</summary>
-    private static void AssertPaneHasItsRows(Rig rig, string step)
+    /// <summary>Scrolls the (long) motherboard list down, as the wheel would, and checks that it did scroll.</summary>
+    private static void ScrollBoard(Rig rig, bool wheel = false)
+    {
+        Select(rig, "board");
+        Assert.True(rig.Page.LineCount > rig.Fit, "the motherboard list does not need scrolling: " + rig.Facts);
+        if (wheel)
+        {
+            // The mouse wheel, as the person turns it: the notches go to the native list as WM_MOUSEWHEEL.
+            for (var notch = 0; notch < 6; notch++)
+            {
+                SendMessage(rig.Page.Grid.Handle, 0x020A, (IntPtr)(-120 << 16), IntPtr.Zero);
+                rig.Settle();
+            }
+        }
+        else
+        {
+            rig.Page.Grid.EnsureVisible(rig.Page.LineCount - 1);
+        }
+
+        rig.Settle();
+        Assert.True(rig.Page.Grid.TopRow > 0, "the list did not scroll: " + rig.Facts);
+    }
+
+    /// <summary>
+    /// What a person sees of the pane after a change: rows, all of them with their words, the first one right under the header, no row on show
+    /// that the list did not draw, and no empty band at the bottom (the list is not scrolled past the place where its last row meets the bottom).
+    /// </summary>
+    private static void AssertPaneHasItsRows(Rig rig, string step, bool fromTop = true)
     {
         var page = rig.Page;
         var grid = page.Grid;
         var where = $"{step}: {rig.Facts}";
+        rig.PaintNow();
         Assert.True(page.LineCount > 0, "no lines " + where);
-        Assert.Equal(page.LineCount, grid.VirtualListSize);
+        Assert.True(page.LineCount == grid.VirtualListSize, "the grid does not have the lines of the page " + where);
         for (var i = 0; i < page.LineCount; i++)
         {
             var first = grid.Cells!(i, 0);
@@ -114,22 +181,28 @@ public class HardwarePaneSwitchTests
             }
         }
 
-        // A part just selected starts at its first row (the place of the list before it is not kept).
-        Assert.Equal(0, grid.TopRow);
-
-        // The list shows its rows: the row on top is whole under the header, and no row above it is out of sight when every row fits.
-        Assert.True(grid.TopRow < page.LineCount, "the list is scrolled past its last row " + where);
-        Assert.True(grid.IsRowVisible(grid.TopRow), "the top row is not on show " + where);
-        var fit = grid.RowsThatFit(grid.Height);
-        if (page.LineCount <= fit)
+        var fit = rig.Fit;
+        var top = grid.TopRow;
+        if (fromTop)
         {
-            Assert.Equal(0, grid.TopRow);
+            // A part just selected starts at its first row (the place of the list before it is not kept).
+            Assert.True(top == 0, "the list was not put back at its first row " + where);
         }
 
-        if (grid.TopRow == 0)
+        Assert.True(top <= Math.Max(page.LineCount - fit, 0), "the list is scrolled past the place where its last row meets the bottom (an empty band under it) " + where);
+
+        // Whatever the scroll, the row on top sits right under the header: nothing is left between the header and the first row on show.
+        Assert.True(grid.RowRect(top) is { } rect && Math.Abs(rect.Top - rig.RestTop) <= 2, $"the first row on show is not under the header (at rest {rig.RestTop} px) {where}");
+
+        // The list draws every row it shows.
+        var shown = 0;
+        for (var i = top; i < page.LineCount && grid.RowRect(i) is { } row && row.Top < grid.ClientSize.Height; i++)
         {
-            Assert.True(grid.RowRect(0) is { } rect && Math.Abs(rect.Top - rig.RestTop) <= 2, $"the first row is not under the header (at rest {rig.RestTop} px) {where}");
+            shown++;
+            Assert.True(rig.Painted.Contains(i), $"row {i} is on show but was not drawn {where} (drawn: {string.Join(",", rig.Painted.Order())})");
         }
+
+        Assert.True(shown >= Math.Min(page.LineCount, fit), $"{shown} rows on show, fewer than the {Math.Min(page.LineCount, fit)} that fit {where}");
     }
 
     [Theory]
@@ -148,22 +221,12 @@ public class HardwarePaneSwitchTests
             rig.Settle();
             Select(rig, "storage.0.volumes.0");
             AssertPaneHasItsRows(rig, "storage volume0");
-            Select(rig, "board");
-            AssertPaneHasItsRows(rig, "board");
 
-            // The expert block is open, so the list is long: scroll it down by hand, as the wheel would.
-            Assert.True(page.LineCount > page.Grid.RowsThatFit(page.Grid.Height), "the motherboard list does not need scrolling: " + rig.Facts);
-            page.Grid.EnsureVisible(page.LineCount - 1);
-            rig.Settle();
-            Assert.True(page.Grid.TopRow > 0, "the list did not scroll: " + rig.Facts);
-
+            ScrollBoard(rig);
             Select(rig, "storage.0");
             AssertPaneHasItsRows(rig, "storage drive");
 
-            Select(rig, "board");
-            page.Grid.EnsureVisible(page.LineCount - 1);
-            rig.Settle();
-            Assert.True(page.Grid.TopRow > 0, "the list did not scroll again: " + rig.Facts);
+            ScrollBoard(rig);
             Select(rig, "storage.0.volumes.0");
             AssertPaneHasItsRows(rig, "storage volume");
 
@@ -180,14 +243,99 @@ public class HardwarePaneSwitchTests
         });
     }
 
-    /// <summary>Scrolls the (long) motherboard list down, as the wheel would, and checks that it did scroll.</summary>
-    private static void ScrollBoard(Rig rig)
+    /// <summary>The report of the owner: a window tall enough for a drive or a volume to be whole in it, with the motherboard list needing a scroll.</summary>
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    public void A_list_that_fits_the_window_is_not_left_empty_after_a_scrolled_motherboard(Language language)
     {
-        Select(rig, "board");
-        Assert.True(rig.Page.LineCount > rig.Page.Grid.RowsThatFit(rig.Page.Grid.Height), "the motherboard list does not need scrolling: " + rig.Facts);
-        rig.Page.Grid.EnsureVisible(rig.Page.LineCount - 1);
-        rig.Settle();
-        Assert.True(rig.Page.Grid.TopRow > 0, "the list did not scroll: " + rig.Facts);
+        Ui.Run(_ =>
+        {
+            using var rig = new Rig(language, 500);
+            var page = rig.Page;
+            Select(rig, "board");
+            var board = page.LineCount;
+            Select(rig, "storage.0.volumes.0");
+            var volume = page.LineCount;
+
+            // The window is made the height at which the volume is whole in it and the motherboard list, scrolled to its end, has its top row
+            // at or after the last row of the volume (the retained place of the old list is then outside the new one, as with the long list of a real PC).
+            for (var height = 300; height <= 760 && !(rig.Fit >= volume && board - rig.Fit >= volume); height += 10)
+            {
+                rig.Host.Height = height;
+                rig.Settle();
+            }
+
+            Assert.True(rig.Fit >= volume && board - rig.Fit >= volume, $"the window does not fit the lists of this test (board {board}, volume {volume} lines): " + rig.Facts);
+
+            // The report: the motherboard scrolled with the wheel, then the volume (the storage branch of the tree walked down), then the drive.
+            foreach (var chain in new[] { new[] { "storage.0.volumes.0" }, new[] { "storage.1.volumes.0", "storage.0.volumes.0" }, new[] { "storage.0.volumes.0", "storage.0" } })
+            {
+                ScrollBoard(rig, wheel: true);
+                foreach (var id in chain)
+                {
+                    Select(rig, id);
+                    AssertPaneHasItsRows(rig, id);
+                    if (id.Contains("volumes"))
+                    {
+                        Assert.True(page.LineCount <= rig.Fit, "the list of this step should fit the window: " + rig.Facts);
+                    }
+                }
+            }
+
+            ScrollBoard(rig);
+            Select(rig, "storage.0.volumes.0");
+            Select(rig, "board");
+            AssertPaneHasItsRows(rig, "board back");
+        });
+    }
+
+    /// <summary>The expert block is closed while its header is near the top of a scrolled list: the same part, fewer rows, and still more rows than fit.</summary>
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    public void Closing_the_expert_block_of_a_scrolled_list_does_not_leave_it_scrolled_past_its_end(Language language)
+    {
+        Ui.Run(_ =>
+        {
+            using var rig = new Rig(language, 300);
+            var page = rig.Page;
+            Select(rig, "cpu");
+            var header = Enumerable.Range(0, page.LineCount).First(i => page.RowAt(i) is null);
+            var closed = header + 1; // the lines left when the block is closed
+
+            // The window shows two rows: closed, the list has a last place for its top row (closed - 2) that is before where the header was (header).
+            for (var height = 360; height >= 200 && rig.Fit > 2; height -= 10)
+            {
+                rig.Host.Height = height;
+                rig.Settle();
+            }
+
+            Assert.True(rig.Fit == 2 && closed > rig.Fit && page.LineCount > closed, $"the list does not fit this test (header at {header}): " + rig.Facts);
+
+            // The header is the first row on show.
+            page.Grid.RestoreTopRow(header);
+            rig.Settle();
+            Assert.True(page.Grid.TopRow == header, "the list did not scroll to its header: " + rig.Facts);
+
+            page.Grid.SelectRow(header, scroll: false);
+            ToggleHeader(page.Grid);
+            rig.Settle();
+            Assert.Equal(closed, page.LineCount);
+            AssertPaneHasItsRows(rig, "expert closed", fromTop: false);
+
+            ToggleHeader(page.Grid);
+            rig.Settle();
+            Assert.True(page.LineCount > closed, "the expert block did not open: " + rig.Facts);
+            AssertPaneHasItsRows(rig, "expert open again", fromTop: false);
+        });
+    }
+
+    private static void ToggleHeader(GridView grid)
+    {
+        // The Enter key on a header row: the page opens or closes its expert block.
+        var onKeyDown = typeof(Control).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        onKeyDown.Invoke(grid, [new KeyEventArgs(Keys.Enter)]);
     }
 
     [Theory]

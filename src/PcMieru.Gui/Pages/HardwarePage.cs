@@ -622,6 +622,18 @@ internal sealed class HardwarePage : PageBase
     private void ShowNode(PartsNode? node)
     {
         _displayProtection.Visible = node?.CategoryKey == "display";
+
+        // A different part starts at its first row; the same part again (a reload, the expert block) keeps its place. This comes first, while the
+        // list still has the rows it was scrolled in. WinForms' VirtualListSize setter takes the top row before it sets the new count and then puts
+        // the list back on that row (kept inside the new count): a long list scrolled to row 5 followed by a short one left the short list on its
+        // row 5, with its first rows above the window and the pane empty. With the top row already at 0, the setter has nothing to put back.
+        var shownId = node?.Id;
+        if (shownId != _shownId)
+        {
+            _shownId = shownId;
+            _grid.ScrollToFirstRow();
+        }
+
         _lines.Clear();
         if (node is not null)
         {
@@ -656,15 +668,6 @@ internal sealed class HardwarePage : PageBase
                     }
                 }
             }
-        }
-
-        // A different part starts at its first row: the native list keeps the place the previous list was scrolled to, and a shorter list then sat
-        // above the window (a pane with only its headers). The same part again (a reload, the expert block) keeps its place.
-        var shownId = node?.Id;
-        if (shownId != _shownId)
-        {
-            _shownId = shownId;
-            _grid.ScrollToFirstRow();
         }
 
         _grid.SetRowCount(_lines.Count);
