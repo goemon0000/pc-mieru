@@ -4,6 +4,64 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.5
+
+0.7.4 の変更を含みます。
+
+**「PCの構成」で、詳細が空になる不具合を直しました。**
+
+- マザーボードを選んで詳細の一覧をスクロールしたあと、ストレージのドライブやボリューム（C: など）を選ぶと、詳細が空（列見出しだけ）になることがありました。部品を切り替えたときに、一覧を先頭に戻すようにしました。
+- 一覧の行の間に空白の帯が出ることがあった件も、同じ操作で出ていた分は、この修正のあと出なくなりました（実アプリで確認）。同じ原因かどうかは確かめていません。
+
+**設定に「常に管理者で起動する」を加えました（任意・既定はオフ）。**
+
+- オンにすると、通常の権限で起動したときに PCミエル自身が管理者で開き直します。**起動のたびに Windows の確認（UAC）が 1 回出ます。** タスク マネージャーの置き換え（IFEO）経由の起動も同じです。次の起動から効きます。元に戻すには、チェックを外します。
+- UAC で「いいえ」を選ぶと、通常の権限のまま開きます。実行ファイルの権限の要求（`app.manifest`）は今まで通りで、PCミエルは管理者を要求しません。ドライバは足していません。
+- 管理者で開いている間は、自動更新はできません（設定をオンにしたままだと毎回です。更新したいときは一度オフにしてください）。
+- 管理者で読める項目が増える場合は、その項目に「管理者で起動すると読める場合があります」と出ます。根拠のある項目だけです。
+- 何が増えて、何がドライバなしでは読めないままかは `docs/ADMIN.md` にまとめました。
+
+**この PC（Windows 11・1 台・1 回ずつ）での測定結果**
+
+- `pcmi` の読み取り 1,868 項目を、通常の権限と管理者で比べました。状態が違ったのは 88 項目で、うち権限の差は 30 項目でした。
+- 管理者で読めるようになったもの: ストレージの健康状態 2 台、システム側のプロセスの詳細（実行形式・コマンドライン・効率モード・持ち主）27 項目。
+- 管理者でも変わらなかったもの: CPU 温度、GPU のファン回転率・制限理由、バッテリー（この PC には無し）は、どちらも「非対応」。メモリのタイミングや XMP、MSR 由来の温度・クロックは、ドライバが要るため PCミエルでは読みません。
+- プロセスごとの通信量が管理者で増えるかは、この比較では測っていません。
+
+**確かめていないこと**
+
+- 管理者で開き直す操作は、この 1 台で、設定をオンにして通常の権限から起動し、管理者の窓が 1 つだけ開いて、約 50 秒たっても窓や印が増えないことを確かめました（タスク マネージャー経路の引数でも同じ、2026-12-14）。ただし、この PC の UAC の設定は確認の画面を出さずに昇格する設定のため、**確認の画面そのものと、そこで「いいえ」を選んだときは見ていません**（「いいえ」のときの動きは試験で確かめています）。別のユーザーの管理者アカウントで昇格した場合、UAC の設定が違う PC、Web を開く操作が管理者で開くかどうか、管理者の既存の窓への前面化は、試していません。
+- 2 つのバッチ（`.cmd`）は、この版の zip にも入れていません。理由は 0.7.4 と同じです。
+
+### English
+
+Includes the changes of 0.7.4.
+
+**The "PC Parts" details pane no longer goes empty.**
+
+- After choosing the motherboard and scrolling its details list, choosing a storage drive or volume (C: and so on) could leave the details empty (column headings only). The list now goes back to its first row when you switch parts.
+- Blank bands between rows that appeared with the same steps also stopped appearing after this fix (seen in the real app). Whether they share a cause was not established.
+
+**A new setting, "Always run as administrator" (optional, off by default).**
+
+- When on, PC Mieru relaunches itself as administrator if it was started normally. **Windows asks for confirmation (UAC) once at every start.** Starting through the Task Manager replacement (IFEO) does the same. It takes effect from the next start. Untick it to go back.
+- Answering "No" at UAC opens PC Mieru with normal rights. The executable's rights request (`app.manifest`) is unchanged: PC Mieru does not ask for administrator rights, and no driver was added.
+- While running as administrator, automatic update is not possible (with the setting left on, that is every time; turn it off once when you want to update).
+- Where administrator rights may make an item readable, the item says "May be readable if started as administrator". Only items with a basis for that carry the hint.
+- What it adds, and what stays unreadable without a driver, is in `docs/ADMIN.md`.
+
+**Measured on this PC (Windows 11, one PC, one capture each)**
+
+- 1,868 readings of `pcmi` were compared between normal rights and administrator. 88 differed in status, 30 of them because of rights.
+- Readable as administrator: storage health of 2 drives, and 27 details (architecture, command line, efficiency mode, owner) of system-side processes.
+- Unchanged as administrator: CPU temperature, GPU fan percent and limit reasons, and the battery (none on this PC) are "unsupported" in both. Memory timings and XMP, and MSR-based temperatures and clocks, need a driver and are not read by PC Mieru.
+- Whether administrator rights add per-process network traffic was not measured in this comparison.
+
+**What was not checked**
+
+- The relaunch was tried by hand on one PC only: with the setting on, starting with normal rights opened exactly one elevated window, and about 50 seconds later no further window or marker had appeared (the same with the Task Manager arguments; 2026-12-14). The UAC setting of that PC elevates without showing a prompt, so **the prompt itself, and answering "No" at it, were not seen** (the behaviour on "No" is covered by tests). Elevating from another administrator account, PCs with other UAC settings, whether opening a web page opens the browser elevated, and bringing an existing elevated window forward were not tried.
+- The two batches (`.cmd`) are not in this version's zip either, for the same reason as 0.7.4.
+
 ## 0.7.4
 
 0.7.3 の変更を含みます。
@@ -13,7 +71,7 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 - タスクバーの右クリックの「タスク マネージャー」や Ctrl+Shift+Esc で、PCミエルのプロセス画面が開きます。窓がすでにあれば、新しく作らずにその窓を前に出します。連打しても窓は増えません。
 - 置き換えと元に戻す操作は、リポジトリの `assets` フォルダにある 2 つのバッチ（`PCMieru-Replace-TaskManager.cmd`・`PCMieru-Restore-TaskManager.cmd`）です。管理者権限が要ります（自動で昇格を求めます）。元に戻す側は、置き換えで書いた値だけを消します。
 - プロセス画面の「Windows タスク マネージャーを開く」で、本物のタスク マネージャーを開けます。置き換えたままでも、本物が PCミエルに戻されることはありません。
-- 2 つのバッチは、この版の zip には入れていません。0.7.3 以前の更新器は、zip に `.cmd` があると更新を受け付けないためです。この版が行き渡ってから、0.7.5 の zip に入れる予定です。それまでは、リポジトリから取って `PCMieru.exe` と同じフォルダに置いて使ってください。手順は `docs/TASKMGR.md` にあります。
+- 2 つのバッチは、この版の zip には入れていません。0.7.3 以前の更新器は、zip に `.cmd` があると更新を受け付けないためです。この版が行き渡ってから、のちの版の zip に入れる予定です。それまでは、リポジトリから取って `PCMieru.exe` と同じフォルダに置いて使ってください。手順は `docs/TASKMGR.md` にあります。
 - 窓が固まっているときは、その窓を前に出さず、新しく起動します。
 
 **Windows の診断（MCP）に、読める項目が加わりました。**
@@ -38,7 +96,7 @@ Includes the changes of 0.7.3.
 - Taskbar right-click "Task Manager" and Ctrl+Shift+Esc open the Processes page of PC Mieru. If a window already exists it is brought to the front instead of a new one; pressing the keys repeatedly does not add windows.
 - Replacing and restoring are two batches in the repository's `assets` folder (`PCMieru-Replace-TaskManager.cmd` and `PCMieru-Restore-TaskManager.cmd`). They need administrator rights (they ask for elevation themselves). Restore deletes only the value that Replace wrote.
 - **Open Windows Task Manager** on the Processes page opens the real Task Manager, and it is not handed back to PC Mieru while the replacement is on.
-- The two batches are not in this version's zip: updaters of 0.7.3 and older refuse a zip that contains a `.cmd`. They are planned for the 0.7.5 zip, after this version has spread. Until then, take them from the repository and put them in the same folder as `PCMieru.exe`; the steps are in `docs/TASKMGR.md`.
+- The two batches are not in this version's zip: updaters of 0.7.3 and older refuse a zip that contains a `.cmd`. They are planned for the zip of a later version, after this version has spread. Until then, take them from the repository and put them in the same folder as `PCMieru.exe`; the steps are in `docs/TASKMGR.md`.
 - If the existing window is not responding, it is not brought forward and a new one is started.
 
 **The Windows diagnostics (MCP) can read more.**
