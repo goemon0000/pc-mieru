@@ -601,12 +601,12 @@ public sealed class HumanOutputTests
         var full = HwCommand.Render(Context(), HwJson(DetailsJson), details: true);
 
         Assert.Contains("  Name: Test CPU\n", plain, StringComparison.Ordinal);
-        Assert.DoesNotContain("Current clock", plain, StringComparison.Ordinal);
+        Assert.DoesNotContain("Boot-time clock (SMBIOS)", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Details", plain.Split("Add --details")[0], StringComparison.Ordinal);
         Assert.EndsWith("Add --details to show the fine print (--json always includes everything)\n", plain, StringComparison.Ordinal);
         Assert.Equal(1, plain.Split("--details").Length - 1);
 
-        Assert.Contains("  Details\n    Current clock: 4500 MHz\n    Threads per core: 2\n", full, StringComparison.Ordinal);
+        Assert.Contains("  Details\n    Boot-time clock (SMBIOS): 4500 MHz\n    Threads per core: 2\n", full, StringComparison.Ordinal);
         Assert.Contains("    Cache 1\n      Level: 1\n      Type: Instruction\n      Size: 32.0 KB\n      Associativity: 8\n      Line size: 64 B\n      Instances: 8\n", full, StringComparison.Ordinal);
         Assert.DoesNotContain("--details", full, StringComparison.Ordinal);
     }

@@ -101,20 +101,80 @@ internal sealed class QueueContext : SynchronizationContext
 
 internal static class Ui
 {
+    /// <summary>
+    /// The exceptions that a window's handlers threw while the body ran. WinForms catches them itself and, with nobody to answer, shows its "Unhandled
+    /// exception" box and waits: a run stopped for 14 minutes on a battery whose details threw. A handler of Application.ThreadException (which is
+    /// per thread, so it is attached here) takes them instead; the body fails with them at its next pump, or when it ends.
+    /// SetUnhandledExceptionMode(ThrowException), as Program.cs has, did not help here: it hung the same way.
+    /// </summary>
+    [ThreadStatic]
+    private static List<Exception>? _uiErrors;
+
+    /// <summary>
+    /// Application.ThreadException keeps one handler per thread: adding one REPLACES the one there, and removing one leaves none. So the handler is
+    /// attached once per thread and never removed; a nested Run only changes which list it fills (<see cref="_uiErrors"/>).
+    /// </summary>
+    [ThreadStatic]
+    private static bool _threadHandlerAttached;
+
+    /// <summary>What a handler threw when no Run was open on the thread: the next Run (or pump) fails with it instead of the box hanging the run.</summary>
+    [ThreadStatic]
+    private static List<Exception>? _strayErrors;
+
+    private static void AttachThreadHandler()
+    {
+        if (_threadHandlerAttached)
+        {
+            return;
+        }
+
+        Application.ThreadException += static (_, e) => (_uiErrors ?? (_strayErrors ??= [])).Add(e.Exception);
+        _threadHandlerAttached = true;
+    }
+
     /// <summary>Runs the body with a queue context installed as the thread's UI context; the old one is put back afterwards.</summary>
     public static void Run(Action<QueueContext> body)
     {
         var previous = SynchronizationContext.Current;
+        var previousErrors = _uiErrors;
+        AttachThreadHandler();
+        var errors = _uiErrors = _strayErrors ?? [];
+        _strayErrors = null;
         var context = new QueueContext();
         SynchronizationContext.SetSynchronizationContext(context);
         try
         {
             body(context);
         }
+        catch (Exception ex) when (errors.Count > 0 && ex is not UiHandlerException)
+        {
+            throw new UiHandlerException(errors, ex);
+        }
         finally
         {
+            _uiErrors = previousErrors;
             SynchronizationContext.SetSynchronizationContext(previous);
         }
+
+        if (errors.Count > 0)
+        {
+            throw new UiHandlerException(errors, null);
+        }
+    }
+
+    internal static void ThrowIfUiHandlerFailed()
+    {
+        if (_uiErrors is { Count: > 0 } errors)
+        {
+            throw new UiHandlerException(errors, null);
+        }
+    }
+
+    internal sealed class UiHandlerException(IReadOnlyList<Exception> errors, Exception? then) : Exception(
+        "A handler of a window threw: " + string.Join(" | ", errors.Select(e => e.GetType().Name + ": " + e.Message))
+        + (then is null ? string.Empty : " (the test then failed with: " + then.GetType().Name + ": " + then.Message + ")"),
+        errors[0])
+    {
     }
 
     /// <summary>
@@ -127,8 +187,10 @@ internal static class Ui
         var watch = Stopwatch.StartNew();
         while (true)
         {
+            ThrowIfUiHandlerFailed();
             (SynchronizationContext.Current as QueueContext)?.Pump();
             Application.DoEvents();
+            ThrowIfUiHandlerFailed();
             if (condition())
             {
                 return true;
@@ -157,6 +219,7 @@ internal static class Ui
         {
             (SynchronizationContext.Current as QueueContext)?.Pump();
             Application.DoEvents();
+            ThrowIfUiHandlerFailed();
             var now = state();
             steady = now == last && !PeekMessage(out _, IntPtr.Zero, 0, 0, 0) ? steady + 1 : 0;
             last = now;

@@ -159,7 +159,7 @@ public sealed partial class SimpleRedactor : IRedactor
         switch (node)
         {
             case JsonObject obj:
-                var isValue = obj.ContainsKey("status");
+                var isValue = PcMieruJson.IsValueWrapper(obj); // a record with a "status" member of its own (the battery's) is not a wrapper
                 foreach (var (name, child) in obj.ToList())
                 {
                     if (child is null)
@@ -171,11 +171,20 @@ public sealed partial class SimpleRedactor : IRedactor
                     var childPath = isValue && name == "value" ? path : path.Length == 0 ? name : path + "." + name;
                     if (BlankKeys.Contains(name) || IsBlankedPath(childPath))
                     {
-                        if (child is JsonObject valueObject && valueObject.ContainsKey("status"))
+                        if (child is JsonObject valueObject && PcMieruJson.IsValueWrapper(valueObject))
                         {
                             if (valueObject.ContainsKey("value"))
                             {
                                 valueObject["value"] = Placeholder;
+                            }
+
+                            // Its own source and detail are ordinary text (an error message can carry a path or a name): clean them by content.
+                            foreach (var member in new[] { "source", "detail" })
+                            {
+                                if (valueObject[member] is JsonValue memberValue && memberValue.TryGetValue<string>(out var memberText))
+                                {
+                                    valueObject[member] = Redact(memberText, hideIpv4);
+                                }
                             }
                         }
                         else if (child is not JsonValue plain || !plain.TryGetValue<string>(out var text) || text.Length > 0)
