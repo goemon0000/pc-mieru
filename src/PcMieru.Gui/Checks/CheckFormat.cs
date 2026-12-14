@@ -222,7 +222,7 @@ internal static class CheckFormat
             }
         }
 
-        return string.Join(" ・ ", parts);
+        return string.Join(" ・ ", parts); // i18n-ok: symbol
     }
 
     /// <summary>

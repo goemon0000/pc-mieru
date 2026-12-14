@@ -99,7 +99,7 @@ internal sealed class RunTaskDialog : Form
 
     private void Browse()
     {
-        using var dialog = new OpenFileDialog { CheckFileExists = true, Filter = "*.exe;*.bat;*.cmd;*.lnk|*.exe;*.bat;*.cmd;*.lnk|*.*|*.*" };
+        using var dialog = new OpenFileDialog { CheckFileExists = true, Filter = "*.exe;*.bat;*.cmd;*.lnk|*.exe;*.bat;*.cmd;*.lnk|*.*|*.*" }; // i18n-ok: symbol
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
             _command.Text = "\"" + dialog.FileName + "\"";

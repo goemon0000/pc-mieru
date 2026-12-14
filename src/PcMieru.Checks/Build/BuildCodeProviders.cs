@@ -73,7 +73,7 @@ public static class BuildCodeProviders
     };
 
     /// <summary>The text that makes a made-up name long ("a made-up part name, made long"). Hiragana and kanji only (no white space, nothing the JSON escapes).</summary>
-    private const string LongTail = "架空の見本部品の名前を長くした文字列";
+    private const string LongTail = "架空の見本部品の名前を長くした文字列"; // i18n-ok: test-only
 
     /// <summary>
     /// A made-up name of the longest length the code keeps: a short stem, then the long tail. **It has to be this long**: ASCII names of 80

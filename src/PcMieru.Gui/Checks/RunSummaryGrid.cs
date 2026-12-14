@@ -754,8 +754,8 @@ internal sealed class RunSummaryGrid : GridView
         return lines;
     }
 
-    private const string NoStart = "、。，．）」』】〕！？：；・ー…）,.:;!?)]%·";
-    private const string NoEnd = "（「『【〔([";
+    private const string NoStart = "、。，．）」』】〕！？：；・ー…）,.:;!?)]%·"; // i18n-ok: symbol
+    private const string NoEnd = "（「『【〔(["; // i18n-ok: symbol
 
     /// <summary>The places a text may be broken at: after a space, and between two letters of a language that does not use spaces (not before a closing mark, not after an opening one).</summary>
     private static List<string> Tokens(string text)
