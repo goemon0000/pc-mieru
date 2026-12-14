@@ -72,21 +72,20 @@ public class McpHardwareDetailsEchoTests
         Assert.Contains("\"items\"", gpu, StringComparison.Ordinal);
     }
 
-    // A hardware provider that waits (12 s, and a Sleep cannot be cancelled) or throws is not asked for the page, so the page comes back at
-    // once and the same as with a quick provider: this is the guard against reading anything beside the page for the echo match.
+    // A hardware provider that never answers or throws is not asked for the page, so the page comes back the same as with a quick provider:
+    // this is the guard against reading anything beside the page for the echo match. It counts the asks instead of timing the page, so no
+    // real-time limit decides it (a provider that was asked would never answer, and the 30 s wait in CallAsync would end the test).
     [Theory]
     [InlineData("board", "biosVersion", SystemSerial)]
     [InlineData("memory", "partNumber", MemorySerial)]
     public async Task A_slow_or_failing_hardware_provider_does_not_change_the_time_or_the_shape_of_the_page(string category, string field, string serial)
     {
         var quick = Data(await CallAsync(category, Table(), new QuickProvider())).ToJsonString();
-        foreach (var provider in new IHardwareProvider[] { new SleepingProvider(), new ThrowingProvider(), new AsyncThrowingProvider() })
+        foreach (var provider in new QuickProvider[] { new SleepingProvider(), new ThrowingProvider(), new AsyncThrowingProvider() })
         {
-            var clock = Stopwatch.StartNew();
             var json = Data(await CallAsync(category, Table(), provider)).ToJsonString();
-            clock.Stop();
 
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"{provider.GetType().Name}: {clock.Elapsed}");
+            Assert.Equal(0, provider.Asked);
             Assert.DoesNotContain(serial, json, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(field, json, StringComparison.Ordinal);
             Assert.Equal(Shape(quick), Shape(json));
@@ -210,32 +209,44 @@ public class McpHardwareDetailsEchoTests
 
     private class QuickProvider : IHardwareProvider
     {
-        public virtual Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default) =>
-            Task.FromResult(FakeHardwareData.Create(new DateTime(2026, 12, 10, 1, 2, 3, DateTimeKind.Utc)));
+        private int _asked;
+
+        public int Asked => Volatile.Read(ref _asked);
+
+        public virtual Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _asked);
+            return Task.FromResult(FakeHardwareData.Create(new DateTime(2026, 12, 10, 1, 2, 3, DateTimeKind.Utc)));
+        }
 
         public void Invalidate() { }
     }
 
-    /// <summary>A collector that is stuck in a native call: a Sleep that a token does not reach.</summary>
+    /// <summary>A collector that is stuck in a native call: it never answers, and no thread is held while it does not.</summary>
     private sealed class SleepingProvider : QuickProvider
     {
-        public override Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default) =>
-            Task.Run(() =>
-            {
-                Thread.Sleep(TimeSpan.FromSeconds(12));
-                return FakeHardwareData.Create(new DateTime(2026, 12, 10, 1, 2, 3, DateTimeKind.Utc));
-            });
+        public override Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
+        {
+            base.GetAsync(category, ct);
+            return new TaskCompletionSource<HardwareInfo>().Task;
+        }
     }
 
     private sealed class ThrowingProvider : QuickProvider
     {
-        public override Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default) =>
+        public override Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
+        {
+            base.GetAsync(category, ct);
             throw new InvalidOperationException("the collector failed");
+        }
     }
 
     private sealed class AsyncThrowingProvider : QuickProvider
     {
-        public override Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default) =>
-            Task.FromException<HardwareInfo>(new InvalidOperationException("the collector failed"));
+        public override Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
+        {
+            base.GetAsync(category, ct);
+            return Task.FromException<HardwareInfo>(new InvalidOperationException("the collector failed"));
+        }
     }
 }

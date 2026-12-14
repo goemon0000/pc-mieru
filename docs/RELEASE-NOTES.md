@@ -4,6 +4,74 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.7.9
+
+0.7.8 の変更を含みます。
+
+**報告書で、SKU・version などの欄に入っていたシリアルを伏せるようにしました。** 0.7.8 では「OEM がシリアルを入れていた場合は残る」としていたものです。伏せすぎる場合があります（伏せすぎは許容しています）。
+
+- 同じ報告書に出てくるシリアル（system・baseboard・chassis・CPU・メモリ・ストレージ・モニターのシリアル）と同じ文字列が、ほかの文字列の欄に写っていたら、その部分を伏せます。数字を含むシリアルが対象です。短すぎるもの、メーカー名や「未記入」の定型（`Default string` など）に当たるものは対象にしません。
+- SKU（`skuNumber`）・system の version・family・chassis の version の 4 欄は、シリアルと同じでなくても、シリアルのような形（長い英数字で、数字を含み、機種名のように文字と空白だけでできていない語）を伏せます。
+- 数字を含まない（文字だけの）シリアルは、SKU・system の version・family・chassis の version・基板の product の 5 つの欄の値が丸ごとそのシリアルと同じときだけ、その欄を伏せます（JSON と Markdown の報告書）。
+- GUI の「コピー」の文章と、MCP の `get_hardware_details`（基板・メモリ・CPU のページ）にも、同じ突き合わせをかけます。`get_hardware_details` のシリアルは、そのページ自身が読んだ SMBIOS の写しから取ります（追加の読み取りはしません）。取れなかったときは、そのページの文字列の値をすべて `<redacted>` にします。
+- 副作用として、8 桁の数字だけのシリアルがあると、同じ並びを含む BIOS の日付の表記なども伏せることがあります。
+- 伏せが減る変更はありません。手元の比較（この PC 1 台、v0.7.8 と今回で `pcmi report` を伏せあり・なしで取ったもの）では、hardware 配下で伏せが減った欄は 0、増えた欄も 0、伏せた報告書に出たシリアルは 0 でした。MCP の基板・メモリ・CPU・GPU のページの応答時間は、基板で約 8 ミリ秒の増加のほかは同じでした。
+- 内部の変更として、Redactor の突き合わせの試験（変異試験を含む）と、`docs/REDACTION.md` の説明を足しました。
+
+**CI で時々落ちていた、時間に頼る試験を直しました（製品の動きは変わりません）。**
+
+- v0.7.8 のリリース時に、Core の試験が 2 回、時間切れで落ちました（`GuardedStage` の例外の試験、`CpuLive` の PDH 追加の試験、`ProcessMetadataProvider` の「呼び手が諦める」試験）。原因は、試験の中の 5 秒などの実時間の期限が、CI でのスレッドの立ち上がりの遅れと競り合っていたことです。再試行で隠すのではなく、期限を判定から外しました。
+- 試験は専用のスレッドで始め、手で解放し、「入った」の合図を待つ形にしました。実時間は、止まったときのための 30 秒の番人にだけ使います。つまり「30 秒までのスレッドプールの遅れには耐える」もので、遅れと無関係になったわけではありません。
+- 「呼び手が諦める」試験は、読み取りが戻る前に呼び手が解放されることを確かめる形に強めました（`WaitAsync(ct)` を外す変異で赤になることを確認）。
+- 製品側の変更は、`GuardedStage` に試験用の任意の引数を足しただけで、既定では 0.7.8 と同じ動きです。
+- 短い実時間の待ちが試験に増えたら赤になる番人（RepoGuardTests）を足しました。今ある 36 ファイル 97 か所は上限として登録してあり、増えると赤、直して減ったのに表が古いままでも赤になります。
+
+**確かめていないこと・限界**
+
+- 文字だけのシリアルが基板の product などに丸ごと入っている場合の伏せは、JSON と Markdown の報告書だけです。MCP の `get_hardware_details` と GUI のコピーには効きません。この PC には文字だけのシリアルがなく、実機では確かめていません（合成の値とコードの読みで確認）。
+- 文字だけのシリアルが、5 つの欄の値の一部や、ほかの欄に写っていても、伏せません。
+- ストレージ・モニターのシリアルは、`get_hardware_details` の突き合わせの元にしていません。GPU と CPU live のページ、GUI の「型番だけコピー」も突き合わせません。
+- 実在の OEM が SKU や version にシリアルを入れているかは、確かめていません（合成の値で確認）。
+- 0.7.7 以前や 0.7.8 で共有された報告書には、これらの値が残っている場合があります。
+- 試験の直しは、手元（2 コアに固定した場合を含む）の複数周で失敗 0 を確認したものです。旧版の揺れを再現して新版で直ったことを確かめられたのは、`GuardedStage` と `CpuLive` の 2 つで、`ProcessMetadataProvider` の旧版の揺れは再現できていません。この試験は今もスレッドプールに頼っており、30 秒を超えて止まると落ちます。
+- 短い待ちの番人は、1 行に書かれた形だけを数えます。`CancellationTokenSource(<ミリ秒>)`、`SpinUntil`、`Task.WhenAny(…, Task.Delay(…))`、複数行に分かれた呼び出し、`Assert.False` を含む行は数えないため、表の 97 か所が短い待ちの全数ではありません。
+- `StageAndSensorCache` の「観測されない例外」の試験は、確認する処理を外しても通ってしまいます（前からの問題で、未対応です）。
+- GitHub の CI 本体と、Warp の工程の試験は、この版の中身の確認には使っていません。
+
+### English
+
+Includes the changes of 0.7.8.
+
+**The report now hides serials that were put into SKU, version and similar fields.** 0.7.8 said such a serial stays when an OEM puts one there. This can hide too much; over-hiding is accepted.
+
+- If a string that equals a serial elsewhere in the same report (system, baseboard, chassis, CPU, memory, storage, monitor serial) appears in another string field, that part is hidden. Only serials that contain a digit count. Values that are too short, or are a maker name or a "not filled" placeholder (such as `Default string`), do not count.
+- The four fields SKU (`skuNumber`), system version, family and chassis version also lose serial-shaped words (long alphanumeric, containing a digit, not made of letters and spaces like a model name), even if they do not equal a serial.
+- A serial with no digit (letters only) is hidden only when the whole value of one of five fields (SKU, system version, family, chassis version, baseboard product) equals it (JSON and Markdown reports).
+- The GUI "copy" text and the MCP `get_hardware_details` (board, memory and CPU pages) get the same matching. For `get_hardware_details` the serials come from the SMBIOS snapshot the page itself read (no extra read). If they cannot be had, every string value of that page becomes `<redacted>`.
+- A side effect: an 8-digit serial can also hide the same run of digits elsewhere, such as in a BIOS date.
+- Nothing is hidden less than before. In a comparison on hand (this one PC, `pcmi report` with and without redaction on v0.7.8 and this version), no hardware field became less hidden, none became more hidden, and no serial appeared in the redacted report. The MCP board, memory, CPU and GPU page times were the same except about 8 ms more for the board.
+- Internal: tests for the matching (with mutation checks) and the explanation in `docs/REDACTION.md`.
+
+**A time-dependent Core test that sometimes failed in CI is fixed (the product does not change).**
+
+- At the v0.7.8 release two Core tests failed on timing (the `GuardedStage` exception test, the `CpuLive` PDH-add test and the `ProcessMetadataProvider` "caller that gives up" test). The cause was a real-time deadline such as 5 s inside a test racing the thread start-up delay in CI. Instead of hiding it with a retry, the deadline was taken out of the verdict.
+- The tests now start on a dedicated thread, release by hand and wait for an "entered" signal. Real time is used only as a 30 s guard for a hang. So they tolerate a thread-pool delay of up to 30 s; they are not independent of it.
+- The "caller that gives up" test now proves that the caller is released before the read returns (it goes red when `WaitAsync(ct)` is removed).
+- The only product change is an optional test-only argument on `GuardedStage`; by default it behaves as in 0.7.8.
+- A guard (RepoGuardTests) goes red when a test gains a short real-time wait. The existing 36 files and 97 places are registered as a ceiling; it goes red when the count rises, and also when a fix lowers it but the table is left stale.
+
+**What was not checked, and limits**
+
+- The whole-value hiding of a letters-only serial (for example as the whole baseboard product) applies to the JSON and Markdown reports only, not to the MCP `get_hardware_details` or the GUI copy. This PC has no letters-only serial, so it was not checked on a real machine (synthetic values and a code reading only).
+- A letters-only serial that appears as part of one of the five fields, or in other fields, is not hidden.
+- Storage and monitor serials are not a matching source for `get_hardware_details`. The GPU and CPU live pages and the GUI "copy model only" are not matched either.
+- Whether any real OEM puts a serial in the SKU or version is not checked (synthetic values only).
+- Reports shared with 0.7.7, 0.7.8 or earlier may still contain these values.
+- The test fix was checked with several runs without a failure on this machine (including a run pinned to 2 cores). Reproducing the old flake and seeing it fixed worked for `GuardedStage` and `CpuLive`; the old `ProcessMetadataProvider` flake could not be reproduced. That test still depends on the thread pool and fails if it stalls for more than 30 s.
+- The wait guard counts single-line forms only. It does not count `CancellationTokenSource(<ms>)`, `SpinUntil`, `Task.WhenAny(…, Task.Delay(…))`, calls split over lines, or lines with `Assert.False`, so the 97 places are not every short wait.
+- The "unobserved exception" test of `StageAndSensorCache` still passes when the code it checks is removed (a long-standing problem, not addressed).
+- GitHub CI itself and the Warp stage tests were not used to check the content of this version.
+
 ## 0.7.8
 
 0.7.7 の変更を含みます。
