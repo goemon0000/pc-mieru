@@ -30,7 +30,7 @@ internal static class HardwareStrings
         "wifiStandard", "transmitRateBitsPerSec", "receiveRateBitsPerSec", "pnpId", "productCode", "edidVersion", "edidChecksumOk",
         "edidExtensionBlocks", "diagonalInches", "inputType", "bitsPerColor", "monitorName", "minVerticalRefreshHz",
         "maxVerticalRefreshHz", "hdrSupported", "hdrStaticMetadata", "maxLuminanceNits", "state", "adapter", "channels", "class",
-        "service", "depth", "chemistry", "remainingMinutes", "systemBattery", "edition", "displayVersion", "ubr", "bootTimeUtc", "locale",
+        "service", "depth", "chemistry", "status", "remainingMinutes", "systemBattery", "edition", "displayVersion", "ubr", "bootTimeUtc", "locale",
     ];
 
     public static readonly StringEntry[] All =
@@ -204,6 +204,7 @@ internal static class HardwareStrings
         new("gui.hw.f.hdrStaticMetadata", "HDR の静的メタデータ", "HDR static metadata"),
         new("gui.hw.f.maxLuminanceNits", "最大輝度 (nit)", "Maximum luminance (nits)"),
         new("gui.hw.f.state", "状態", "State"),
+        new("gui.hw.f.status", "充電の状況", "Charge status"),
         new("gui.hw.f.adapter", "アダプター", "Adapter"),
         new("gui.hw.f.channels", "チャンネル数", "Channels"),
         new("gui.hw.f.class", "クラス", "Class"),

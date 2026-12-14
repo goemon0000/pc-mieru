@@ -348,7 +348,7 @@ internal static class PartsModel
             return;
         }
 
-        if (value is JsonObject record && !record.ContainsKey("status"))
+        if (value is JsonObject record && !IsValueWrapper(record))
         {
             foreach (var (innerKey, innerValue) in record)
             {
@@ -360,8 +360,10 @@ internal static class PartsModel
 
         // The Wi-Fi fields of a wired adapter are in the JSON with a reason; a row that only says "Unsupported" per cable is noise.
         if (value is JsonObject notWireless
-            && notWireless["status"]?.GetValue<string>() == "unsupported"
-            && notWireless["detail"]?.GetValue<string>() == PcMieru.Core.Hardware.Model.NetworkAdapter.NotWirelessReason)
+            && IsValueWrapper(notWireless)
+            && notWireless["status"]!.GetValue<string>() == "unsupported"
+            && (notWireless["detail"] as JsonValue)?.TryGetValue<string>(out var notWirelessDetail) == true
+            && notWirelessDetail == PcMieru.Core.Hardware.Model.NetworkAdapter.NotWirelessReason)
         {
             return;
         }
@@ -391,9 +393,16 @@ internal static class PartsModel
 
     public static string StatusText(ValueStatus status) => Strings.Status(status);
 
+    /// <summary>
+    /// Whether an object is a Value&lt;T&gt; in JSON: { "status": "ok", "source": ..., "value"?: ..., "detail"?: ... }. Its "status" is always a string.
+    /// A details record can have a member of its own called "status" (the battery's); that member is itself a Value, so it is an object, and the
+    /// record is not a wrapper.
+    /// </summary>
+    internal static bool IsValueWrapper(JsonObject value) => value["status"] is JsonValue status && status.TryGetValue<string>(out _);
+
     public static ValueStatus StatusOf(JsonObject value)
     {
-        var index = Array.IndexOf(StatusNames, value["status"]?.GetValue<string>());
+        var index = IsValueWrapper(value) ? Array.IndexOf(StatusNames, value["status"]!.GetValue<string>()) : -1;
         return index >= 0 ? (ValueStatus)index : ValueStatus.Error;
     }
 
@@ -438,7 +447,7 @@ internal static class PartsModel
     private static PartsRow Row(string category, string key, JsonNode? value, string wholeSource, string label)
     {
         var expert = ExpertKeys.Contains(key) || (category == "cpu" && key == "model");
-        if (value is JsonObject wrapper && wrapper.ContainsKey("status"))
+        if (value is JsonObject wrapper && IsValueWrapper(wrapper))
         {
             var status = StatusOf(wrapper);
             var text = status == ValueStatus.Ok ? Format(key, wrapper["value"]) : Fmt.Dash;

@@ -89,7 +89,6 @@ public class HardwareKeyLabelTests
     {
         var table = PartsModel.LabelKeys.Concat(StaticLabelKeys()).ToHashSet(StringComparer.Ordinal);
         var keys = ModelLeafKeys();
-        keys.Remove("status"); // BatteryDetails.Status: the grid cannot build a row for it at all (a separate fault, see the report), so no label would show
         Assert.True(keys.Count > 100, "the walk of the model found only " + keys.Count + " keys");
         var missing = keys.Where(k => !table.Contains(k)).Select(k => k + " (shown as \"" + PartsModel.Humanize(k) + "\")").ToArray();
 
@@ -175,13 +174,6 @@ public class HardwareKeyLabelTests
             var obj = new JsonObject();
             foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                // BatteryDetails.Status is a property named "status": the grid reads any object with that member as a value's wrapper and fails on it
-                // (a separate fault, see the report of this change). The sample leaves it out so this test says only what it is about: labels.
-                if (type.Name == "BatteryDetails" && property.Name == "Status")
-                {
-                    continue;
-                }
-
                 obj[JsonNamingPolicy.CamelCase.ConvertName(property.Name)] = Property(property.PropertyType);
             }
 
