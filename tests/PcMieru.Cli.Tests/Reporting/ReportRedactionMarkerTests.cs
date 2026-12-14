@@ -26,18 +26,25 @@ public class ReportRedactionMarkerTests
 
     // Machine identifiers (0.7.8): nobody names them, but each one tells this PC from another. The GUID, MAC and LUID are in the real form of the field
     // (so a content rule that looks for a shape sees what it would see on a real machine), the serials in a plain unique spelling.
-    private const string BoardSerial = "ZZ-BOARDSN-QQ";
-    private const string SystemSerial = "ZZ-SYSTEMSN-QQ";
-    private const string ChassisSerial = "ZZ-CHASSISSN-QQ";
-    private const string MemorySerial = "ZZ-MEMSN-QQ";
-    private const string DiskSerial = "ZZ-DISKSN-QQ";
-    private const string EdidSerial = "ZZ-EDIDSN-QQ";
+    private const string BoardSerial = "ZZ-BOARDSN-Q1";
+    private const string SystemSerial = "ZZ-SYSTEMSN-Q2";
+    private const string ChassisSerial = "ZZ-CHASSISSN-Q3";
+    private const string MemorySerial = "ZZ-MEMSN-Q4";
+    private const string DiskSerial = "ZZ-DISKSN-Q5";
+    private const string EdidSerial = "ZZ-EDIDSN-Q6";
     private const string Mac = "5a:b1:c2:d3:e4:f5";
     private const string LuidText = "luid_0x0badf00d_0x5eed1e55";
     private const string NicGuid = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
+    // A serial an OEM wrote into a field that is kept as a model number (0.7.9). These four are caught by their shape (letters and digits, one word, 8 or more
+    // characters), and the serials above are caught by the echo check when they turn up in another field (MarkEchoes).
+    private const string ShapedSku = "ZZ1SKU2QQ3";
+    private const string ShapedVersion = "ZZ4VERS5QQ6";
+    private const string ShapedFamily = "ZZ7FAMILY8QQ";
+    private const string ShapedChassisVersion = "ZZ9CHASV1QQ2";
+
     private static readonly string[] MachineIdMarkers =
-        [BoardSerial, SystemSerial, ChassisSerial, MemorySerial, DiskSerial, EdidSerial, Mac, LuidText, NicGuid];
+        [BoardSerial, SystemSerial, ChassisSerial, MemorySerial, DiskSerial, EdidSerial, Mac, LuidText, NicGuid, ShapedSku, ShapedVersion, ShapedFamily, ShapedChassisVersion];
 
     /// <summary>The distinctive pieces of the shaped ones, checked without regard to case (a hex id may come back upper-cased or cut in two).</summary>
     private static readonly string[] MachineIdParts =
@@ -103,8 +110,8 @@ public class ReportRedactionMarkerTests
             SerialNumber = Ok(BoardSerial),
             Details = boardDetails with
             {
-                System = boardDetails.System with { SerialNumber = Ok(SystemSerial) },
-                Chassis = boardDetails.Chassis with { SerialNumber = Ok(ChassisSerial) },
+                System = boardDetails.System with { SerialNumber = Ok(SystemSerial), SkuNumber = Ok(ShapedSku), Version = Ok(ShapedVersion), Family = Ok(ShapedFamily) },
+                Chassis = boardDetails.Chassis with { SerialNumber = Ok(ChassisSerial), Version = Ok(ShapedChassisVersion) },
             },
         };
         var memory = hardware.Memory.Data! with { Modules = hardware.Memory.Data!.Modules.Select(m => m with { SerialNumber = Ok(MemorySerial) }).ToList() };
@@ -209,6 +216,124 @@ public class ReportRedactionMarkerTests
         // the markers do reach the tools when nothing is hidden: the test is not passing because the server never saw them
         Assert.Contains(BoardSerial, (await CallAsync(document, "get_hardware", "{}", redact: false)).ToJsonString(), StringComparison.Ordinal);
         Assert.Contains(NicGuid, (await CallAsync(document, "get_system_summary", "{}", redact: false)).ToJsonString(), StringComparison.Ordinal);
+    }
+
+    // ---- a serial copied into a field that is kept as a model number (0.7.9) -------------------------------------------------------------------
+
+    private static readonly string[] EchoedSerials = [BoardSerial, SystemSerial, ChassisSerial, MemorySerial, DiskSerial, EdidSerial];
+
+    /// <summary>The marked machine, and each serial also written into a field that is kept (the board name, the BIOS version, a part number, a drive and a monitor model).</summary>
+    private static async Task<(ReportBuilder Builder, ReportDocument Document)> BuildEchoedAsync()
+    {
+        var (builder, document) = await BuildMarkedAsync();
+        var hardware = document.Hardware!;
+        var board = hardware.Board.Data! with { Product = Ok("Board " + SystemSerial), BiosVersion = Ok("FW " + BoardSerial) };
+        var memory = hardware.Memory.Data! with { Modules = hardware.Memory.Data!.Modules.Select(m => m with { PartNumber = Ok("PN-" + MemorySerial + "-A") }).ToList() };
+        var storage = hardware.Storage.Data!.Select(s => s with { Model = Ok("Disk " + DiskSerial) }).ToList();
+        var displays = hardware.Displays.Data!.Select(d => d with { Model = Ok("Mon " + EdidSerial) }).ToList();
+        var chassis = board.Details!.Chassis with { Version = Ok("Rev " + ChassisSerial) };
+        board = board with { Details = board.Details with { Chassis = chassis } };
+        hardware = hardware with
+        {
+            Board = Ok(board),
+            Memory = Ok(memory),
+            Storage = Ok<IReadOnlyList<StorageDevice>>(storage),
+            Displays = Ok<IReadOnlyList<DisplayDevice>>(displays),
+        };
+        return (builder, document with { Hardware = hardware });
+    }
+
+    [Fact]
+    public async Task A_serial_copied_into_a_kept_field_survives_in_the_unredacted_document_and_in_no_redacted_output()
+    {
+        var (builder, document) = await BuildEchoedAsync();
+        var plain = builder.RenderJson(document, redact: false).ToJsonString();
+        foreach (var echo in new[] { "Board " + SystemSerial, "FW " + BoardSerial, "PN-" + MemorySerial + "-A", "Disk " + DiskSerial, "Mon " + EdidSerial, "Rev " + ChassisSerial })
+        {
+            Assert.Contains(JsonEscape(echo), plain, StringComparison.Ordinal); // guards the test: the copy is really in the document
+        }
+
+        var json = builder.RenderJson(document, redact: true).ToJsonString();
+        AssertNoMarker(json, EchoedSerials);
+        foreach (var language in new[] { Language.En, Language.Ja })
+        {
+            var markdown = builder.RenderMarkdown(document, language, redact: true);
+            AssertNoMarker(markdown, EchoedSerials);
+            Assert.Contains(SimpleRedactor.Placeholder, markdown, StringComparison.Ordinal); // the board name and the BIOS version are printed, and cleaned
+        }
+
+        // the part of the field that is not the serial stays
+        Assert.Contains("Board " + JsonEscape(SimpleRedactor.Placeholder), json, StringComparison.Ordinal);
+        Assert.Contains("Board " + SimpleRedactor.Placeholder, builder.RenderMarkdown(document, Language.En, redact: true), StringComparison.Ordinal);
+        Assert.Contains("FW " + SimpleRedactor.Placeholder, builder.RenderMarkdown(document, Language.En, redact: true), StringComparison.Ordinal);
+
+        // and nothing is hidden when the person asked for the raw report
+        var raw = builder.RenderMarkdown(document, Language.En, redact: false);
+        Assert.Contains("FW " + BoardSerial, raw, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_serial_copied_into_a_kept_field_does_not_survive_the_MCP_trees_or_the_real_MCP_tools()
+    {
+        var (_, document) = await BuildEchoedAsync();
+        foreach (var node in new[] { PcMieruJson.ToNode(document)!, PcMieruJson.ToNode(document.Hardware!)! })
+        {
+            AssertNoMarker(Redactor().RedactJson(node)!.ToJsonString(), EchoedSerials);
+        }
+
+        foreach (var (tool, arguments) in new[] { ("get_report", "{\"duration\":0}"), ("get_hardware", "{}") })
+        {
+            var result = await CallAsync(document, tool, arguments, redact: true);
+            Assert.False((bool)result["isError"]!, tool + ": " + result.ToJsonString());
+            AssertNoMarker(result.ToJsonString(), EchoedSerials);
+        }
+
+        // not hidden with redaction off: the markers do reach the server
+        Assert.Contains("FW " + BoardSerial, (await CallAsync(document, "get_hardware", "{}", redact: false)).ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_serial_of_letters_only_that_is_the_whole_board_name_is_hidden_in_the_JSON_and_the_Markdown_and_only_then()
+    {
+        const string LettersOnly = "ZQKMXPWRTV";
+        var (builder, marked) = await BuildMarkedAsync();
+        var hardware = marked.Hardware!;
+        var withSerial = hardware.Board.Data! with { SerialNumber = Ok(LettersOnly), Product = Ok("zqk-mxp-wrtv") };
+        var document = marked with { Hardware = hardware with { Board = Ok(withSerial) } };
+
+        Assert.Contains("zqk-mxp-wrtv", builder.RenderJson(document, redact: false).ToJsonString(), StringComparison.Ordinal); // the copy is really there
+        Assert.Contains("zqk-mxp-wrtv", builder.RenderMarkdown(document, Language.En, redact: false), StringComparison.Ordinal);
+        AssertNoMarker(builder.RenderJson(document, redact: true).ToJsonString(), ["zqk-mxp-wrtv", LettersOnly]);
+        foreach (var language in new[] { Language.En, Language.Ja })
+        {
+            AssertNoMarker(builder.RenderMarkdown(document, language, redact: true), ["zqk-mxp-wrtv", LettersOnly]);
+        }
+
+        // a board name that only has the serial as a part of it is left (a letters-only word is no echo source)
+        var partial = document with { Hardware = hardware with { Board = Ok(withSerial with { Product = Ok("Board " + LettersOnly) }) } };
+        Assert.Contains("Board " + LettersOnly, builder.RenderMarkdown(partial, Language.En, redact: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_models_a_diagnosis_reads_stay_when_a_serial_is_hidden_from_the_model_fields()
+    {
+        var (builder, document) = await BuildMarkedAsync();
+        var json = builder.RenderJson(document, redact: true).ToJsonString();
+        var board = document.Hardware!.Board.Data!;
+        var system = board.Details!.System;
+        // the serial-shaped SKU written by BuildMarkedAsync is hidden; the product, BIOS version and part number of the model stay
+        Assert.DoesNotContain(ShapedSku, json, StringComparison.Ordinal);
+        Assert.Contains(JsonEscape(board.Product.Data!), json, StringComparison.Ordinal);
+        Assert.Contains(JsonEscape(board.BiosVersion.Data!), json, StringComparison.Ordinal);
+        Assert.Contains(JsonEscape(document.Hardware.Memory.Data!.Modules[0].PartNumber.Data!), json, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrEmpty(system.Manufacturer.Data));
+        Assert.Contains(JsonEscape(system.Manufacturer.Data!), json, StringComparison.Ordinal);
+
+        // and the SKU of a model (a name, not a serial) stays in the JSON (the Markdown does not print the SKU)
+        const string ModelSku = "Z840 Workstation";
+        var named = document.Hardware.Board.Data! with { Details = board.Details with { System = system with { SkuNumber = Ok(ModelSku) } } };
+        var withSku = document with { Hardware = document.Hardware with { Board = Ok(named) } };
+        Assert.Contains(ModelSku, builder.RenderJson(withSku, redact: true).ToJsonString(), StringComparison.Ordinal);
     }
 
     private static async Task<JsonNode> CallAsync(ReportDocument document, string tool, string arguments, bool redact)

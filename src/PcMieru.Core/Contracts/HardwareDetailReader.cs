@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using PcMieru.Wire;
 using System.Text.Json.Nodes;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Reporting;
 
 namespace PcMieru.Core;
 
@@ -19,6 +20,6 @@ public sealed record HardwareDetailQuery(
 
 public sealed record HardwareDetailPage(
     DateTimeOffset TakenAtUtc, long TopologyGeneration, ValueStatus ItemsState,
-    IReadOnlyList<HardwareDetailItem> Items, int? NextOffset = null);
+    IReadOnlyList<HardwareDetailItem> Items, int? NextOffset = null, SerialMatcher? Serials = null);
 
 public sealed record HardwareDetailItem(string DeviceId, string Kind, JsonObject Fields);

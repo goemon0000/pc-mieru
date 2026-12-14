@@ -83,6 +83,26 @@ public sealed partial class SimpleRedactor : IRedactor
         ("details.path", IsStockImagePath),
     ];
 
+    /// <summary>
+    /// The four fields that hold a model name an OEM writes by hand and where a serial number has been seen to land (0.7.9): the system's SKU,
+    /// version and family, and the chassis version. A word in them that has the shape of a serial number (see
+    /// <see cref="SerialMatcher.LooksLikeSerial"/>) is replaced by the placeholder, the other words stay. This is a guess from the spelling, so
+    /// it is limited to these fields: a product ("21HD00FJJP" is a Lenovo model), a BIOS version ("N3HET84W (1.84 )") and a memory part number
+    /// ("M378A1K43DB2-CTD") are long words of letters and digits by nature and a shape rule would remove what a diagnosis reads. Those are
+    /// covered by the echo check instead (<see cref="SerialMatcher"/>, applied to every string of the report). Same path syntax as <see cref="BlankedPaths"/>.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SerialShapedPaths =
+    [
+        "details.system.skuNumber", "details.system.version", "details.system.family", "details.chassis.version",
+    ];
+
+    /// <summary>
+    /// The fields where a serial number that is made of letters only is hidden when it is the whole value (see <see cref="SerialMatcher.IsWholeValue"/>):
+    /// the four of <see cref="SerialShapedPaths"/> and the board product. A letters-only serial is not an echo source anywhere else, because a word
+    /// ("Default", "Samsung") would be cut out of every field that has it; here the value is the serial or it is not.
+    /// </summary>
+    public static readonly IReadOnlyList<string> WholeValuePaths = [.. SerialShapedPaths, "board.product"];
+
     private static readonly HashSet<string> StockPowerPlans = new(StringComparer.OrdinalIgnoreCase)
     {
         "Balanced", "High performance", "Power saver", "Ultimate Performance",
@@ -128,7 +148,8 @@ public sealed partial class SimpleRedactor : IRedactor
     {
         if (Enabled && node is not null)
         {
-            Walk(node, hideIpv4: true, string.Empty);
+            // The serials are read before anything is hidden: the key rule below blanks them, and the echo check needs the values.
+            Walk(node, hideIpv4: true, string.Empty, SerialMatcher.FromTree(node));
         }
 
         return node;
@@ -156,6 +177,38 @@ public sealed partial class SimpleRedactor : IRedactor
 
     /// <summary>An image under the folders that only an installer or Windows writes to (the user folder is already %USERPROFILE%).</summary>
     internal static bool IsStockImagePath(string path) => StockPathRegex().IsMatch(path) && !ParentSegmentRegex().IsMatch(path);
+
+    /// <summary>True when a key at this tree path is one of <see cref="WholeValuePaths"/>.</summary>
+    internal static bool IsWholeValuePath(string path)
+    {
+        foreach (var whole in WholeValuePaths)
+        {
+            if (PathEndsWith(path, whole))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when a key at this tree path is one of <see cref="SerialShapedPaths"/>.</summary>
+    internal static bool IsSerialShapedPath(string path)
+    {
+        foreach (var shaped in SerialShapedPaths)
+        {
+            if (PathEndsWith(path, shaped))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The text of a model field with the words that look like a serial number replaced; any other field is returned as it is.</summary>
+    private static string ScrubSerialShape(string path, string text) =>
+        IsSerialShapedPath(path) ? SerialMatcher.ScrubShapedWords(text, Placeholder) : text;
 
     private static string KeepOnlyKnown(string path, string text)
     {
@@ -222,7 +275,7 @@ public sealed partial class SimpleRedactor : IRedactor
         return text;
     }
 
-    private void Walk(JsonNode node, bool hideIpv4, string path)
+    private void Walk(JsonNode node, bool hideIpv4, string path, SerialMatcher serials)
     {
         switch (node)
         {
@@ -251,7 +304,7 @@ public sealed partial class SimpleRedactor : IRedactor
                             {
                                 if (valueObject[member] is JsonValue memberValue && memberValue.TryGetValue<string>(out var memberText))
                                 {
-                                    valueObject[member] = Redact(memberText, hideIpv4);
+                                    valueObject[member] = serials.Apply(Redact(memberText, hideIpv4), Placeholder);
                                 }
                             }
                         }
@@ -264,11 +317,13 @@ public sealed partial class SimpleRedactor : IRedactor
                     else if (child is JsonValue value && value.TryGetValue<string>(out var s))
                     {
                         // A Value<T> wrapper's "value" shares its path, so a keep-if-known rule reaches the plain and the wrapped form alike.
-                        obj[name] = KeepOnlyKnown(childPath, Redact(s, hideIpv4 && !VersionKeys.Contains(name)));
+                        obj[name] = IsWholeValuePath(childPath) && serials.IsWholeValue(s)
+                            ? Placeholder
+                            : serials.Apply(ScrubSerialShape(childPath, KeepOnlyKnown(childPath, Redact(s, hideIpv4 && !VersionKeys.Contains(name)))), Placeholder);
                     }
                     else
                     {
-                        Walk(child, hideIpv4 && !VersionKeys.Contains(name), childPath);
+                        Walk(child, hideIpv4 && !VersionKeys.Contains(name), childPath, serials);
                     }
                 }
 
@@ -280,11 +335,11 @@ public sealed partial class SimpleRedactor : IRedactor
                     var child = array[i];
                     if (child is JsonValue value && value.TryGetValue<string>(out var s))
                     {
-                        array[i] = Redact(s, hideIpv4);
+                        array[i] = serials.Apply(Redact(s, hideIpv4), Placeholder);
                     }
                     else if (child is not null)
                     {
-                        Walk(child, hideIpv4, path + "[]");
+                        Walk(child, hideIpv4, path + "[]", serials);
                     }
                 }
 

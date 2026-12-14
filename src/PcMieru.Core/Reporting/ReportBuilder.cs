@@ -63,6 +63,13 @@ public sealed class ReportBuilder : IReportBuilder
         // (an InterfaceAlias a user can rename to their own name), so blank it in the graph; the final pass hides the rest.
         var prepared = Prepare(document, effective);
         var markdown = ReportMarkdown.Render(prepared, language, appVersion);
+        if (effective)
+        {
+            // The Markdown is text and has no tree to read serials from, so the serials of this document are taken from its tree here:
+            // the board name, the BIOS version and the model strings it prints are cleaned of any copy.
+            markdown = SerialMatcher.FromTree(PcMieruJson.ToNode(document)).Apply(markdown, SimpleRedactor.Placeholder);
+        }
+
         return _redactor.RedactText(markdown, effective);
     }
 
@@ -108,6 +115,18 @@ public sealed class ReportBuilder : IReportBuilder
         {
             var hidden = os with { PowerPlan = Value.Ok(SimpleRedactor.Placeholder, os.PowerPlan.Source) };
             hardware = hardware with { Os = new Value<OsHardware>(hidden, ValueStatus.Ok, hardware.Os.Source, hardware.Os.Detail) };
+        }
+
+        // The board name is printed in the Markdown too, and an OEM can write the machine's serial number there. A serial with a digit is cut out
+        // of the text afterwards; one of letters only is hidden here when it is the whole product (the JSON pass does the same).
+        if (hardware is not null && hardware.Board.TryGet(out var board) && board.Product.TryGet(out var product)
+            && SerialMatcher.FromTree(PcMieruJson.ToNode(document)).IsWholeValue(product))
+        {
+            hardware = hardware with
+            {
+                Board = new Value<BoardHardware>(board with { Product = Value.Ok(SimpleRedactor.Placeholder, board.Product.Source) },
+                    ValueStatus.Ok, hardware.Board.Source, hardware.Board.Detail),
+            };
         }
 
         return document with

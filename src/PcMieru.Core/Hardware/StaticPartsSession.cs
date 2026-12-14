@@ -53,6 +53,21 @@ public sealed class StaticPartsSession
         return read.WaitAsync(ct);
     }
 
+    /// <summary>
+    /// The firmware snapshot the pages of this session are made from. Every static category reads it, so after a page it is already there and
+    /// this costs nothing; asked first, it starts the same read the page would have started.
+    /// </summary>
+    internal Task<Value<SmbiosTable>> GetFirmwareAsync(CancellationToken ct = default)
+    {
+        Cache cache;
+        lock (_gate)
+        {
+            cache = _cache;
+        }
+
+        return Task.Run(() => cache.Firmware.Value, ct).WaitAsync(ct);
+    }
+
     public void Invalidate()
     {
         lock (_gate)
