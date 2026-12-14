@@ -314,6 +314,38 @@ public class SerialLookalikeTests
         Assert.False(SerialMatcher.Empty.IsWholeValue("ZQKMXPWRTV"));
     }
 
+    [Fact]
+    public void A_matcher_with_only_letters_only_serials_is_not_empty_and_one_with_nothing_is()
+    {
+        Assert.True(SerialMatcher.Empty.IsEmpty);
+        Assert.True(SerialMatcher.FromSerials(["Samsung", "ABCDE", "Default string"]).IsEmpty);
+        Assert.False(SerialMatcher.FromSerials(["ZQKMXPWRTV"]).IsEmpty); // the whole-value set alone is something to hide
+        Assert.False(SerialMatcher.FromSerials(["ZQ7KMXPWRTV"]).IsEmpty);
+    }
+
+    [Fact]
+    public void ScrubField_is_the_one_entry_all_routes_use_and_gives_the_same_answer_as_the_redactor_walk()
+    {
+        var matcher = SerialMatcher.FromSerials(["ZQKMXPWRTV", "ZQ7KMXPWRTV"]);
+        // whole value: only the five paths, only when the whole text is a letters-only serial
+        Assert.Equal(Placeholder, matcher.ScrubField("hardware.board.product", "zqk-mxp-wrtv", Placeholder));
+        Assert.Equal(Placeholder, matcher.ScrubField("board.product", "ZQKMXPWRTV", Placeholder));
+        Assert.Equal(Placeholder, matcher.ScrubField("hardware.board.details.chassis.version", "ZQKMXPWRTV", Placeholder));
+        Assert.Equal("ZQKMXPWRTV", matcher.ScrubField("hardware.board.biosVersion", "ZQKMXPWRTV", Placeholder));
+        Assert.Equal("Board ZQKMXPWRTV", matcher.ScrubField("board.product", "Board ZQKMXPWRTV", Placeholder));
+        // echo: anywhere
+        Assert.Equal("Board " + Placeholder, matcher.ScrubField("board.product", "Board ZQ7KMXPWRTV", Placeholder));
+        Assert.Equal("PN-" + Placeholder + "-A", matcher.ScrubField("memory.partNumber", "PN-ZQ7KMXPWRTV-A", Placeholder));
+        // shape: the four fields, with no serial to compare with
+        Assert.Equal(Placeholder, SerialMatcher.Empty.ScrubField("hardware.board.details.system.skuNumber", "PF2ABCDE", Placeholder));
+        Assert.Equal("PF2ABCDE", SerialMatcher.Empty.ScrubField("hardware.board.biosVersion", "PF2ABCDE", Placeholder));
+        // the whole-value rule asks the original text, the rest the cleaned one
+        Assert.Equal(Placeholder, matcher.ScrubField("board.product", "ZQKMXPWRTV", "cleaned", Placeholder));
+        Assert.Equal("cleaned", matcher.ScrubField("board.product", "something else", "cleaned", Placeholder));
+        Assert.True(matcher.IsWholeValueAt("board.product", "ZQKMXPWRTV"));
+        Assert.False(matcher.IsWholeValueAt("board.revision", "ZQKMXPWRTV"));
+    }
+
     // ---- a match that takes too long hides the whole text ----------------------------------------------------------------
 
     [Fact]

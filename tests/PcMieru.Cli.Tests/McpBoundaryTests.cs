@@ -147,12 +147,12 @@ public class McpBoundaryTests
             [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures), typeof(IReadOnlyWindowsBootDurations), typeof(IReadOnlyWindowsStartup), typeof(IReadOnlyWindowsDefender)],
             constructor.GetParameters().Select(p => p.ParameterType).ToArray());
 
-        // The test constructor adds only timing, redaction and the GPU feature gate to the read-only dependencies.
+        // The test constructor adds only timing (the call's, and the limit of the extra serial reads of get_hardware), redaction and the GPU feature gate to the read-only dependencies.
         var all = typeof(McpServer).GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.Equal(2, all.Length);
         var wider = all.Single(c => c.GetParameters().Length > constructor.GetParameters().Length);
         Assert.Equal(
-            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures), typeof(IReadOnlyWindowsBootDurations), typeof(IReadOnlyWindowsStartup), typeof(IReadOnlyWindowsDefender)],
+            [typeof(IReadOnlyInsights), typeof(IRedactor), typeof(string), typeof(IReadOnlyCheckHistory), typeof(TimeSpan), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(bool?), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures), typeof(IReadOnlyWindowsBootDurations), typeof(IReadOnlyWindowsStartup), typeof(IReadOnlyWindowsDefender), typeof(TimeSpan?)],
             wider.GetParameters().Select(p => p.ParameterType).ToArray());
         Assert.Equal(
             [typeof(IReadOnlyInsights), typeof(IReadOnlyCheckHistory), typeof(IRedactor), typeof(IReadOnlyPartyView), typeof(IReadOnlyHardwareDetails), typeof(IReadOnlyDisplayProtection), typeof(IReadOnlyHardwareHistory), typeof(IReadOnlyWindowsCrashTimeline), typeof(IReadOnlyWindowsReliability), typeof(IReadOnlyWindowsFailures), typeof(IReadOnlyWindowsBootDurations), typeof(IReadOnlyWindowsStartup), typeof(IReadOnlyWindowsDefender)],

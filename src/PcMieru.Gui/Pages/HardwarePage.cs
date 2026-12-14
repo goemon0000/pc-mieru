@@ -1015,9 +1015,17 @@ internal sealed class HardwarePage : PageBase
             PartsModel.CopyStaticDetails(shown[i], copyNodes[i]);
         }
 
+        // The static details put back above were never in the tree, so the tree's own pass did not see them: run them through the same
+        // field entry the report and the MCP detail use (whole value, shape, echo), with the serials of this tree.
+        var serials = PcMieru.Core.Reporting.SerialMatcher.FromTree(root);
+        foreach (var node in copyNodes)
+        {
+            PartsModel.ScrubStaticFields(node, serials, PcMieru.Core.Reporting.SimpleRedactor.Placeholder);
+        }
+
         var text = PartsModel.ToText(copyNodes, strings);
-        // The static details put back above were never in the tree, so the tree's own echo check did not see them: check the text the same way Markdown does.
-        text = PcMieru.Core.Reporting.SerialMatcher.FromTree(root).Apply(text, PcMieru.Core.Reporting.SimpleRedactor.Placeholder);
+        // and the echo on the final text as a backstop, as the Markdown has
+        text = serials.Apply(text, PcMieru.Core.Reporting.SimpleRedactor.Placeholder);
         return redactor.RedactText(text, redact);
     }
 

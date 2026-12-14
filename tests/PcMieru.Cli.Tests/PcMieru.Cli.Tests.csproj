@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Compile Include="../Shared/LanguageSweep.cs" Link="Shared/LanguageSweep.cs" />
+    <Compile Include="../Shared/RedactionCases.cs" Link="Shared/RedactionCases.cs" />
   </ItemGroup>
 
   <ItemGroup>
