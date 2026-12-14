@@ -21,7 +21,9 @@ Collector / Contract のモデルに出てくる文字列フィールドを全�
 ### 仕組み（既存のものを使う。新しいのは 1 つだけ）
 
 1. `SimpleRedactor.BlankedPaths`: JSON の木のパス（末尾一致、`[]` は配列）で隠す。`Value<T>` の `value` はパスの一部に数えない。隠した `Value` は status を残し、値だけ `<redacted>` にする。
-2. 内容による除去: すべての文字列に、ユーザー名・PC 名・ホームフォルダ・IP・MAC・LUID などの形の正規表現をかける。シリアル番号の形を探す規則は無い（シリアルは欄の名前で隠す）。
+2. 内容による除去: すべての文字列に、ユーザー名・PC 名・ホームフォルダ・IP・MAC・LUID などの形の正規表現をかける。この正規表現には、シリアル番号の形を探すものは無い（シリアルは欄の名前で隠す）。型番の欄に写ったシリアルは次の 2 つで拾う。ただし「レポート全体を走査してシリアルらしい文字列を探す」処理ではない。
+   - **写しの突き合わせ**（`SerialMatcher`）: 隠す前に、同じレポートの `serialNumber` / `uniqueId` の値を集め、他の文字列欄がそれと同じ、またはそれを含むなら、その部分を `<redacted>` にする。
+   - **形の規則**: 型番を入れる 4 つの欄（`SerialShapedPaths`）だけ、シリアルの形の単語を `<redacted>` にする。
 3. 新規: `KeptWhenKnown`（パス + 判定）。内容除去のあとの文字が既知の形に合うときだけ残す。`Value<T>` の `value` は包みと同じパスなので、1 か所の判定で素の文字列にも包みにも効く。
 
 MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だけを呼ぶ。
@@ -88,7 +90,8 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 - `details.description` / `product` / `company`（exe の版リソース）は残した。
 - 所見の `args.*`（ドライブ名・プロセス名）は残した。
 - NIC の GUID（`system.nics[].id`）は 0.7.8 で隠すことに変えた（0.7.7 までは残していた）。
-- `hardware.board.details.system.skuNumber` は残した。機種（型番）を決める値で、1 台ごとには変わらない。OEM が SKU や version にシリアルを入れた場合は、内容除去では拾えず、そのまま残る（合成値で確かめた。実在の OEM がそうしているかは未確認）。
+- `hardware.board.details.system.skuNumber` は残す。機種（型番）を決める値で、1 台ごとには変わらない。ただし OEM が SKU や version にシリアルを入れた場合に備え、写しの突き合わせと形の規則を足した（下の「シリアルの写し」）。実在の OEM がそうしているかは未確認で、合成値でだけ確かめた。
+- 形の規則は 4 つの欄（SKU・system の version・system の family・chassis の version）にだけかけた。BIOS の版、メモリの部品番号、基板の product は、英数字の長い単語が正しい値なので（`N3HET84W (1.84 )`、`M378A1K43DB2-CTD`、`21HD00FJJP`）、形の規則をかけると壊れる。この 3 つ（と他のすべての文字列欄）には写しの突き合わせだけがかかる。
 - `hardware.os.details.bootTimeUtc` は残した。アップタイムの診断に要り、他の PC と見分ける目的には弱い。
 - live の disk の `id`（`PhysicalDriveN` の形: ディスク番号）と `name`（モデル名）は残した。
 - 2 枚の GPU の所見 id は、LUID を `luid_<id>` にすると同じ文字になる。区別が要る所見でも、種類（`gpu.temperatureHigh`）と GPU 名（args）は残る。
@@ -108,9 +111,44 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 | GPU の LUID（`gpus[].luid`、live の GPU id、所見 id の中、GPU の代わりの名前） | **0.7.8 で隠した**。パス 3 つ + 内容除去の LUID の形 |
 | NIC の NetCfgInstanceId（`system.nics[].id`） | **0.7.8 で隠した**。パス |
 | システム UUID、MachineGuid、プロダクトキー、ディスクの uniqueId（WWN/EUI） | **既に隠れている**（キー名 `uuid` / `machineGuid` / `productKey` / `uniqueId`）。いまのモデルにはこれらのフィールドは無い。後から入っても隠れる |
-| 機種の SKU（`board.details.system.skuNumber`） | **残す**。機種を決める値 |
+| 機種の SKU（`board.details.system.skuNumber`） | **残す**。機種を決める値。ただしシリアルの写し・シリアルの形の単語は伏せる（下の「シリアルの写し」） |
 | メーカー・モデル・ベンダー名、プロセスのイメージ名、版リソース（company / product / description / version）、`signature.signer`、ドライバ版、OS 版、BIOS のメーカー・版・日付、USB の VID/PID とクラス | **残す**。診断の本体 |
 | 資産タグ、Windows の ProductId / DigitalProductId / インストール ID、ボリュームのシリアルと GUID、ディスク / パーティションの GUID、GPU の UUID / シリアル、CPU の ID / シリアル（PPIN）、バッテリーのシリアル、USB のシリアルとデバイスインスタンス id、Bluetooth アドレス、HwProfile GUID、ドライバの一意 id、DeviceInstanceId | **そもそも集めない**（モデルの定義の確認。一部の項目は収集コードも読んだが、全項目の収集コードを確認したわけではない）。レポートのモデルにフィールドが無い。リフレクションの分類テストが、文字列（と、文字列として書かれる Guid）のフィールドが増えたら失敗するので、足されれば分類を迫られる |
+
+### シリアルの写し（型番の欄に入ったシリアル）
+
+OEM によっては、型番を入れる欄（SKU・version・family・product・BIOS の版・メモリの部品番号）にシリアルが書かれる。欄名での隠しは `serialNumber` にしか効かないので、次の 2 つを足した。どちらも「隠しすぎてよい」側に倒してある。
+
+**1. 写しの突き合わせ（全文字列欄・JSON・Markdown・MCP の木）**
+
+- 同じレポートの `serialNumber` / `uniqueId`（素の文字列も `Value<T>` の包みも）の値を集める。`eui.` / `naa.` の接頭辞は外して中身で突き合わせる。
+- 集めた値を、他のすべての文字列欄（配列の要素、`Value<T>` の `source` / `detail` を含む）から探し、同じ、または含むなら、その部分だけ `<redacted>` にする（周りの文字は残る）。大文字小文字は区別せず、文字の間の空白・`-`・`_`・`.` はあってもなくても一致する。
+- 下限: 英数字だけにして 6 文字未満、数字だけで 8 文字未満、文字の種類が 3 未満（`00000000`）、SMBIOS の「未記入」の定型（`To Be Filled By O.E.M.`、`Default string`、`Not Specified` など）は突き合わせない。`1`・`0`・`N/A` で正しい欄が壊れないため。
+- Markdown は木を持たないので、レポートの木からシリアルを読み、最終のテキストに同じ突き合わせをかける。木の突き合わせは呼び出しごとに作り、前の呼び出しのシリアルを覚えない。
+- 効かない場合: そのレポートにシリアルが無い・下限で外れた・欄に写されたシリアルが別の綴りに変えてある場合。
+
+**2. 形の規則（4 つの欄だけ）**
+
+対象は `hardware.board.details.system.skuNumber`、`system.version`、`system.family`、`chassis.version`。欄の中の単語（空白と括弧・引用符で区切る）ごとに、次のどれかに当たれば単語を `<redacted>` にする。単語に `_` `.` `#` `/` `+` や英数字とハイフン以外の文字があれば型番として残す。
+
+- ハイフンで区切った 1 つの塊が 8 文字以上で、文字と数字の両方を含む（`PF2ABCDE`、`5CD1234XYZ`、`C02XK1ABJG5H`、`SN-9X7K2M4P-0042`）
+- ハイフンが 2 つ以上、英数字が全部で 12 文字以上、数字を含む（`AB12-CD34-EF56`）
+- 数字だけで 10 文字以上（`20240101` のような日付は残る）
+
+| 欄の値 | 結果 |
+|---|---|
+| `PF2ABCDE` / `5CD1234XYZ` / `C02XK1ABJG5H` / `SN-9X7K2M4P-0042` | `<redacted>` |
+| `Lenovo PF2ABCDE` / `SN: C02XK1ABJG5H (rev A)` | 単語だけ `<redacted>`（`Lenovo <redacted>`） |
+| `ThinkCentre M920q` / `Z840` / `PRIME B550-PLUS` / `Surface_Laptop_4_1950` / `8TJ88EA#ABJ` / `SF314-58` / `2.4.0` / `SKU` | 残る |
+| 他の欄の `21HD00FJJP` / `F13` / `ASUS 3801` / `N3HET84W (1.84 )` / `M378A1K43DB2-CTD` / `CT16G4DFRA32A.M16FP`（形の規則はかからない） | 残る（そのレポートのシリアルと同じ値でなければ） |
+
+限界と推測:
+
+- 隠しすぎる例: 4 つの欄に入る `NP930XED-KA2US` のような長い型番（実在の PC の SKU 欄にある形）は伏せる。4 つの欄に `21HD00FJJP` が入った場合も伏せる（Lenovo の型番は product 欄に入り、形の規則の対象外）。
+- 隠れない例: 7 文字の Dell サービスタグのような短いシリアルは、形の規則では拾えない（写しの突き合わせでだけ拾う）。BIOS の版・部品番号・product に、そのレポートのシリアルと無関係に入ったシリアルの形は残る。
+- 8 文字・10 文字・12 文字の閾値は、手元の PC と合成値に合わせた推測。実在の OEM の SKU / version の書き方は調べていない（Web の情報も見ていない）。
+- この 2 つはどちらも、レポートの全文字列を走査してシリアルらしい文字列を探す処理ではない。形の規則は 4 つの欄だけ、写しの突き合わせは同じレポートのシリアルの値だけを見る。
+- `redact:false` では何も変わらない（`Redactor` が無効のとき、どちらも動かない）。
 
 **GUID の形による内容除去は入れなかった。** GUID の形の値は診断に要るものが多い。チェック履歴の `runId`（`get_check_history` が受け取る鍵）、パーティションの種類 GUID（Basic data など）、デバイスのクラス GUID は、どれも GUID の形で、隠すと履歴が引けなくなったり、パーティションの読み取りが壊れたりする。Windows* 診断ツールは伏せ字の前後を比べて変わった項目を「収集できなかった / 伏せた」に直すので、GUID を全部伏せるとそれらも黙って変わる。そこで、1 台に固有の GUID（NIC の id）は**パスで**隠した。MAC の形（`xx:xx:xx:xx:xx:xx`）は従来どおり内容除去が拾う。
 
@@ -127,6 +165,8 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 
 - `ReportRedactionClassificationTests`: リフレクションで全文字列フィールドを数え、この表に無いものがあると失敗する。表に古い項目が残っても失敗する。
 - `ReportRedactionMarkerTests`: 人が付ける名前と、1 台に固有の識別子（シリアル・MAC・LUID・NIC の GUID・EDID シリアル）にマーカーを入れ、実際のコンバータを通して JSON・Markdown・MCP の各経路（`get_report` / `get_hardware` / `get_system_summary` は実サーバー経由）でマーカーが出ないことを確かめる。あわせて、メーカー・モデル・ドライバ版・VID/PID・イメージ名・署名者・パーティションの種類 GUID・`runId` が隠れないことも確かめる。
+- `SerialLookalikeTests`: 写しの突き合わせ（大文字小文字・区切り・短い値・定型・`uniqueId`・配列・呼び出しをまたいで覚えない・`redact:false`）と、形の規則の表（シリアルの形は伏せ、型番・版・部品番号は残す）、形の規則の対象が 4 つの欄だけであること。
+- `ReportRedactionMarkerTests` に、SKU / version / family / chassis version のシリアルの形と、型番の欄に写したシリアルを足した。JSON・Markdown・MCP の木・実 MCP の各経路で出ないことを確かめる。規則を無効にすると、これらが赤になる（突き合わせの無効化で 11 件、形の規則の無効化で表と 4 経路が赤）。
 - `ReportFieldWalker` は、型が中身を言わない項目（`object` / `JsonElement` / `JsonNode`、ジェネリックでない `IEnumerable` / `IList` / `ICollection` / `IDictionary`、`[JsonConverter]` を持つ値型でない型・プロパティ）に出会うとその場で失敗する。`Guid` は文字列と同じ扱いで数える。
 
 新しい文字列フィールドを足したら、まずこの表と上のテストの表に区分を書く。
@@ -150,7 +190,9 @@ Every string field in the Collector / Contract models was counted and put into o
 ### Mechanism (existing ones, plus one new)
 
 1. `SimpleRedactor.BlankedPaths`: hides by path in the JSON tree (suffix match, `[]` for arrays). A `Value<T>` wrapper's `value` is not a path segment. A hidden wrapper keeps its status and only its value becomes `<redacted>`.
-2. Content-based removal: every string goes through the regexes for user name, PC name, home folder, IP, MAC and LUID shapes. There is no rule that looks for serial-number shapes (serials are hidden by field name).
+2. Content-based removal: every string goes through the regexes for user name, PC name, home folder, IP, MAC and LUID shapes. None of those regexes looks for serial-number shapes (serials are hidden by field name). A serial that was written into a model field is caught by the next two, which are not a scan of the whole report for serial-like text.
+   - **Echo match** (`SerialMatcher`): before anything is hidden, the `serialNumber` / `uniqueId` values of the same report are collected; any other string field equal to, or containing, one of them has that part replaced with `<redacted>`.
+   - **Shape rule**: only the four fields that hold a model name (`SerialShapedPaths`) have serial-shaped words replaced with `<redacted>`.
 3. New: `KeptWhenKnown` (path + predicate). The value, after content removal, is kept only if it matches a known shape. A wrapper's `value` shares the wrapper's path, so one check covers both the plain and the wrapped form.
 
 MCP `get_report` does not go through `ReportBuilder.Prepare`; it only calls `RedactJson`.
@@ -217,7 +259,8 @@ Added in 0.7.8:
 - `details.description` / `product` / `company` (the exe's version resource) are kept.
 - Observation `args.*` (drive and process names) are kept.
 - The NIC GUID (`system.nics[].id`) became hidden in 0.7.8 (it was kept up to 0.7.7).
-- `hardware.board.details.system.skuNumber` is kept. It says which model, not which unit; if an OEM puts a serial in the SKU or version, the content pass does not catch it and it stays (checked with synthetic values; whether any real OEM does this is not checked).
+- `hardware.board.details.system.skuNumber` is kept. It says which model, not which unit. In case an OEM puts a serial in the SKU or version, the echo match and the shape rule were added (see "Serials copied into model fields" below). Whether any real OEM does this is not checked; only synthetic values were used.
+- The shape rule is applied to four fields only (SKU, system version, system family, chassis version). A BIOS version, a memory part number and a board product are long letter-and-digit words by nature (`N3HET84W (1.84 )`, `M378A1K43DB2-CTD`, `21HD00FJJP`), and the rule would break them. Those three (and every other string field) get the echo match only.
 - `hardware.os.details.bootTimeUtc` is kept. Uptime diagnosis needs it, and it is a weak way to tell one PC from another.
 - The live disk `id` (`PhysicalDriveN`: the disk number) and `name` (the model name) are kept.
 - On a machine with two GPUs, the findings' ids both become the same text once the LUID is `luid_<id>`. A finding's kind (`gpu.temperatureHigh`) and the GPU name (in args) still tell them apart.
@@ -237,9 +280,44 @@ Every value that tells one machine from another was checked on every way the rep
 | GPU LUID (`gpus[].luid`, the live GPU id, inside a finding id, a GPU's stand-in name) | **Hidden in 0.7.8**: three paths plus the LUID shape in the content pass |
 | NIC NetCfgInstanceId (`system.nics[].id`) | **Hidden in 0.7.8**: path |
 | System UUID, MachineGuid, product key, disk uniqueId (WWN/EUI) | **Already hidden** (key names `uuid` / `machineGuid` / `productKey` / `uniqueId`). The present models have no such fields; they would be hidden if added |
-| Model SKU (`board.details.system.skuNumber`) | **Kept**: it names the model |
+| Model SKU (`board.details.system.skuNumber`) | **Kept**: it names the model. A copy of a serial and serial-shaped words are hidden (see "Serials copied into model fields" below) |
 | Maker / model / vendor names, process image names, version resources (company / product / description / version), `signature.signer`, driver version, OS version, BIOS maker / version / date, USB VID/PID and class | **Kept**: the diagnosis itself |
 | Asset tag, Windows ProductId / DigitalProductId / install id, volume serial and GUID, disk and partition GUID, GPU UUID / serial, CPU id / serial (PPIN), battery serial, USB serial and device instance id, Bluetooth address, HwProfile GUID, driver unique id, DeviceInstanceId | **Never collected** (checked in the model definitions; the collection code was read for some of these, not for all): the report models have no field for them. The reflection test fails when a string field (or a Guid, which is written as a string) is added, so adding one forces a class to be given |
+
+### Serials copied into model fields
+
+Some OEMs write the serial into a field that holds a model (SKU, version, family, product, BIOS version, memory part number). Hiding by field name only works for `serialNumber`, so two rules were added. Both lean to hiding too much.
+
+**1. Echo match (every string field; JSON, Markdown and the MCP trees)**
+
+- The `serialNumber` / `uniqueId` values of the same report are collected (plain strings and `Value<T>` wrappers). A leading `eui.` / `naa.` is dropped and the rest is compared.
+- Every other string (array elements and the `source` / `detail` of a `Value<T>` included) that equals or contains one of them has just that part replaced by `<redacted>`; the surrounding text stays. Case is ignored, and a space, `-`, `_` or `.` between the characters may be present or absent.
+- Floors: fewer than 6 letters and digits, fewer than 8 for digits only, fewer than 3 distinct characters (`00000000`), and the SMBIOS "not filled" placeholders (`To Be Filled By O.E.M.`, `Default string`, `Not Specified` and so on) are not matched, so `1`, `0` or `N/A` cannot break a good field.
+- Markdown has no tree, so the serials are read from the report's tree and the same match is applied to the final text. The matcher is built per call and remembers nothing from an earlier call.
+- It does nothing when the report has no serial, when the serial is under the floors, or when the copy was written in a different spelling.
+
+**2. Shape rule (four fields only)**
+
+The fields are `hardware.board.details.system.skuNumber`, `system.version`, `system.family` and `chassis.version`. Each word (split at spaces, brackets and quotes) that meets one of the following becomes `<redacted>`. A word with `_`, `.`, `#`, `/`, `+` or any character other than letters, digits and hyphens is kept as a model.
+
+- one hyphen-separated group of 8 or more characters with both a letter and a digit (`PF2ABCDE`, `5CD1234XYZ`, `C02XK1ABJG5H`, `SN-9X7K2M4P-0042`)
+- two or more hyphens, 12 or more letters and digits in all, with a digit (`AB12-CD34-EF56`)
+- digits only, 10 or more (a date such as `20240101` stays)
+
+| Field value | Result |
+|---|---|
+| `PF2ABCDE` / `5CD1234XYZ` / `C02XK1ABJG5H` / `SN-9X7K2M4P-0042` | `<redacted>` |
+| `Lenovo PF2ABCDE` / `SN: C02XK1ABJG5H (rev A)` | only the word is hidden (`Lenovo <redacted>`) |
+| `ThinkCentre M920q` / `Z840` / `PRIME B550-PLUS` / `Surface_Laptop_4_1950` / `8TJ88EA#ABJ` / `SF314-58` / `2.4.0` / `SKU` | kept |
+| `21HD00FJJP` / `F13` / `ASUS 3801` / `N3HET84W (1.84 )` / `M378A1K43DB2-CTD` / `CT16G4DFRA32A.M16FP` in the other fields (the shape rule does not apply there) | kept (unless equal to a serial of the same report) |
+
+Limits and guesses:
+
+- Over-hiding: a long model such as `NP930XED-KA2US` in one of the four fields is hidden. `21HD00FJJP` would also be hidden if it were in one of the four fields (a Lenovo model normally goes in the product field, which the shape rule does not cover).
+- Under-hiding: a short serial such as a 7-character service tag is not caught by shape, only by the echo match. A serial-shaped value in the BIOS version, a part number or a product that does not equal a serial of the same report stays.
+- The thresholds (8, 10, 12) are guesses fitted to this PC and to synthetic values; how real OEMs write SKU / version was not researched (no web check).
+- Neither rule scans the whole report for serial-like text. The shape rule looks at four fields; the echo match looks only for the serial values of the same report.
+- With `redact:false` nothing changes (neither rule runs when the redactor is disabled).
 
 **There is no content rule for GUID shapes.** Many GUID-shaped values are what a diagnosis needs: the check history's `runId` (the key `get_check_history` takes back), a partition's type GUID (Basic data and so on), a device class GUID. Hiding them would make a history entry impossible to look up or break the reading of partitions. The Windows* diagnostic tools compare the output before and after redaction and turn changed fields into "not collected / redacted", so masking every GUID would silently change those too. The one GUID that is unique to a machine, the NIC id, is therefore hidden **by its path**. MAC-shaped text (`xx:xx:xx:xx:xx:xx`) is still caught by the content pass as before.
 
@@ -256,6 +334,8 @@ Every value that tells one machine from another was checked on every way the rep
 
 - `ReportRedactionClassificationTests`: counts every string field by reflection and fails if one is missing from this table (or if the table keeps a stale entry).
 - `ReportRedactionMarkerTests`: puts a marker in every person-nameable field and in every machine-unique identifier (serials, MAC, LUID, NIC GUID, EDID serial), built through the real converters, and checks no marker comes out of the JSON, Markdown and MCP paths (`get_report` / `get_hardware` / `get_system_summary` through the real server). It also checks that maker, model, driver version, VID/PID, image name, signer, a partition type GUID and a `runId` are not hidden.
+- `SerialLookalikeTests`: the echo match (case, separators, short values, placeholders, `uniqueId`, arrays, no memory between calls, `redact:false`), the shape-rule table (serial shapes hidden; models, versions and part numbers kept), and that the shape rule covers only the four fields.
+- `ReportRedactionMarkerTests` also puts serial-shaped markers in SKU / version / family / chassis version and copies a serial into kept fields, and checks nothing comes out of the JSON, Markdown, MCP tree and real MCP paths. With a rule disabled these go red (echo off: 11 tests; shape off: the table and the four paths).
 - `ReportFieldWalker` fails on a field whose type does not say what it holds (`object` / `JsonElement` / `JsonNode`, a non-generic `IEnumerable` / `IList` / `ICollection` / `IDictionary`, a class or property with its own `[JsonConverter]` that is not a value type). A `Guid` is counted like a string.
 
 When you add a string field, first give it a class here and in the test's table.

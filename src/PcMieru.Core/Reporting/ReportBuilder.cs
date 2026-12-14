@@ -63,6 +63,13 @@ public sealed class ReportBuilder : IReportBuilder
         // (an InterfaceAlias a user can rename to their own name), so blank it in the graph; the final pass hides the rest.
         var prepared = Prepare(document, effective);
         var markdown = ReportMarkdown.Render(prepared, language, appVersion);
+        if (effective)
+        {
+            // The Markdown is text and has no tree to read serials from, so the serials of this document are taken from its tree here:
+            // the board name, the BIOS version and the model strings it prints are cleaned of any copy.
+            markdown = SerialMatcher.FromTree(PcMieruJson.ToNode(document)).Apply(markdown, SimpleRedactor.Placeholder);
+        }
+
         return _redactor.RedactText(markdown, effective);
     }
 
