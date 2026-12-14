@@ -36,7 +36,13 @@ public sealed class AdminRelaunchTests
 
         public int Clears { get; private set; }
 
-        public bool IsFresh() => Fresh;
+        public int FreshChecks { get; private set; }
+
+        public bool IsFresh()
+        {
+            FreshChecks++;
+            return Fresh;
+        }
 
         public void Write()
         {
@@ -85,9 +91,11 @@ public sealed class AdminRelaunchTests
         // The same table through the whole routine, with a fake start: it starts exactly when the decision is yes, and then the caller ends.
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
         var mark = new FakeMark(fileMark);
+        var logged = new List<string>();
         var ended = AdminRelaunch.TryRelaunch(["--page", "processes"], () => optionOn, () => elevated, name => name == AdminRelaunch.MarkVariable && environmentMark ? "1" : null,
-            mark, starter, Exe, "C:\\work", _ => Assert.Fail("nothing should be logged"));
+            mark, starter, Exe, "C:\\work", logged.Add);
         Assert.Equal(expected, ended);
+        Assert.Empty(logged);
         Assert.Equal(expected ? 1 : 0, starter.Calls.Count);
     }
 
@@ -96,8 +104,10 @@ public sealed class AdminRelaunchTests
     {
         // Windows rebuilt the child's environment and no file is there: the child is elevated, so it stops by itself.
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
-        Assert.False(AdminRelaunch.TryRelaunch(["a"], () => true, () => true, _ => null, new FakeMark(), starter, Exe, @"C:\work", _ => Assert.Fail("nothing should be logged")));
+        var logged = new List<string>();
+        Assert.False(AdminRelaunch.TryRelaunch(["a"], () => true, () => true, _ => null, new FakeMark(), starter, Exe, @"C:\work", logged.Add));
         Assert.Empty(starter.Calls);
+        Assert.Empty(logged);
     }
 
     [Fact]
@@ -105,13 +115,29 @@ public sealed class AdminRelaunchTests
     {
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
         var mark = new FakeMark(fresh: true);
+        var logged = new List<string>();
+
+        // Counted, not thrown: TryRelaunch swallows every exception, so a throw here would pass unseen.
+        var tokenReads = 0;
+        var environmentReads = 0;
         var ended = AdminRelaunch.TryRelaunch(["a"], () => false,
-            () => throw new InvalidOperationException("the token must not be read"),
-            _ => throw new InvalidOperationException("the environment must not be read"),
-            mark, starter, Exe, "C:\\work", _ => throw new InvalidOperationException("nothing is logged"));
+            () =>
+            {
+                tokenReads++;
+                return false;
+            },
+            _ =>
+            {
+                environmentReads++;
+                return null;
+            },
+            mark, starter, Exe, "C:\\work", logged.Add);
         Assert.False(ended);
         Assert.Empty(starter.Calls);
-        Assert.Equal((0, 0), (mark.Writes, mark.Clears));
+        Assert.Equal(0, tokenReads);
+        Assert.Equal(0, environmentReads);
+        Assert.Empty(logged);
+        Assert.Equal((0, 0, 0), (mark.Writes, mark.Clears, mark.FreshChecks));
         Assert.True(mark.Fresh);
     }
 
@@ -146,8 +172,10 @@ public sealed class AdminRelaunchTests
     {
         var starter = new FakeStarter(new ElevatedStart(ElevatedStartStatus.Started));
         var mark = new FakeMark(fresh: true);
-        Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, starter, Exe, @"C:\work", _ => Assert.Fail("silent")));
+        var logged = new List<string>();
+        Assert.False(AdminRelaunch.TryRelaunch([], () => true, () => false, _ => null, mark, starter, Exe, @"C:\work", logged.Add));
         Assert.Empty(starter.Calls);
+        Assert.Empty(logged);
         Assert.Equal(0, mark.Writes);
     }
 
