@@ -36,6 +36,31 @@ public sealed class GuiIniFileTests : IDisposable
         Assert.Equal(Language.Ja, GuiIniFile.ReadLanguage(Write("language=ja\nlanguage=klingon\n")));
     }
 
+    [Theory]
+    [InlineData("ja", Language.Ja)]
+    [InlineData("en", Language.En)]
+    [InlineData("zh-Hans", Language.ZhHans)]
+    [InlineData("zh-hant", Language.ZhHant)]
+    [InlineData("ko", Language.Ko)]
+    [InlineData("es", Language.Es)]
+    [InlineData("pt-BR", Language.PtBr)]
+    [InlineData("pt_br", Language.PtBr)]
+    [InlineData("de", Language.De)]
+    [InlineData("fr", Language.Fr)]
+    [InlineData("ru", Language.Ru)]
+    [InlineData("qps-ploc", Language.Qps)]
+    public void Every_language_tag_is_read_from_the_language_line(string value, Language expected)
+    {
+        Assert.Equal(expected, GuiIniFile.ReadLanguage(Write("theme=dark\nlanguage=" + value + "\n")));
+    }
+
+    [Fact]
+    public void A_tag_that_means_nothing_after_a_good_one_does_not_unseat_it()
+    {
+        Assert.Equal(Language.Ru, GuiIniFile.ReadLanguage(Write("language=ru\nlanguage=tlh\n")));
+        Assert.Equal(Language.De, GuiIniFile.ReadLanguage(Write("language=ja\nlanguage=de\n")));
+    }
+
     [Fact]
     public void A_missing_file_changes_nothing()
     {
@@ -46,7 +71,9 @@ public sealed class GuiIniFileTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("language=\n")]
-    [InlineData("language=fr\n")]
+    [InlineData("language=tlh\n")]
+    [InlineData("language=ja-JP\n")]
+    [InlineData("language=auto\n")]
     [InlineData("language=0\n")]
     [InlineData("language\n")]
     [InlineData("=ja\n")]

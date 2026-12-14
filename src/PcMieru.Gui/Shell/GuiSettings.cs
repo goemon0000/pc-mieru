@@ -269,6 +269,17 @@ internal sealed class GuiSettings
         return settings;
     }
 
+    /// <summary>A BCP-47 tag of any language (ja, en, zh-Hans ...), or one of the two names/numbers older code accepted for ja and en ("Ja", "1"). Anything else is not a language.</summary>
+    private static bool TryParseLanguage(string value, out Language language)
+    {
+        if (LanguageTags.TryParse(value, out language))
+        {
+            return true;
+        }
+
+        return Enum.TryParse(value, ignoreCase: true, out language) && language is Language.Ja or Language.En;
+    }
+
     /// <summary>Parses one "key=value" line. Public for tests; unknown or malformed lines are ignored or kept, never thrown.</summary>
     public void Apply(string line)
     {
@@ -282,7 +293,7 @@ internal sealed class GuiSettings
         var value = line[(eq + 1)..].Trim();
         switch (key)
         {
-            case "language" when Enum.TryParse<Language>(value, ignoreCase: true, out var language) && Enum.IsDefined(language):
+            case "language" when TryParseLanguage(value, out var language):
                 Language = language;
                 break;
             case "theme" when Enum.TryParse<ThemeMode>(value, ignoreCase: true, out var theme) && Enum.IsDefined(theme):
@@ -326,7 +337,7 @@ internal sealed class GuiSettings
     {
         var lines = new List<string>
         {
-            $"language={Language.ToString().ToLowerInvariant()}",
+            $"language={(LanguageTags.TagOrNull(Language) ?? "en")}",
             $"theme={Theme.ToString().ToLowerInvariant()}",
             $"interval={IntervalMs}",
             $"alwaysontop={(AlwaysOnTop ? 1 : 0)}",

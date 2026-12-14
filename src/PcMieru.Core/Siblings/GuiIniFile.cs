@@ -15,7 +15,8 @@ public static class GuiIniFile
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCMieru", "gui.ini");
 
     /// <summary>
-    /// The <c>language</c> key of the file at <paramref name="path"/>: <c>ja</c> or <c>en</c> (any case). Null when the file is missing, cannot be read or says anything else; the caller then
+    /// The <c>language</c> key of the file at <paramref name="path"/>: one of the tags of <see cref="LanguageTags"/> (<c>ja</c>, <c>en</c>, <c>zh-Hans</c> ... any case), whether or not that language is
+    /// provided yet (the caller decides what to do with one it cannot show; Parts Life takes only ja and en). Null when the file is missing, cannot be read or says anything else; the caller then
     /// changes nothing. The file is opened for reading with sharing, so a save of the GUI at the same moment neither blocks nor is blocked. Like GuiSettings, the last valid line wins.
     /// </summary>
     public static Language? ReadLanguage(string path)
@@ -33,14 +34,9 @@ public static class GuiIniFile
                     continue;
                 }
 
-                var value = line.AsSpan(eq + 1).Trim();
-                if (value.Equals("ja", StringComparison.OrdinalIgnoreCase))
+                if (LanguageTags.TryParse(line.AsSpan(eq + 1).Trim().ToString(), out var parsed))
                 {
-                    found = Language.Ja;
-                }
-                else if (value.Equals("en", StringComparison.OrdinalIgnoreCase))
-                {
-                    found = Language.En;
+                    found = parsed;
                 }
             }
 

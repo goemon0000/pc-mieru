@@ -1,0 +1,151 @@
+using PcMieru.TestSupport;
+
+namespace PcMieru.Cli.Tests;
+
+/// <summary>
+/// The ten languages and the pseudo-locale as the command line and the MCP server see them. 0.8.0 ships no translation, so only ja and en can be asked for by name (and qps, for looking at
+/// a screen); the other eight are refused with a reason rather than quietly turned into English.
+/// </summary>
+public class CliLanguageTests
+{
+    private static IEnumerable<StringEntry> AllCliEntries()
+    {
+        _ = CliApp.Commands;
+        return CliStrings.All.Concat(CliApp.Commands.SelectMany(c => c.Texts)).ToArray();
+    }
+
+    [Fact]
+    public void Every_cli_text_can_be_asked_for_in_every_language_without_a_failure_or_a_bracketed_key()
+    {
+        Assert.True(LanguageSweep.AllKeysAllLanguages(AllCliEntries()) > 50);
+    }
+
+    [Fact]
+    public void With_the_pseudo_locale_current_every_cli_text_comes_out_pseudo()
+    {
+        LanguageSweep.CurrentPseudoLocaleAnswersEveryKey(AllCliEntries());
+    }
+
+    [Theory]
+    [InlineData("zh-Hans")]
+    [InlineData("zh-Hant")]
+    [InlineData("ko")]
+    [InlineData("es")]
+    [InlineData("pt-BR")]
+    [InlineData("de")]
+    [InlineData("fr")]
+    [InlineData("ru")]
+    [InlineData("DE")]
+    [InlineData("pt_br")]
+    public async Task A_language_that_is_not_provided_yet_is_refused_with_a_reason_and_the_exit_code_of_a_bad_argument(string value)
+    {
+        var before = Strings.Current;
+        try
+        {
+            var split = await CliRun.RunAsync(["--lang", value, "version"]);
+            var joined = await CliRun.RunAsync([$"--lang={value}", "version"]);
+            foreach (var r in new[] { split, joined })
+            {
+                Assert.Equal(2, r.ExitCode);
+                Assert.Equal(string.Empty, r.Out);
+                Assert.Contains("not available yet", r.Err, StringComparison.Ordinal);
+                Assert.Contains("まだ提供されていません", r.Err, StringComparison.Ordinal);
+                Assert.Contains("option '--lang'", r.Err, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Strings.Current = before;
+        }
+    }
+
+    [Theory]
+    [InlineData("klingon")]
+    [InlineData("ja-JP")]
+    [InlineData("")]
+    [InlineData("0")]
+    public async Task A_word_that_is_no_language_is_refused_as_before(string value)
+    {
+        var r = await CliRun.RunAsync(["--lang", value, "version"]);
+
+        Assert.Equal(2, r.ExitCode);
+        Assert.Equal(string.Empty, r.Out);
+        Assert.Contains("option '--lang' must be ja or en", r.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ja_and_en_are_accepted_in_any_case_and_the_pseudo_locale_for_looking_at_a_screen()
+    {
+        var before = Strings.Current;
+        try
+        {
+            var ja = await CliRun.RunAsync(["--lang", "JA", "--help"]);
+            var en = await CliRun.RunAsync(["--lang=En", "--help"]);
+            Assert.Equal(0, ja.ExitCode);
+            Assert.Equal(0, en.ExitCode);
+            Assert.Contains("使い方", ja.Out, StringComparison.Ordinal);
+            Assert.Contains("Usage", en.Out, StringComparison.Ordinal);
+
+            foreach (var spelling in new[] { "qps", "qps-ploc", "QPS-PLOC" })
+            {
+                var qps = await CliRun.RunAsync(["--lang", spelling, "--help"]);
+                Assert.Equal(0, qps.ExitCode);
+                Assert.Equal(string.Empty, qps.Err);
+                Assert.Contains(PseudoLocale.Convert(Strings.Get("cli.help.ps", Language.En)), qps.Out, StringComparison.Ordinal);
+                Assert.DoesNotContain("List processes", qps.Out, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Strings.Current = before;
+        }
+    }
+
+    [Fact]
+    public async Task The_mcp_schema_offers_only_the_provided_languages()
+    {
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Initialized, McpRun.Request("t", "tools/list"));
+
+        var tool = McpRun.Reply(messages, "t")["result"]!["tools"]!.AsArray().Single(t => (string?)t!["name"] == "get_windows_admin_guidance")!;
+        var language = tool["inputSchema"]!["properties"]!["language"]!;
+        Assert.Equal(["ja", "en"], language["enum"]!.AsArray().Select(n => (string)n!).ToArray());
+        Assert.Equal("ja", (string?)language["default"]);
+    }
+
+    [Theory]
+    [InlineData("""{"language":"de"}""")]
+    [InlineData("""{"language":"zh-Hans"}""")]
+    [InlineData("""{"language":"qps"}""")]
+    [InlineData("""{"language":"qps-ploc"}""")]
+    [InlineData("""{"language":"FR"}""")]
+    [InlineData("""{"language":"klingon DO NOT ECHO THIS"}""")]
+    [InlineData("""{"language":"ja-JP"}""")]
+    public async Task The_mcp_tool_refuses_a_language_that_is_not_provided_and_never_echoes_what_was_typed(string arguments)
+    {
+        var messages = await McpRun.RunAsync(McpRun.Initialize, McpRun.Call("guidance", "get_windows_admin_guidance", arguments));
+        var result = McpRun.Reply(messages, "guidance")["result"]!;
+
+        Assert.True((bool)result["isError"]!);
+        Assert.Null(result["structuredContent"]);
+        var text = result.ToJsonString();
+        Assert.DoesNotContain("DO NOT ECHO THIS", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("klingon", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"FR\"", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ja", "管理者として開いたターミナルでご自身で実行してください。")]
+    [InlineData("en", "run this yourself in a terminal opened as administrator.")]
+    public async Task The_mcp_tool_still_answers_in_ja_and_en(string language, string expectedPhrase)
+    {
+        var messages = await McpRun.RunAsync(
+            McpRun.Initialize,
+            McpRun.Call("guidance", "get_windows_admin_guidance", """{"category":"systemFiles","language":"%LANG%"}""".Replace("%LANG%", language, StringComparison.Ordinal)));
+        var result = McpRun.Reply(messages, "guidance")["result"]!;
+
+        Assert.False((bool)result["isError"]!);
+        var rows = result["structuredContent"]!["proposals"]!["value"]!.AsArray();
+        Assert.NotEmpty(rows);
+        Assert.All(rows, row => Assert.Contains(expectedPhrase, (string?)row!["instruction"], StringComparison.Ordinal));
+    }
+}

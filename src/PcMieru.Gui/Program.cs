@@ -328,17 +328,13 @@ internal static class GuiArgs
             switch (args[i])
             {
                 case "--lang":
-                    language = Next()?.ToLowerInvariant() switch
+                    if (Strings.CheckSelectable(Next(), allowPseudo: true, out var chosen) is { } langProblem)
                     {
-                        "ja" => Language.Ja,
-                        "en" => Language.En,
-                        _ => null,
-                    };
-                    if (language is null)
-                    {
-                        problem = "--lang must be ja or en";
+                        problem = "--lang " + langProblem;
                         return false;
                     }
+
+                    language = chosen;
 
                     break;
                 case "--theme":

@@ -60,7 +60,7 @@ internal sealed class PartyLauncher
         });
 
     /// <summary>The command line handed to the Parts Life window: the language the GUI shows at this moment.</summary>
-    public static string Arguments(Language language) => "--lang " + (language == Language.En ? "en" : "ja");
+    public static string Arguments(Language language) => "--lang " + (language == Language.Ja ? "ja" : "en");
 
     public static string ExePath => Path.Combine(AppContext.BaseDirectory, ExeName);
 

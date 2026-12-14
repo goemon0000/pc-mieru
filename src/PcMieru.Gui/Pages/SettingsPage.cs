@@ -302,7 +302,7 @@ internal sealed partial class SettingsPage : PageBase
         _interval.SelectedIndex = Math.Max(0, Array.IndexOf(GuiSettings.IntervalChoices, Context.Settings.IntervalMs));
         _pause.Checked = Context.Pump.Paused;
         _theme.SelectedIndex = (int)Context.Theme.Mode;
-        _language.SelectedIndex = (int)Strings.Current;
+        _language.SelectedIndex = Strings.Current == Language.Ja ? 0 : 1;
         _textSize.SelectedIndex = (int)Context.Settings.TextSize;
         _onTop.Checked = Context.Settings.AlwaysOnTop;
         _netUnit.SelectedIndex = Math.Max(0, Array.IndexOf(NetworkUnits.All, Context.Settings.NetworkUnit));
