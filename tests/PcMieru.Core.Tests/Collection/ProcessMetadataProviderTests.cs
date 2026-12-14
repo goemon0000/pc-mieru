@@ -70,7 +70,7 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
             services ?? new ServiceMap(() => new Dictionary<uint, string[]>(), TimeSpan.FromHours(1)),
             catalog ?? (() => null),
             nameOf ?? (_ => null),
-            budget ?? TimeSpan.FromSeconds(5),
+            budget ?? Pulse.SafetyNet,
             file => remembered.TryGetValue(file, out var known) ? known : (Value<SignatureInfo>?)null);
     }
 
@@ -99,7 +99,7 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
         {
             Stable = key =>
             {
-                release.Wait(5000);
+                release.Wait(Pulse.SafetyNet);
                 return Facts(@"C:\Test\slow.exe");
             },
         };
@@ -373,11 +373,11 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
     public async Task Peeking_does_not_wait_for_a_signature_check_and_shows_it_as_not_collected_until_it_finishes()
     {
         var release = new ManualResetEventSlim(false);
-        var provider = Make(new FakeReader(), verify: _ => { release.Wait(10_000); return Value.Ok(Signed, "test"); });
+        var provider = Make(new FakeReader(), verify: _ => { release.Wait(Pulse.SafetyNet); return Value.Ok(Signed, "test"); });
         _ = provider.PeekMany([Key(40)]);
         ProcessDetails? early = null;
         var deadline = Stopwatch.StartNew();
-        while (early is null && deadline.Elapsed < TimeSpan.FromSeconds(5))
+        while (early is null && deadline.Elapsed < Pulse.SafetyNet) // a hang guard: the read is started on the thread pool, which may be slow
         {
             early = provider.PeekMany([Key(40)])[0];
             await Task.Delay(20);
@@ -390,7 +390,7 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
         release.Set();
         Value<SignatureInfo> later = early.Signature;
         deadline.Restart();
-        while (!later.IsOk && deadline.Elapsed < TimeSpan.FromSeconds(5))
+        while (!later.IsOk && deadline.Elapsed < Pulse.SafetyNet)
         {
             later = provider.PeekMany([Key(40)])[0]!.Signature;
             await Task.Delay(20);
@@ -422,7 +422,7 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
             new FakeReader(),
             verify: file =>
             {
-                release.Wait(10_000);
+                release.Wait(Pulse.SafetyNet); // held until the test lets it go: the 150 ms budget can only end in a Timeout
                 return Value.Ok(Signed, "test");
             },
             budget: TimeSpan.FromMilliseconds(150));
@@ -434,7 +434,7 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
         release.Set();
         Value<SignatureInfo> later = default;
         var deadline = Stopwatch.StartNew();
-        while (deadline.Elapsed < TimeSpan.FromSeconds(5))
+        while (deadline.Elapsed < Pulse.SafetyNet) // a hang guard, not a measurement
         {
             later = (await provider.GetAsync(Key(70))).Signature;
             if (later.IsOk)
@@ -557,12 +557,14 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
     {
         var release = new ManualResetEventSlim(false);
         var entered = new ManualResetEventSlim(false);
+        var returned = 0;
         var reader = new FakeReader
         {
             Stable = _ =>
             {
                 entered.Set();
                 release.Wait(Pulse.SafetyNet); // a hang guard: the test releases the read itself
+                Volatile.Write(ref returned, 1);
                 return Facts(@"C:\Test\shared.exe");
             },
         };
@@ -576,8 +578,10 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
         Assert.True(entered.Wait(Pulse.SafetyNet), "the shared read never started"); // a hang guard, not a measurement
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => impatient);
+        // The caller was let go by its own cancellation, not because the read came back: the read is still held at this point.
+        Assert.Equal(0, Volatile.Read(ref returned));
         release.Set();
-        var details = await patient;
+        var details = await patient.WaitAsync(Pulse.SafetyNet);
 
         Assert.Equal(@"C:\Test\shared.exe", details.Path.Data);
         Assert.Equal(1, reader.Reads);
