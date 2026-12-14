@@ -1,10 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Native;
 using PcMieru.Core.Hardware.Sensors;
+using PcMieru.Core.Reporting;
 
 namespace PcMieru.Core.Hardware;
 
@@ -48,7 +50,10 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
                 deadline.CancelAfter(AcquisitionBudget);
                 try
                 {
-                    return await ReadCoreAsync(query, deadline.Token).ConfigureAwait(false);
+                    // the serial numbers are read next to the page, so the copy of one in a model field can be found in it
+                    var serials = CollectSerialsAsync(deadline.Token);
+                    var page = await ReadCoreAsync(query, deadline.Token).ConfigureAwait(false);
+                    return page with { Serials = await serials.ConfigureAwait(false) };
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -62,6 +67,35 @@ internal sealed partial class HardwareDetailReader : IReadOnlyHardwareDetails
         });
 
         return await pending.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The serial numbers of the board, the memory modules, the drives and the displays. A detail page holds only whitelisted model fields and no
+    /// serial number, so the tool that hides a serial copied into one of them needs them from here. A read that fails gives no matcher (the
+    /// page is then as it was before this check), never an error for the caller.
+    /// </summary>
+    private async Task<SerialMatcher> CollectSerialsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var reads = new[] { HardwareCategory.Board, HardwareCategory.Memory, HardwareCategory.Storage, HardwareCategory.Display }
+                .Select(c => _hardware.GetAsync(c, ct)).ToArray();
+            var trees = new JsonArray();
+            foreach (var info in await Task.WhenAll(reads).ConfigureAwait(false))
+            {
+                trees.Add(PcMieruJson.ToNode(info));
+            }
+
+            return SerialMatcher.FromTree(trees);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return SerialMatcher.Empty;
+        }
+        catch (OperationCanceledException)
+        {
+            return SerialMatcher.Empty;
+        }
     }
 
     private Task<HardwareDetailPage> ReadCoreAsync(HardwareDetailQuery query, CancellationToken ct)

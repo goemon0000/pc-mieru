@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PcMieru.Core;
 using PcMieru.Core.Hardware.Model;
+using PcMieru.Core.Reporting;
 
 namespace PcMieru.Cli.Mcp;
 
@@ -63,7 +64,7 @@ internal static class HardwareDetailsTool
             {
                 ["deviceId"] = item.DeviceId,
                 ["kind"] = item.Kind,
-                ["fields"] = item.Fields.DeepClone(),
+                ["fields"] = Scrub(item.Fields.DeepClone(), page.Serials),
             });
         }
 
@@ -83,6 +84,18 @@ internal static class HardwareDetailsTool
             result["nextOffset"] = next;
         }
         return result;
+    }
+
+    /// <summary>The fields with every copy of a serial number of this hardware replaced (deviceId and kind are not text of the hardware and stay).</summary>
+    private static JsonNode Scrub(JsonNode fields, SerialMatcher? serials)
+    {
+        if (serials is null || serials.IsEmpty)
+        {
+            return fields;
+        }
+
+        serials.ScrubStrings(fields, SimpleRedactor.Placeholder);
+        return fields;
     }
 
     private static HardwareDetailQuery Parse(JsonNode? args)

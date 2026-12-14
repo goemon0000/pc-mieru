@@ -67,7 +67,7 @@ MCP の `get_report` は `ReportBuilder.Prepare` を通らず `RedactJson` だ�
 
 | パス | 根拠 |
 |---|---|
-| `hardware.board.*`（manufacturer / product / BIOS / chassis / system の各文字列。シリアルを除く） | SMBIOS / BIOS に製造元が書く。診断の本体 |
+| `hardware.board.*`（manufacturer / product / BIOS / chassis / system の各文字列。シリアルを除く） | SMBIOS / BIOS に製造元が書く。診断の本体。ただし product / revision / biosVersion と、`hardware.memory.modules[].partNumber` は、同じレポートのシリアルの写しなら、その部分を伏せる（写しの突き合わせ。下の「シリアルの写し」）。シリアルと無関係な値は残る |
 | `hardware.cpu.*` | CPUID / SMBIOS の型番・ベンダー・ソケット |
 | `hardware.gpus[].*` | モデル・ベンダー・ドライバ版・PCI id |
 | `hardware.displays[]` の manufacturer / model / pnpId / 解像度 | モニター製造元の EDID（名前記述子の `monitorName` は同じ値だが別に隠している） |
@@ -123,13 +123,17 @@ OEM によっては、型番を入れる欄（SKU・version・family・product�
 
 - 同じレポートの `serialNumber` / `uniqueId`（素の文字列も `Value<T>` の包みも）の値を集める。`eui.` / `naa.` の接頭辞は外して中身で突き合わせる。
 - 集めた値を、他のすべての文字列欄（配列の要素、`Value<T>` の `source` / `detail` を含む）から探し、同じ、または含むなら、その部分だけ `<redacted>` にする（周りの文字は残る）。大文字小文字は区別せず、文字の間の空白・`-`・`_`・`.` はあってもなくても一致する。
-- 下限: 英数字だけにして 6 文字未満、数字だけで 8 文字未満、文字の種類が 3 未満（`00000000`）、SMBIOS の「未記入」の定型（`To Be Filled By O.E.M.`、`Default string`、`Not Specified` など）は突き合わせない。`1`・`0`・`N/A` で正しい欄が壊れないため。
+- 下限: 英数字だけにして 6 文字未満、数字だけで 8 文字未満、文字の種類が 3 未満（`00000000`）は突き合わせない。`1`・`0`・`N/A` で正しい欄が壊れないため。
+- **数字を 1 つも含まない値は、シリアルがその値でも突き合わせの元にしない**（`Default`・`Unspecified`・`Standard`・`Notebook`・`Desktop`・`Samsung`・`Kingston`・`Microsoft`・`Generic` など。突き合わせると `Default string` や `Samsung SSD 990 PRO` の欄が壊れる）。文字だけの本物のシリアルは伏せられなくなる（下の限界）。
+- 数字を含む「未記入」の定型も外す: `SerNum0`、`16843009`（EDID の `0x01010101`）、`12345678`、`01234567`、`1234567890`、`0123456789ABCDEF` など。`To Be Filled By O.E.M.`、`Default string`、`Not Specified`、`Not Provided`、`Not Defined`、`Fill By OEM` を含む値も外す。
 - Markdown は木を持たないので、レポートの木からシリアルを読み、最終のテキストに同じ突き合わせをかける。木の突き合わせは呼び出しごとに作り、前の呼び出しのシリアルを覚えない。
-- 効かない場合: そのレポートにシリアルが無い・下限で外れた・欄に写されたシリアルが別の綴りに変えてある場合。
+- **GUI のテキストコピー**（ハードウェア画面の「コピー」）: 伏せた木から表示用の行を作るとき、画面の静的な詳細（基板の product / revision / BIOS の版、メモリの部品番号。木には無い）を戻す。戻したあとの最終のテキストに、元の木のシリアルで同じ突き合わせをかける（`HardwarePage.BuildCopyText`）。JSON のコピーは木だけなので木の突き合わせで足りる。
+- **MCP `get_hardware_details`**: 詳細のページは許可リストの型番の欄だけで、`serialNumber` を持たないので、ページからは写しを探せない。読み手（`HardwareDetailReader`）がページと並べて基板・メモリ・ストレージ・ディスプレイのシリアルを集め、ツールがページの全文字列（`deviceId` と `kind` を除く）に同じ突き合わせをかける。集める読みが失敗すれば突き合わせ無しのページになる（以前と同じ）。
+- 突き合わせの 1 回が 2 秒を超えたら（異常に長い文字列）、その文字列は全体を `<redacted>` にする（通すより隠す）。- 効かない場合: そのレポートにシリアルが無い・下限で外れた・欄に写されたシリアルが別の綴りに変えてある場合。
 
 **2. 形の規則（4 つの欄だけ）**
 
-対象は `hardware.board.details.system.skuNumber`、`system.version`、`system.family`、`chassis.version`。欄の中の単語（空白と括弧・引用符で区切る）ごとに、次のどれかに当たれば単語を `<redacted>` にする。単語に `_` `.` `#` `/` `+` や英数字とハイフン以外の文字があれば型番として残す。
+対象は `hardware.board.details.system.skuNumber`、`system.version`、`system.family`、`chassis.version`。欄の中の単語（空白、括弧、引用符、`,` `;` `:` `=` で区切る）ごとに、次のどれかに当たれば単語を `<redacted>` にする。単語に `_` `.` `#` `/` `+` や英数字とハイフン以外の文字があれば型番として残す。
 
 - ハイフンで区切った 1 つの塊が 8 文字以上で、文字と数字の両方を含む（`PF2ABCDE`、`5CD1234XYZ`、`C02XK1ABJG5H`、`SN-9X7K2M4P-0042`）
 - ハイフンが 2 つ以上、英数字が全部で 12 文字以上、数字を含む（`AB12-CD34-EF56`）
@@ -138,7 +142,7 @@ OEM によっては、型番を入れる欄（SKU・version・family・product�
 | 欄の値 | 結果 |
 |---|---|
 | `PF2ABCDE` / `5CD1234XYZ` / `C02XK1ABJG5H` / `SN-9X7K2M4P-0042` | `<redacted>` |
-| `Lenovo PF2ABCDE` / `SN: C02XK1ABJG5H (rev A)` | 単語だけ `<redacted>`（`Lenovo <redacted>`） |
+| `Lenovo PF2ABCDE` / `SN: C02XK1ABJG5H (rev A)` / `SN=PF2ABCDE` | 単語だけ `<redacted>`（`Lenovo <redacted>`、`SN=<redacted>`） |
 | `ThinkCentre M920q` / `Z840` / `PRIME B550-PLUS` / `Surface_Laptop_4_1950` / `8TJ88EA#ABJ` / `SF314-58` / `2.4.0` / `SKU` | 残る |
 | 他の欄の `21HD00FJJP` / `F13` / `ASUS 3801` / `N3HET84W (1.84 )` / `M378A1K43DB2-CTD` / `CT16G4DFRA32A.M16FP`（形の規則はかからない） | 残る（そのレポートのシリアルと同じ値でなければ） |
 
@@ -146,13 +150,15 @@ OEM によっては、型番を入れる欄（SKU・version・family・product�
 
 - 隠しすぎる例: 4 つの欄に入る `NP930XED-KA2US` のような長い型番（実在の PC の SKU 欄にある形）は伏せる。4 つの欄に `21HD00FJJP` が入った場合も伏せる（Lenovo の型番は product 欄に入り、形の規則の対象外）。
 - 隠れない例: 7 文字の Dell サービスタグのような短いシリアルは、形の規則では拾えない（写しの突き合わせでだけ拾う）。BIOS の版・部品番号・product に、そのレポートのシリアルと無関係に入ったシリアルの形は残る。
+- 隠れない例（文字だけのシリアル）: 数字を含まないシリアルは写しの突き合わせの元にしないので、別の欄に写されても伏せない。形の規則も数字が無い単語は拾わない。
+- 隠れない例（わざと変えた綴り）: 全角の英数字、ゼロ幅の文字を挟んだもの、形の規則の対象欄で `.` `_` `/` を挟んだもの（`PF2.ABCDE`、`PF2_ABCDE`、`PF2/ABCDE`。形の規則は `_` `.` `/` のある単語を型番とみなして残す）、8 文字未満ずつのハイフンの連なり（`PF2A-BCDE-F`。ハイフンは 2 つだが 12 文字未満）は伏せない。写しの突き合わせは、文字の間の空白・`-`・`_`・`.` を 1 つまで許すが、全角・ゼロ幅・2 つ以上の区切りには効かない。これらは直さない（推測でこれ以上広げると型番を壊し始めるため）。
 - 8 文字・10 文字・12 文字の閾値は、手元の PC と合成値に合わせた推測。実在の OEM の SKU / version の書き方は調べていない（Web の情報も見ていない）。
 - この 2 つはどちらも、レポートの全文字列を走査してシリアルらしい文字列を探す処理ではない。形の規則は 4 つの欄だけ、写しの突き合わせは同じレポートのシリアルの値だけを見る。
 - `redact:false` では何も変わらない（`Redactor` が無効のとき、どちらも動かない）。
 
 **GUID の形による内容除去は入れなかった。** GUID の形の値は診断に要るものが多い。チェック履歴の `runId`（`get_check_history` が受け取る鍵）、パーティションの種類 GUID（Basic data など）、デバイスのクラス GUID は、どれも GUID の形で、隠すと履歴が引けなくなったり、パーティションの読み取りが壊れたりする。Windows* 診断ツールは伏せ字の前後を比べて変わった項目を「収集できなかった / 伏せた」に直すので、GUID を全部伏せるとそれらも黙って変わる。そこで、1 台に固有の GUID（NIC の id）は**パスで**隠した。MAC の形（`xx:xx:xx:xx:xx:xx`）は従来どおり内容除去が拾う。
 
-`get_hardware_details` は項目の許可リストと HMAC のデバイス id を使う別の経路で、機器のインスタンス id の代わりに HMAC のデバイス id を使う。
+`get_hardware_details` は項目の許可リストと HMAC のデバイス id を使う別の経路で、機器のインスタンス id の代わりに HMAC のデバイス id を使う。ページに写しの突き合わせをかける点は上に書いた。
 
 ### 対象外
 
@@ -165,8 +171,10 @@ OEM によっては、型番を入れる欄（SKU・version・family・product�
 
 - `ReportRedactionClassificationTests`: リフレクションで全文字列フィールドを数え、この表に無いものがあると失敗する。表に古い項目が残っても失敗する。
 - `ReportRedactionMarkerTests`: 人が付ける名前と、1 台に固有の識別子（シリアル・MAC・LUID・NIC の GUID・EDID シリアル）にマーカーを入れ、実際のコンバータを通して JSON・Markdown・MCP の各経路（`get_report` / `get_hardware` / `get_system_summary` は実サーバー経由）でマーカーが出ないことを確かめる。あわせて、メーカー・モデル・ドライバ版・VID/PID・イメージ名・署名者・パーティションの種類 GUID・`runId` が隠れないことも確かめる。
-- `SerialLookalikeTests`: 写しの突き合わせ（大文字小文字・区切り・短い値・定型・`uniqueId`・配列・呼び出しをまたいで覚えない・`redact:false`）と、形の規則の表（シリアルの形は伏せ、型番・版・部品番号は残す）、形の規則の対象が 4 つの欄だけであること。
-- `ReportRedactionMarkerTests` に、SKU / version / family / chassis version のシリアルの形と、型番の欄に写したシリアルを足した。JSON・Markdown・MCP の木・実 MCP の各経路で出ないことを確かめる。規則を無効にすると、これらが赤になる（突き合わせの無効化で 11 件、形の規則の無効化で表と 4 経路が赤）。
+- `SerialLookalikeTests`: 写しの突き合わせ（大文字小文字・区切り・短い値・定型・数字の無い値・メーカー名・`uniqueId`・配列・呼び出しをまたいで覚えない・`redact:false`・タイムアウトで全体を隠す）と、形の規則の表（シリアルの形は伏せ、型番・版・部品番号は残す。`SN=` の形を含む）、形の規則の対象が 4 つの欄だけであること。
+- `HardwareCopyEchoTests`（Gui.Tests）: GUI のテキストコピーが戻す静的な詳細（product / revision / biosVersion / partNumber）にシリアルの写しがあっても出ないこと、関係の無い値は残ること、`redact:false` で変わらないこと。
+- `McpHardwareDetailsEchoTests`: 実際の `HardwareDetailReader` と実際の MCP サーバーを通して、`get_hardware_details` の基板の product とメモリの部品番号に入ったシリアルが出ないこと、他のモジュールの部品番号は残ること。
+- `ReportRedactionMarkerTests` に、SKU / version / family / chassis version のシリアルの形と、型番の欄に写したシリアルを足した。JSON・Markdown・MCP の木・実 MCP の各経路で出ないことを確かめる。規則を無効にすると、これらが赤になる。機種名らしい SKU（`Z840 Workstation`）が JSON に残ることも確かめる（Markdown は SKU を印字しない）。
 - `ReportFieldWalker` は、型が中身を言わない項目（`object` / `JsonElement` / `JsonNode`、ジェネリックでない `IEnumerable` / `IList` / `ICollection` / `IDictionary`、`[JsonConverter]` を持つ値型でない型・プロパティ）に出会うとその場で失敗する。`Guid` は文字列と同じ扱いで数える。
 
 新しい文字列フィールドを足したら、まずこの表と上のテストの表に区分を書く。
@@ -236,7 +244,7 @@ Added in 0.7.8:
 
 | Path | Evidence |
 |---|---|
-| `hardware.board.*` (manufacturer / product / BIOS / chassis / system strings, not serials) | Written by the board maker in SMBIOS / BIOS; this is the diagnosis |
+| `hardware.board.*` (manufacturer / product / BIOS / chassis / system strings, not serials) | Written by the board maker in SMBIOS / BIOS; this is the diagnosis. But product / revision / biosVersion and `hardware.memory.modules[].partNumber` have a copy of a serial of the same report replaced (the echo match; see "Serials copied into model fields"). A value that has nothing to do with a serial stays |
 | `hardware.cpu.*` | Model, vendor, socket from CPUID / SMBIOS |
 | `hardware.gpus[].*` | Model, vendor, driver version, PCI ids |
 | `hardware.displays[]` manufacturer / model / pnpId / resolutions | The monitor maker's EDID (the name descriptor, `monitorName`, holds the same value but is hidden separately) |
@@ -292,13 +300,17 @@ Some OEMs write the serial into a field that holds a model (SKU, version, family
 
 - The `serialNumber` / `uniqueId` values of the same report are collected (plain strings and `Value<T>` wrappers). A leading `eui.` / `naa.` is dropped and the rest is compared.
 - Every other string (array elements and the `source` / `detail` of a `Value<T>` included) that equals or contains one of them has just that part replaced by `<redacted>`; the surrounding text stays. Case is ignored, and a space, `-`, `_` or `.` between the characters may be present or absent.
-- Floors: fewer than 6 letters and digits, fewer than 8 for digits only, fewer than 3 distinct characters (`00000000`), and the SMBIOS "not filled" placeholders (`To Be Filled By O.E.M.`, `Default string`, `Not Specified` and so on) are not matched, so `1`, `0` or `N/A` cannot break a good field.
+- Floors: fewer than 6 letters and digits, fewer than 8 for digits only, and fewer than 3 distinct characters (`00000000`) are not matched, so `1`, `0` or `N/A` cannot break a good field.
+- **A value with no digit is never an echo source**, even when it is what the serial field says (`Default`, `Unspecified`, `Standard`, `Notebook`, `Desktop`, `Samsung`, `Kingston`, `Microsoft`, `Generic` and so on): matching it would break fields such as `Default string` or `Samsung SSD 990 PRO`. A real serial made of letters only is therefore not hidden when it is copied (see the limits below).
+- "Not filled" placeholders that do have a digit are dropped too: `SerNum0`, `16843009` (the EDID value `0x01010101`), `12345678`, `01234567`, `1234567890`, `0123456789ABCDEF` and so on, and any value containing `To Be Filled By O.E.M.`, `Default string`, `Not Specified`, `Not Provided`, `Not Defined` or `Fill By OEM`.
 - Markdown has no tree, so the serials are read from the report's tree and the same match is applied to the final text. The matcher is built per call and remembers nothing from an earlier call.
-- It does nothing when the report has no serial, when the serial is under the floors, or when the copy was written in a different spelling.
+- **GUI text copy** (the hardware page's Copy): when the display rows are built from the redacted tree, the static details of the screen (board product / revision / BIOS version, memory part numbers, none of which are in the tree) are put back. The same match, with the serials of the original tree, is applied to the final text after that (`HardwarePage.BuildCopyText`). The JSON copy is the tree only, so the tree match is enough.
+- **MCP `get_hardware_details`**: a detail page holds only whitelisted model fields and no `serialNumber`, so a match cannot be made from the page itself. The reader (`HardwareDetailReader`) collects the serials of the board, memory, storage and displays next to the page read, and the tool applies the same match to every string of the page (`deviceId` and `kind` excluded). If that read fails the page is made without the match (as before this check).
+- A single match that takes more than 2 seconds (an abnormally long string) hides the whole string as `<redacted>`: hide, rather than let it through.- It does nothing when the report has no serial, when the serial is under the floors, or when the copy was written in a different spelling.
 
 **2. Shape rule (four fields only)**
 
-The fields are `hardware.board.details.system.skuNumber`, `system.version`, `system.family` and `chassis.version`. Each word (split at spaces, brackets and quotes) that meets one of the following becomes `<redacted>`. A word with `_`, `.`, `#`, `/`, `+` or any character other than letters, digits and hyphens is kept as a model.
+The fields are `hardware.board.details.system.skuNumber`, `system.version`, `system.family` and `chassis.version`. Each word (split at spaces, brackets, quotes, `,` `;` `:` and `=`) that meets one of the following becomes `<redacted>`. A word with `_`, `.`, `#`, `/`, `+` or any character other than letters, digits and hyphens is kept as a model.
 
 - one hyphen-separated group of 8 or more characters with both a letter and a digit (`PF2ABCDE`, `5CD1234XYZ`, `C02XK1ABJG5H`, `SN-9X7K2M4P-0042`)
 - two or more hyphens, 12 or more letters and digits in all, with a digit (`AB12-CD34-EF56`)
@@ -307,7 +319,7 @@ The fields are `hardware.board.details.system.skuNumber`, `system.version`, `sys
 | Field value | Result |
 |---|---|
 | `PF2ABCDE` / `5CD1234XYZ` / `C02XK1ABJG5H` / `SN-9X7K2M4P-0042` | `<redacted>` |
-| `Lenovo PF2ABCDE` / `SN: C02XK1ABJG5H (rev A)` | only the word is hidden (`Lenovo <redacted>`) |
+| `Lenovo PF2ABCDE` / `SN: C02XK1ABJG5H (rev A)` / `SN=PF2ABCDE` | only the word is hidden (`Lenovo <redacted>`, `SN=<redacted>`) |
 | `ThinkCentre M920q` / `Z840` / `PRIME B550-PLUS` / `Surface_Laptop_4_1950` / `8TJ88EA#ABJ` / `SF314-58` / `2.4.0` / `SKU` | kept |
 | `21HD00FJJP` / `F13` / `ASUS 3801` / `N3HET84W (1.84 )` / `M378A1K43DB2-CTD` / `CT16G4DFRA32A.M16FP` in the other fields (the shape rule does not apply there) | kept (unless equal to a serial of the same report) |
 
@@ -315,13 +327,15 @@ Limits and guesses:
 
 - Over-hiding: a long model such as `NP930XED-KA2US` in one of the four fields is hidden. `21HD00FJJP` would also be hidden if it were in one of the four fields (a Lenovo model normally goes in the product field, which the shape rule does not cover).
 - Under-hiding: a short serial such as a 7-character service tag is not caught by shape, only by the echo match. A serial-shaped value in the BIOS version, a part number or a product that does not equal a serial of the same report stays.
+- Under-hiding (serials of letters only): a serial with no digit is not an echo source, so a copy of it in another field stays, and the shape rule does not look at a word with no digit either.
+- Under-hiding (spellings changed on purpose): full-width letters and digits, zero-width characters inside the serial, `.` `_` `/` inside a word in the shape rule's fields (`PF2.ABCDE`, `PF2_ABCDE`, `PF2/ABCDE`: the shape rule keeps a word with `_` `.` `/` as a model), and hyphen runs under 8 characters per group (`PF2A-BCDE-F`: two hyphens but under 12 characters) are not hidden. The echo match allows one space, `-`, `_` or `.` between characters, not full-width, zero-width or doubled separators. These are not fixed: going further would start to break model names, on a guess.
 - The thresholds (8, 10, 12) are guesses fitted to this PC and to synthetic values; how real OEMs write SKU / version was not researched (no web check).
 - Neither rule scans the whole report for serial-like text. The shape rule looks at four fields; the echo match looks only for the serial values of the same report.
 - With `redact:false` nothing changes (neither rule runs when the redactor is disabled).
 
 **There is no content rule for GUID shapes.** Many GUID-shaped values are what a diagnosis needs: the check history's `runId` (the key `get_check_history` takes back), a partition's type GUID (Basic data and so on), a device class GUID. Hiding them would make a history entry impossible to look up or break the reading of partitions. The Windows* diagnostic tools compare the output before and after redaction and turn changed fields into "not collected / redacted", so masking every GUID would silently change those too. The one GUID that is unique to a machine, the NIC id, is therefore hidden **by its path**. MAC-shaped text (`xx:xx:xx:xx:xx:xx`) is still caught by the content pass as before.
 
-`get_hardware_details` is a separate route with a key whitelist and HMAC device ids, and it uses HMAC device ids instead of device instance ids.
+`get_hardware_details` is a separate route with a key whitelist and HMAC device ids, and it uses HMAC device ids instead of device instance ids. The echo match is applied to its pages, as described above.
 
 ### Not covered
 
@@ -334,8 +348,10 @@ Limits and guesses:
 
 - `ReportRedactionClassificationTests`: counts every string field by reflection and fails if one is missing from this table (or if the table keeps a stale entry).
 - `ReportRedactionMarkerTests`: puts a marker in every person-nameable field and in every machine-unique identifier (serials, MAC, LUID, NIC GUID, EDID serial), built through the real converters, and checks no marker comes out of the JSON, Markdown and MCP paths (`get_report` / `get_hardware` / `get_system_summary` through the real server). It also checks that maker, model, driver version, VID/PID, image name, signer, a partition type GUID and a `runId` are not hidden.
-- `SerialLookalikeTests`: the echo match (case, separators, short values, placeholders, `uniqueId`, arrays, no memory between calls, `redact:false`), the shape-rule table (serial shapes hidden; models, versions and part numbers kept), and that the shape rule covers only the four fields.
-- `ReportRedactionMarkerTests` also puts serial-shaped markers in SKU / version / family / chassis version and copies a serial into kept fields, and checks nothing comes out of the JSON, Markdown, MCP tree and real MCP paths. With a rule disabled these go red (echo off: 11 tests; shape off: the table and the four paths).
+- `SerialLookalikeTests`: the echo match (case, separators, short values, placeholders, values with no digit, maker names, `uniqueId`, arrays, no memory between calls, `redact:false`, a timeout hides the whole string), the shape-rule table (serial shapes hidden, including the `SN=` form; models, versions and part numbers kept), and that the shape rule covers only the four fields.
+- `HardwareCopyEchoTests` (Gui.Tests): a serial copied into a static detail that the GUI text copy puts back (product / revision / biosVersion / partNumber) does not come out; an unrelated value stays; `redact:false` changes nothing.
+- `McpHardwareDetailsEchoTests`: through the real `HardwareDetailReader` and the real MCP server, a serial copied into the board product or a memory part number does not appear in `get_hardware_details`, and another module's part number stays.
+- `ReportRedactionMarkerTests` also puts serial-shaped markers in SKU / version / family / chassis version and copies a serial into kept fields, and checks nothing comes out of the JSON, Markdown, MCP tree and real MCP paths. With a rule disabled these go red. A model-like SKU (`Z840 Workstation`) must stay in the JSON (the Markdown does not print the SKU).
 - `ReportFieldWalker` fails on a field whose type does not say what it holds (`object` / `JsonElement` / `JsonNode`, a non-generic `IEnumerable` / `IList` / `ICollection` / `IDictionary`, a class or property with its own `[JsonConverter]` that is not a value type). A `Guid` is counted like a string.
 
 When you add a string field, first give it a class here and in the test's table.

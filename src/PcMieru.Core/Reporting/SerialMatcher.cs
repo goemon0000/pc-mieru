@@ -16,7 +16,7 @@ namespace PcMieru.Core.Reporting;
 /// for a word shaped like a serial number, whether or not the same report has a serial to compare with.</item>
 /// </list>
 /// </summary>
-internal sealed partial class SerialMatcher
+public sealed partial class SerialMatcher
 {
     /// <summary>A serial shorter than this is not matched: a short one ("1", "0", "N/A") would break a good field and is no secret.</summary>
     internal const int MinSerialLength = 6;
@@ -33,16 +33,24 @@ internal sealed partial class SerialMatcher
     /// <summary>A word of digits only is serial-like from this length ("20240101" is a date and must stay, so the limit is above 8).</summary>
     internal const int MinShapedDigitsLength = 10;
 
+    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(2);
+
     public static readonly SerialMatcher Empty = new(null);
 
-    // What SMBIOS writes when the maker left the serial out. Found in the serial field, such a value is not a secret, and it is also
-    // what the model fields say ("To Be Filled By O.E.M."), so matching it would only damage them.
+    // What SMBIOS and EDID write when the maker left the serial out. Found in the serial field, such a value is not a secret, and it is also
+    // what the model fields say ("To Be Filled By O.E.M.", "Default string"), so matching it would only damage them. Words with no digit
+    // ("Default", "Unspecified", "Not Provided", "Standard", "Notebook", "Desktop", "System Product Name", "Chassis Serial", "INVALID SERIAL",
+    // "ABCDEF", a maker name such as "Samsung" or "Kingston") never get here: a serial with no digit is not an echo source at all (see Core).
+    // So this list only has the placeholders that do have a digit.
     private static readonly HashSet<string> JunkSerials = new(StringComparer.Ordinal)
     {
-        "UNKNOWN", "NOTPRESENT", "INVALID", "NOSERIAL", "0123456789", "123456789", "1234567890", "0123456789ABCDEF", "SERIAL", "SYSTEMSKU",
+        "UNKNOWN", "NOTPRESENT", "INVALID", "NOSERIAL", "SERIAL", "SYSTEMSKU",
+        "0123456789", "123456789", "1234567890", "0123456789ABCDEF", "12345678", "01234567", "SERNUM0",
+        "16843009", // EDID serial 0x01010101, which many monitors write when they have none
     };
 
-    private static readonly string[] JunkParts = ["SERIALNUMBER", "TOBEFILLED", "DEFAULTSTRING", "NOTSPECIFIED", "NOTAVAILABLE", "NOTAPPLICABLE", "FILLEDBYOEM"];
+    private static readonly string[] JunkParts =
+        ["SERIALNUMBER", "TOBEFILLED", "DEFAULTSTRING", "NOTSPECIFIED", "NOTAVAILABLE", "NOTAPPLICABLE", "NOTPROVIDED", "NOTDEFINED", "FILLEDBYOEM", "FILLBYOEM"];
 
     private readonly Regex? _regex;
 
@@ -51,14 +59,19 @@ internal sealed partial class SerialMatcher
     public bool IsEmpty => _regex is null;
 
     /// <summary>The matcher for every serial in this tree (the values under <c>serialNumber</c> and <c>uniqueId</c>, plain or in a Value&lt;T&gt; wrapper).</summary>
-    public static SerialMatcher FromTree(JsonNode? node)
+    public static SerialMatcher FromTree(JsonNode? node) => FromTree(node, DefaultTimeout);
+
+    /// <summary>Same, with the time one match may take. Only a test shortens it (to prove that a timeout hides the whole text).</summary>
+    internal static SerialMatcher FromTree(JsonNode? node, TimeSpan timeout)
     {
         var found = new List<string>();
         Collect(node, found);
-        return FromSerials(found);
+        return FromSerials(found, timeout);
     }
 
-    public static SerialMatcher FromSerials(IEnumerable<string> serials)
+    public static SerialMatcher FromSerials(IEnumerable<string> serials) => FromSerials(serials, DefaultTimeout);
+
+    internal static SerialMatcher FromSerials(IEnumerable<string> serials, TimeSpan timeout)
     {
         var patterns = new List<(int Length, string Pattern)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -80,7 +93,7 @@ internal sealed partial class SerialMatcher
 
         // the longest first, so a serial that holds another is cut out whole
         var pattern = string.Join("|", patterns.OrderByDescending(p => p.Length).Select(p => p.Pattern));
-        return new SerialMatcher(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2)));
+        return new SerialMatcher(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout));
     }
 
     /// <summary>The text with every echo of a serial replaced by <paramref name="placeholder"/>; the rest of the text stays.</summary>
@@ -99,6 +112,50 @@ internal sealed partial class SerialMatcher
         {
             // never let a pathological text through unhidden: hide it whole
             return placeholder;
+        }
+    }
+
+    /// <summary>Replaces the echoes in every string of a JSON tree, in place. Names of members are not text of the hardware and stay.</summary>
+    public void ScrubStrings(JsonNode? node, string placeholder)
+    {
+        if (_regex is null)
+        {
+            return;
+        }
+
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var name in obj.Select(p => p.Key).ToArray())
+                {
+                    Replace(obj[name], text => obj[name] = text, placeholder);
+                }
+
+                break;
+            case JsonArray array:
+                for (var i = 0; i < array.Count; i++)
+                {
+                    var index = i;
+                    Replace(array[index], text => array[index] = text, placeholder);
+                }
+
+                break;
+        }
+    }
+
+    private void Replace(JsonNode? child, Action<string> set, string placeholder)
+    {
+        if (child is JsonValue value && value.TryGetValue<string>(out var text))
+        {
+            var scrubbed = Apply(text, placeholder);
+            if (!ReferenceEquals(scrubbed, text) && scrubbed != text)
+            {
+                set(scrubbed);
+            }
+        }
+        else
+        {
+            ScrubStrings(child, placeholder);
         }
     }
 
@@ -132,7 +189,10 @@ internal sealed partial class SerialMatcher
         var letters = core.ToString();
         var upper = letters.ToUpperInvariant();
         var digitsOnly = letters.All(char.IsDigit);
+        // A serial is a mix of letters and digits or all digits. A value with no digit is a word ("Default", "Samsung", "Notebook"): it would
+        // break every model field that has it, and a real serial of letters only is the price of that (docs/REDACTION.md, limits).
         if (letters.Length < (digitsOnly ? MinDigitOnlySerialLength : MinSerialLength)
+            || !letters.Any(char.IsDigit)
             || upper.Distinct().Count() < 3
             || JunkSerials.Contains(upper)
             || JunkParts.Any(part => upper.Contains(part, StringComparison.Ordinal)))
@@ -259,7 +319,7 @@ internal sealed partial class SerialMatcher
             ? text
             : WordRegex().Replace(text, m => LooksLikeSerial(m.Value) ? placeholder : m.Value);
 
-    // a word ends at a space or at brackets and quotes around it: "(PF2ABCDE)" is the word PF2ABCDE
-    [GeneratedRegex(@"[^\s()\[\]{},;:""']+")]
+    // a word ends at a space, at brackets and quotes around it, and at "," ";" ":" "=": "(PF2ABCDE)" and "SN=PF2ABCDE" have the word PF2ABCDE
+    [GeneratedRegex(@"[^\s()\[\]{},;:=""']+")]
     private static partial Regex WordRegex();
 }

@@ -991,15 +991,13 @@ internal sealed class HardwarePage : PageBase
     }
 
     /// <summary>The text or JSON that Copy puts on the clipboard. Redacted from a copy of the tree, so the screen keeps its values.</summary>
-    internal string BuildCopy(bool json, bool redact)
-    {
-        if (_root is null)
-        {
-            return string.Empty;
-        }
+    internal string BuildCopy(bool json, bool redact) =>
+        _root is null ? string.Empty : BuildCopyText(_root, _nodes, _staticStrings, Context.Services.Redactor, json, redact);
 
-        var redactor = Context.Services.Redactor;
-        var tree = redact ? (redactor.RedactJson(_root.DeepClone(), redact) as JsonObject ?? _root) : _root;
+    /// <summary>The steps of <see cref="BuildCopy"/> on what the page holds, so a test can walk them with a tree it made.</summary>
+    internal static string BuildCopyText(JsonObject root, IReadOnlyList<PartsNode> shown, StaticHardwareStrings? strings, IRedactor redactor, bool json, bool redact)
+    {
+        var tree = redact ? (redactor.RedactJson(root.DeepClone(), redact) as JsonObject ?? root) : root;
         if (json)
         {
             return tree.ToJsonString(PcMieruJson.Indented);
@@ -1007,17 +1005,19 @@ internal sealed class HardwarePage : PageBase
 
         if (!redact)
         {
-            return PartsModel.ToText(_nodes, _staticStrings);
+            return PartsModel.ToText(shown, strings);
         }
 
         var copyNodes = PartsModel.Build(tree);
         // A failed refresh can clear the detail cache while the previous rows are still on screen.
         for (var i = 0; i < copyNodes.Count; i++)
         {
-            PartsModel.CopyStaticDetails(_nodes[i], copyNodes[i]);
+            PartsModel.CopyStaticDetails(shown[i], copyNodes[i]);
         }
 
-        var text = PartsModel.ToText(copyNodes, _staticStrings);
+        var text = PartsModel.ToText(copyNodes, strings);
+        // The static details put back above were never in the tree, so the tree's own echo check did not see them: check the text the same way Markdown does.
+        text = PcMieru.Core.Reporting.SerialMatcher.FromTree(root).Apply(text, PcMieru.Core.Reporting.SimpleRedactor.Placeholder);
         return redactor.RedactText(text, redact);
     }
 

@@ -31,7 +31,7 @@ public class SerialLookalikeTests
                 {
                     ["product"] = Text(product, wrapped),
                     ["biosVersion"] = Text(bios, wrapped),
-                    ["serialNumber"] = Text("ZZ-NOTTHESAME", wrapped),
+                    ["serialNumber"] = Text("ZZ7-NOTTHESAME", wrapped),
                     ["details"] = new JsonObject
                     {
                         ["system"] = new JsonObject
@@ -71,8 +71,8 @@ public class SerialLookalikeTests
     public void A_serial_of_the_same_report_is_hidden_in_the_sku_version_product_bios_and_part_number_fields(bool wrapped)
     {
         var node = Machine(
-            systemSerial: "ZQKMXPWRTV", memorySerial: "QQ-9X7K2M4P-0042", sku: "ZQKMXPWRTV", version: "Rev zqkmxpwrtv b",
-            product: "Board ZQKMXPWRTV", bios: "FW QQ9X7K2M4P0042", partNumber: "PN-QQ-9X7K2M4P-0042-A", wrapped: wrapped);
+            systemSerial: "ZQ7KMXPWRTV", memorySerial: "QQ-9X7K2M4P-0042", sku: "ZQ7KMXPWRTV", version: "Rev zq7kmxpwrtv b",
+            product: "Board ZQ7KMXPWRTV", bios: "FW QQ9X7K2M4P0042", partNumber: "PN-QQ-9X7K2M4P-0042-A", wrapped: wrapped);
         On.RedactJson(node);
 
         Assert.Equal(Placeholder, Field(node, "hardware.board.details.system.skuNumber", wrapped)); // the whole value is the serial
@@ -180,6 +180,97 @@ public class SerialLookalikeTests
         Assert.Equal(before, node.ToJsonString());
     }
 
+    // ---- what is not worth matching ------------------------------------------------------------------------------------
+
+    public static TheoryData<string> JunkSerials() => new()
+    {
+        "SerNum0", "16843009", "12345678", "ABCDEF", "Default", "Unspecified", "Fill By OEM", "FILLBYOEM", "Fill By O.E.M.", "Not Provided",
+        "Not Defined", "Undefined", "Standard", "Notebook", "Desktop", "Chassis Serial", "System Product Name", "INVALID SERIAL",
+        "Samsung", "Kingston", "Microsoft", "Generic", "Lenovo", "Corsair",
+    };
+
+    [Theory]
+    [MemberData(nameof(JunkSerials))]
+    public void A_placeholder_serial_or_a_maker_name_does_not_break_a_good_field(string serial)
+    {
+        const string Text = "Default string Samsung SSD 990 PRO Kingston Microsoft Generic Standard Notebook Desktop Unspecified ABCDEF SerNum0 16843009 12345678 Fill By OEM Not Provided Not Defined Undefined Chassis Serial System Product Name INVALID SERIAL Lenovo Corsair";
+        var node = Machine(
+            systemSerial: serial, memorySerial: serial, sku: Text, version: Text, product: Text, bios: Text, partNumber: Text, wrapped: false);
+        On.RedactJson(node);
+
+        Assert.Equal(Text, Field(node, "hardware.board.product", false));
+        Assert.Equal(Text, Field(node, "hardware.board.biosVersion", false));
+        Assert.Equal(Text, Field(node, "hardware.board.details.system.version", false));
+        Assert.Equal(Text, Field(node, "hardware.memory.modules[].partNumber", false));
+    }
+
+    [Theory]
+    [InlineData("Default", "Default string")]
+    [InlineData("Samsung", "Samsung SSD 990 PRO")]
+    [InlineData("Unspecified", "Unspecified")]
+    public void A_serial_of_letters_only_is_never_an_echo_source(string serial, string field)
+    {
+        var node = Machine(serial, serial, sku: "S", version: "V", product: field, bios: field, partNumber: field, wrapped: false);
+        On.RedactJson(node);
+        Assert.Equal(field, Field(node, "hardware.board.product", false));
+        Assert.Equal(field, Field(node, "hardware.memory.modules[].partNumber", false));
+    }
+
+    [Fact]
+    public void A_letters_only_serial_has_no_core_and_one_with_a_digit_has()
+    {
+        Assert.Null(SerialMatcher.Core("ZQKMXPWRTV"));
+        Assert.Null(SerialMatcher.Core("ZQK-MXP-WRTV"));
+        Assert.Equal("ZQ7KMXPWRTV", SerialMatcher.Core("ZQ7-KMXP-WRTV"));
+        Assert.Equal("5CD1234XYZ", SerialMatcher.Core("5CD1234XYZ"));
+        Assert.Equal("0025385b21fa0e01", SerialMatcher.Core("eui.0025385b21fa0e01"));
+        Assert.Equal("1234567890A", SerialMatcher.Core("1234567890A"));
+    }
+
+    // ---- a match that takes too long hides the whole text ----------------------------------------------------------------
+
+    [Fact]
+    public void A_match_that_times_out_hides_the_whole_text()
+    {
+        var tree = JsonNode.Parse("""{"board":{"serialNumber":"ZQ7KMXPWRTV"}}""")!;
+        var matcher = SerialMatcher.FromTree(tree, TimeSpan.FromTicks(1));
+        var text = string.Concat(Enumerable.Repeat("ZQ7KMXPWRT ", 400_000)) + "tail ZQ7KMXPWRTV";
+
+        Assert.Equal(Placeholder, matcher.Apply(text, Placeholder));
+    }
+
+    [Fact]
+    public void A_json_string_that_times_out_is_hidden_whole_and_the_short_ones_stay()
+    {
+        var tree = JsonNode.Parse("""{"board":{"serialNumber":"ZQ7KMXPWRTV"}}""")!;
+        var matcher = SerialMatcher.FromTree(tree, TimeSpan.FromTicks(1));
+        var node = new JsonObject
+        {
+            ["long"] = string.Concat(Enumerable.Repeat("ZQ7KMXPWRT ", 400_000)),
+            ["short"] = "plain",
+        };
+
+        matcher.ScrubStrings(node, Placeholder);
+
+        Assert.Equal(Placeholder, node["long"]!.GetValue<string>());
+        Assert.Equal("plain", node["short"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ScrubStrings_replaces_the_copy_in_objects_and_arrays_and_keeps_the_rest()
+    {
+        var matcher = SerialMatcher.FromSerials(["ZQ7KMXPWRTV"]);
+        var node = JsonNode.Parse("""{"a":"Board ZQ7-KMXP-WRTV","b":["x zq7kmxpwrtv y",{"c":"ZQ7KMXPWRTV"}],"d":5,"e":null,"ZQ7KMXPWRTV":"keep the name"}""")!;
+
+        matcher.ScrubStrings(node, Placeholder);
+
+        Assert.Equal("Board <redacted>", node["a"]!.GetValue<string>());
+        Assert.Equal("x <redacted> y", node["b"]![0]!.GetValue<string>());
+        Assert.Equal(Placeholder, node["b"]![1]!["c"]!.GetValue<string>());
+        Assert.Equal(5, node["d"]!.GetValue<int>());
+        Assert.Equal("keep the name", node["ZQ7KMXPWRTV"]!.GetValue<string>());
+    }
+
     // ---- the shape check ---------------------------------------------------------------------------------------------
 
     public static TheoryData<string, string, string> ShapedFields()
@@ -197,6 +288,8 @@ public class SerialLookalikeTests
             data.Add(path, "Lenovo PF2ABCDE", "Lenovo " + Placeholder);
             data.Add(path, "SN: C02XK1ABJG5H (rev A)", "SN: " + Placeholder + " (rev A)");
             data.Add(path, "(PF2ABCDE)", "(" + Placeholder + ")");
+            data.Add(path, "SN=PF2ABCDE", "SN=" + Placeholder); // "=" ends a word like ":" does
+            data.Add(path, "serial=C02XK1ABJG5H;rev=A", "serial=" + Placeholder + ";rev=A");
 
             // a model name: kept
             foreach (var model in new[]

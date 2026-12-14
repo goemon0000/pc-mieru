@@ -26,12 +26,12 @@ public class ReportRedactionMarkerTests
 
     // Machine identifiers (0.7.8): nobody names them, but each one tells this PC from another. The GUID, MAC and LUID are in the real form of the field
     // (so a content rule that looks for a shape sees what it would see on a real machine), the serials in a plain unique spelling.
-    private const string BoardSerial = "ZZ-BOARDSN-QQ";
-    private const string SystemSerial = "ZZ-SYSTEMSN-QQ";
-    private const string ChassisSerial = "ZZ-CHASSISSN-QQ";
-    private const string MemorySerial = "ZZ-MEMSN-QQ";
-    private const string DiskSerial = "ZZ-DISKSN-QQ";
-    private const string EdidSerial = "ZZ-EDIDSN-QQ";
+    private const string BoardSerial = "ZZ-BOARDSN-Q1";
+    private const string SystemSerial = "ZZ-SYSTEMSN-Q2";
+    private const string ChassisSerial = "ZZ-CHASSISSN-Q3";
+    private const string MemorySerial = "ZZ-MEMSN-Q4";
+    private const string DiskSerial = "ZZ-DISKSN-Q5";
+    private const string EdidSerial = "ZZ-EDIDSN-Q6";
     private const string Mac = "5a:b1:c2:d3:e4:f5";
     private const string LuidText = "luid_0x0badf00d_0x5eed1e55";
     private const string NicGuid = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -299,13 +299,19 @@ public class ReportRedactionMarkerTests
         var json = builder.RenderJson(document, redact: true).ToJsonString();
         var board = document.Hardware!.Board.Data!;
         var system = board.Details!.System;
-        // the fake machine's own SKU / family are not touched (they hold no serial shape), and the SKU a person would read to name the model stays
+        // the serial-shaped SKU written by BuildMarkedAsync is hidden; the product, BIOS version and part number of the model stay
         Assert.DoesNotContain(ShapedSku, json, StringComparison.Ordinal);
         Assert.Contains(JsonEscape(board.Product.Data!), json, StringComparison.Ordinal);
         Assert.Contains(JsonEscape(board.BiosVersion.Data!), json, StringComparison.Ordinal);
         Assert.Contains(JsonEscape(document.Hardware.Memory.Data!.Modules[0].PartNumber.Data!), json, StringComparison.Ordinal);
         Assert.False(string.IsNullOrEmpty(system.Manufacturer.Data));
         Assert.Contains(JsonEscape(system.Manufacturer.Data!), json, StringComparison.Ordinal);
+
+        // and the SKU of a model (a name, not a serial) stays in the JSON (the Markdown does not print the SKU)
+        const string ModelSku = "Z840 Workstation";
+        var named = document.Hardware.Board.Data! with { Details = board.Details with { System = system with { SkuNumber = Ok(ModelSku) } } };
+        var withSku = document with { Hardware = document.Hardware with { Board = Ok(named) } };
+        Assert.Contains(ModelSku, builder.RenderJson(withSku, redact: true).ToJsonString(), StringComparison.Ordinal);
     }
 
     private static async Task<JsonNode> CallAsync(ReportDocument document, string tool, string arguments, bool redact)
