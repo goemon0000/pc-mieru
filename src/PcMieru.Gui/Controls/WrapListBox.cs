@@ -18,6 +18,9 @@ internal sealed class WrapListBox : ListBox, IThemed
     private const int LineGap = 2;
     private const int LinkGap = 4;
 
+    /// <summary>A list box keeps the height of a row in one byte: a row of 299 px comes back 43 px high (299 mod 256). No row is made taller than this.</summary>
+    private const int NativeRowLimit = 255;
+
     private Palette? _palette;
     private Font? _bold;
     private Font? _underline;
@@ -132,11 +135,15 @@ internal sealed class WrapListBox : ListBox, IThemed
             DrawnText.Draw(this, e.Graphics, item.Headline, Bold, new Rectangle(x, e.Bounds.Top + row.TextTop, width, row.HeadlineHeight), textColor, wrap);
         }
 
-        DrawnText.Draw(this, e.Graphics, item.Text, Font, new Rectangle(x, e.Bounds.Top + row.BodyTop, width, row.BodyHeight), textColor, wrap);
+        if (row.BodyHeight > 0)
+        {
+            DrawnText.Draw(this, e.Graphics, item.Text, Font, new Rectangle(x, e.Bounds.Top + row.BodyTop, width, row.BodyHeight), textColor, row.BodyEllipsis ? wrap | TextFormatFlags.EndEllipsis : wrap);
+        }
+
         if (item.LinkText.Length > 0)
         {
             // Underlined, and in the accent colour: the one blue text in the window that can be clicked.
-            DrawnText.Draw(this, e.Graphics, item.LinkText, Underline, new Rectangle(x, e.Bounds.Top + row.LinkTop, row.LinkWidth, row.LinkHeight), selected ? palette.SelectionText : palette.Accent, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            DrawnText.Draw(this, e.Graphics, item.LinkText, Underline, new Rectangle(x, e.Bounds.Top + row.LinkTop, row.LinkWidth, row.LinkHeight), selected ? palette.SelectionText : palette.Accent, wrap);
         }
 
         using var line = new Pen(palette.Border);
@@ -215,7 +222,11 @@ internal sealed class WrapListBox : ListBox, IThemed
         return RowFor(g, (WrapItem)Items[index], ClientSize.Width).Height;
     }
 
-    /// <summary>Everything a row needs to be measured, drawn and hit-tested: positions are relative to the top left of the row.</summary>
+    /// <summary>
+    /// Everything a row needs to be measured, drawn and hit-tested: positions are relative to the top left of the row. A row that would be taller than the
+    /// native limit loses its measured text (the headline above it is the conclusion, and the link opens the page that shows the numbers); a row with no headline
+    /// keeps as many lines of its text as fit, ending in an ellipsis. The link wraps when it is wider than the box, so it is never cut at the edge.
+    /// </summary>
     private RowLayout RowFor(Graphics g, WrapItem item, int rowWidth)
     {
         var pad = LogicalToDeviceUnits(10);
@@ -232,20 +243,35 @@ internal sealed class WrapListBox : ListBox, IThemed
 
         var bodyTop = top + (headline > 0 ? headline + LogicalToDeviceUnits(LineGap) : 0);
         var body = TextRenderer.MeasureText(g, item.Text, Font, new Size(width, int.MaxValue), measure).Height;
-        var linkTop = 0;
+        var linkGap = 0;
         var linkWidth = 0;
         var linkHeight = 0;
-        var end = bodyTop + body;
         if (item.LinkText.Length > 0)
         {
-            linkTop = end + LogicalToDeviceUnits(LinkGap);
-            linkHeight = Font.Height;
-            linkWidth = Math.Min(TextRenderer.MeasureText(g, item.LinkText, Underline, new Size(int.MaxValue, Font.Height), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + LogicalToDeviceUnits(2), width);
-            end = linkTop + linkHeight;
+            linkGap = LogicalToDeviceUnits(LinkGap);
+            var link = TextRenderer.MeasureText(g, item.LinkText, Underline, new Size(width, int.MaxValue), measure);
+            linkHeight = Math.Max(link.Height, Font.Height);
+            linkWidth = Math.Min(link.Width + LogicalToDeviceUnits(2), width);
         }
 
-        return new RowLayout(tag, textLeft, top, headline, bodyTop, body, linkTop, linkWidth, linkHeight, end + LogicalToDeviceUnits(BottomPad));
+        var below = linkGap + linkHeight + LogicalToDeviceUnits(BottomPad);
+        var ellipsis = false;
+        if (bodyTop + body + below > NativeRowLimit)
+        {
+            if (headline > 0)
+            {
+                body = 0;
+            }
+            else
+            {
+                body = Math.Max((NativeRowLimit - bodyTop - below) / Font.Height, 1) * Font.Height;
+                ellipsis = true;
+            }
+        }
+
+        var linkTop = bodyTop + body + linkGap;
+        return new RowLayout(tag, textLeft, top, headline, bodyTop, body, ellipsis, linkTop, linkWidth, linkHeight, Math.Min(linkTop + linkHeight + LogicalToDeviceUnits(BottomPad), NativeRowLimit));
     }
 
-    private readonly record struct RowLayout(int TagWidth, int TextLeft, int TextTop, int HeadlineHeight, int BodyTop, int BodyHeight, int LinkTop, int LinkWidth, int LinkHeight, int Height);
+    private readonly record struct RowLayout(int TagWidth, int TextLeft, int TextTop, int HeadlineHeight, int BodyTop, int BodyHeight, bool BodyEllipsis, int LinkTop, int LinkWidth, int LinkHeight, int Height);
 }
