@@ -125,6 +125,94 @@ internal static class UpdateStrings
         new("gui.update.state.scheduled", "最初の確認は、起動の少しあとに行います。", "The first check is made a little after the app starts."),
         new("gui.update.savefailed", "更新の設定を保存できませんでした。確認はしません。", "The update setting could not be saved. Nothing is checked."),
 
+        // --- the update button: one line per phase (DESIGN 2.1). {done} and {total} are MB (1,048,576 bytes, one decimal), {percent} a whole number ---
+        new(
+            "gui.update.state.downloading",
+            "新しい版 {version} をダウンロードしています… {done} MB / {total} MB（{percent}%）",
+            "Downloading version {version}… {done} MB of {total} MB ({percent}%)"),
+        // The first moments of a download, before the first report names the size (the size is known to the library only once the download starts).
+        new("gui.update.state.downloadingnosize", "新しい版 {version} をダウンロードしています…", "Downloading version {version}…"),
+        new("gui.update.state.verifying", "ダウンロードした新しい版 {version} を確かめています…", "Checking the downloaded version {version}…"),
+        new(
+            "gui.update.state.staged",
+            "新しい版 {version} の準備ができました。「更新」を押すと、PCミエルを閉じて新しい版で開き直します。",
+            "Version {version} is ready. Press Update to close PC Mieru and open the new version."),
+        new(
+            "gui.update.state.stagedauto",
+            "押さなくても、PCを 1 分さわらずにいるあいだに自動で入れ替えます。",
+            "If you do not press it, PC Mieru switches over by itself after the PC has been left alone for a minute."),
+        new(
+            "gui.update.state.stagedelevated",
+            "管理者として開いているため、自動では入れ替えません。「更新」を押すと入れ替えます。",
+            "Because PC Mieru is open as administrator, it does not switch over by itself. Press Update to switch now."),
+        new(
+            "gui.update.state.candidatebutton",
+            "新しい版 {version} があります。「更新」を押すと、ダウンロードして入れ替えます。",
+            "Version {version} is available. Press Update to download it and switch over."),
+        new(
+            "gui.update.state.applying",
+            "更新を始めます。PCミエルをいったん閉じて、新しい版で開き直します…",
+            "Starting the update. PC Mieru will close and open again as the new version…"),
+        new(
+            "gui.update.state.cancelled",
+            "ダウンロードを取り消しました。もう一度「更新」を押すと、最初からダウンロードします。",
+            "The download was cancelled. Press Update again to start it from the beginning."),
+        new("gui.update.apply.button", "更新", "Update"),
+        new(
+            "gui.update.apply.tip",
+            "新しい版をダウンロードして入れ替え、PCミエルを開き直します",
+            "Downloads the new version, switches over and reopens PC Mieru"),
+        new("gui.update.cancel.button", "取り消し", "Cancel"),
+        new("gui.update.cancel.tip", "ダウンロードを取り消します", "Cancels the download"),
+        new("gui.update.progress.name", "ダウンロードの進み具合", "Download progress"),
+
+        // --- the update button refused to start (one sentence per UpdateNowRefusal, kept in step with the enum by a test). Each says what to do, then to press Update again ---
+        new(
+            "gui.update.now.recording",
+            "記録中のため、更新を始めませんでした。記録を止めてから、もう一度「更新」を押してください。",
+            "Not started because a recording is running. Stop the recording, then press Update again."),
+        new(
+            "gui.update.now.uac",
+            "管理者の確認（UAC）を待っている操作があるため、更新を始めませんでした。その操作が終わってから、もう一度「更新」を押してください。",
+            "Not started because an action is waiting for administrator approval (UAC). Press Update again when it is finished."),
+        new(
+            "gui.update.now.busy",
+            "点検または診断レポートの作成が動いているため、更新を始めませんでした。終わってから、もう一度「更新」を押してください。",
+            "Not started because a check or a report is running. Press Update again when it is finished."),
+        new(
+            "gui.update.now.pcmi",
+            "AI アプリが pcmi を使っているため、更新を始めませんでした。そのアプリを閉じてから、もう一度「更新」を押してください。",
+            "Not started because an AI app is using pcmi. Close that app, then press Update again."),
+        new(
+            "gui.update.now.other",
+            "ほかの PCミエルが開いているため、更新を始めませんでした。ほかの PCミエルを閉じてから、もう一度「更新」を押してください。",
+            "Not started because another PC Mieru is open. Close it, then press Update again."),
+        new(
+            "gui.update.now.unknown",
+            "PCミエルのファイルを使っているアプリを確かめられなかったため、更新を始めませんでした。少し待ってから、もう一度「更新」を押してください。",
+            "Not started because PC Mieru could not check which apps are using its files. Wait a moment and press Update again."),
+        new(
+            "gui.update.now.readonly",
+            "この場所にある PCミエルには書き込めないため、ここからは更新できません。新しい版はブラウザーで入手してください。",
+            "This copy of PC Mieru is in a place that cannot be written to, so it cannot update itself. Get the new version in your browser."),
+        new(
+            "gui.update.now.elevatednoshell",
+            "管理者として開いているため、ふつうの権限で更新を始めようとしましたが、できませんでした。PCミエルを閉じて、ふつうの権限で開き直してから「更新」を押してください。管理者として開く設定がオンのときは、設定の「常に管理者で起動する」をいったんオフにしてください。",
+            "PC Mieru is open as administrator and could not start the update with normal rights. Close PC Mieru, open it again without administrator rights and press Update. If it is set to always open as administrator, turn off \"Always start as administrator\" in Settings first."),
+        new(
+            "gui.update.now.closefailed",
+            "PCミエルを閉じられなかったため、更新を始めませんでした。もう一度「更新」を押してください。",
+            "PC Mieru could not close, so the update did not start. Press Update again."),
+        // Two sentences the design did not list: another update step holds the lock (a check, or the timer's own hand-off, is in the middle), and the press came when nothing is ready to hand over.
+        new(
+            "gui.update.now.waiting",
+            "ほかの更新の処理が動いているため、更新を始めませんでした。少し待ってから、もう一度「更新」を押してください。",
+            "Not started because another update step is running. Wait a moment and press Update again."),
+        new(
+            "gui.update.now.notready",
+            "更新の準備ができていないため、始めませんでした。もう一度「更新」を押してください。",
+            "Not started because the update is not ready. Press Update again."),
+
         // --- the quiet notice on the status bar ---
         new("gui.update.notice", "新しい版 {version} があります。内容は設定の「更新」で開けます。", "Version {version} is available. Open its notes under Updates in Settings."),
 
@@ -233,8 +321,19 @@ internal static class UpdateText
     /// and the notice show it), and the line says the newest thing: that the check did not finish, and that what is shown is from an earlier check. No tone here is <see cref="CellTone.Accent"/>: it is link blue,
     /// and nothing in this line can be clicked.
     /// </summary>
-    public static UpdateLine Describe(UpdateMode mode, bool allowed, bool checking, UpdateCheck? last, UpdateStatus status, AppVersion running, DateTimeOffset now)
+    public static UpdateLine Describe(UpdateMode mode, bool allowed, bool checking, UpdateCheck? last, UpdateStatus status, AppVersion running, DateTimeOffset now, UpdateView? view = null)
     {
+        var phase = view?.Phase ?? UpdatePhase.Idle;
+        switch (phase)
+        {
+            case UpdatePhase.Applying:
+                return new UpdateLine(Strings.Get("gui.update.state.applying"), CellTone.Normal);
+            case UpdatePhase.Downloading:
+                return new UpdateLine(Downloading(view!.Value), CellTone.Normal);
+            case UpdatePhase.Verifying:
+                return new UpdateLine(Strings.Format("gui.update.state.verifying", Fmt.Dict(("version", VersionOf(view!.Value)))), CellTone.Normal);
+        }
+
         if (checking)
         {
             return new UpdateLine(Strings.Get("gui.update.state.checking"), CellTone.Normal);
@@ -255,6 +354,19 @@ internal static class UpdateText
             return new UpdateLine(Strings.Get("gui.update.savefailed"), CellTone.Warning);
         }
 
+        // A cancel is said until the person does something else; a stage on disk is the one thing to act on (a failed check beside it does not take its place).
+        if (view is { Cancelled: true })
+        {
+            return new UpdateLine(Strings.Get("gui.update.state.cancelled"), CellTone.Normal);
+        }
+
+        if (view is { Phase: UpdatePhase.Staged })
+        {
+            var ready = Strings.Format("gui.update.state.staged", Fmt.Dict(("version", VersionOf(view.Value))));
+            var more = view.Value.Elevated ? "gui.update.state.stagedelevated" : view.Value.AutoSwap ? "gui.update.state.stagedauto" : null;
+            return new UpdateLine(more is null ? ready : Sentences(ready, Strings.Get(more)), CellTone.Normal);
+        }
+
         if (BackoffEnd(last, status, now) is { } until)
         {
             return new UpdateLine(Strings.Format("gui.update.state.waiting", Fmt.Dict(("time", When(until, now)))), CellTone.Dim);
@@ -265,9 +377,10 @@ internal static class UpdateText
             return Refused(last.Refusal, last.RefusedVersion, EarlierCandidate(status, running));
         }
 
+        var button = view is { ButtonAvailable: true };
         if (last is { Kind: UpdateCheckKind.Candidate, Version: { } found } && found > running)
         {
-            return Candidate(found);
+            return Candidate(found, button);
         }
 
         if (status.LastRefusal is not UpdateRefusal.None and not UpdateRefusal.AnotherCheckRunning)
@@ -277,7 +390,7 @@ internal static class UpdateText
 
         if (status.CandidateVersion is { } stored && stored > running)
         {
-            return Candidate(stored);
+            return Candidate(stored, button);
         }
 
         if (status.LastCheckUtc is { } checkedAt)
@@ -346,6 +459,46 @@ internal static class UpdateText
             : new UpdateLine(Strings.Format("gui.update.state.failed", because), CellTone.Warning);
     }
 
-    private static UpdateLine Candidate(AppVersion version) =>
-        new(Strings.Format("gui.update.state.candidate", Fmt.Dict(("version", version.ToString()))), CellTone.Normal);
+    private static UpdateLine Candidate(AppVersion version, bool button = false) =>
+        new(Strings.Format(button ? "gui.update.state.candidatebutton" : "gui.update.state.candidate", Fmt.Dict(("version", version.ToString()))), CellTone.Normal);
+
+    private static string VersionOf(UpdateView view) => view.Version?.ToString() ?? string.Empty;
+
+    /// <summary>Two sentences one after the other: Japanese runs them together, English puts a space between.</summary>
+    private static string Sentences(string first, string second) => Strings.Current == Language.Ja ? first + second : first + " " + second;
+
+    /// <summary>"MB" as Explorer counts it: 1,048,576 bytes, one decimal, a point (never the machine's separator).</summary>
+    public static string Megabytes(long bytes) => (Math.Max(0, bytes) / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
+
+    /// <summary>The share done as a whole number between 0 and 100 (the size is always known once the first report came; 0 before).</summary>
+    public static int Percent(long bytes, long total) => total <= 0 ? 0 : (int)Math.Clamp(bytes * 100 / total, 0, 100);
+
+    private static string Downloading(UpdateView view) => view.Total <= 0
+        ? Strings.Format("gui.update.state.downloadingnosize", Fmt.Dict(("version", VersionOf(view))))
+        : Strings.Format(
+            "gui.update.state.downloading",
+            Fmt.Dict(("version", VersionOf(view)), ("done", Megabytes(view.Bytes)), ("total", Megabytes(view.Total)), ("percent", Percent(view.Bytes, view.Total).ToString(CultureInfo.InvariantCulture))));
+
+    /// <summary>The sentence that says why the update button did not start; <see cref="UpdateNowRefusal.Permanent"/> is the one the hand-off already had.</summary>
+    public static string NowRefusalText(UpdateNowRefusal refusal) =>
+        refusal == UpdateNowRefusal.Permanent ? Strings.Get("gui.update.apply.permanent") : Strings.Get("gui.update.now." + refusal.ToString().ToLowerInvariant());
 }
+
+/// <summary>What the update button adds to the status line (see <see cref="UpdateText.Describe"/>): the phase and its numbers, and the facts that choose a sentence.</summary>
+/// <param name="Phase">Where the controller stands.</param>
+/// <param name="Bytes">Downloading: how much has arrived.</param>
+/// <param name="Total">Downloading: the size the release declares (0 until the first report).</param>
+/// <param name="Version">The version being downloaded, checked or staged.</param>
+/// <param name="ButtonAvailable">The update button is on offer (a candidate that this install can take): the candidate sentence then says to press it.</param>
+/// <param name="Cancelled">The person cancelled the download and has not done anything since.</param>
+/// <param name="AutoSwap">Automatic and not elevated: the idle timer will switch over by itself (an extra sentence after "ready").</param>
+/// <param name="Elevated">This window is open as administrator: it never switches over by itself.</param>
+internal readonly record struct UpdateView(
+    UpdatePhase Phase = UpdatePhase.Idle,
+    long Bytes = 0,
+    long Total = 0,
+    AppVersion? Version = null,
+    bool ButtonAvailable = false,
+    bool Cancelled = false,
+    bool AutoSwap = false,
+    bool Elevated = false);

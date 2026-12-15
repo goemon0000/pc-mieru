@@ -33,6 +33,11 @@ internal sealed partial class SettingsPage
     private readonly ToneLabel _updateResult = new() { AutoSize = true, Name = "settingsUpdateResult", Visible = false };
     private readonly Button _updateCheckNow = new() { AutoSize = true, Name = "settingsUpdateCheckNow" };
     private readonly Button _updateNotes = new() { AutoSize = true, Name = "settingsUpdateNotes" };
+    private readonly Button _updateApply = new() { AutoSize = true, Name = "settingsUpdateApply", Visible = false };
+    private readonly Button _updateCancel = new() { AutoSize = true, Name = "settingsUpdateCancel", Visible = false };
+    private readonly CheckProgressBar _updateProgress = new() { Name = "settingsUpdateProgress", Visible = false };
+    private readonly ToneLabel _updateApplyReason = new() { AutoSize = true, Name = "settingsUpdateApplyReason" };
+    private FlowLayoutPanel? _updateProgressRow;
     private readonly ToneLabel _updateCheckNowReason = new() { AutoSize = true, Name = "settingsUpdateCheckNowReason" };
     private readonly ToneLabel _updateNotesReason = new() { AutoSize = true, Name = "settingsUpdateNotesReason" };
     private string? _notesUrl;
@@ -45,6 +50,17 @@ internal sealed partial class SettingsPage
     internal Button UpdateCheckNowButton => _updateCheckNow;
 
     internal Button UpdateNotesButton => _updateNotes;
+
+    /// <summary>The 更新 button (shown while an update can be put in place or a version is on offer).</summary>
+    internal Button UpdateApplyButton => _updateApply;
+
+    /// <summary>The 取り消し button next to the download's bar (shown only while a download or its check runs).</summary>
+    internal Button UpdateCancelButton => _updateCancel;
+
+    internal CheckProgressBar UpdateProgressBar => _updateProgress;
+
+    /// <summary>The short line under 更新 that says why it is off (an install folder that cannot take a swap); empty while there is none.</summary>
+    internal string UpdateApplyReasonText => _updateApplyReason.Visible ? _updateApplyReason.Text : string.Empty;
 
     internal string UpdateLastText => _updateLast.Text;
 
@@ -94,6 +110,27 @@ internal sealed partial class SettingsPage
         _updateResult.MaximumSize = new Size(Px(520), 0);
         grid.Controls.Add(_updateResult, 1, row + 7);
 
+        // The download's bar and 取り消し: one row that is there only while a download (or its check) runs. The bar has a width of its own, so the row does not stretch with the text.
+        _updateProgress.Size = new Size(Px(280), Px(12));
+        _updateProgress.Margin = new Padding(0, Px(10), Px(12), Px(10));
+        _updateProgress.Anchor = AnchorStyles.Left;
+        _updateCancel.MinimumSize = new Size(Px(96), Px(30));
+        _updateCancel.Margin = new Padding(0);
+        _updateProgressRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Padding(0, 0, 0, Px(4)),
+            Anchor = AnchorStyles.Left,
+            Name = "settingsUpdateProgressRow",
+            Visible = false,
+        };
+        _updateProgressRow.Controls.Add(_updateProgress);
+        _updateProgressRow.Controls.Add(_updateCancel);
+        grid.Controls.Add(_updateProgressRow, 1, row + 8);
+
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true,
@@ -104,7 +141,7 @@ internal sealed partial class SettingsPage
             Anchor = AnchorStyles.Left,
             Name = "settingsUpdateButtons",
         };
-        foreach (var (button, reason) in new[] { (_updateCheckNow, _updateCheckNowReason), (_updateNotes, _updateNotesReason) })
+        foreach (var (button, reason) in new[] { (_updateApply, _updateApplyReason), (_updateCheckNow, _updateCheckNowReason), (_updateNotes, _updateNotesReason) })
         {
             // A button with its reason under it: the reason is in the same column, so a person sees which button it belongs to.
             var column = new FlowLayoutPanel
@@ -126,13 +163,15 @@ internal sealed partial class SettingsPage
             buttons.Controls.Add(column);
         }
 
-        grid.Controls.Add(buttons, 0, row + 8);
+        grid.Controls.Add(buttons, 0, row + 9);
         grid.SetColumnSpan(buttons, 2);
 
         _updateMode.TabIndex = 9;
-        _updateCheckNow.TabIndex = 10;
-        _updateNotes.TabIndex = 11;
-        return row + 9;
+        _updateApply.TabIndex = 10;
+        _updateCancel.TabIndex = 11;
+        _updateCheckNow.TabIndex = 12;
+        _updateNotes.TabIndex = 13;
+        return row + 10;
     }
 
     /// <summary>The rows of this section are closer together than the ones above: eight more rows must still fit a normal window.</summary>
@@ -166,11 +205,18 @@ internal sealed partial class SettingsPage
             _ = Context.Updates.RefreshPlacement();
         };
         _updateCheckNow.Click += (_, _) => Run(async () => await Context.Updates.CheckNowAsync().ConfigureAwait(true));
+        _updateApply.Click += (_, _) => Run(async () => await Context.Updates.ApplyNowAsync().ConfigureAwait(true));
+        _updateCancel.Click += (_, _) => Context.Updates.CancelStage();
         _updateNotes.Click += (_, _) => Context.OpenReleaseNotes(_notesUrl);
         Context.Updates.Changed += OnUpdateChanged;
+        Context.Updates.ProgressChanged += OnUpdateProgress;
     }
 
-    private void DisconnectUpdateSection() => Context.Updates.Changed -= OnUpdateChanged;
+    private void DisconnectUpdateSection()
+    {
+        Context.Updates.Changed -= OnUpdateChanged;
+        Context.Updates.ProgressChanged -= OnUpdateProgress;
+    }
 
     private void ApplyUpdateLanguage()
     {
@@ -185,6 +231,11 @@ internal sealed partial class SettingsPage
         _updateStatusLabel.Text = Strings.Get("gui.update.status.label");
         _updateCheckNow.Text = Strings.Get("gui.update.checknow");
         _updateNotes.Text = Strings.Get("gui.update.notes");
+        _updateApply.Text = Strings.Get("gui.update.apply.button");
+        _updateCancel.Text = Strings.Get("gui.update.cancel.button");
+        _updateProgress.AccessibleName = Strings.Get("gui.update.progress.name");
+        _tips.SetToolTip(_updateApply, Strings.Get("gui.update.apply.tip"));
+        _tips.SetToolTip(_updateCancel, Strings.Get("gui.update.cancel.tip"));
         _updateMode.AccessibleName = _updateModeLabel.Text;
         _tips.SetToolTip(_updateCheckNow, Strings.Get("gui.update.checknow.tip"));
         _tips.SetToolTip(_updateNotes, Strings.Get("gui.update.notes.tip"));
@@ -232,11 +283,16 @@ internal sealed partial class SettingsPage
             _notesUrl = null;
         }
 
-        var line = UpdateText.Describe(updates.Mode, updates.Allowed, updates.Checking, updates.Last, status, updates.Running, now);
-        _updateStatus.Text = updates.Deferral?.Text ?? (updates.StageRefusal is { } refusal
+        var view = updates.View(status);
+        var line = UpdateText.Describe(updates.Mode, updates.Allowed, updates.Checking, updates.Last, status, updates.Running, now, view);
+
+        // What the press of 更新 was told comes first (a sentence of its own, never a silence); then a deferral of the hand-off, a stage that failed, and the line of the state.
+        var pressText = updates.NowRefusal is { } said ? UpdateText.NowRefusalText(said) : null;
+        _updateStatus.Text = pressText ?? updates.Deferral?.Text ?? (updates.StageRefusal is { } refusal
             ? Strings.Format("gui.update.stage.failed", Fmt.Dict(("reason", UpdateText.RefusalText(refusal))))
             : line.Text);
-        _updateStatus.SetTone(updates.StageRefusal is not null ? CellTone.Warning : line.Tone);
+        _updateStatus.SetTone(pressText is not null || updates.StageRefusal is not null ? CellTone.Warning : line.Tone);
+        ShowDownload(view);
         var result = Context.LastUpdate.Value;
         var failure = updates.HandOffFailure;
         var failureText = failure.Failure switch
@@ -256,12 +312,64 @@ internal sealed partial class SettingsPage
         }
 
         // Ask and Off never ask the network, so the button that would is off; so is it during a wait GitHub asked for and while a check runs. Each off button says why.
-        var checkReason = UpdateText.CheckNowReason(updates.Mode, updates.Allowed, updates.Checking, updates.Last, status, now);
+        var checkReason = UpdateText.CheckNowReason(updates.Mode, updates.Allowed, updates.Checking || view.Phase == UpdatePhase.Applying, updates.Last, status, now);
         _updateCheckNow.Enabled = checkReason.Length == 0;
         ShowReason(_updateCheckNowReason, checkReason);
         var notesReason = UpdateText.NotesReason(_notesUrl is not null, line.VersionRefused);
         _updateNotes.Enabled = notesReason.Length == 0;
         ShowReason(_updateNotesReason, notesReason);
+    }
+
+    /// <summary>
+    /// 更新 is on offer while a version or a stage is there and nothing runs; it is off (with the reason under it) when this install cannot take a swap. While a download runs the bar and 取り消し take its place.
+    /// </summary>
+    private void ShowDownload(UpdateView view)
+    {
+        var updates = Context.Updates;
+        var running = view.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying;
+        _updateProgressRow!.Visible = running;
+        _updateProgress.Visible = running;
+        _updateCancel.Visible = running;
+        _updateCancel.Enabled = running;
+        if (running)
+        {
+            ShowProgressBar(view);
+        }
+
+        var offered = updates.Allowed && updates.Mode is UpdateMode.Notify or UpdateMode.Automatic && !running
+            && view.Phase != UpdatePhase.Checking && (updates.Candidate() is not null || updates.Status().Staged is not null);
+        _updateApply.Visible = offered;
+        _updateApply.Enabled = offered && view.ButtonAvailable;
+        var cannot = offered && !view.ButtonAvailable && updates.PlacementSeen is { Kind: PlacementKind.ReadOnly or PlacementKind.NotFixedDrive or PlacementKind.NotNtfs };
+        ShowReason(_updateApplyReason, cannot ? Strings.Get("gui.update.now.readonly") : string.Empty);
+    }
+
+    private void ShowProgressBar(UpdateView view) =>
+        _updateProgress.SetFraction(view.Phase == UpdatePhase.Verifying ? 1 : view.Total > 0 ? Math.Clamp(view.Bytes / (double)view.Total, 0, 1) : null);
+
+    /// <summary>A report of the download arrived (the controller raises it at most five times a second, on the UI thread): only the bar and the status line change, no section is laid out again.</summary>
+    private void OnUpdateProgress()
+    {
+        if (IsDisposed || !_active)
+        {
+            return;
+        }
+
+        if (InvokeRequired && IsHandleCreated)
+        {
+            BeginInvoke(OnUpdateProgress);
+            return;
+        }
+
+        var updates = Context.Updates;
+        var view = updates.ProgressView();
+        if (view.Phase is not (UpdatePhase.Downloading or UpdatePhase.Verifying))
+        {
+            return;
+        }
+
+        ShowProgressBar(view);
+        _updateStatus.Text = UpdateText.Describe(updates.Mode, updates.Allowed, true, null, UpdateStatus.Empty, updates.Running, updates.Now, view).Text;
     }
 
     private static void ShowReason(ToneLabel label, string reason)

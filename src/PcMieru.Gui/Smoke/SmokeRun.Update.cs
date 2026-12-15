@@ -123,7 +123,7 @@ internal static partial class SmokeRun
             var notice = Strings.Format("gui.update.notice", Fmt.Dict(("version", found.ToString())));
             var noticeLabel = form.Controls.Find("updateNotice", searchAllChildren: true).OfType<Label>().SingleOrDefault();
             Check("update: the candidate is said quietly in a status bar line that stays (no dialog, no flash)", notices.Count == 0 && Dialogs.Log.Count == dialogsBefore && context.UpdateNotice == notice && noticeLabel is { Visible: true } && noticeLabel.Text == notice, notices.Count + " flashes, " + (Dialogs.Log.Count - dialogsBefore) + " dialogs, " + noticeLabel?.Text);
-            Check("update: the candidate line, the status line and the notes button agree (and the line is not link blue)", settings.UpdateStatusText == Strings.Format("gui.update.state.candidate", Fmt.Dict(("version", found.ToString()))) && settings.UpdateStatusTone == CellTone.Normal && settings.UpdateNotesButton.Enabled && settings.UpdateNotesReasonText.Length == 0 && settings.NotesUrl == UpdateEndpoints.ReleasePageUrl(found.Tag), settings.UpdateStatusText + " / " + settings.NotesUrl);
+            Check("update: the candidate line, the status line and the notes button agree (and the line is not link blue)", settings.UpdateStatusText == Strings.Format("gui.update.state.candidatebutton", Fmt.Dict(("version", found.ToString()))) && settings.UpdateStatusTone == CellTone.Normal && settings.UpdateNotesButton.Enabled && settings.UpdateNotesReasonText.Length == 0 && settings.NotesUrl == UpdateEndpoints.ReleasePageUrl(found.Tag), settings.UpdateStatusText + " / " + settings.NotesUrl);
             settings.UpdateCheckNowButton.PerformClick();
             await Until(() => updates.Pending.IsCompleted && fake.Calls == 2, 4000).ConfigureAwait(true);
             Check("update: the same version is not announced again in this run", fake.Calls == 2 && notices.Count == 0 && context.UpdateNotice == notice, "calls " + fake.Calls + ", " + notices.Count + " flashes");
@@ -165,7 +165,133 @@ internal static partial class SmokeRun
             var after = await updates.CheckNowAsync().ConfigureAwait(true);
             Check("update: Off turns the button off, says so with its reason, and asks nobody", updates.Mode == UpdateMode.Off && !settings.UpdateCheckNowButton.Enabled && settings.UpdateCheckNowReasonText == Strings.Get("gui.update.reason.choosemode") && settings.UpdateStatusText == Strings.Get("gui.update.state.off") && after is null && fake.Calls == 5 && !updates.TimersRunning && context.UpdateNotice is null, updates.Mode + ", calls " + fake.Calls);
             await UpdateHandOffWalk(settings, fake, candidate).ConfigureAwait(true);
+            await UpdateButtonWalk(settings, fake, candidate).ConfigureAwait(true);
             Check("update: the walk went through the window's own controller with no real request", NoHttp(), HttpCounts());
+        }
+
+        /// <summary>
+        /// The update button (WP2), walked with the fake service and the window's own controller and page: 更新 in Notify downloads with a bar and a 取り消し that goes back to the offer with a sentence, a press that
+        /// the hand-off refuses (a recording, a UAC prompt, a running check, pcmi, another program, a folder that cannot be written to) says its own sentence and asks the runner for nothing, and a press that
+        /// passes asks the runner once and closes the window. The runner is a stand-in that only counts; the window is never closed.
+        /// </summary>
+        private async Task UpdateButtonWalk(SettingsPage settings, FakeUpdateService fake, UpdateCheck candidate)
+        {
+            var updates = context.Updates;
+            var found = candidate.Version!.Value;
+            var root = Path.Combine(Path.GetTempPath(), "pcmieru-smoke-button-" + Guid.NewGuid().ToString("N")[..8]);
+            var staged = new StagedUpdate
+            {
+                Folder = Path.Combine(root, "cache", "0123456789ab"),
+                Version = found.ToString(),
+                BuildId = candidate.Manifest!.BuildId,
+                Tag = found.Tag,
+                ManifestSha256 = new string('b', 64),
+            };
+            var facts = new UpdateIdleFacts(1000, false, false, false, false, RecordingActivity.Idle, false, false);
+            var holders = GateHolders.Clear;
+            var requests = 0;
+            var closes = 0;
+            var handOff = new UpdateHandOff(
+                () => updates.Allowed ? (updates.Mode, updates.Status().Staged) : (UpdateMode.Off, null),
+                () => facts,
+                () => holders,
+                (_, _) => ApplyHandOffResult.No(ApplyRefusal.NoAnswer, "the walk starts no runner"),
+                updates.SetDeferral,
+                () => closes++,
+                handOffPressed: (_, _) =>
+                {
+                    requests++;
+                    return ApplyHandOffResult.Yes;
+                },
+                closed: () => true,
+                applying: updates.BeginApplying);
+            var held = new TaskCompletionSource<UpdateStageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            const long Megabyte = 1048576;
+            try
+            {
+                updates.HandOffNow = handOff.TryNowAsync;
+                updates.ChooseMode(UpdateMode.Notify);
+                await updates.RefreshPlacement().ConfigureAwait(true);
+                fake.SetStatus(UpdateStatus.Empty);
+                fake.Answer = (_, _) => candidate;
+                var stagesBefore = fake.StageCalls;
+                await updates.CheckNowAsync().ConfigureAwait(true);
+                var offer = Strings.Format("gui.update.state.candidatebutton", Fmt.Dict(("version", found.ToString())));
+                Check("update: in Notify a found version is offered with 更新, which is on, and nothing was downloaded by itself", settings.UpdateApplyButton.Visible && settings.UpdateApplyButton.Enabled && settings.UpdateStatusText == offer && !settings.UpdateProgressBar.Visible && !settings.UpdateCancelButton.Visible && fake.StageCalls == stagesBefore, settings.UpdateStatusText + ", stages " + (fake.StageCalls - stagesBefore));
+
+                // --- 更新: the page says "downloading" with the size, a bar and 取り消し; the stage is held until the walk lets it go ---
+                fake.StageRun = async (progress, _, ct) =>
+                {
+                    progress?.Report(new StageProgress(StagePhase.Downloading, 0, 10 * Megabyte));
+                    progress?.Report(new StageProgress(StagePhase.Downloading, 4 * Megabyte, 10 * Megabyte));
+                    using var registration = ct.Register(() => held.TrySetResult(UpdateStageResult.Cancelled("the walk cancelled it")));
+                    return await held.Task.ConfigureAwait(false);
+                };
+                string Downloading() => Strings.Format("gui.update.state.downloading", Fmt.Dict(("version", found.ToString()), ("done", "4.0"), ("total", "10.0"), ("percent", "40")));
+                settings.UpdateApplyButton.PerformClick();
+                await Until(() => updates.Phase == UpdatePhase.Downloading && updates.Progress.Bytes == 4 * Megabyte, 4000).ConfigureAwait(true);
+                Check("update: 更新 shows the download with its size, a bar and 取り消し, and takes 更新 and 今すぐ確認 away", settings.UpdateStatusText == Downloading() && settings.UpdateProgressBar.Visible && settings.UpdateProgressBar.Fraction is { } share && Math.Abs(share - 0.4) < 0.001 && settings.UpdateCancelButton.Visible && settings.UpdateCancelButton.Enabled && !settings.UpdateApplyButton.Visible && !settings.UpdateCheckNowButton.Enabled && fake.LastStageIntent == StageIntent.UserPressed, settings.UpdateStatusText + ", intent " + fake.LastStageIntent);
+                await ShootUpdateSettings(settings, "downloading", expectedStatus: Downloading).ConfigureAwait(true);
+
+                // --- 取り消し: back to the offer, with a sentence that is not an error ---
+                settings.UpdateCancelButton.PerformClick();
+                await Until(() => updates.Pending.IsCompleted && !updates.Checking, 4000).ConfigureAwait(true);
+                var cancelled = Strings.Get("gui.update.state.cancelled");
+                Check("update: 取り消し goes back to the offer with its own sentence, no failure, no runner, and 更新 is on again", settings.UpdateStatusText == cancelled && settings.UpdateStatusTone == CellTone.Normal && updates.StageCancelled && updates.StageRefusal is null && settings.UpdateApplyButton.Visible && settings.UpdateApplyButton.Enabled && !settings.UpdateProgressBar.Visible && requests == 0, settings.UpdateStatusText + ", runner " + requests);
+                await ShootUpdateSettings(settings, "cancelled", expectedStatus: () => Strings.Get("gui.update.state.cancelled")).ConfigureAwait(true);
+
+                // --- the stage ends at once from here on; each press the hand-off refuses says its own sentence and the runner is asked for nothing ---
+                fake.StageRun = (progress, _, _) =>
+                {
+                    progress?.Report(new StageProgress(StagePhase.Downloading, 10 * Megabyte, 10 * Megabyte));
+                    progress?.Report(new StageProgress(StagePhase.Verifying, 10 * Megabyte, 10 * Megabyte));
+                    return Task.FromResult(UpdateStageResult.Done(staged, reused: false));
+                };
+                var refusals = new (UpdateNowRefusal Refusal, UpdateIdleFacts Facts, GateHolders Holders)[]
+                {
+                    (UpdateNowRefusal.Recording, facts with { Recording = RecordingActivity.Recording }, GateHolders.Clear),
+                    (UpdateNowRefusal.Uac, facts with { PendingUac = true }, GateHolders.Clear),
+                    (UpdateNowRefusal.Busy, facts with { Check = true }, GateHolders.Clear),
+                    (UpdateNowRefusal.Pcmi, facts, GateHolders.Pcmi),
+                    (UpdateNowRefusal.Other, facts, GateHolders.Other),
+                    (UpdateNowRefusal.Unknown, facts, GateHolders.Unknown),
+                    (UpdateNowRefusal.ReadOnly, facts, GateHolders.ReadOnly),
+                };
+                var idle = facts;
+                foreach (var (refusal, refusedFacts, refusedHolders) in refusals)
+                {
+                    facts = refusedFacts;
+                    holders = refusedHolders;
+                    settings.UpdateApplyButton.PerformClick();
+                    await Until(() => updates.Pending.IsCompleted && updates.NowRefusal == refusal, 4000).ConfigureAwait(true);
+                    var said = Strings.Get("gui.update.now." + refusal.ToString().ToLowerInvariant());
+                    Check($"update: a press that the hand-off refuses ({refusal}) says its own sentence, asks the runner for nothing and leaves 更新 on", settings.UpdateStatusText == said && settings.UpdateStatusTone == CellTone.Warning && requests == 0 && closes == 0 && updates.Phase == UpdatePhase.Staged && settings.UpdateApplyButton.Enabled, settings.UpdateStatusText + ", runner " + requests);
+                }
+
+                // --- a folder that cannot take a swap: 更新 is off and says why ---
+                fake.Placement = new Placement(PlacementKind.ReadOnly, "sample");
+                await updates.RefreshPlacement().ConfigureAwait(true);
+                Check("update: an install that cannot be written to turns 更新 off and says why under it", settings.UpdateApplyButton.Visible && !settings.UpdateApplyButton.Enabled && settings.UpdateApplyReasonText == Strings.Get("gui.update.now.readonly"), settings.UpdateApplyReasonText);
+                fake.Placement = new Placement(PlacementKind.CanSwap, "sample");
+                await updates.RefreshPlacement().ConfigureAwait(true);
+
+                // --- the press that passes: the runner is asked once, the window is closed once and the page says "applying" ---
+                facts = idle;
+                holders = GateHolders.Clear;
+                settings.UpdateApplyButton.PerformClick();
+                await Until(() => updates.Pending.IsCompleted && updates.Phase == UpdatePhase.Applying, 4000).ConfigureAwait(true);
+                Check("update: 更新 with nothing in the way asks the runner once, closes the window once and the page says it is applying", requests == 1 && closes == 1 && updates.Phase == UpdatePhase.Applying && settings.UpdateStatusText == Strings.Get("gui.update.state.applying") && !settings.UpdateApplyButton.Enabled && updates.NowRefusal is null, settings.UpdateStatusText + ", runner " + requests + ", close " + closes);
+            }
+            finally
+            {
+                updates.HandOffNow = null;
+                fake.StageRun = null;
+                fake.SetStatus(UpdateStatus.Empty);
+                fake.Placement = new Placement(PlacementKind.CanSwap, "sample");
+                fake.Answer = static (_, _) => UpdateCheck.NoCandidate(fetched: true);
+                updates.SetDeferral(null);
+                updates.ChooseMode(UpdateMode.Ask);
+            }
         }
 
         /// <summary>
