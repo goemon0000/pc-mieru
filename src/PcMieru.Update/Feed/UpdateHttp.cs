@@ -27,20 +27,32 @@ public sealed class UpdateHttp : IFeedTransport
     /// <summary>How long one small asset may take, all hops together.</summary>
     public static readonly TimeSpan AssetTimeout = TimeSpan.FromSeconds(60);
 
-    /// <summary>How long the zip may take, all hops together (a few tens of MB on a slow line).</summary>
-    public static readonly TimeSpan ZipTimeout = TimeSpan.FromMinutes(15);
+    /// <summary>
+    /// How long the zip may take in all, hops included. It is a cap and not the thing that ends a slow download (that is <see cref="ZipStallTimeout"/>): since the person can cancel a download
+    /// it is two hours, enough for a slow line (82 MB at 91 KB/s, which the old 15 minutes could never finish).
+    /// </summary>
+    public static readonly TimeSpan ZipTimeout = TimeSpan.FromHours(2);
+
+    /// <summary>How long the zip may go without one byte arriving (the request and its redirects count too) before the download is given up as "no answer in time".</summary>
+    public static readonly TimeSpan ZipStallTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>The least time between two progress reports of a download (a final one is sent when the body is complete).</summary>
+    public static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(200);
 
     private readonly HttpClient _client;
     private readonly string _userAgent;
     private readonly TimeSpan _apiTimeout;
     private readonly TimeSpan _assetTimeout;
     private readonly TimeSpan _zipTimeout;
+    private readonly TimeSpan _zipStallTimeout;
     private readonly TimeProvider _clock;
 
     /// <param name="version">The running version ("0.5.0"): the User-Agent is "PCMieru/0.5.0".</param>
     /// <param name="handler">A handler of the caller's own (a test's fake); null makes <see cref="CreateDefaultHandler"/>. It is disposed with this object.</param>
-    /// <param name="clock">What "now" is for the date form of Retry-After (a date minus now). The service passes its own clock; a test passes a fixed one and asserts exactly.</param>
-    public UpdateHttp(string version, HttpMessageHandler? handler = null, TimeSpan? apiTimeout = null, TimeSpan? assetTimeout = null, TimeProvider? clock = null, TimeSpan? zipTimeout = null)
+    /// <param name="clock">What "now" is for the date form of Retry-After (a date minus now), and the time source of the zip's two limits and of the progress interval (its timers and its timestamp). The service passes its own clock; a test passes a manual one and asserts exactly, with no real wait.</param>
+    /// <param name="zipTimeout">The overall cap of the zip (default <see cref="ZipTimeout"/>).</param>
+    /// <param name="zipStallTimeout">How long the zip may go without a byte (default <see cref="ZipStallTimeout"/>).</param>
+    public UpdateHttp(string version, HttpMessageHandler? handler = null, TimeSpan? apiTimeout = null, TimeSpan? assetTimeout = null, TimeProvider? clock = null, TimeSpan? zipTimeout = null, TimeSpan? zipStallTimeout = null)
     {
         // The timeouts are per request, kept by this class (a linked token); the client's own timeout is off so that a body being read is not cut by it.
         _client = new HttpClient(handler ?? CreateDefaultHandler(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
@@ -48,6 +60,7 @@ public sealed class UpdateHttp : IFeedTransport
         _apiTimeout = apiTimeout ?? ApiTimeout;
         _assetTimeout = assetTimeout ?? AssetTimeout;
         _zipTimeout = zipTimeout ?? ZipTimeout;
+        _zipStallTimeout = zipStallTimeout ?? ZipStallTimeout;
         _clock = clock ?? TimeProvider.System;
         FeedTraffic.CountClient();
     }
@@ -118,7 +131,7 @@ public sealed class UpdateHttp : IFeedTransport
         }
     }
 
-    public async Task<AssetDownload> DownloadAssetAsync(Uri url, long declaredSize, long maxBytes, Stream destination, CancellationToken ct)
+    public async Task<AssetDownload> DownloadAssetAsync(Uri url, long declaredSize, long maxBytes, Stream destination, CancellationToken ct, IProgress<long>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(destination);
@@ -134,8 +147,10 @@ public sealed class UpdateHttp : IFeedTransport
             throw new UpdateHttpException(UpdateRefusal.AssetTooLarge, $"the release says the file is {declaredSize} bytes, over {maxBytes}");
         }
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(_zipTimeout);
+        // Two limits, both on this object's clock: the overall cap, and "no byte for a while" (re-armed by every read that returns bytes; the request and its redirects are inside it too).
+        using var overall = new CancellationTokenSource(_zipTimeout, _clock);
+        using var stall = new CancellationTokenSource(_zipStallTimeout, _clock);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, overall.Token, stall.Token);
         try
         {
             using var response = await SendFollowingAsync(url, "application/octet-stream", u => UpdateEndpoints.IsAllowedDownloadHop(u, url), cts.Token).ConfigureAwait(false);
@@ -148,6 +163,8 @@ public sealed class UpdateHttp : IFeedTransport
             using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
             var chunk = new byte[80 * 1024];
             long total = 0;
+            long lastReported = -1;
+            var lastStamp = _clock.GetTimestamp();
             int read;
             while ((read = await stream.ReadAsync(chunk, cts.Token).ConfigureAwait(false)) > 0)
             {
@@ -159,6 +176,23 @@ public sealed class UpdateHttp : IFeedTransport
 
                 hash.AppendData(chunk, 0, read);
                 await WriteAsync(destination, chunk.AsMemory(0, read), cts.Token).ConfigureAwait(false);
+                stall.CancelAfter(_zipStallTimeout); // a byte arrived: the stall clock starts again
+
+                if (progress is not null)
+                {
+                    var stamp = _clock.GetTimestamp();
+                    if (_clock.GetElapsedTime(lastStamp, stamp) >= ProgressInterval)
+                    {
+                        progress.Report(total);
+                        lastReported = total;
+                        lastStamp = stamp;
+                    }
+                }
+            }
+
+            if (progress is not null && total != lastReported)
+            {
+                progress.Report(total); // the body is complete: the last number is always the whole of it
             }
 
             try

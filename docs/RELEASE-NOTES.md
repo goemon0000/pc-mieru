@@ -4,6 +4,58 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.1
+
+0.8.0 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。自動更新まわりの変更の版です。
+
+**更新の画面を、進み具合が見えて、1 回の操作で終わるものにしました。**
+
+- 「今すぐ確認」で新しい版が見つかると、画面がすぐ「ダウンロード中」に変わります。「確認しています…」とは別の状態です。ダウンロードは、受け取った量と全体（MB）と割合を出し、「取り消し」を押せます。続けて、ダウンロードした版を確かめる表示、準備できた表示、入れ替え中の表示に進みます。
+- 取り消した版は、その版については 24 時間は自動で取り直しません。「更新」を押せば、すぐやり直せます。
+- ダウンロードは、60 秒のあいだ 1 バイトも進まなければ止め、全体で 2 時間を上限にしました（以前は 15 分の上限で、遅い回線では終わりませんでした）。
+- 「更新」を押すと、ダウンロード → 検証 → PCミエルを閉じる → 入れ替え → 新しい版の起動まで、続けて進みます。これまでの「画面を開いたまま 60 秒、何も押さずに待つ」の待ちはありません。SHA-256 と manifest の検査は、これまでどおりです。
+- 次のときは始めずに、理由を日本語の文で更新ページに出します: 記録中、管理者の確認（UAC）待ち、点検・診断レポートの実行中、ほかのアプリや別の PCミエルがファイルを使っている、読み取り専用の置き場、ほか。
+- 更新の設定が「通知だけ」のときでも、「更新」を押せば入れ替えます（押したことが同意になります）。設定が「オフ」「確認してから」のときは、これまでどおり自動では入れ替えません。
+- 起動したとき、前に受け取って準備済みの新しい版が残っていて、設定が「自動」なら、メインの窓を出す前に入れ替えます（小さな窓に「新しい版に入れ替えています…」と出ます）。入れ替えられなければ、そのまま通常に起動し、更新ページに理由を出します。
+- 管理者として開いている窓でも、「更新」で入れ替えられます。昇格した窓は受け取りも入れ替えもせず、エクスプローラー経由で通常の権限の `PCMieru.exe --update-now <pid>` を起動して、その側が行います。起動できなかったときは、できなかったことと、管理者として開く設定をオフにする手順を文で出します。詳しくは `docs/ADMIN.md` の「管理者で開いたままの更新」。
+- 起動時の入れ替えで失敗が続いても、1 時間 → 6 時間 → 止める（3 回）の既存の歯止めが効きます。
+
+**確かめていないこと・限界**
+
+- **実機での確認は、いまのところ何もしていません。** 次は試験（模擬の部品）では確かめましたが、実際の PC では動かしていません: エクスプローラーに通常権限で起動してもらう経路（COM）、昇格した窓の pid を通常権限から待てるか、起動時の入れ替えが 100 ミリ秒未満という目標（測っていません）、実際の入れ替えと再起動の通し、小さな窓の見え方（DPI を含む）。手順は `docs/ADMIN.md` の手順 C と `tools/update-elev-trial.ps1` に書きましたが、走らせていません。
+- 「常に管理者で起動する」をオンにしている PC では、0.8.0 から 0.8.1 へは自動では上がりません（0.8.0 の窓は昇格していて、受け取りも入れ替えもしないため）。いったん手で入れ替える必要があります。0.8.1 以降は、上の経路で入れ替わります。
+- 管理者として開いている窓の「更新」は、窓を閉じたあとに別のプロセスが取り直すため、窓が閉じてから新しい版が起動するまで、これまでより少し長くかかります。UAC が切ってある PC や、エクスプローラー自身が管理者の PC では、この経路は使えず、文で知らせるだけです。
+- 同じユーザーのほかのプログラムは、`PCMieru.exe --update-now <pid>` を直接呼べます。その場合は「本人が押した」更新として扱われます。権限は上がらず、対象は検証済みの公式の版だけです（同じユーザーは `gui.ini` も書けます）。`docs/ADMIN.md` に書きました。
+- 更新のファイルの大きさ（約 82 MB・292 ファイル）は変えていません。1 つの版で変わるファイルは 20 ファイルほど（約 11 MB）と測りましたが、変わった分だけを配る方式は、次以降の版で別に設計します。
+- 版の付かない「覚えている文」（更新の設定が選ばれていない、など）は、次に「更新」を押すまで更新ページに残ります。
+- 伏せ字・言語の下準備の限りは、0.8.0 の記載のままです。
+
+### English
+
+Includes the changes of 0.8.0. **No new language ships in this version** (Japanese and English only). This is a version of changes to the automatic update.
+
+**The update screen now shows progress and finishes in one action.**
+
+- When "Check now" finds a new version, the screen switches to "Downloading" at once. This is a state separate from "Checking…". The download shows the amount received and the total (MB) and a percentage, with a Cancel button. It then goes on to the display for checking the downloaded version, the ready display and the switching display.
+- A version that was cancelled is not fetched again automatically for 24 hours. Pressing Update starts it again at once.
+- The download is stopped when not one byte arrives for 60 seconds, with 2 hours as the overall limit (the old limit was 15 minutes, which a slow line could not meet).
+- Pressing Update now runs download → verify → close PC Mieru → swap → start the new version in one go. The old wait of 60 seconds with the window open and nothing pressed is gone. The SHA-256 and manifest checks are as before.
+- In these cases it does not start, and says why in a plain sentence on the update page: a recording is running, an action is waiting for administrator approval (UAC), a check or a diagnostic report is running, another app or another PC Mieru is using the files, a read-only location, and others.
+- Even when the update setting is "notify only", pressing Update switches over (the press is the consent). With "off" or "ask first" it still does not switch by itself, as before.
+- At startup, if a version that was fetched and prepared earlier is left over and the setting is "automatic", it is switched in before the main window opens (a small window says "Switching to the new version…"). If it cannot be switched, PC Mieru starts normally and the update page says why.
+- A window that is open as administrator can also update with Update. The elevated window neither fetches nor swaps; it asks Explorer to start `PCMieru.exe --update-now <pid>` with normal rights, and that side does the work. If it could not start, the page says so and shows how to turn off the always-as-administrator setting. See "Updating while open as administrator" in `docs/ADMIN.md`.
+- If the startup swap keeps failing, the existing brakes still apply: 1 hour → 6 hours → stop (3 tries).
+
+**What was not checked, and limits**
+
+- **Nothing has been checked on a real machine so far.** These were checked in tests (with fake parts) but not run on an actual PC: the path that has Explorer start the process with normal rights (COM), whether normal rights can wait on the elevated window's pid, the target of under 100 ms for the startup swap (not measured), a real swap and restart end to end, and how the small window looks (including DPI). The steps are written as procedure C in `docs/ADMIN.md` and in `tools/update-elev-trial.ps1`, but were not run.
+- On a PC with "Always start as administrator" on, 0.8.0 does not update itself to 0.8.1 (the 0.8.0 window is elevated and neither fetches nor swaps). It has to be replaced by hand once. From 0.8.1 on, the path above applies.
+- Update from a window open as administrator takes a little longer than before between the window closing and the new version starting, because another process fetches again after the window closes. On a PC with UAC turned off, or where Explorer itself runs as administrator, this path cannot be used and only a sentence says so.
+- Another program of the same user can call `PCMieru.exe --update-now <pid>` directly. That is treated as an update the person pressed. Rights do not go up, and only a verified official version can be installed (the same user can also write `gui.ini`). This is written in `docs/ADMIN.md`.
+- The size of the update (about 82 MB, 292 files) is unchanged. About 20 files (about 11 MB) change in one version (measured); a way to ship only the changed part will be designed separately in a later version.
+- A remembered sentence that carries no version (for example "no update setting chosen") stays on the update page until the next press of Update.
+- The limits of redaction and the language preparation stay as written for 0.8.0.
+
 ## 0.8.0
 
 0.7.9 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。多くの言語に対応するための下準備と、伏せ字（Redactor）の穴をふさぐ変更の版です。

@@ -34,8 +34,18 @@ public sealed class HandOffOptions
 /// </summary>
 public static class GuiHandOff
 {
-    public static ApplyHandOffResult Run(string installFolder, StagedUpdate staged, HandOffOptions? options = null, string? attemptId = null)
+    /// <summary>
+    /// Hands <paramref name="staged"/> to the runner. <paramref name="userPressed"/> is true when the person pressed the update button: it sends the 8th field (<see cref="ApplyMessage.UserPressed"/>), which is
+    /// what lets a runner in <c>update.mode=notify</c> accept; it needs <paramref name="attemptId"/> (the field travels after it), and without one nothing is started and the answer is
+    /// <see cref="ApplyRefusal.BadMessage"/>. A runner that does not know the field answers <see cref="ApplyRefusal.BadMessage"/> too.
+    /// </summary>
+    public static ApplyHandOffResult Run(string installFolder, StagedUpdate staged, HandOffOptions? options = null, string? attemptId = null, bool userPressed = false)
     {
+        if (userPressed && attemptId is null)
+        {
+            return ApplyHandOffResult.No(ApplyRefusal.BadMessage, "a pressed update is handed over with its attempt id");
+        }
+
         options ??= new HandOffOptions();
         var ready = options.Prepare(installFolder);
         if (!ready.IsReady)
@@ -73,7 +83,7 @@ public static class GuiHandOff
             child.Dispose(); // not a job: the runner outlives this program on purpose; only our handle to it is let go
             channel = new PipeChannel(server);
             server = new SafeFileHandle();
-            var message = ApplyMessage.Of(staged) with { AttemptId = attemptId };
+            var message = ApplyMessage.Of(staged) with { AttemptId = attemptId, UserPressed = userPressed };
             if (!channel.Send(message.ToLine()))
             {
                 return ApplyHandOffResult.No(ApplyRefusal.NoAnswer, "the runner closed the pipe");

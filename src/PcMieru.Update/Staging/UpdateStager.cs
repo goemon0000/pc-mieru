@@ -32,9 +32,12 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
     internal const long SpaceMargin = 32L * 1024 * 1024;
 
     /// <param name="installed">What is installed now (the record, or the install's own manifest); null when it cannot be read, and then every program file is looked at.</param>
-    public async Task<StageRun> RunAsync(ValidatedRelease release, string stateFolder, string localFolder, InstalledRecord? installed, string tx, CancellationToken ct)
+    /// <param name="progress">Told <see cref="StagePhase.Downloading"/> with the bytes that arrived (0 first, the whole zip last), then <see cref="StagePhase.Verifying"/> once the zip is whole. Called on the thread that reads the download.</param>
+    public async Task<StageRun> RunAsync(ValidatedRelease release, string stateFolder, string localFolder, InstalledRecord? installed, string tx, CancellationToken ct, IProgress<StageProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(release);
+        // A report is a courtesy to the screen: whatever the listener throws must not take the download down.
+        progress = progress is null ? null : new GuardedProgress(progress);
         if (!TxPaths.IsValidTx(tx))
         {
             throw new ArgumentException("not a transaction id", nameof(tx));
@@ -75,7 +78,7 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
                 return StageRun.Fail(UpdateRefusal.StageFailed, "the stage path could not be opened safely");
             }
 
-            var run = await StageAsync(release, folder, installed, ct).ConfigureAwait(false);
+            var run = await StageAsync(release, folder, installed, ct, progress).ConfigureAwait(false);
             if (run.Staged is not { } staged)
             {
                 return run;
@@ -104,7 +107,7 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
         }
     }
 
-    private async Task<StageRun> StageAsync(ValidatedRelease release, string folder, InstalledRecord? installed, CancellationToken ct)
+    private async Task<StageRun> StageAsync(ValidatedRelease release, string folder, InstalledRecord? installed, CancellationToken ct, IProgress<StageProgress>? progress)
     {
         // The two small files and the numbers must be what the check made them (a ValidatedRelease is built in one place, but a stage does not rest on that).
         if (!string.Equals(Sha256Of(release.HashListBytes), release.HashListSha256, StringComparison.Ordinal)
@@ -139,13 +142,18 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
         {
             await using (var destination = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 80 * 1024, FileOptions.Asynchronous))
             {
-                download = await transport.DownloadAssetAsync(release.ZipUrl, release.ZipDeclaredBytes, limits.ZipBytes, destination, ct).ConfigureAwait(false);
+                progress?.Report(new StageProgress(StagePhase.Downloading, 0, release.ZipDeclaredBytes));
+                var forward = progress is null ? null : new DownloadForward(progress, release.ZipDeclaredBytes);
+                download = await transport.DownloadAssetAsync(release.ZipUrl, release.ZipDeclaredBytes, limits.ZipBytes, destination, ct, forward).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return StageRun.Fail(UpdateRefusal.StageFailed, "the download could not be written: " + ex.Message);
         }
+
+        // The zip is whole: from here the time goes on hashing, unpacking and signatures, not on the network.
+        progress?.Report(new StageProgress(StagePhase.Verifying, download.Bytes, release.ZipDeclaredBytes));
 
         if (!string.Equals(download.Sha256, release.ZipSha256, StringComparison.Ordinal)
             || !ReleaseParser.DigestAgrees(release.ZipApiDigest, download.Sha256))
@@ -251,6 +259,28 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
         }
 
         return null;
+    }
+
+    /// <summary>Passes the reports on and swallows what the listener throws (a screen part touched from the wrong thread, a closed window).</summary>
+    private sealed class GuardedProgress(IProgress<StageProgress> target) : IProgress<StageProgress>
+    {
+        public void Report(StageProgress value)
+        {
+            try
+            {
+                target.Report(value);
+            }
+            catch (Exception)
+            {
+                // the download does not depend on who is listening
+            }
+        }
+    }
+
+    /// <summary>Turns the transport's byte count into a <see cref="StageProgress"/>, on the spot (not posted: the order of the reports is the order of the bytes).</summary>
+    private sealed class DownloadForward(IProgress<StageProgress> target, long total) : IProgress<long>
+    {
+        public void Report(long value) => target.Report(new StageProgress(StagePhase.Downloading, value, total));
     }
 
     private static void WriteNew(string path, byte[] bytes)

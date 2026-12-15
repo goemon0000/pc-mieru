@@ -508,20 +508,12 @@ internal sealed class MainForm : Form
                 || PageById("diagnose") is DiagnosePage { IsRunning: true },
                 // The window's recording (DESIGN-B §8): starting, recording and stopping all hold the hand-off back.
                 UpdateHandOff.ActivityOf(_context.Recording.Phase), _context.PendingUac, ProcessElevation.IsElevated()),
-            () =>
-            {
-                if (!InstallPlacement.Check(install).CanSwap)
-                {
-                    return GateHolders.ReadOnly;
-                }
-
-                var holders = RestartManager.ReadHolders(gateFile);
-                var own = _context.Services.OwnedChildPids();
-                own.Add(Environment.ProcessId);
-                return RestartManager.Classify(holders, own);
-            },
+            UpdateHandOff.RealHoldersReader(install, gateFile, _context.Services.OwnedChildPids),
             (stage, id) => GuiHandOff.Run(install, stage, attemptId: id), updates.SetDeferral, Close,
-            attempts: updates.HandOffService, failure: updates.SetHandOffFailure);
+            attempts: updates.HandOffService, failure: updates.SetHandOffFailure,
+            handOffPressed: (stage, id) => HandOffPressed(install, updates, stage, id), elevated: UnelevatedUpdateStarter.Real(), closed: () => IsDisposed, applying: updates.BeginApplying);
+        updates.HandOffNow = handOff.TryNowAsync;
+        updates.IsElevated = ProcessElevation.IsElevated;
 
         _handOffTimer = new System.Windows.Forms.Timer { Interval = 5_000 };
         _handOffTimer.Tick += async (_, _) => await handOff.TryAsync().ConfigureAwait(true);
@@ -530,6 +522,15 @@ internal sealed class MainForm : Form
         _syncHandOffTimer();
         _ = handOff.TryAsync(reconcileOnly: true); // reconcile the previous run before the first timer tick
     }
+
+    /// <summary>
+    /// The update button's hand-off. The runner reads the mode from gui.ini (a press is accepted in Notify and Automatic), so the choice is written to the file first: a choice that lives only in memory would be
+    /// refused as "not automatic", which looks like a button that does nothing. A write that fails is said as that refusal, with the reason.
+    /// </summary>
+    private ApplyHandOffResult HandOffPressed(string install, UpdateController updates, StagedUpdate stage, string? attemptId) =>
+        _context.Settings.TrySaveUpdateMode(updates.Mode)
+            ? GuiHandOff.Run(install, stage, attemptId: attemptId, userPressed: true)
+            : new ApplyHandOffResult(false, ApplyRefusal.NotAutomatic, "gui.ini could not be written");
 
     private static bool HasOpenMenu(Control control) =>
         control.ContextMenuStrip is { Visible: true } || control is ComboBox { DroppedDown: true }

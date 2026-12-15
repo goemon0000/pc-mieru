@@ -33,9 +33,21 @@ English follows the Japanese part (see "English" below).
 - 「別の管理者アカウントの資格情報」で昇格する構成では、環境変数が引き継がれない・`%LOCALAPPDATA%` が別になる。それでも子は昇格済みなので開き直しにはならない（印が無くても「昇格済み」で止まる）。ただし子は別のユーザーとして動くので、設定・履歴はそのユーザーのもの（下の「罠」）。
 - **IFEO 経路の昇格**: タスク マネージャーを IFEO で PCミエルに差し替えている場合、本物の Taskmgr.exe が自分を昇格して起こすと、その起動が差し替えられて PCミエルが昇格・親が Taskmgr.exe で動く（これは今までどおり `TaskManagerHandOff` が本物のタスク マネージャーへ渡す）。今回の設定は、その手前の「通常の権限で始まった PCミエル」だけを開き直す。ボタンで本物の Taskmgr を起こすとき、昇格済みなら引き渡しの印（`taskmgr-handoff.txt`）は書かない（書くと、その後の別の起動を引き渡してしまう）。
 
+### 管理者で開いたままの更新（0.8.1・更新ボタンの昇格経路）
+
+昇格した窓の更新は、**昇格したプロセスが更新を行わない**形にした。昇格した窓で「更新」を押すと、この窓は自分では確認も取得も入れ替えもせず、**エクスプローラー経由で通常の権限の自分自身を起動**し（COM。`UnelevatedStart.cs`。昇格した窓が自分の子として起動すると昇格を引き継ぐので、デスクトップのシェルに起動を頼む）、起動した補助（`PCMieru.exe --update-now <この窓のpid>`）が、この窓が閉じるのを待ってから、通常の窓の「更新」ボタンと同じ手順（確認→取得→引き渡し。`user` 付き）を行う。**更新のために昇格したプロセスが新たに書く物・実行する物は無い**（確認・取得・stage・引き渡し・入れ替えは昇格したプロセスでは行わない）。`I\PCMieru.exe` を自分では起動しない（起動するのはエクスプローラーだけで、整合性レベルは中）。ただし、昇格した窓が更新とは別に**今までしている動作**は変えていない: 閉じるときの `gui.ini` の保存、確認（`CheckAsync`）による `state.json`・`check.lock` の書き込みと `state.json` の読み取り。このほか「更新」を押したときは、窓を閉じる**前**に、インストール先のファイルを持っている他のプロセスを読む（Restart Manager。Restart Manager のセッション（HKCU の一時キー）の他は読むだけ。インストール先に試験ファイルを作る「書き込めるか」の確認は、昇格した窓では行わない。持っていれば、読めないときも、閉じずに文を出す）。ランナーの「昇格していれば入れ替えない」拒否（`SwapExit.Elevated`）と、昇格した窓の取得・引き渡しの拒否は、そのままにしてある。
+
+- **エクスプローラーに頼めなかったとき**: シェルが無い・届かない・失敗した・15 秒で答えなかったときは、何も閉じず、更新も入れ替えも起きない。頼み始める前に 15 秒が過ぎれば、そのあとで起動を頼むことはしない。頼み始めたあとは最長 30 秒待つ（それでも終わらなければ「できなかった」と言う）。遅れて補助が起動しても、補助は親が閉じるまで 60 秒待ち、閉じなければ何も更新せず終わる（この窓は閉じていないので、二つ目の窓は出ない）。更新ページに「管理者として開いているため、ふつうの権限で更新を始めようとしましたが、できませんでした。PCミエルを閉じて、ふつうの権限で開き直してから「更新」を押してください。…」の文（`gui.update.now.elevatednoshell`）を出す。
+- **補助が通常の権限でないと分かったとき**（シェル自体が昇格している構成）: 補助は何も確認せず、`state.json` にも何も書かず、この窓（親）が閉じるのを待ってから（上限は 60 秒。待ち切れなくても従来どおり）通常どおり窓を開く。ただし開いた窓へ `elevatednoshell` の文を**メモリの中だけ**で渡し、更新ページに出す（次の「更新」の押下で消える。どこにも書かない）。
+- **窓が閉じない・補助が途中で止まったとき**: 補助は、この窓が 60 秒以内に閉じなければ、小さな窓に「管理者として開いている PCミエルが閉じきらなかったため、更新しませんでした…」（`gui.update.helper.parentopen`）を数秒出す。そのあとで窓が閉じていれば通常どおり起動し、まだ開いていれば理由を `state.json` に 1 つ残して終わる（二つ目の窓は出さない。その文は、まだ開いている昇格した窓の更新ページにも出る）。待っている最中の取り消しは更新をやめるだけで、補助はこの窓が閉じるのをそのまま待ち、閉じたら通常どおり起動する（PCミエルが何も開かないまま終わらない）。途中で断られた・失敗した理由は `state.json` に 1 つだけ残り、次に通常の権限で開いたときの更新ページに文として出る（次の「更新」の押下か、その版が入ったときに消える）。
+- **補助に渡される番号は、ただの番号**: 補助は `--update-now <pid>` の `pid` を信用して待つが、確かめられるのは「その番号の生きているプロセスの実行ファイルが自分と同じか」だけ。別のプログラムの番号なら、待たず、更新もせず、通常どおり起動する（`NotParent`。理由の文は一般の失敗）。存在しない番号（`OpenProcess` が 87）は、正当な早い終了と区別できないので「もう終わっている」として先へ進む。**同じユーザーのプロセスは `--update-now` を直接起動できる**ので、偽の番号で同意の待ちを飛ばすことはできる。その場合は「本人が押した」更新として動く。権限は上がらない（補助は同じユーザーの通常の権限で動き、入れ替えはランナーが従来どおり検証済みの公式リリースの sha256 と manifest だけを対象にする）。同じユーザーは `gui.ini` も書けるので、これは新しい穴ではなく、設定を書ける者ができることの範囲に収まる。
+- 補助の小さな窓には、待っている・確認・取得・検証・入れ替え中の文が出る。取得の途中まではキャンセルできる。引き渡しに入ってからは取り消せない。
+- **起動時の自動の入れ替え**: 設定が「自動」で、取得済みの新しい版があるときは、通常の権限で起動した PCミエルが、窓を開く**前**に引き渡す（`Program.Main` の `AdminRelaunch.RunAtStart` の前。小さな窓に「新しい版 X に入れ替えています…」を出す）。昇格済みの起動・スモーク・`--measure`・`--fakes`・タスク マネージャー経路・補助から落ちてきた起動では行わない。ほかの PCミエルや別のプログラムがインストール先のファイルを持っているとき、待ちの時間（1 時間・6 時間）の最中、引き渡しが断られたとき・遅いとき・例外のときは、通常どおり起動する（断られた理由は更新ページに出る）。
+
 ### 罠（はまりやすい点）
 
 - **設定をオンのままにすると、毎回昇格した窓になる**。自動更新と更新の回復ができなくなる。更新するときはオフにするか、一時回避（`set PCMI_ADMIN_RELAUNCH=1`）で通常の権限で開く。
+- **`admin.always=1` の PC は、0.8.0 から 0.8.1 へは自動では更新されない**。0.8.0 にはこの起動時の引き渡しも補助も無く、0.8.0 は毎回昇格して開き直す（昇格した窓は入れ替えを頼まれても断る）ので、自動の入れ替えが働かない。**一度だけ**、設定をオフにするか `set PCMI_ADMIN_RELAUNCH=1` で通常の権限で開いて更新するか、手で 0.8.1 を入れる。0.8.1 に入ってからは、管理者で開いたままでも「更新」ボタンが上の経路で更新する。
 - **`gui.ini` は起動したユーザーのもの**（`%LOCALAPPDATA%\PCMieru\gui.ini`）。標準ユーザーが別の管理者アカウントの資格情報で昇格すると、昇格した窓は**その管理者ユーザー**の `gui.ini`・履歴・設定を使う。標準ユーザー側でオンにした設定は、その管理者側には無い（既定はオフ）ので、昇格した窓の設定ページは別のユーザーの状態を見せる。設定をオフに戻すときは、どのユーザーの `gui.ini` かを確かめてから `admin.always=0` にする。
 - **二重に起動すると UAC が 2 回出ることがある**: 最初の UAC に答える前に 2 度目を起動しても、30 秒以内なら 2 度目は印ファイルを見て開き直さず、通常の権限の窓になる（UAC は 1 回）。30 秒を過ぎても答えていなければ、2 度目も UAC を出す。直さない（仕様）。
 - **昇格済みの既存の窓への前面化は未確認**: 非昇格の起動が、昇格済みの PCミエルの窓を前面へ出せるかは、実機で確かめていない（下の手順 B）。
@@ -134,6 +146,19 @@ Windows 11 10.0.26300、0.7.4 の `pcmi.exe`。通常の PowerShell と管理者
 
 IFEO を設定してある状態で Ctrl+Shift+Esc。窓が 1 つ。すでに PCミエルの窓があれば、UAC も新しい窓も出ず、既存の窓が前に出る（出ないときはタスクバーが点滅する）。
 
+**手順 C: 管理者の窓からの更新・起動時の入れ替え（0.8.1・未実施）**
+
+実機でまだ流していない。専用の PC（または戻せる状態）で、0.8.1 を入れた PCミエルと、それより新しい版が出ている状態で行う。毎回、前後に読み取り専用の `.\tools\update-elev-trial.ps1`（昇格しない・何も書かない）を通常の PowerShell で流し、出力を残す。
+
+1. **管理者の窓から更新**: 設定の「更新の確認」を通知か自動にし、「常に管理者で起動する」をオンにして起動（UAC は「はい」）。更新ページで「更新」を押す。期待: 小さな窓（待っている→確認→取得→検証→入れ替え中）が出て、管理者の窓が閉じ、新しい版が**通常の権限**（スクリプトの token が normal）で開く。管理者のプロセスが `I\PCMieru.exe` の親になっていないこと（補助の親は explorer.exe）。
+2. **エクスプローラーに頼めない**: エクスプローラーを終了した状態（タスク マネージャーの新しいタスクで再起動できるようにしておく）で、管理者の窓から「更新」。期待: 何も閉じず、`elevatednoshell` の文が出て、更新も入れ替えも起きない。
+3. **補助の取り消し**: 1 の途中の取得中に小さな窓の取り消しを押す。期待: 通常の窓が開き、更新は入らない。引き渡しに入ってからは取り消しが効かない。
+4. **起動時の自動の入れ替え**: 設定を「自動」にして、取得済みの新しい版がある状態で通常の権限で起動。期待: 窓が開く前に「新しい版 X に入れ替えています…」が出て、新しい版で開く。ほかの PCミエルが開いている・録画中のときは普段どおり起動し、更新ページに理由が出る。
+5. **0.8.0 は更新されない**: `admin.always=1` の 0.8.0 は 0.8.1 へ自動では上がらない（上の「罠」）。確認だけで、手で入れる。
+6. 各段で `state.json` の `LastUserUpdateRefusal` が、断られたときだけ入り、次の「更新」の押下か、その版の導入で消えること。
+
+昇格したプロセスが更新のために新たに書く物・実行する物が無いことは、コードの読みと上の観察（プロセスの親・token）でだけ見る（昇格した窓が元から行う `gui.ini` の保存・`state.json`／`check.lock` の書き込みは、この確認の対象外）。
+
 ## English
 
 ### What this is
@@ -166,9 +191,21 @@ The optional setting "Always start as administrator" (default off) and the surve
 - If a different administrator account's credentials are used to elevate, the environment may not be inherited and `%LOCALAPPDATA%` is another one. The child is elevated in that case anyway, so it does not relaunch (it stops on "elevated", not on a mark). But it then runs as that other user, with that user's settings and history (see "Traps").
 - **Elevation through the IFEO route**: when Task Manager is replaced by PC Mieru through IFEO and the real Taskmgr.exe elevates itself, that start is hijacked and PC Mieru runs elevated with Taskmgr.exe as its parent (`TaskManagerHandOff` hands it to the real Task Manager, as before). This setting relaunches only the step before: a PC Mieru that began with normal rights. When the button starts the real Taskmgr while already elevated, it does not write the hand-off marker (`taskmgr-handoff.txt`), because that marker would hand off a later, unrelated start.
 
+### Updating from an administrator window (0.8.1, the elevated route of the Update button)
+
+An elevated window does not do the update itself. Pressing Update in an elevated window makes **no check, no download and no swap in that process**: it asks **explorer to start a non-elevated copy of the program** (COM, `UnelevatedStart.cs`; a child started by an elevated window inherits the elevation, so the desktop shell is asked to start it), and that helper (`PCMieru.exe --update-now <pid of this window>`) waits for this window to end and then does what the Update button of a normal window does (check, stage, hand-off with `user`). **Nothing new is written or run by the elevated process for the update** (check, stage, hand-off and swap are not done in an elevated process), and it never starts `I\PCMieru.exe` itself (only explorer does, at medium integrity). What an elevated window already did apart from updating is unchanged: it saves `gui.ini` on close, its check (`CheckAsync`) writes `state.json` and `check.lock` and reads `state.json`. In addition, when Update is pressed it reads which other processes hold files of the install (Restart Manager; apart from the Restart Manager session, a temporary HKCU key, it only reads; the "can it be written" check that creates a probe file in the install is not done in an elevated window) **before** closing the window, and says so without closing if one does or if the holders cannot be read. The runner's own "no swap when elevated" refusal (`SwapExit.Elevated`) and the refusal of an elevated window to stage or hand off are unchanged.
+
+- **If explorer could not be asked** (no shell, not reachable, an error, no answer within 15 seconds): nothing is closed and nothing is updated or swapped. If the 15 seconds pass before the request has begun, it is not made later. Once begun, it is waited for at most 30 seconds in all (then it is reported as not made). A helper that starts late anyway waits up to 60 seconds for this window to end and, if it has not, ends without updating anything (this window is still open, so no second window appears). The update page says "PC Mieru is open as administrator and could not start the update with normal rights. Close PC Mieru, open it again without administrator rights and press Update. ..." (`gui.update.now.elevatednoshell`).
+- **If the helper finds it is itself elevated** (the shell is elevated too): it checks nothing, writes nothing to `state.json` and opens a normal window after waiting for the window that asked to end (up to 60 seconds; not waited out, as before). It hands the `elevatednoshell` sentence to that window **in memory only**, and the update page shows it (it goes with the next press of Update; it is written nowhere).
+- **If the window does not close, or the helper stops half way**: if this window has not ended within 60 seconds, the small window says "Not updated because the PC Mieru that is open as administrator did not close..." (`gui.update.helper.parentopen`) for a few seconds. If the window has closed by then, the start goes on as a normal one; if it is still open, one reason is kept in `state.json` and the helper ends (no second window; the sentence is also shown on the update page of the window that is still open). A cancel while waiting only gives up the update: the helper still waits for this window to close and then starts normally (PC Mieru is never left with nothing open). The reason for a refusal or a failure is kept as one sentence in `state.json` and shown on the update page the next time PC Mieru starts with normal rights (it goes with the next press of Update, or when that version is installed).
+- **The number given to the helper is only a number**: the helper trusts the `pid` of `--update-now <pid>` to wait for, and can check only that the live process under that number runs the same program file as itself. If it is another program, the helper neither waits nor updates, and starts normally (`NotParent`; the sentence is the general failure). A number that is no process (`OpenProcess` answers 87) cannot be told from a legitimate quick exit, so it counts as "already ended". **A process of the same user can start `--update-now` directly**, so a made-up number can skip the wait for this window; the update then runs as one "the person pressed". It gains no rights (the helper runs with the same user's normal rights, and the swap, as before, takes only the verified official release by its sha256 and manifest). The same user can also write `gui.ini`, so this is not a new hole: it stays inside what someone able to write the settings can already do.
+- The helper's small window shows waiting, checking, downloading, verifying and switching. It can be cancelled until the hand-off starts, not after.
+- **Start-up apply**: with the mode on Automatic and a newer version already staged, a PC Mieru started with normal rights hands it over **before** its window opens (in `Program.Main`, before `AdminRelaunch.RunAtStart`; a small window says "Switching to version X..."). It does not run for an already elevated start, smoke, `--measure`, `--fakes`, the task-manager route, or a start that fell through from the helper. When another PC Mieru or another program holds a file of the install, during the waits after a failed attempt (1 h, 6 h), or when the hand-off is refused, slow or throws, the start is a normal one (the reason of a refusal is shown on the update page).
+
 ### Traps
 
 - **With the setting left on, every start is an elevated window**, so automatic update and update recovery stop working. To update, turn it off, or open once with normal rights through the one-time escape (`set PCMI_ADMIN_RELAUNCH=1`).
+- **A PC with `admin.always=1` does not update from 0.8.0 to 0.8.1 by itself.** 0.8.0 has neither the start-up hand-off nor the helper, and relaunches elevated every time (an elevated window refuses to swap), so automatic swapping never happens. Once, turn the setting off or open with normal rights (`set PCMI_ADMIN_RELAUNCH=1`) and update, or install 0.8.1 by hand. From 0.8.1 on, the Update button updates through the route above even when opened as administrator.
 - **`gui.ini` belongs to the user who started the program** (`%LOCALAPPDATA%\PCMieru\gui.ini`). When a standard user elevates with another administrator account's credentials, the elevated window uses **that administrator's** `gui.ini`, history and settings. The option ticked on the standard user's side is not there (the default is off), so the elevated window's Settings page shows another user's state. Check whose `gui.ini` it is before setting `admin.always=0`.
 - **Starting twice can bring up two UAC prompts**: if a second start comes before the first prompt is answered, it sees the marker file and, within 30 seconds, opens with normal rights without relaunching (one prompt). If the first prompt has been left unanswered for more than 30 seconds, the second start asks too. Not fixed (by design).
 - **Bringing an existing elevated window to the front is not confirmed**: whether a non-elevated start can bring an already elevated PC Mieru window forward has not been checked on a real machine (procedure B below).
@@ -264,3 +301,16 @@ It runs read-only commands only: `pcmi hw all`, `health`, `perf`, `ps`, `service
 **Procedure B: the task-manager route (IFEO)**
 
 With IFEO set, press Ctrl+Shift+Esc. One window. If a PC Mieru window is already open, there is no prompt and no new window: the existing one comes to the front (or its taskbar button flashes).
+
+**Procedure C: update from an administrator window, and the start-up apply (0.8.1, not run)**
+
+Not run on a real machine yet. Use a spare PC (or one you can restore), with 0.8.1 installed and a newer release published. Before and after each step run the read-only `.\tools\update-elev-trial.ps1` (it does not elevate and writes nothing) in a normal PowerShell and keep the output.
+
+1. **Update from an administrator window**: set the update check to Notify or Automatic, turn "Always start as administrator" on and start (answer Yes at UAC). Press Update on the update page. Expected: a small window (waiting, checking, downloading, verifying, switching), the administrator window closes, and the new version opens with **normal rights** (token normal in the script). No elevated process is the parent of `I\PCMieru.exe` (the helper's parent is explorer.exe).
+2. **Explorer cannot be asked**: with explorer ended (keep a way to start it again from Task Manager's new task), press Update in the administrator window. Expected: nothing is closed, the `elevatednoshell` sentence appears, and no update or swap happens.
+3. **Cancelling the helper**: press cancel in the small window during the download in step 1. Expected: a normal window opens and nothing is installed. Cancel does nothing once the hand-off has started.
+4. **Start-up apply**: with the mode on Automatic and a newer version already staged, start with normal rights. Expected: "Switching to version X..." before any window, then the new version opens. With another PC Mieru open or a recording in progress it starts as usual and the update page says why.
+5. **0.8.0 does not update itself**: a 0.8.0 with `admin.always=1` does not move to 0.8.1 by itself (see Traps). Only confirm it; install by hand.
+6. At each step `LastUserUpdateRefusal` in `state.json` appears only when something was refused, and goes with the next press of Update or when that version is installed.
+
+That the elevated process writes or runs nothing new for the update is checked only by reading the code and by the observation above (process parents and tokens); what an elevated window already does (saving `gui.ini`, writing `state.json` and `check.lock`) is outside that check.

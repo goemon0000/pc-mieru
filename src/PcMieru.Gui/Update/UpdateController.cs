@@ -2,6 +2,12 @@ using PcMieru.Update.Feed;
 
 namespace PcMieru.Gui;
 
+/// <summary>Where the update of this window stands (DESIGN 2.1): one phase at a time, each with its own sentence. <see cref="Staged"/> is a state, not a run: the update is on this PC and waits for the hand-off.</summary>
+internal enum UpdatePhase { Idle, Checking, Downloading, Verifying, Staged, Applying }
+
+/// <summary>The progress the page draws: the phase, the bytes that have arrived and the size the release declares (0 until the first report), and the version it is about.</summary>
+internal readonly record struct UpdateProgress(UpdatePhase Phase, long Bytes, long Total, AppVersion? Version);
+
 /// <summary>
 /// The update check of this window (DESIGN-B 3.1, 4): owns the two timers, the one check that may run at a time, and what the settings page and the status
 /// bar say about it. Owned by <see cref="GuiContext"/>, like the check run: the page comes and goes while a check runs.
@@ -38,6 +44,15 @@ internal sealed class UpdateController : IDisposable
     private Placement? _placementSeen;
     private Task? _probing;
 
+    // The run that is on: what it is doing now (Checking until the stage starts), how far the download is, and what the person did to it.
+    private UpdatePhase _runPhase;
+    private long _bytes;
+    private long _total;
+    private AppVersion? _runVersion;
+    private bool _userCancel;
+    private bool _applying;
+    private bool _pressing;
+
     /// <param name="service">What asks the feed. The real one, a fake of the smoke run, or one that only refuses (this PC cannot say who it is).</param>
     /// <param name="settings">Holds the mode. Its <see cref="GuiSettings.UpdateMode"/> is the only place the choice lives.</param>
     /// <param name="timers">The 60 s and hourly timers. A test gives its own and fires them by hand.</param>
@@ -73,7 +88,76 @@ internal sealed class UpdateController : IDisposable
     /// <summary>True when a check may go out in this run: the mode is Notify or Automatic and nothing said "off" for this run.</summary>
     public bool Allowed => !_blocked && !_disposed && UpdateModes.MayUseNetwork(Mode);
 
+    /// <summary>A run is on: checking, downloading or checking the download (the same as <see cref="Phase"/> being one of the three). The hand-off and 今すぐ確認 read it.</summary>
     public bool Checking => _checking is not null;
+
+    /// <summary>Where the update stands. Staged is read from state.json (a local read), so a stage that an earlier run left shows from the start.</summary>
+    public UpdatePhase Phase => PhaseOf(Status());
+
+    private UpdatePhase PhaseOf(UpdateStatus status) =>
+        _applying ? UpdatePhase.Applying
+        : _checking is not null ? _runPhase
+        : Allowed && status.Staged is not null ? UpdatePhase.Staged
+        : UpdatePhase.Idle;
+
+    /// <summary>The progress of the download as of the last report; the page's bar and status line draw from it.</summary>
+    public UpdateProgress Progress => new(_applying ? UpdatePhase.Applying : _checking is not null ? _runPhase : UpdatePhase.Idle, _bytes, _total, _runVersion);
+
+    /// <summary>What the status line needs while a download is on: from the fields of the run only (no file is read, it is drawn at most five times a second).</summary>
+    internal UpdateView ProgressView() => new(Progress.Phase, _bytes, _total, _runVersion);
+
+    /// <summary>
+    /// The download moved (a report arrived, at most one per few hundred milliseconds and never more than one waiting): only the bar and the status line change, so the page does not lay itself out
+    /// again. A change of phase raises <see cref="Changed"/> instead.
+    /// </summary>
+    public event Action? ProgressChanged;
+
+    /// <summary>The person cancelled a download and has not done anything since: the page says so (no failure, the version stays on offer).</summary>
+    public bool StageCancelled { get; private set; }
+
+    /// <summary>Why the last press of the update button did not hand over; null when it did, or none was made.</summary>
+    internal UpdateNowRefusal? NowRefusal { get; private set; }
+
+    /// <summary>
+    /// What the press hands over with (the window sets it: <see cref="UpdateHandOff.TryNowAsync"/>). Null in a window that cannot hand over (a smoke run without the runner, a test): the press then says
+    /// <see cref="UpdateNowRefusal.NotReady"/>.
+    /// </summary>
+    internal Func<Task<UpdateNowResult>>? HandOffNow { get; set; }
+
+    /// <summary>Whether this window is open as administrator (the window sets it): such a window never stages or swaps by itself, and its stage sentence says so.</summary>
+    internal Func<bool> IsElevated { get; set; } = static () => false;
+
+    /// <summary>
+    /// The hand-off is about to start the runner (checks passed): the page says "applying". The hand-off calls it; a refusal after it puts the page back (<see cref="ApplyNowAsync"/>).
+    /// </summary>
+    internal void BeginApplying()
+    {
+        if (!_disposed && !_applying)
+        {
+            _applying = true;
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// The update button is on offer: a candidate or a stage exists, nothing is running, and this install can take a swap (a place that is known to be read-only, on a removable or a network drive, or not NTFS
+    /// does not offer it; an elevated window does, and says why it cannot yet). The probe has not ended: on offer.
+    /// </summary>
+    public bool ApplyAvailable => ApplyAvailableFor(Status());
+
+    internal bool ApplyAvailableFor(UpdateStatus status) =>
+        Allowed && Mode is UpdateMode.Notify or UpdateMode.Automatic && !_pressing && PhaseOf(status) is UpdatePhase.Idle or UpdatePhase.Staged
+        && PlacementSeen is not { Kind: PlacementKind.ReadOnly or PlacementKind.NotFixedDrive or PlacementKind.NotNtfs }
+        && (status.Staged is not null || Candidate() is not null);
+
+    /// <summary>What the status line needs besides the check: see <see cref="UpdateView"/>.</summary>
+    internal UpdateView View(UpdateStatus status)
+    {
+        var phase = PhaseOf(status);
+        var elevated = IsElevated();
+        var version = phase == UpdatePhase.Staged && AppVersion.TryParse(status.Staged!.Version, out var staged) ? staged : _runVersion;
+        return new UpdateView(phase, _bytes, _total, version, ApplyAvailableFor(status), StageCancelled, Mode == UpdateMode.Automatic && !elevated, elevated);
+    }
 
     internal UpdateDeferral? Deferral { get; private set; }
 
@@ -120,13 +204,19 @@ internal sealed class UpdateController : IDisposable
     {
         try
         {
-            return _service.ReadStatus();
+            var status = _service.ReadStatus();
+            return status.LastUserUpdateRefusal is null && Carry.Peek() is { } carried
+                ? status with { LastUserUpdateRefusal = new UserUpdateRefusal(carried, null, _clock.GetUtcNow()) }
+                : status;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return UpdateStatus.Empty;
         }
     }
+
+    /// <summary>What the process that started this one left in memory for this window (the elevated helper that could not update says why); shown like a remembered refusal, gone with the next press of Update.</summary>
+    internal UpdateNowCarry Carry { get; set; } = UpdateNowCarry.Process;
 
     /// <summary>
     /// Whether an update could be put in place here, as the last probe saw it; null before the first probe ended. The probe writes a file, so it is not made on the UI
@@ -238,6 +328,121 @@ internal sealed class UpdateController : IDisposable
         return task;
     }
 
+    /// <summary>
+    /// The person pressed 取り消し while the zip is being downloaded or checked: the run ends, the half-made stage is removed (the library does that), the candidate stays on offer and the page says that the
+    /// download was cancelled (no failure). Does nothing in any other phase.
+    /// </summary>
+    public void CancelStage()
+    {
+        if (_checking is { } source && _runPhase is UpdatePhase.Downloading or UpdatePhase.Verifying && !_userCancel)
+        {
+            _userCancel = true;
+            source.Cancel();
+        }
+    }
+
+    /// <summary>
+    /// The update button (DESIGN 2.3): checks first when nothing is known yet, stages with <see cref="StageIntent.UserPressed"/> (progress, cancel), then hands over through <see cref="HandOffNow"/>, which skips the
+    /// idle minute but not the facts that make a swap unsafe. Every way it can stop leaves a sentence on the page: a refusal of the hand-off (<see cref="NowRefusal"/> or <see cref="Deferral"/>), a stage that
+    /// failed (<see cref="StageRefusal"/>), a cancel (<see cref="StageCancelled"/>) or what the check said. A press while something runs does nothing (the button is off then).
+    /// </summary>
+    public Task ApplyNowAsync()
+    {
+        var task = ApplyNowCoreAsync();
+        Pending = task;
+        return task;
+    }
+
+    private async Task ApplyNowCoreAsync()
+    {
+        if (_disposed || !Allowed || _applying || _pressing || _checking is not null)
+        {
+            return;
+        }
+
+        _pressing = true;
+        try
+        {
+            StageCancelled = false;
+            NowRefusal = null;
+            ForgetRememberedRefusal();
+            if (!IsElevated() && Status().Staged is null)
+            {
+                // Nothing on this PC yet: what this run found earlier is staged without asking GitHub again; otherwise one check first. Either way it is ONE run, so the page goes
+                // straight from "checking" (or nothing) to "downloading".
+                var known = _last is { Kind: UpdateCheckKind.Candidate, Version: { } version } found && version > _running ? found : null;
+                var result = await RunAsync(manual: true, pressed: true, known).ConfigureAwait(true);
+                if (result is not { Kind: UpdateCheckKind.Candidate } || Status().Staged is null)
+                {
+                    // A check that found nothing, a refusal, a cancel or a stage that failed: the page already says which.
+                    return;
+                }
+            }
+
+            await HandOffAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _pressing = false;
+            if (!_disposed)
+            {
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>
+    /// A new press replaces the sentence that the start-up apply or the helper left (<see cref="UserUpdateRefusal"/>): this press says its own. An elevated window writes nothing under L, so it leaves it
+    /// (the helper it starts overwrites or clears it itself).
+    /// </summary>
+    private void ForgetRememberedRefusal()
+    {
+        try
+        {
+            Carry.Clear();
+            if (!IsElevated() && Status().LastUserUpdateRefusal is not null)
+            {
+                _service.RecordUserUpdateRefusal(null, null);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Failed?.Invoke(ex);
+        }
+    }
+
+    private async Task HandOffAsync()
+    {
+        var hand = HandOffNow;
+        UpdateNowResult result;
+        if (hand is null)
+        {
+            result = UpdateNowResult.Refuse(UpdateNowRefusal.NotReady);
+        }
+        else
+        {
+            try
+            {
+                result = await hand().ConfigureAwait(true);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Failed?.Invoke(ex);
+                result = UpdateNowResult.Refuse(UpdateNowRefusal.NotReady);
+            }
+        }
+
+        if (result.Started)
+        {
+            // The runner has the update and the window is closing: stay on "applying".
+            _applying = true;
+            return;
+        }
+
+        _applying = false;
+        NowRefusal = result.Refusal;
+    }
+
     public void Dispose()
     {
         _disposed = true;
@@ -253,6 +458,13 @@ internal sealed class UpdateController : IDisposable
         {
             Deferral = null;
             StageRefusal = null;
+        }
+
+        if (!Allowed)
+        {
+            StageCancelled = false;
+            NowRefusal = null;
+            _applying = false;
         }
 
         if (!Allowed)
@@ -300,9 +512,12 @@ internal sealed class UpdateController : IDisposable
         Changed?.Invoke();
     }
 
-    private async Task<UpdateCheck?> RunAsync(bool manual)
+    /// <param name="manual">The owner asked for it (skips "not due yet"; the page says "checking").</param>
+    /// <param name="pressed">The update button: a candidate is also staged in Notify, with <see cref="StageIntent.UserPressed"/>.</param>
+    /// <param name="known">A candidate this run already has (staged without asking GitHub again).</param>
+    private async Task<UpdateCheck?> RunAsync(bool manual, bool pressed = false, UpdateCheck? known = null)
     {
-        if (!Allowed || _checking is not null)
+        if (!Allowed || _checking is not null || _applying || (_pressing && !pressed))
         {
             return null;
         }
@@ -310,9 +525,18 @@ internal sealed class UpdateController : IDisposable
         var mode = Mode;
         var source = new CancellationTokenSource();
         _checking = source;
+        _runPhase = UpdatePhase.Checking;
+        _runVersion = null;
+        _bytes = 0;
+        _total = 0;
+        _userCancel = false;
+        if (manual || pressed)
+        {
+            StageCancelled = false;
+        }
 
         // The page says "checking" only for a check the owner asked for. A tick that finds nothing due must not make the page flash.
-        if (manual)
+        if ((manual || pressed) && known is null)
         {
             Changed?.Invoke();
         }
@@ -320,16 +544,16 @@ internal sealed class UpdateController : IDisposable
         UpdateCheck? result = null;
         UpdateStageResult? stage = null;
         var cancelled = false;
+        var byPerson = false;
         try
         {
             // Off the UI thread: the lock, state.json, the handler and the proxy lookup of the service all run on a worker. ConfigureAwait(true): back on the UI thread
             // (the caller's context) for what follows, which touches the controls.
-            result = await Task.Run(() => _service.CheckAsync(mode, manual, source.Token), source.Token).ConfigureAwait(true);
-            if (mode == UpdateMode.Automatic && Allowed && Mode == mode && !source.IsCancellationRequested
-                && result.Kind == UpdateCheckKind.Candidate)
+            result = known ?? await Task.Run(() => _service.CheckAsync(mode, manual, source.Token), source.Token).ConfigureAwait(true);
+            var intent = pressed ? StageIntent.UserPressed : StageIntent.Automatic;
+            if (result.Kind == UpdateCheckKind.Candidate && Allowed && Mode == mode && !source.IsCancellationRequested && UpdateService.StageAllowed(mode, intent))
             {
-                var candidate = result;
-                stage = await Task.Run(() => _service.StageAsync(mode, candidate, source.Token), source.Token).ConfigureAwait(true);
+                stage = await StageUnderAsync(source, mode, result, intent).ConfigureAwait(true);
             }
         }
         catch (OperationCanceledException)
@@ -338,7 +562,10 @@ internal sealed class UpdateController : IDisposable
         }
         finally
         {
-            cancelled |= source.IsCancellationRequested;
+            // A cancel comes back two ways: after the stager started as a result of kind Cancelled, before it (entry, lock, the check of an old stage) as an OperationCanceledException. Both are a cancel.
+            cancelled |= source.IsCancellationRequested || stage?.Kind == UpdateStageKind.Cancelled;
+            byPerson = _userCancel;
+            _userCancel = false;
             if (ReferenceEquals(_checking, source))
             {
                 _checking = null;
@@ -347,10 +574,24 @@ internal sealed class UpdateController : IDisposable
             source.Dispose();
         }
 
+        // The person cancelled the download: nothing failed. The version stays on offer and the page says that the download was cancelled.
+        if (byPerson && result is not null && Allowed && Mode == mode)
+        {
+            StageCancelled = true;
+            StageRefusal = null;
+            if (IsShown(result, manual))
+            {
+                _last = result;
+            }
+
+            Changed?.Invoke();
+            return result;
+        }
+
         // Off (or another choice) came while the check ran: what it found is not shown.
         if (cancelled || result is null || !Allowed || Mode != mode)
         {
-            if (manual)
+            if (manual || pressed)
             {
                 Changed?.Invoke();
             }
@@ -358,10 +599,15 @@ internal sealed class UpdateController : IDisposable
             return null;
         }
 
-        var shown = manual;
+        var shown = manual || pressed;
         if (stage is not null)
         {
             StageRefusal = stage.Kind == UpdateStageKind.Refused ? stage.Reason : null;
+            if (pressed && stage.Kind == UpdateStageKind.NotAttempted)
+            {
+                NowRefusal = UpdateNowRefusal.NotReady;
+            }
+
             shown = true;
         }
         else if (result.Kind != UpdateCheckKind.Candidate && IsShown(result, manual))
@@ -388,6 +634,122 @@ internal sealed class UpdateController : IDisposable
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The stage of a candidate. The page is put into "downloading" (or "verifying", for a stage that is already on disk) and told so BEFORE the stage is awaited, so it never shows "checking" while
+    /// bytes move. The service reports through a <see cref="StageReporter"/>: it never touches a control, it hands the latest value to this thread.
+    /// </summary>
+    private async Task<UpdateStageResult> StageUnderAsync(CancellationTokenSource source, UpdateMode mode, UpdateCheck candidate, StageIntent intent)
+    {
+        var status = Status();
+        var tag = candidate.Version is { } version ? "v" + version : null;
+
+        // The background check does not download a release the person cancelled less than a day ago: the service answers at once, so the page does not flash "downloading". Should it download anyway,
+        // the first report flips the phase (OnStageProgress).
+        var held = intent == StageIntent.Automatic && tag is not null && status.UserCancelled is { } cancelledBefore && cancelledBefore.Tag == tag;
+        if (!held)
+        {
+            _runVersion = candidate.Version;
+            _bytes = 0;
+            _total = 0;
+            _runPhase = tag is not null && status.Staged is { } staged && staged.Tag == tag ? UpdatePhase.Verifying : UpdatePhase.Downloading;
+            Changed?.Invoke();
+        }
+
+        var reporter = new StageReporter(this, source);
+        try
+        {
+            return await Task.Run(() => _service.StageAsync(mode, candidate, source.Token, reporter, intent), source.Token).ConfigureAwait(true);
+        }
+        finally
+        {
+            reporter.Close();
+        }
+    }
+
+    private void OnStageProgress(CancellationTokenSource source, StageProgress report)
+    {
+        if (_disposed || !ReferenceEquals(_checking, source))
+        {
+            return;
+        }
+
+        var phase = report.Phase == StagePhase.Verifying ? UpdatePhase.Verifying : UpdatePhase.Downloading;
+        var phaseChanged = phase != _runPhase;
+        _runPhase = phase;
+        _bytes = report.Bytes;
+        _total = report.Total;
+        if (phaseChanged)
+        {
+            Changed?.Invoke();
+        }
+        else
+        {
+            ProgressChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// What the service reports into. A report comes from the worker that downloads: it is kept (the latest only), and ONE call to this thread is queued at a time, so a fast download makes no queue of
+    /// repaints. Without a context (a test with none) it is delivered at once. A report after the stage ended is dropped. Nothing here touches a control.
+    /// </summary>
+    private sealed class StageReporter(UpdateController owner, CancellationTokenSource source) : IProgress<StageProgress>
+    {
+        private readonly SynchronizationContext? _context = SynchronizationContext.Current;
+        private readonly object _gate = new();
+        private StageProgress _latest;
+        private int _queued;
+        private bool _closed;
+
+        public void Report(StageProgress value)
+        {
+            lock (_gate)
+            {
+                if (_closed)
+                {
+                    return;
+                }
+
+                _latest = value;
+            }
+
+            if (_context is null)
+            {
+                Deliver();
+                return;
+            }
+
+            if (Interlocked.Exchange(ref _queued, 1) == 0)
+            {
+                _context.Post(static state => ((StageReporter)state!).Deliver(), this);
+            }
+        }
+
+        public void Close()
+        {
+            lock (_gate)
+            {
+                _closed = true;
+            }
+        }
+
+        private void Deliver()
+        {
+            StageProgress value;
+            lock (_gate)
+            {
+                Interlocked.Exchange(ref _queued, 0);
+                if (_closed)
+                {
+                    return;
+                }
+
+                value = _latest;
+            }
+
+            owner.OnStageProgress(source, value);
+        }
     }
 
     /// <summary>

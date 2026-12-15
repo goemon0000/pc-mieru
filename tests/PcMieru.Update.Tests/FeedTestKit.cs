@@ -371,3 +371,188 @@ internal sealed class FeedRig : IDisposable
 
     public void Dispose() => _temp.Dispose();
 }
+
+/// <summary>
+/// A monotonic clock a test moves by hand, with working timers: a <c>CancellationTokenSource(span, provider)</c> built on it fires when <see cref="Advance"/> passes its due time and not before,
+/// so the stall timeout and the overall cap of a download are tested to the second with no real wait. Timestamps run at 1000 ticks a second.
+/// </summary>
+internal sealed class ManualTimeProvider : TimeProvider
+{
+    private readonly object _gate = new();
+    private readonly List<ManualTimer> _timers = [];
+    private long _now = 1_000_000;
+
+    public override long TimestampFrequency => 1000;
+
+    public override long GetTimestamp()
+    {
+        lock (_gate)
+        {
+            return _now;
+        }
+    }
+
+    public override DateTimeOffset GetUtcNow() => new(2026, 11, 22, 12, 0, 0, TimeSpan.Zero);
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        var timer = new ManualTimer(this, callback, state);
+        timer.Change(dueTime, period);
+        return timer;
+    }
+
+    /// <summary>Moves the clock and runs, on this thread, the callbacks of the timers that came due.</summary>
+    public void Advance(TimeSpan by)
+    {
+        List<ManualTimer> due;
+        lock (_gate)
+        {
+            _now += Ticks(by);
+            due = [.. _timers.Where(t => t.DueAt is { } at && at <= _now).OrderBy(t => t.DueAt)];
+            foreach (var timer in due)
+            {
+                timer.DueAt = null;
+            }
+        }
+
+        foreach (var timer in due)
+        {
+            timer.Fire();
+        }
+    }
+
+    private static long Ticks(TimeSpan span) => (span.Ticks * 1000 + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
+
+    private sealed class ManualTimer(ManualTimeProvider owner, TimerCallback callback, object? state) : ITimer
+    {
+        public long? DueAt { get; set; }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            lock (owner._gate)
+            {
+                if (!owner._timers.Contains(this))
+                {
+                    owner._timers.Add(this);
+                }
+
+                if (dueTime == Timeout.InfiniteTimeSpan)
+                {
+                    DueAt = null;
+                    return true;
+                }
+
+                if (dueTime <= TimeSpan.Zero)
+                {
+                    DueAt = null;
+                    ThreadPool.QueueUserWorkItem(_ => Fire());
+                    return true;
+                }
+
+                DueAt = owner._now + Ticks(dueTime);
+                return true;
+            }
+        }
+
+        public void Fire() => callback(state);
+
+        public void Dispose()
+        {
+            lock (owner._gate)
+            {
+                owner._timers.Remove(this);
+                DueAt = null;
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+}
+
+/// <summary>An <see cref="IProgress{T}"/> that records on the calling thread, in order (Progress&lt;T&gt; posts and may reorder).</summary>
+internal sealed class RecordingProgress<T> : IProgress<T>
+{
+    private readonly List<T> _seen = [];
+
+    public IReadOnlyList<T> Seen
+    {
+        get
+        {
+            lock (_seen)
+            {
+                return [.. _seen];
+            }
+        }
+    }
+
+    public void Report(T value)
+    {
+        lock (_seen)
+        {
+            _seen.Add(value);
+        }
+    }
+}
+
+/// <summary>
+/// A body that arrives in pieces: before each piece the manual clock moves by <c>step</c>, and after the pieces it either ends or (with <c>hang</c>) never answers again, until the caller cancels.
+/// <see cref="Stalled"/> completes when the body is waiting for a byte that does not come.
+/// </summary>
+internal sealed class PiecesStream(ManualTimeProvider clock, TimeSpan step, int pieces, int pieceSize, bool hang) : Stream
+{
+    private int _given;
+
+    public TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_given == pieces)
+        {
+            if (!hang)
+            {
+                return 0;
+            }
+
+            Stalled.TrySetResult();
+            await new TaskCompletionSource().Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        clock.Advance(step);
+        _given++;
+        var n = Math.Min(pieceSize, buffer.Length);
+        buffer.Span[..n].Fill(7);
+        return n;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+}

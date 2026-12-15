@@ -67,7 +67,7 @@ public sealed class ApplyEndpoint : IDisposable
 /// <item>Read the message (10 s). Not understood: <c>refused BadMessage</c>, exit 2.</item>
 /// <item>Look at the disk (<see cref="Check"/>), trusting nothing the message says but where to look: the stage is a stage of THIS install (under <c>L\update\&lt;id&gt;\cache</c>, no link at or below
 ///   <c>L\update</c>), it is the folder whose manifest has the hash that was sent (and its inner manifest is the file that manifest lists), the version is not blocked and is newer than the installed one, and gui.ini says
-///   <c>update.mode=auto</c>. A refusal is answered (<c>refused &lt;why&gt;</c>, exit 12) and the program stays open; nothing was changed.</item>
+///   <c>update.mode=auto</c> (or <c>notify</c>, when the message carries the person's <c>user</c> field; <c>ask</c> and <c>off</c> never). A refusal is answered (<c>refused &lt;why&gt;</c>, exit 12) and the program stays open; nothing was changed.</item>
 /// <item>Answer <c>accepted</c>. Only now does the program save its settings, stop its helpers and close.</item>
 /// <item>Wait for THAT process (its handle) to end, up to five minutes. If the wait cannot confirm its exit, return 30 without swapping.</item>
 /// <item>Let go of the pipe and the process handle, then take the start gate EXCLUSIVELY (<see cref="SwapHost.SwapGateWait"/>). Busy: no journal, exit 30.</item>
@@ -125,7 +125,7 @@ public static class SwapApply
         Finding? first;
         using (var files = OpenStage(local, state, staged))
         {
-            first = Check(install, local, state, staged, files, out _);
+            first = Check(install, local, state, staged, files, message.UserPressed, out _);
         }
 
         if (first is not null)
@@ -200,7 +200,7 @@ public static class SwapApply
     {
         TxResult result;
         using var files = OpenStage(local, state, staged);
-        if (Check(install, local, state, staged, files, out var boundManifest) is { } changed)
+        if (Check(install, local, state, staged, files, message.UserPressed, out var boundManifest) is { } changed)
         {
             var reason = changed.Refusal is ApplyRefusal.StageNotFound or ApplyRefusal.StageChanged ? TxReason.StagedMismatch : TxReason.UpdateNotAllowed;
             result = SwapTransaction.Refuse(gate, host.Seams, reason, "after the program closed: " + changed.Detail, message);
@@ -224,8 +224,11 @@ public static class SwapApply
     private static StageDirectory? OpenStage(string local, string? state, StagedUpdate staged) =>
         state is not null && staged.IsWellFormedFor(state) ? StageDirectory.Open(local, staged.FilesFolder()) : null;
 
-    /// <summary>Null when the update may go on; otherwise why not. Reads only; trusts nothing of <paramref name="staged"/> but where to look.</summary>
-    private static Finding? Check(string install, string local, string? state, StagedUpdate staged, StageDirectory? files, out byte[]? boundManifest)
+    /// <summary>
+    /// Null when the update may go on; otherwise why not. Reads only; trusts nothing of <paramref name="staged"/> but where to look. <paramref name="userPressed"/> is the message's <c>user</c> field
+    /// (<see cref="ApplyMessage.UserPressed"/>): it changes the one question "does gui.ini allow this" (see <see cref="ModeAllows"/>) and nothing else.
+    /// </summary>
+    internal static Finding? Check(string install, string local, string? state, StagedUpdate staged, StageDirectory? files, bool userPressed, out byte[]? boundManifest)
     {
         boundManifest = null;
         if (state is null)
@@ -260,13 +263,20 @@ public static class SwapApply
             return new Finding(ApplyRefusal.NotNewer, $"{staged.Version} is not newer than {installed}");
         }
 
-        if (UpdateModes.ReadFromFile(Path.Combine(local, "gui.ini")) != UpdateMode.Automatic)
+        var mode = UpdateModes.ReadFromFile(Path.Combine(local, "gui.ini"));
+        if (!ModeAllows(mode, userPressed))
         {
-            return new Finding(ApplyRefusal.NotAutomatic, "gui.ini does not say update.mode=auto");
+            return new Finding(ApplyRefusal.NotAutomatic, userPressed ? "gui.ini says neither update.mode=auto nor update.mode=notify" : "gui.ini does not say update.mode=auto");
         }
 
         return null;
     }
+
+    /// <summary>
+    /// What gui.ini allows: <c>auto</c> always; <c>notify</c> only when the person pressed the button (the press is the consent a notification asks for); <c>ask</c> and <c>off</c> never, pressed or not
+    /// (a missing or unreadable setting reads as one of those, so it refuses too).
+    /// </summary>
+    internal static bool ModeAllows(UpdateMode mode, bool userPressed) => mode == UpdateMode.Automatic || (userPressed && mode == UpdateMode.Notify);
 
     /// <summary>The installed version: installed.json, or (a folder that was unzipped by hand and has no record yet) its own inner manifest. Null when it cannot be read.</summary>
     internal static AppVersion? InstalledVersion(TxPaths paths)

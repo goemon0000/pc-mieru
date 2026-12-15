@@ -46,8 +46,14 @@ public sealed class UpdateState
     /// <summary>The SHA-256 of the zip that was refused: a release whose zip was uploaded again is tried again.</summary>
     public string? StageRefusedZipSha256 { get; set; }
 
+    /// <summary>The release whose download the person cancelled, and when. The background check does not stage that tag again for a day; a manual check, or an update the person asks for, clears it.</summary>
+    public CancelledStage? UserCancelled { get; set; }
+
     /// <summary>The transaction id (12 hex) of the last result (last-result.json) the person has been shown; a result is shown once.</summary>
     public string? ShownResultTx { get; set; }
+
+    /// <summary>The last update the person asked for that did not happen, and why (see <see cref="UserUpdateRefusal"/>). Cleared by the next press, and not reported once its release is no longer the candidate.</summary>
+    public UserUpdateRefusal? LastUserUpdateRefusal { get; set; }
 
     /// <param name="stateFolder">The folder of this install's state (<c>L\update\&lt;id&gt;</c>), to check <see cref="Staged"/> against. Null: a staged update is not reported.</param>
     internal UpdateStatus ToStatus(string? stateFolder = null)
@@ -68,13 +74,20 @@ public sealed class UpdateState
         // A staged update is reported only while the candidate is still that release (a release that is no longer offered is not applied) and the record names a folder of this install.
         var staged = stateFolder is not null && candidate is { } offered && Staged is { } s && s.Tag == offered.Tag && s.IsWellFormedFor(stateFolder) ? s : null;
         var shown = ShownResultTx is { } tx && TxPaths.IsValidTx(tx) ? tx : null;
-        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown);
+
+        // A cancel is reported only for the release that is offered now.
+        var cancelled = candidate is { } current && UserCancelled is { } held && held.Tag == current.Tag ? held : null;
+
+        // A refusal of a press is reported while the release it was for is still the candidate (or it did not know one); once that release is installed or replaced the sentence is stale and is not shown.
+        var userRefusal = LastUserUpdateRefusal is { } said && (said.Version is null || (candidate is { } named && said.Version == named.ToString())) ? said : null;
+        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown, cancelled, userRefusal);
     }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(UpdateState))]
 [JsonSerializable(typeof(StagedUpdate))]
+[JsonSerializable(typeof(UserUpdateRefusal))]
 internal sealed partial class UpdateStateJson : JsonSerializerContext;
 
 /// <summary>How <see cref="UpdateStateStore.TryLock"/> ended.</summary>

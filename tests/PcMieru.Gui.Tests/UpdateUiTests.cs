@@ -758,12 +758,119 @@ public sealed class UpdateUiTests
         Assert.True(page.UpdateNotesButton.Enabled);
         Assert.Equal(string.Empty, page.UpdateNotesReasonText);
         Assert.Equal("Open the update notes in browser", page.UpdateNotesButton.Text);
-        Assert.Equal(Say("gui.update.state.candidate", "version", "0.5.0"), page.UpdateStatusText);
+        Assert.Equal(Say("gui.update.state.candidatebutton", "version", "0.5.0"), page.UpdateStatusText);
         Assert.Equal(CellTone.Normal, page.UpdateStatusTone);
         var checkedAt = rig.Controller.Status().LastCheckUtc;
         Assert.NotNull(checkedAt);
         Assert.Equal(UpdateText.When(checkedAt.Value, rig.Controller.Now), page.UpdateLastText);
         Assert.True(page.UpdateCheckNowButton.Enabled); // free again
+    }
+
+    private const long Megabyte = 1048576;
+
+    private static StagedUpdate StagedFor(PageRig rig)
+    {
+        var version = rig.Fake.Candidate(1).Version!.Value;
+        return new StagedUpdate { Folder = "stage", Version = version.ToString(), BuildId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", Tag = version.Tag, ManifestSha256 = new string('b', 64) };
+    }
+
+    [Fact]
+    public void The_update_button_is_offered_with_a_version_downloads_with_a_bar_and_a_cancel_and_goes_back_to_the_offer_with_a_sentence()
+    {
+        using var rig = new PageRig("notify");
+        rig.Controller.Start();
+        var page = rig.Page;
+        Assert.False(page.UpdateApplyButton.Visible);
+        Assert.False(page.UpdateCancelButton.Visible);
+        Assert.False(page.UpdateProgressBar.Visible);
+
+        rig.Fake.Answer = (_, _) => rig.Fake.Candidate(1);
+        page.UpdateCheckNowButton.PerformClick();
+        Finish(rig.Controller.Pending);
+        Assert.True(page.UpdateApplyButton.Visible);
+        Assert.True(page.UpdateApplyButton.Enabled);
+        Assert.Equal("Update", page.UpdateApplyButton.Text);
+        Assert.False(page.UpdateProgressBar.Visible);
+        Assert.Equal(0, rig.Fake.StageCalls);
+
+        // The service is held mid-download at 4.0 of 10.0 MB; cancelling it ends it with a result of kind Cancelled.
+        var held = new TaskCompletionSource<UpdateStageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Fake.StageRun = (progress, _, ct) =>
+        {
+            progress!.Report(new StageProgress(StagePhase.Downloading, 4 * Megabyte, 10 * Megabyte));
+            ct.Register(() => held.TrySetResult(UpdateStageResult.Cancelled("cancelled by the test")));
+            return held.Task;
+        };
+        page.UpdateApplyButton.PerformClick();
+        WaitUntil(() => rig.Controller.Progress.Bytes == 4 * Megabyte);
+
+        var downloading = Strings.Format("gui.update.state.downloading", new Dictionary<string, string> { ["version"] = "0.5.0", ["done"] = "4.0", ["total"] = "10.0", ["percent"] = "40" });
+        Assert.Equal(downloading, page.UpdateStatusText);
+        Assert.True(page.UpdateProgressBar.Visible);
+        Assert.InRange(page.UpdateProgressBar.Fraction ?? -1, 0.399, 0.401);
+        Assert.True(page.UpdateCancelButton.Visible);
+        Assert.True(page.UpdateCancelButton.Enabled);
+        Assert.False(page.UpdateApplyButton.Visible);
+        Assert.False(page.UpdateCheckNowButton.Enabled);
+
+        page.UpdateCancelButton.PerformClick();
+        Finish(rig.Controller.Pending);
+
+        Assert.Equal(Strings.Get("gui.update.state.cancelled"), page.UpdateStatusText);
+        Assert.NotEqual(CellTone.Warning, page.UpdateStatusTone);
+        Assert.False(page.UpdateProgressBar.Visible);
+        Assert.False(page.UpdateCancelButton.Visible);
+        Assert.True(page.UpdateApplyButton.Visible);
+        Assert.True(page.UpdateApplyButton.Enabled);
+        Assert.True(page.UpdateCheckNowButton.Enabled);
+    }
+
+    [Fact]
+    public void A_press_the_hand_off_refuses_says_its_sentence_in_a_warning_tone_and_leaves_the_button_on()
+    {
+        using var rig = new PageRig("notify");
+        rig.Controller.Start();
+        var page = rig.Page;
+        rig.Fake.Answer = (_, _) => rig.Fake.Candidate(1);
+        page.UpdateCheckNowButton.PerformClick();
+        Finish(rig.Controller.Pending);
+        rig.Fake.StageRun = (_, _, _) => Task.FromResult(UpdateStageResult.Done(StagedFor(rig), reused: false));
+        var asked = 0;
+        rig.Controller.HandOffNow = () =>
+        {
+            asked++;
+            return Task.FromResult(UpdateNowResult.Refuse(UpdateNowRefusal.Recording));
+        };
+
+        page.UpdateApplyButton.PerformClick();
+        Finish(rig.Controller.Pending);
+
+        Assert.Equal(1, asked);
+        Assert.Equal(Strings.Get("gui.update.now.recording"), page.UpdateStatusText);
+        Assert.Equal(CellTone.Warning, page.UpdateStatusTone);
+        Assert.True(page.UpdateApplyButton.Visible);
+        Assert.True(page.UpdateApplyButton.Enabled);
+        Assert.False(page.UpdateProgressBar.Visible);
+    }
+
+    [Fact]
+    public void An_install_that_cannot_take_a_swap_turns_the_update_button_off_and_says_why_under_it()
+    {
+        using var rig = new PageRig("notify");
+        rig.Controller.Start();
+        var page = rig.Page;
+        rig.Fake.Answer = (_, _) => rig.Fake.Candidate(1);
+        page.UpdateCheckNowButton.PerformClick();
+        Finish(rig.Controller.Pending);
+        Assert.True(page.UpdateApplyButton.Enabled);
+        Assert.Equal(string.Empty, page.UpdateApplyReasonText);
+
+        rig.Fake.Placement = new Placement(PlacementKind.ReadOnly, "sample");
+        Finish(rig.Controller.RefreshPlacement());
+
+        Assert.True(page.UpdateApplyButton.Visible);
+        Assert.False(page.UpdateApplyButton.Enabled);
+        Assert.Equal(Strings.Get("gui.update.now.readonly"), page.UpdateApplyReasonText);
     }
 
     [Fact]
