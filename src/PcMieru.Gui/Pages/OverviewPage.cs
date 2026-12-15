@@ -349,7 +349,7 @@ internal sealed class OverviewPage : PageBase
         var memoryPercent = used * 100.0 / total;
         _memory.Commit(
             Strings.Get("gui.overview.card.memory"),
-            memoryPercent.ToString("0", CultureInfo.CurrentCulture) + " %",
+            UnitText.With("core.unit.percent", memoryPercent.ToString("0", CultureInfo.CurrentCulture)),
             Fmt.Bytes(used) + " / " + Fmt.Bytes(memory.TotalPhysicalBytes),
             memoryPercent >= HighMemoryPercent ? Strings.Get("gui.overview.high") : string.Empty,
             memoryPercent >= HighMemoryPercent);
@@ -383,7 +383,7 @@ internal sealed class OverviewPage : PageBase
             _disk.Commit(
                 Strings.Get("gui.overview.card.disk"),
                 Fmt.Percent(disk.ActivePercent),
-                Strings.Format("gui.overview.disk.sub", Fmt.Dict(("read", Fmt.Bytes((long)diskRead) + "/s"), ("write", Fmt.Bytes((long)diskWrite) + "/s"))),
+                DiskSub(diskRead, diskWrite),
                 diskOk && diskPercent >= HighPercent ? Strings.Get("gui.overview.high") : string.Empty,
                 diskOk && diskPercent >= HighPercent);
         }
@@ -408,6 +408,10 @@ internal sealed class OverviewPage : PageBase
     /// <summary>What a card says when its list is empty: the status word when the list could not be read ("none" would be a lie), else the usual text.</summary>
     private static string EmptyList(Value<int> state, string fallbackKey) =>
         ListStatus.ExplainsEmptyList(0, state) ? Strings.Status(state.Status) : Strings.Get(fallbackKey);
+
+    /// <summary>The sub line of the disk card: the read and write rates, each with the size unit and the "per second" pattern of the language.</summary>
+    internal static string DiskSub(double readBytesPerSecond, double writeBytesPerSecond) =>
+        Strings.Format("gui.overview.disk.sub", Fmt.Dict(("read", Fmt.BytesPerSecond((long)readBytesPerSecond)), ("write", Fmt.BytesPerSecond((long)writeBytesPerSecond))));
 
     private static string Join(string first, string? second) => string.IsNullOrEmpty(second) ? first : first + "\n" + second;
 
@@ -488,7 +492,7 @@ internal sealed class OverviewPage : PageBase
         return column switch
         {
             0 => new GridCell(app.ProcessCount > 1 ? app.Name + " (" + app.ProcessCount.ToString(CultureInfo.CurrentCulture) + ")" : app.Name),
-            1 => new GridCell(app.Cpu.ToString("0.0", CultureInfo.CurrentCulture) + " %", app.Cpu >= 50 ? CellTone.Accent : CellTone.Normal),
+            1 => new GridCell(UnitText.With("core.unit.percent", app.Cpu.ToString("0.0", CultureInfo.CurrentCulture)), app.Cpu >= 50 ? CellTone.Accent : CellTone.Normal),
             2 => new GridCell(Fmt.Bytes(app.MemoryBytes)),
             _ => default,
         };

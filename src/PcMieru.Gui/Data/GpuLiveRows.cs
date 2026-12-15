@@ -125,12 +125,12 @@ internal static class GpuLiveRows
         {
             GpuDetailUnit.Generation => Strings.Format("gui.gpu.u.gen", Fmt.Dict(("n", n.ToString("0", culture)))),
             GpuDetailUnit.Lanes => Strings.Format("gui.gpu.u.lanes", Fmt.Dict(("n", n.ToString("0", culture)))),
-            GpuDetailUnit.Megahertz => n.ToString("0", culture) + " MHz",
+            GpuDetailUnit.Megahertz => UnitText.With("core.unit.mhz", n.ToString("0", culture)),
             GpuDetailUnit.Bytes => Fmt.Bytes((long)n),
-            GpuDetailUnit.Percent => n.ToString("0", culture) + " %",
-            GpuDetailUnit.Rpm => n.ToString("0", culture) + " rpm",
-            GpuDetailUnit.Watts => n.ToString("0.#", culture) + " W",
-            GpuDetailUnit.Celsius => n.ToString("0.#", culture) + " °C",
+            GpuDetailUnit.Percent => UnitText.With("core.unit.percent", n.ToString("0", culture)),
+            GpuDetailUnit.Rpm => UnitText.With("core.unit.rpm", n.ToString("0", culture)),
+            GpuDetailUnit.Watts => UnitText.With("core.unit.w", n.ToString("0.#", culture)),
+            GpuDetailUnit.Celsius => UnitText.With("core.unit.celsius", n.ToString("0.#", culture)),
             _ => n.ToString("0.##", culture),
         };
     }

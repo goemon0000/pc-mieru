@@ -208,7 +208,7 @@ internal static class PerfMetrics
         switch (panel.Kind)
         {
             case PerfKind.Cpu:
-                lines.Add(Line("gui.perf.s.usage", system.Cpu.TotalPercent, v => v.ToString("0.0", CultureInfo.CurrentCulture) + " %"));
+                lines.Add(Line("gui.perf.s.usage", system.Cpu.TotalPercent, v => UnitText.With("core.unit.percent", v.ToString("0.0", CultureInfo.CurrentCulture))));
                 lines.Add(Line("gui.perf.s.speed", system.Cpu.CurrentMhz, Ghz));
                 lines.Add(Line("gui.perf.s.cpupower", system.Cpu.PackagePowerWatts, Watts));
                 lines.Add(Line("gui.perf.s.ac", system.Power.AcConnected, v => Strings.Get(v ? "gui.perf.s.ac.on" : "gui.perf.s.ac.off")));
@@ -237,7 +237,7 @@ internal static class PerfMetrics
                 lines.Add(Line("gui.perf.s.nonpaged", memory.NonPagedPoolBytes, Fmt.Bytes));
                 lines.Add(Slots(facts));
                 lines.Add(Line("gui.perf.s.memtype", facts.MemoryType, v => v));
-                lines.Add(Line("gui.perf.s.memspeed", facts.MemorySpeedMtPerSec, v => v.ToString(CultureInfo.CurrentCulture) + " MT/s"));
+                lines.Add(Line("gui.perf.s.memspeed", facts.MemorySpeedMtPerSec, v => UnitText.With("core.unit.mts", v.ToString(CultureInfo.CurrentCulture))));
                 break;
             case PerfKind.Gpu:
                 if (Find(system.Gpus, g => g.Id == panel.DeviceId) is not { } gpu)
@@ -245,19 +245,19 @@ internal static class PerfMetrics
                     break;
                 }
 
-                lines.Add(Line("gui.perf.s.usage", gpu.UtilizationPercent, v => v.ToString("0.0", CultureInfo.CurrentCulture) + " %"));
+                lines.Add(Line("gui.perf.s.usage", gpu.UtilizationPercent, v => UnitText.With("core.unit.percent", v.ToString("0.0", CultureInfo.CurrentCulture))));
                 lines.Add(Dedicated(gpu));
                 lines.Add(Line("gui.perf.s.shared", gpu.SharedUsedBytes, Fmt.Bytes));
                 lines.Add(Line("gui.perf.s.temp", gpu.TemperatureC, v => Strings.Format("gui.fmt.temp", Fmt.Dict(("value", v.ToString("0", CultureInfo.CurrentCulture))))));
                 lines.Add(GpuPower(gpu.PowerWatts));
-                lines.Add(Line("gui.perf.s.fan", gpu.FanPercent, v => v.ToString("0", CultureInfo.CurrentCulture) + " %"));
-                lines.Add(Line("gui.perf.s.clock", gpu.ClockMhz, v => v.ToString("0", CultureInfo.CurrentCulture) + " MHz"));
+                lines.Add(Line("gui.perf.s.fan", gpu.FanPercent, v => UnitText.With("core.unit.percent", v.ToString("0", CultureInfo.CurrentCulture))));
+                lines.Add(Line("gui.perf.s.clock", gpu.ClockMhz, v => UnitText.With("core.unit.mhz", v.ToString("0", CultureInfo.CurrentCulture))));
                 lines.Add(Line("gui.perf.s.limit", gpu.LimitReasons, LimitReasonText));
                 foreach (var engine in gpu.Engines.OrderBy(e => e.Type, StringComparer.OrdinalIgnoreCase).Take(MaxEngines))
                 {
                     lines.Add(new StatLine(
                         Strings.Format("gui.perf.s.engine", Fmt.Dict(("type", engine.Type))),
-                        engine.Percent.TryGet(out var p) ? p.ToString("0.0", CultureInfo.CurrentCulture) + " %" : Fmt.Dash,
+                        engine.Percent.TryGet(out var p) ? UnitText.With("core.unit.percent", p.ToString("0.0", CultureInfo.CurrentCulture)) : Fmt.Dash,
                         engine.Percent.IsOk ? SourceTip(engine.Percent) : Fmt.MissingTip(engine.Percent),
                         !engine.Percent.IsOk));
                 }
@@ -269,10 +269,10 @@ internal static class PerfMetrics
                     break;
                 }
 
-                lines.Add(Line("gui.perf.s.active", disk.ActivePercent, v => v.ToString("0.0", CultureInfo.CurrentCulture) + " %"));
-                lines.Add(Line("gui.perf.s.read", disk.ReadBytesPerSec, v => Fmt.Bytes((long)Math.Max(0, v)) + "/s"));
-                lines.Add(Line("gui.perf.s.write", disk.WriteBytesPerSec, v => Fmt.Bytes((long)Math.Max(0, v)) + "/s"));
-                lines.Add(Line("gui.perf.s.response", disk.ResponseTimeMs, v => v.ToString("0.0", CultureInfo.CurrentCulture) + " ms"));
+                lines.Add(Line("gui.perf.s.active", disk.ActivePercent, v => UnitText.With("core.unit.percent", v.ToString("0.0", CultureInfo.CurrentCulture))));
+                lines.Add(Line("gui.perf.s.read", disk.ReadBytesPerSec, v => Fmt.BytesPerSecond((long)Math.Max(0, v))));
+                lines.Add(Line("gui.perf.s.write", disk.WriteBytesPerSec, v => Fmt.BytesPerSecond((long)Math.Max(0, v))));
+                lines.Add(Line("gui.perf.s.response", disk.ResponseTimeMs, v => UnitText.With("core.unit.ms", v.ToString("0.0", CultureInfo.CurrentCulture))));
                 break;
             default:
                 var found = Find(system.Nics, n => n.Id == panel.DeviceId);
@@ -299,14 +299,14 @@ internal static class PerfMetrics
     /// <summary>How far back the left edge of a graph is: the number of readings it holds times the time between them.</summary>
     public static double HistorySeconds(int intervalMs) => SnapshotPump.HistoryLength * Math.Max(intervalMs, 0) / 1000.0;
 
-    public static string Ghz(double mhz) => (mhz / 1000).ToString("0.00", CultureInfo.CurrentCulture) + " GHz";
+    public static string Ghz(double mhz) => UnitText.With("core.unit.ghz", (mhz / 1000).ToString("0.00", CultureInfo.CurrentCulture));
 
     /// <summary>The adapter's negotiated link speed ("1 Gbps"). What the adapter agreed with the other end, not a measurement.</summary>
     public static string Speed(long bitsPerSecond) => bitsPerSecond switch
     {
-        >= 1_000_000_000 => (bitsPerSecond / 1e9).ToString("0.##", CultureInfo.CurrentCulture) + " Gbps",
-        >= 1_000_000 => (bitsPerSecond / 1e6).ToString("0.##", CultureInfo.CurrentCulture) + " Mbps",
-        _ => (bitsPerSecond / 1e3).ToString("0.##", CultureInfo.CurrentCulture) + " Kbps",
+        >= 1_000_000_000 => UnitText.With("core.unit.bitrate.gbps", (bitsPerSecond / 1e9).ToString("0.##", CultureInfo.CurrentCulture)),
+        >= 1_000_000 => UnitText.With("core.unit.bitrate.mbps", (bitsPerSecond / 1e6).ToString("0.##", CultureInfo.CurrentCulture)),
+        _ => UnitText.With("core.unit.link.kbps", (bitsPerSecond / 1e3).ToString("0.##", CultureInfo.CurrentCulture)),
     };
 
     private static double Number(Value<double> value) => value.TryGet(out var v) ? v : double.NaN;
@@ -353,7 +353,7 @@ internal static class PerfMetrics
             false);
     }
 
-    private static string Watts(double value) => value.ToString("0.0", CultureInfo.CurrentCulture) + " W";
+    private static string Watts(double value) => UnitText.With("core.unit.w", value.ToString("0.0", CultureInfo.CurrentCulture));
 
     /// <summary>
     /// The driver's clocks event reasons in words. Only the bits the driver documents get a name; a bit nobody has named is "other", and no
@@ -378,7 +378,7 @@ internal static class PerfMetrics
     private static StatLine Battery(PowerInfo power)
     {
         var label = Strings.Get("gui.perf.s.battery");
-        var percent = power.BatteryPercent.Data.ToString("0", CultureInfo.CurrentCulture) + " %";
+        var percent = UnitText.With("core.unit.percent", power.BatteryPercent.Data.ToString("0", CultureInfo.CurrentCulture));
         var text = power.BatteryState.TryGet(out var state)
             ? percent + " (" + Strings.Get(state switch
             {
