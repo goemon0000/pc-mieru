@@ -38,6 +38,7 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 言語の下準備（実際の翻訳はまだ入っていません。同梱の `i18n/*.json` は空の枠です）
 
 - 翻訳の道具の限りが残っています。`export --out` が別の言語のファイルを上書きできること。見えない文字の検査が U+061C、C1 制御文字、DEL、U+2028・U+2029、U+FEFF を取りこぼすこと。`_lang` の比較が言語タグの正規化を通らないこと。`cli.help.globals` の `--lang ja|en` の値が訳されても通ること。手で編集して見えない文字を入れても、アプリは表示すること（検査を通す運用が前提です）。次の版（翻訳に入る前）で直す予定です。
+- 切れの一覧の試験（`PseudoLocaleLayoutTests` の切れの数える試験）は、この PC のフォントで記録した一覧と比べるため、GitHub の CI（フォントが違い、切れが約 20 か所多く出ました）では走らせません。リリースの前に手元で流します（`RealMachine` の分類）。
 - 画面の切れの検査は、手元の 100% と 150% の DPI での擬似ロケールだけです。実機・ほかの DPI・実際の CJK フォントでの表示は確かめていません。DPI が変わった後の一覧の再配置の経路は、試験で通していません。名前のない性能の表示（性能ページの文字）は、時計の揺れで切れ方の数え方がずれることがあります。150% で作った System タブの二重拡大（前からの問題）は直していません。同じ名前の部品が複数あるときは数を 1 に畳みます。英語だけで起きる切れは数えていません。150% の歩き回りの試験は、H1 の退行を捕まえられません。
 - 単位の直書きは、次の場所にまだ残っています（番人に上限として登録済み）: CheckFormat 3 か所・BuildCodeStrings 3 か所・SmokeRun 1 か所。CLI・ReportMarkdown・ObservationRules の単位、CpuLiveRowFormatter、NetMeterUi.WithDetail、Started("G") は資源表に移していません。単位の引きは 1 回あたり約 0.3〜0.7 マイクロ秒の確保が増えます（手元の測定）。
 - 資源表の外の文字列（Core の理由コード → CLI・MCP → 画面 → Update・Swap・Party の順）は、まだ多く残っています。0.8.x で減らします。
@@ -78,6 +79,7 @@ Redaction (REDACT4)
 Preparation for languages (no real translation ships yet; the bundled `i18n/*.json` are empty shells)
 
 - Limits remain in the translation tool: `export --out` can overwrite another language's file; the hidden-character check misses U+061C, C1 controls, DEL, U+2028/U+2029 and U+FEFF; the `_lang` comparison does not go through language-tag normalisation; the `--lang ja|en` value in `cli.help.globals` passes even if translated; and if hidden characters are put in by hand the app still shows them (passing the check is assumed). These are planned to be fixed in the next version, before translation starts.
+- The cut-off list test (the counting test in `PseudoLocaleLayoutTests`) compares with lists recorded with this PC's fonts, so it does not run on GitHub CI (which has other fonts and showed about 20 more cuts). It is run by hand before a release (the `RealMachine` category).
 - The cut-off checks cover only the pseudo-locale at 100% and 150% DPI on this machine. Real devices, other DPIs and real CJK fonts were not checked. The re-layout path after a DPI change is not covered by a test. Counts for unnamed performance labels (the performance page) can shift with the clock tick. A double scaling of the System tab created at 150% (an older problem) is not fixed. Several parts with the same name are collapsed to a count of 1. Cuts that occur only in English are not counted. The 150% walk test cannot catch an H1 regression.
 - Unit literals remain in: CheckFormat (3), BuildCodeStrings (3), SmokeRun (1) (registered as a ceiling). The units in the CLI, ReportMarkdown and ObservationRules, CpuLiveRowFormatter, NetMeterUi.WithDetail and Started("G") were not moved to the tables. Each unit lookup adds about 0.3–0.7 µs of allocation (measured on this PC).
 - Many strings outside the resource tables remain (Core reason codes → CLI and MCP → GUI → Update, Swap, Party). They will be reduced in 0.8.x.

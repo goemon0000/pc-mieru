@@ -144,6 +144,9 @@ public sealed class PseudoLocaleLayoutTests(ITestOutputHelper output)
     /// "100" and "150": the window is made at that DPI (what is made later is born at it). "150m": every page is made at 100 percent and the window then moves to 150 (what a window dragged to
     /// a denser monitor looks like: the parts are rescaled, not made again).
     /// </summary>
+    // The lists below were recorded with the fonts of the development PC. The GitHub runner has other fonts and metrics (about 20 more cuts, taller lines), so this is run by hand before a release:
+    // dotnet test tests/PcMieru.Gui.Tests -c Release --filter FullyQualifiedName~PseudoLocaleLayoutTests
+    [Trait("Category", "RealMachine")]
     [Theory]
     [InlineData(100, false)]
     [InlineData(150, false)]

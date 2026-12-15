@@ -41,7 +41,12 @@ public sealed class IntroLabelDpiTests
                 Assert.True(label.Height >= Scaled(logical), label.Name);
             }
 
-            Assert.Equal(51, intros.Single(static i => i.Label.Name == "diagnoseIntro").Label.Height);
+            // Only where the text fits in the fixed room on this machine's fonts (on a runner with taller fonts it wraps and the label has to be taller; the loop above has judged that).
+            var diagnose = intros.Single(static i => i.Label.Name == "diagnoseIntro").Label;
+            if (diagnose.GetPreferredSize(new Size(diagnose.Width, 0)).Height <= 51)
+            {
+                Assert.Equal(51, diagnose.Height);
+            }
         }));
     }
 
