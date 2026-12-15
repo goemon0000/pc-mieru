@@ -21,6 +21,9 @@ internal sealed class WrapListBox : ListBox, IThemed
     /// <summary>A list box keeps the height of a row in one byte: a row of 299 px comes back 43 px high (299 mod 256). No row is made taller than this.</summary>
     private const int NativeRowLimit = 255;
 
+    /// <summary>A wrapped text cut to the lines that fit: whole lines only, and the ellipsis on the last one.</summary>
+    private const TextFormatFlags Ellipsis = TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl;
+
     private Palette? _palette;
     private Font? _bold;
     private Font? _underline;
@@ -132,18 +135,21 @@ internal sealed class WrapListBox : ListBox, IThemed
 
         if (item.Headline.Length > 0)
         {
-            DrawnText.Draw(this, e.Graphics, item.Headline, Bold, new Rectangle(x, e.Bounds.Top + row.TextTop, width, row.HeadlineHeight), textColor, wrap);
+            if (row.HeadlineHeight > 0)
+            {
+                DrawnText.Draw(this, e.Graphics, item.Headline, Bold, new Rectangle(x, e.Bounds.Top + row.TextTop, width, row.HeadlineHeight), textColor, row.HeadlineEllipsis ? wrap | Ellipsis : wrap);
+            }
         }
 
         if (row.BodyHeight > 0)
         {
-            DrawnText.Draw(this, e.Graphics, item.Text, Font, new Rectangle(x, e.Bounds.Top + row.BodyTop, width, row.BodyHeight), textColor, row.BodyEllipsis ? wrap | TextFormatFlags.EndEllipsis : wrap);
+            DrawnText.Draw(this, e.Graphics, item.Text, Font, new Rectangle(x, e.Bounds.Top + row.BodyTop, width, row.BodyHeight), textColor, row.BodyEllipsis ? wrap | Ellipsis : wrap);
         }
 
         if (item.LinkText.Length > 0)
         {
             // Underlined, and in the accent colour: the one blue text in the window that can be clicked.
-            DrawnText.Draw(this, e.Graphics, item.LinkText, Underline, new Rectangle(x, e.Bounds.Top + row.LinkTop, row.LinkWidth, row.LinkHeight), selected ? palette.SelectionText : palette.Accent, wrap);
+            DrawnText.Draw(this, e.Graphics, item.LinkText, Underline, new Rectangle(x, e.Bounds.Top + row.LinkTop, row.LinkWidth, row.LinkHeight), selected ? palette.SelectionText : palette.Accent, row.LinkEllipsis ? wrap | Ellipsis : wrap);
         }
 
         using var line = new Pen(palette.Border);
@@ -223,9 +229,10 @@ internal sealed class WrapListBox : ListBox, IThemed
     }
 
     /// <summary>
-    /// Everything a row needs to be measured, drawn and hit-tested: positions are relative to the top left of the row. A row that would be taller than the
-    /// native limit loses its measured text (the headline above it is the conclusion, and the link opens the page that shows the numbers); a row with no headline
-    /// keeps as many lines of its text as fit, ending in an ellipsis. The link wraps when it is wider than the box, so it is never cut at the edge.
+    /// Everything a row needs to be measured, drawn and hit-tested: positions are relative to the top left of the row. A row never goes over the native limit.
+    /// What does not fit is cut, the link last of all: a row with a headline and a link to open loses its measured text first (the headline is the conclusion, the
+    /// link opens the numbers), then the headline is cut to the lines that fit; any other row keeps the lines of its text that fit. A cut text ends in an ellipsis.
+    /// The link wraps when it is wider than the box, so it is never cut at the edge.
     /// </summary>
     private RowLayout RowFor(Graphics g, WrapItem item, int rowWidth)
     {
@@ -235,14 +242,9 @@ internal sealed class WrapListBox : ListBox, IThemed
         var width = Math.Max(rowWidth - textLeft - pad, LogicalToDeviceUnits(80));
         var measure = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         var top = LogicalToDeviceUnits(TopPad);
-        var headline = 0;
-        if (item.Headline.Length > 0)
-        {
-            headline = TextRenderer.MeasureText(g, item.Headline, Bold, new Size(width, int.MaxValue), measure).Height;
-        }
-
-        var bodyTop = top + (headline > 0 ? headline + LogicalToDeviceUnits(LineGap) : 0);
+        var headline = item.Headline.Length > 0 ? TextRenderer.MeasureText(g, item.Headline, Bold, new Size(width, int.MaxValue), measure).Height : 0;
         var body = TextRenderer.MeasureText(g, item.Text, Font, new Size(width, int.MaxValue), measure).Height;
+        var headlineGap = headline > 0 ? LogicalToDeviceUnits(LineGap) : 0;
         var linkGap = 0;
         var linkWidth = 0;
         var linkHeight = 0;
@@ -254,24 +256,59 @@ internal sealed class WrapListBox : ListBox, IThemed
             linkWidth = Math.Min(link.Width + LogicalToDeviceUnits(2), width);
         }
 
-        var below = linkGap + linkHeight + LogicalToDeviceUnits(BottomPad);
-        var ellipsis = false;
-        if (bodyTop + body + below > NativeRowLimit)
+        var headlineCut = false;
+        var bodyCut = false;
+        var linkCut = false;
+        var bottom = LogicalToDeviceUnits(BottomPad);
+        if (top + headline + headlineGap + body + linkGap + linkHeight + bottom > NativeRowLimit)
         {
-            if (headline > 0)
+            // The room left under the pad, the link and the gaps is given out whole lines at a time, as the screen counts them.
+            var bodyLine = TextRenderer.MeasureText(g, "Ag", Font, new Size(width, int.MaxValue), measure).Height;
+            var headLine = TextRenderer.MeasureText(g, "Ag", Bold, new Size(width, int.MaxValue), measure).Height;
+            var linkLine = TextRenderer.MeasureText(g, "Ag", Underline, new Size(width, int.MaxValue), measure).Height;
+            var left = NativeRowLimit - top - bottom;
+            if (linkHeight > 0)
+            {
+                // At least one line of the link, whatever else goes.
+                var fit = Math.Max((left - linkGap) / linkLine, 1) * linkLine;
+                linkCut = fit < linkHeight;
+                linkHeight = Math.Min(linkHeight, fit);
+                left -= linkGap + linkHeight;
+            }
+
+            if (headline > 0 && item.Open is not null)
             {
                 body = 0;
+                headlineGap = 0;
             }
-            else
+            else if (headline > 0)
             {
-                body = Math.Max((NativeRowLimit - bodyTop - below) / Font.Height, 1) * Font.Height;
-                ellipsis = true;
+                // A body is kept to at least one line; the headline gives way for it.
+                var headRoom = Math.Max(left - headlineGap - bodyLine, 0);
+                headlineCut = headline > headRoom;
+                headline = Math.Min(headline, headRoom / headLine * headLine);
+                headlineGap = headline > 0 ? headlineGap : 0;
+            }
+
+            if (body > 0)
+            {
+                var bodyRoom = left - headline - headlineGap;
+                bodyCut = body > bodyRoom;
+                body = Math.Min(body, Math.Max(bodyRoom, 0) / bodyLine * bodyLine);
+            }
+            else if (headline > left)
+            {
+                headlineCut = true;
+                headline = Math.Max(left, 0) / headLine * headLine;
             }
         }
 
+        var bodyTop = top + headline + headlineGap;
         var linkTop = bodyTop + body + linkGap;
-        return new RowLayout(tag, textLeft, top, headline, bodyTop, body, ellipsis, linkTop, linkWidth, linkHeight, Math.Min(linkTop + linkHeight + LogicalToDeviceUnits(BottomPad), NativeRowLimit));
+        var height = linkTop + linkHeight + bottom;
+        System.Diagnostics.Debug.Assert(height <= NativeRowLimit, "a row is taller than a list box can make it: " + height);
+        return new RowLayout(tag, textLeft, top, headline, headlineCut, bodyTop, body, bodyCut, linkTop, linkWidth, linkHeight, linkCut, Math.Min(height, NativeRowLimit));
     }
 
-    private readonly record struct RowLayout(int TagWidth, int TextLeft, int TextTop, int HeadlineHeight, int BodyTop, int BodyHeight, bool BodyEllipsis, int LinkTop, int LinkWidth, int LinkHeight, int Height);
+    private readonly record struct RowLayout(int TagWidth, int TextLeft, int TextTop, int HeadlineHeight, bool HeadlineEllipsis, int BodyTop, int BodyHeight, bool BodyEllipsis, int LinkTop, int LinkWidth, int LinkHeight, bool LinkEllipsis, int Height);
 }

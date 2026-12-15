@@ -89,7 +89,8 @@ internal sealed class DrawnTextTrace
             var needed = TextRenderer.MeasureText(text, font, new Size(Math.Max(bounds.Width, 1), int.MaxValue), measuring);
             if (needed.Height > bounds.Height + 2)
             {
-                problem = new DrawnProblem(name, text, DrawnMiss.WrapsTooTall, needed.Height, bounds.Height);
+                // A wrapped text that is given an ellipsis is cut to one (its last line ends in it), not left running over.
+                problem = new DrawnProblem(name, text, ellipsis ? DrawnMiss.EllipsisCut : DrawnMiss.WrapsTooTall, needed.Height, bounds.Height);
             }
         }
         else
