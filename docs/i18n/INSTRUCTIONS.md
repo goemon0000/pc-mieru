@@ -73,6 +73,7 @@ dotnet run --project tools/i18n-export -- validate <tag> --strict --complete    
 - 温度は `°C`（`{value} °C`）。日本語表は `℃` を使う箇所があるが、他言語は `°C` でよく、数との間隔もその言語の通例に従います。
 - `MHz` `MiB/s` `MB/s` `GB` `W` などのデータ・電力の単位は変えません。換算もしません（数は `{...}` が入れます）。
 - 文に直接書かれた数（`0.5 s`、`2 min`、`78 °C`、`83 °C`、`200 MB`）は、その言語の小数点（`0,5 s` など）で書きます。数そのものは変えません（上限温度の数を変えると意味が変わります）。
+- `core.fmt.dateTime` は日付・時刻の **.NET 書式**です（`yyyy` `MM` `dd` `HH` `mm` `ss` の文字は訳さない・単語に直さない）。変えてよいのは、並べる順と区切りだけです（de: `dd.MM.yyyy HH:mm:ss`）。書式として不正な値は読み込み時に英語の書式へ戻ります。
 - ハードウェアの用語は Windows のその言語の画面（タスクマネージャー、デバイスマネージャー、設定）で使われる語に合わせます。例: ディスク、メモリ、プロセス、サービス、バッテリー。通じる略語（GPU、CPU、RAM）はそのままにします。
 - 日本語表の語（点検・診断レポート・テストの記録・パーツぐらし ...）の対応は GLOSSARY.md の 2。各言語でも 1 つの語に決めて、画面ごとに揺らさないでください。
 
@@ -178,6 +179,7 @@ Plurals use the CLDR categories `one`, `few`, `many`, `other`. **Which forms a l
 - Temperature is `°C` (`{value} °C`). The Japanese table uses `℃` in places; other languages use `°C`, with the spacing that language normally uses.
 - Units of data and power (`MHz`, `MiB/s`, `MB/s`, `GB`, `W`) are not changed or converted (numbers come in through `{...}`).
 - A number written inside a sentence (`0.5 s`, `2 min`, `78 °C`, `83 °C`, `200 MB`) uses the decimal separator of the language (`0,5 s`). The number itself must not change (changing a limit temperature changes the meaning).
+- `core.fmt.dateTime` is a **.NET date-time format**: do not translate or spell out the letters `yyyy` `MM` `dd` `HH` `mm` `ss`. Only the order and the separators may change (de `dd.MM.yyyy HH:mm:ss`). A value that is not a valid format falls back to the English format when loaded.
 - Hardware terms follow the words Windows uses in that language (Task Manager, Device Manager, Settings): disk, memory, process, service, battery. Acronyms people know (GPU, CPU, RAM) stay.
 - For the fixed words (Checks, Report, Recording, Parts Life ...) use GLOSSARY.md, section 2, and keep one word per language.
 
