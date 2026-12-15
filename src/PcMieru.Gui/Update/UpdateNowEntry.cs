@@ -13,7 +13,7 @@ namespace PcMieru.Gui;
 internal enum UpdateNowOutcome { Accepted, ParentStillOpen, StartNormally }
 
 /// <summary>The steps the helper's small window can say.</summary>
-internal enum UpdateNowStep { Waiting, Checking, Downloading, Verifying, Applying }
+internal enum UpdateNowStep { Waiting, Checking, Downloading, Verifying, Applying, ParentOpen }
 
 /// <summary>The helper's small window (a fake in a test). Every member may be called from any thread.</summary>
 internal interface IUpdateNowView
@@ -28,8 +28,8 @@ internal interface IUpdateNowView
     void NoMoreCancel();
 }
 
-/// <summary>Whether the window that asked for the update has ended.</summary>
-internal enum ParentWaitResult { Gone, StillRunning }
+/// <summary>Whether the window that asked for the update has ended. <see cref="OtherProgram"/>: the number belongs to a live process that is not this program (it was never the window that asked): nothing is waited for and nothing is updated.</summary>
+internal enum ParentWaitResult { Gone, StillRunning, OtherProgram }
 
 internal interface IParentWait
 {
@@ -60,6 +60,16 @@ internal sealed class UpdateNowSeams
 
     /// <summary>How long the window that asked may take to end.</summary>
     public TimeSpan ParentLimit { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long the sentence "the window did not close" stays on the small window before it ends or the start goes on. A test gives <see cref="Pause"/> that returns at once.</summary>
+    public TimeSpan ParentOpenShown { get; init; } = TimeSpan.FromSeconds(5);
+
+    public Func<TimeSpan, Task> Pause { get; init; } = static span => Task.Delay(span);
+
+    /// <summary>
+    /// Hands a reason (an <see cref="UpdateNowRefusal"/> name) to the window this process opens next, in memory only: nothing is written under L for it. Used when this process is elevated and so records nothing.
+    /// </summary>
+    public Action<string>? Carry { get; init; }
 }
 
 /// <summary>
@@ -69,7 +79,12 @@ internal sealed class UpdateNowSeams
 /// page (<see cref="IUpdateService.RecordUserUpdateRefusal"/>) and a normal start of the program.
 ///
 /// <b>An elevated helper does nothing</b>: if the shell that started it was itself elevated, this process finds out that it is, records nothing (an elevated process writes nothing under L), checks nothing and
-/// starts a normal window. No update is ever swapped in by an elevated process, so the runner's own refusal (<see cref="ApplyRefusal.Elevated"/>) is never the only guard.
+/// starts a normal window. It does say so: <see cref="UpdateNowRefusal.ElevatedNoShell"/> is handed to that window in memory (<see cref="UpdateNowSeams.Carry"/>), and its update page shows the sentence. No update is
+/// ever swapped in by an elevated process, so the runner's own refusal (<see cref="ApplyRefusal.Elevated"/>) is never the only guard.
+///
+/// <b>The window that asked</b> is waited for up to a minute. If it is still open then, the small window says so (<c>parentopen</c>) for a few seconds, and then: gone by now, start normally; still open, record the
+/// reason for the update page and end (the window that asked is the one left). A cancel while waiting gives up the update, not the window: the helper still waits for the window to end and then starts normally.
+/// The number it was given is only a number: another program under it (a live process whose image is not this one) is not waited for and nothing is updated.
 /// </summary>
 internal static class UpdateNowEntry
 {
@@ -96,15 +111,29 @@ internal static class UpdateNowEntry
             if (seams.IsElevated())
             {
                 seams.Log?.Invoke("update helper: this process is elevated, so it does nothing");
+                seams.Carry?.Invoke(nameof(UpdateNowRefusal.ElevatedNoShell));
                 return UpdateNowOutcome.StartNormally;
             }
 
             view.Say(UpdateNowStep.Waiting);
             var parent = await Task.Run(() => seams.Parent.Wait(pid, seams.ParentLimit, view.Cancelled)).ConfigureAwait(true);
+            if (parent == ParentWaitResult.StillRunning && view.Cancelled.IsCancellationRequested)
+            {
+                // The person gave up the update, not the window that asked: it is still waited for (without the cancel), so the program is not left closed.
+                view.NoMoreCancel();
+                parent = await Task.Run(() => seams.Parent.Wait(pid, seams.ParentLimit, CancellationToken.None)).ConfigureAwait(true);
+            }
+
+            if (parent == ParentWaitResult.OtherProgram)
+            {
+                seams.Log?.Invoke("update helper: the number given belongs to another program");
+                Record(service, UpdateNowReasons.NotParent, null);
+                return UpdateNowOutcome.StartNormally;
+            }
+
             if (parent == ParentWaitResult.StillRunning)
             {
-                seams.Log?.Invoke("update helper: the window that asked is still open");
-                return UpdateNowOutcome.ParentStillOpen;
+                return await ParentStillOpenAsync(pid, seams).ConfigureAwait(true);
             }
 
             if (view.Cancelled.IsCancellationRequested)
@@ -199,6 +228,23 @@ internal static class UpdateNowEntry
         }
     }
 
+    /// <summary>The window that asked did not end in time: say so on the small window for a moment, then look once more. Ended by now: the start goes on normally. Still open: the reason is recorded and the helper ends.</summary>
+    private static async Task<UpdateNowOutcome> ParentStillOpenAsync(int pid, UpdateNowSeams seams)
+    {
+        seams.Log?.Invoke("update helper: the window that asked is still open");
+        seams.View.NoMoreCancel();
+        seams.View.Say(UpdateNowStep.ParentOpen);
+        await seams.Pause(seams.ParentOpenShown).ConfigureAwait(true);
+        var again = await Task.Run(() => seams.Parent.Wait(pid, TimeSpan.Zero, CancellationToken.None)).ConfigureAwait(true);
+        if (again == ParentWaitResult.StillRunning)
+        {
+            Record(seams.Service, UpdateNowReasons.ParentOpen, null);
+            return UpdateNowOutcome.ParentStillOpen;
+        }
+
+        return UpdateNowOutcome.StartNormally;
+    }
+
     /// <summary>The attempt record, the hand-off, and (on a refusal) the record of why, all under the one lease; the lease is let go before this returns, so the sentence can be written after it.</summary>
     private static (UpdateAttemptLease? Lease, ApplyHandOffResult? Result) HandOff(UpdateNowSeams seams, StagedUpdate staged)
     {
@@ -270,6 +316,7 @@ internal static class UpdateNowEntry
                 HandOffPressed = (stage, id) => GuiHandOff.Run(install, stage, attemptId: id, userPressed: true),
                 View = form,
                 Log = static line => Trace.TraceWarning(line),
+                Carry = UpdateNowCarry.Process.Set,
             };
             form.Shown += async (_, _) =>
             {
@@ -293,6 +340,23 @@ internal static class UpdateNowEntry
     }
 }
 
+/// <summary>
+/// One reason (an <see cref="UpdateNowRefusal"/> name) that a process hands to the window it opens itself, in memory only (nothing is written anywhere). The elevated helper that fell through to a normal start uses it,
+/// because an elevated process writes nothing under L: the update page of the window it opens shows the sentence until the next press of Update. The process-wide one is <see cref="Process"/>; a test makes its own.
+/// </summary>
+internal sealed class UpdateNowCarry
+{
+    private volatile string? _reason;
+
+    public static UpdateNowCarry Process { get; } = new();
+
+    public void Set(string reason) => _reason = reason;
+
+    public string? Peek() => _reason;
+
+    public void Clear() => _reason = null;
+}
+
 /// <summary>The words the helper and the start-up apply remember when the update did not happen for a reason that is not an <see cref="UpdateNowRefusal"/> or an <see cref="ApplyRefusal"/>.</summary>
 internal static class UpdateNowReasons
 {
@@ -300,11 +364,18 @@ internal static class UpdateNowReasons
     public const string NoCandidate = "NoCandidate";
     public const string StageFailed = "StageFailed";
     public const string Failed = "Failed";
+
+    /// <summary>The window that asked was still open after the wait (the helper ended; that window is the one left).</summary>
+    public const string ParentOpen = "ParentOpen";
+
+    /// <summary>The number the helper was given is a live process of another program: nothing was waited for or updated. Said as the general failure.</summary>
+    public const string NotParent = "NotParent";
 }
 
 /// <summary>
-/// Waits for the window that asked. The process is opened for waiting (and for its image name); a process that is not there is gone. A window of another program under the same number (the number was reused) is
-/// gone too. When the process cannot be opened at all (the access to an elevated process can be refused to a normal one), the list of processes is polled instead.
+/// Waits for the window that asked. The process is opened for waiting (and for its image name); a process that is not there (error 87: a fast, legitimate end looks the same as a number that was never a process) is
+/// gone. A live process of another program under the number is <see cref="ParentWaitResult.OtherProgram"/>: the number is not that of the window that asked, so nothing is waited for and nothing is updated. When
+/// the process cannot be opened at all (the access to an elevated process can be refused to a normal one), the list of processes is polled instead (it cannot say whose image it is).
 /// </summary>
 internal sealed class ProcessParentWait(string expectedProgram) : IParentWait
 {
@@ -327,7 +398,7 @@ internal sealed class ProcessParentWait(string expectedProgram) : IParentWait
         {
             if (!SameProgram(handle))
             {
-                return ParentWaitResult.Gone;
+                return ParentWaitResult.OtherProgram;
             }
 
             while (!cancel.IsCancellationRequested && deadline.Elapsed < limit)

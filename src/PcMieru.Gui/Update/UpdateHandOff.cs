@@ -193,6 +193,14 @@ internal sealed class UpdateHandOff(
 
             if (state.Elevated)
             {
+                // Before this window is closed for the helper: a holder of the install that the helper would refuse anyway (another PC Mieru, another program, a read-only install, or holders that cannot be read, which
+                // an elevated child of this one can be) is said here, and the window stays open. This window's own process and its own children are not holders (the same list as the idle timer's).
+                var heldByOthers = await Task.Run(holders).ConfigureAwait(true);
+                if (heldByOthers != GateHolders.Clear)
+                {
+                    return UpdateNowResult.Refuse(HoldersRefusal(heldByOthers));
+                }
+
                 var started = await (elevated ?? RefusingElevatedUpdateStarter.Instance).StartAsync(staged).ConfigureAwait(true);
                 return started.Started ? Closed() : started;
             }
@@ -238,13 +246,7 @@ internal sealed class UpdateHandOff(
 
             if (held != GateHolders.Clear)
             {
-                return UpdateNowResult.Refuse(held switch
-                {
-                    GateHolders.Pcmi => UpdateNowRefusal.Pcmi,
-                    GateHolders.Other => UpdateNowRefusal.Other,
-                    GateHolders.ReadOnly => UpdateNowRefusal.ReadOnly,
-                    _ => UpdateNowRefusal.Unknown,
-                });
+                return UpdateNowResult.Refuse(HoldersRefusal(held));
             }
 
             using var attempt = attempts?.BeginHandOff(staged, userPressed: true);
@@ -269,6 +271,14 @@ internal sealed class UpdateHandOff(
             _trying = false;
         }
     }
+
+    private static UpdateNowRefusal HoldersRefusal(GateHolders held) => held switch
+    {
+        GateHolders.Pcmi => UpdateNowRefusal.Pcmi,
+        GateHolders.Other => UpdateNowRefusal.Other,
+        GateHolders.ReadOnly => UpdateNowRefusal.ReadOnly,
+        _ => UpdateNowRefusal.Unknown,
+    };
 
     /// <summary>The runner (or the helper) accepted: close the window, and say so when it stayed open (the runner then waits for it up to its limit and starts nothing).</summary>
     private UpdateNowResult Closed()

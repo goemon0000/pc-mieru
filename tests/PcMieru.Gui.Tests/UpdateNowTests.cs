@@ -278,6 +278,48 @@ public sealed class UpdateNowTests
         Assert.Single(started);
     }
 
+    [Theory]
+    [InlineData("Pcmi", "Pcmi")]
+    [InlineData("Other", "Other")]
+    [InlineData("ReadOnly", "ReadOnly")]
+    [InlineData("Unknown", "Unknown")]
+    public async Task An_elevated_window_whose_install_is_held_says_so_before_anything_is_closed_and_asks_nobody(string holders, string expectedName)
+    {
+        var started = new List<StagedUpdate?>();
+        var rig = new Rig { Facts = Busy with { Elevated = true }, Holders = Enum.Parse<GateHolders>(holders), Elevated = new Starter(started, UpdateNowResult.Done) };
+
+        var result = await rig.Make().TryNowAsync();
+
+        Assert.Equal(UpdateNowResult.Refuse(Enum.Parse<UpdateNowRefusal>(expectedName)), result);
+        Assert.Empty(started);
+        Assert.Equal(0, rig.Closes);
+        Assert.Equal(0, rig.Pressed);
+    }
+
+    [Fact]
+    public async Task An_elevated_window_whose_install_is_free_asks_the_starter_after_looking_at_the_holders_once()
+    {
+        var looked = 0;
+        var started = new List<StagedUpdate?>();
+        var rig = new Rig { Facts = Busy with { Elevated = true }, HoldersRead = () => ++looked == 0 ? GateHolders.Other : GateHolders.Clear, Elevated = new Starter(started, UpdateNowResult.Done) };
+
+        Assert.Equal(UpdateNowResult.Done, await rig.Make().TryNowAsync());
+
+        Assert.Equal(1, looked);
+        Assert.Single(started);
+        Assert.Equal(1, rig.Closes);
+    }
+
+    [Fact]
+    public async Task A_recording_in_an_elevated_window_is_said_before_the_holders_are_looked_at()
+    {
+        var looked = 0;
+        var rig = new Rig { Facts = Busy with { Elevated = true, Recording = RecordingActivity.Recording }, HoldersRead = () => { looked++; return GateHolders.Other; } };
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.Recording), await rig.Make().TryNowAsync());
+        Assert.Equal(0, looked);
+    }
+
     [Fact]
     public void Every_refusal_has_a_sentence_in_Japanese_and_in_English_and_no_two_are_the_same()
     {

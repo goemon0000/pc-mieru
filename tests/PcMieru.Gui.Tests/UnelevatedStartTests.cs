@@ -147,6 +147,95 @@ public sealed class UnelevatedStartTests
         }
     }
 
+    // ---- the real shell wrapper with a fake COM part: the limit and the gate ----
+
+    [Fact]
+    public void A_start_that_ends_within_the_limit_is_reported_as_it_came_out()
+    {
+        var shell = new ExplorerUnelevatedShell(TimeSpan.FromMinutes(5), (_, _, _, gate) => gate.TryBeginExecute() ? (true, null) : (false, "abandoned"));
+
+        Assert.True(shell.TryStart(Program, "--update-now 7", "C:\\Fake\\Install", out var detail));
+        Assert.Equal(string.Empty, detail);
+
+        var failing = new ExplorerUnelevatedShell(TimeSpan.FromMinutes(5), (_, _, _, _) => (false, "no desktop"));
+        Assert.False(failing.TryStart(Program, "--update-now 7", "C:\\Fake\\Install", out var why));
+        Assert.Equal("no desktop", why);
+
+        var throwing = new ExplorerUnelevatedShell(TimeSpan.FromMinutes(5), (_, _, _, _) => throw new InvalidOperationException("com broke"));
+        Assert.False(throwing.TryStart(Program, "--update-now 7", "C:\\Fake\\Install", out var thrown));
+        Assert.Contains("com broke", thrown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_start_that_is_late_is_not_reported_as_made_and_never_goes_on_to_start_the_program()
+    {
+        using var release = new ManualResetEventSlim();
+        using var finished = new ManualResetEventSlim();
+        var executed = false;
+        var gateAnswer = true;
+        var shell = new ExplorerUnelevatedShell(TimeSpan.Zero, (_, _, _, gate) =>
+        {
+            try
+            {
+                Assert.True(release.Wait(TimeSpan.FromSeconds(30)));
+                gateAnswer = gate.TryBeginExecute();
+                if (gateAnswer)
+                {
+                    executed = true;
+                }
+
+                return (gateAnswer, gateAnswer ? null : "abandoned");
+            }
+            finally
+            {
+                finished.Set();
+            }
+        });
+
+        Assert.False(shell.TryStart(Program, "--update-now 7", "C:\\Fake\\Install", out var detail));
+        Assert.Equal("explorer-timeout", detail);
+
+        // The slow explorer answers only now: the thread comes to the gate, finds the caller gone and does not ask explorer to start anything.
+        release.Set();
+        Assert.True(finished.Wait(TimeSpan.FromSeconds(30)));
+        Assert.False(gateAnswer);
+        Assert.False(executed);
+    }
+
+    [Fact]
+    public async Task A_start_that_began_in_time_is_reported_as_made_even_when_explorer_is_slow_to_return()
+    {
+        using var begun = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var shell = new ExplorerUnelevatedShell(TimeSpan.FromSeconds(30), (_, _, _, gate) =>
+        {
+            Assert.True(gate.TryBeginExecute());
+            begun.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(30)));
+            return (true, null);
+        });
+        var answer = Task.Run(() => (Started: shell.TryStart(Program, "--update-now 7", "C:\\Fake\\Install", out var detail), Detail: detail));
+
+        Assert.True(begun.Wait(TimeSpan.FromSeconds(30)));
+        release.Set();
+
+        Assert.True((await answer.WaitAsync(TimeSpan.FromSeconds(30))).Started);
+    }
+
+    [Fact]
+    public void The_gate_gives_the_start_to_exactly_one_of_the_two_sides()
+    {
+        var first = new ShellStartGate();
+        Assert.True(first.TryAbandon());
+        Assert.False(first.TryBeginExecute());
+        Assert.False(first.TryAbandon());
+
+        var second = new ShellStartGate();
+        Assert.True(second.TryBeginExecute());
+        Assert.False(second.TryAbandon());
+        Assert.False(second.TryBeginExecute());
+    }
+
     private static UpdateHandOff Make(IElevatedUpdateStarter starter, Action close, Action runner, RecordingActivity recording = RecordingActivity.Idle) => new(
         () => (UpdateMode.Notify, Stage),
         () => new UpdateIdleFacts(1001, true, true, true, false, recording, false, true),

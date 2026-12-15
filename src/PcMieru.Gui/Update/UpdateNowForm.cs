@@ -97,6 +97,7 @@ internal sealed class UpdateNowForm : Form, IUpdateNowView
         var text = step switch
         {
             UpdateNowStep.Waiting => Strings.Get("gui.update.helper.waiting"),
+            UpdateNowStep.ParentOpen => Strings.Get("gui.update.helper.parentopen"),
             UpdateNowStep.Checking => Strings.Get("gui.update.state.checking"),
             UpdateNowStep.Downloading => UpdateText.Downloading(new UpdateView(UpdatePhase.Downloading, bytes, total, AppVersion.TryParse(versionText, out var downloading) ? downloading : null)),
             UpdateNowStep.Verifying => Strings.Format("gui.update.state.verifying", Fmt.Dict(("version", versionText))),

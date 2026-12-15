@@ -37,21 +37,35 @@ internal sealed class ExplorerUnelevatedShell : IUnelevatedShell
     /// <summary>How long explorer may take. Past it the start is reported as not made (the thread is a background thread and ends with the process).</summary>
     private readonly TimeSpan _limit;
 
-    public ExplorerUnelevatedShell(TimeSpan? limit = null) => _limit = limit ?? TimeSpan.FromSeconds(15);
+    private readonly Func<string, string, string, ShellStartGate, (bool Started, string? Reason)> _run;
+
+    public ExplorerUnelevatedShell(TimeSpan? limit = null)
+        : this(limit ?? TimeSpan.FromSeconds(15), RunReal)
+    {
+    }
+
+    /// <summary>A test gives its own <paramref name="run"/> (the COM part): it must ask the gate before it asks explorer to start anything.</summary>
+    internal ExplorerUnelevatedShell(TimeSpan limit, Func<string, string, string, ShellStartGate, (bool Started, string? Reason)> run)
+    {
+        _limit = limit;
+        _run = run;
+    }
 
     public bool TryStart(string exePath, string arguments, string workingDirectory, out string detail)
     {
         var done = new ManualResetEventSlim();
+        var gate = new ShellStartGate();
         string? reason = null;
         var started = false;
         var thread = new Thread(() =>
         {
             try
             {
-                started = Run(exePath, arguments, workingDirectory, out reason);
+                (started, reason) = _run(exePath, arguments, workingDirectory, gate);
             }
             catch (Exception e)
             {
+                started = false;
                 reason = e.GetType().Name + " " + e.Message;
             }
             finally
@@ -67,60 +81,69 @@ internal sealed class ExplorerUnelevatedShell : IUnelevatedShell
         thread.Start();
         if (!done.Wait(_limit))
         {
-            detail = "explorer-timeout";
-            return false;
+            // Past the limit the thread must not go on to start anything later (the caller has been told "not started" and keeps its window). If it had already begun the start, it is given the limit once more.
+            if (gate.TryAbandon() || !done.Wait(_limit))
+            {
+                detail = "explorer-timeout";
+                return false;
+            }
         }
 
         detail = reason ?? string.Empty;
         return started;
     }
 
-    private static bool Run(string exePath, string arguments, string workingDirectory, out string? reason)
+    private static (bool Started, string? Reason) RunReal(string exePath, string arguments, string workingDirectory, ShellStartGate gate)
     {
-        reason = null;
         var type = Type.GetTypeFromCLSID(ShellWindowsClass, throwOnError: false);
         if (type is null || Activator.CreateInstance(type) is not IShellWindows windows)
         {
-            reason = "the shell windows object is not there";
-            return false;
+            return (false, "the shell windows object is not there");
         }
 
+        object? desktop = null;
+        object? browser = null;
+        object? shellView = null;
         object? view = null;
         object? application = null;
         try
         {
             object location = DesktopCsidl;
             object? root = null; // an empty VARIANT
-            var desktop = windows.FindWindowSW(ref location, ref root, ShellWindowsDesktop, out _, NeedDispatch);
+            desktop = windows.FindWindowSW(ref location, ref root, ShellWindowsDesktop, out _, NeedDispatch);
             if (desktop is not IShellServiceProvider provider)
             {
-                reason = "the desktop window of the shell was not found";
-                return false;
+                return (false, "the desktop window of the shell was not found");
             }
 
             var service = TopLevelBrowser;
             var iid = ShellBrowserInterface;
-            if (provider.QueryService(ref service, ref iid) is not IShellBrowser browser)
+            browser = provider.QueryService(ref service, ref iid);
+            if (browser is not IShellBrowser shellBrowser)
             {
-                reason = "the desktop has no shell browser";
-                return false;
+                return (false, "the desktop has no shell browser");
             }
 
-            browser.QueryActiveShellView(out var shellView);
+            shellBrowser.QueryActiveShellView(out var activeView);
+            shellView = activeView;
             var dispatchIid = DispatchInterface;
-            shellView.GetItemObject(BackgroundAspect, ref dispatchIid, out view);
+            activeView.GetItemObject(BackgroundAspect, ref dispatchIid, out view);
             if (view is null)
             {
-                reason = "the desktop view has no automation object";
-                return false;
+                return (false, "the desktop view has no automation object");
             }
 
             // IShellFolderViewDual.Application is the Shell.Application object (IShellDispatch2). Both are dual interfaces, so the two calls are made through IDispatch.
             application = view.GetType().InvokeMember("Application", BindingFlags.GetProperty, null, view, null, CultureInfo.InvariantCulture);
             if (application is null)
             {
-                reason = "the desktop view has no shell application";
-                return false;
+                return (false, "the desktop view has no shell application");
+            }
+
+            // The caller gave up while explorer was slow: it has been told "not started", so nothing may be started now.
+            if (!gate.TryBeginExecute())
+            {
+                return (false, "abandoned");
             }
 
             // ShellExecute(file, arguments, directory, operation, show): explorer starts the program, so it runs with explorer's token and not with this one's.
@@ -131,17 +154,19 @@ internal sealed class ExplorerUnelevatedShell : IUnelevatedShell
                 application,
                 [exePath, arguments, workingDirectory, "open", ShowNormal],
                 CultureInfo.InvariantCulture);
-            return true;
+            return (true, null);
         }
         catch (Exception e) when (e is COMException or InvalidCastException or TargetInvocationException or MissingMemberException or InvalidComObjectException)
         {
-            reason = e.GetType().Name + " " + (e.InnerException?.Message ?? e.Message);
-            return false;
+            return (false, e.GetType().Name + " " + (e.InnerException?.Message ?? e.Message));
         }
         finally
         {
             Release(application);
             Release(view);
+            Release(shellView);
+            Release(browser);
+            Release(desktop);
             Release(windows);
         }
     }
@@ -160,6 +185,23 @@ internal sealed class ExplorerUnelevatedShell : IUnelevatedShell
             // letting go is best effort
         }
     }
+}
+
+/// <summary>
+/// Settles, atomically, who wins between "the start was asked of explorer" and "the caller gave up waiting": the start thread asks <see cref="TryBeginExecute"/> just before <c>ShellExecute</c> and does not go on
+/// when the caller has already given up; the caller asks <see cref="TryAbandon"/> at its limit and, when it wins, knows nothing will be started afterwards.
+/// </summary>
+internal sealed class ShellStartGate
+{
+    private const int Waiting = 0;
+    private const int Abandoned = 1;
+    private const int Executing = 2;
+
+    private int _state;
+
+    public bool TryBeginExecute() => Interlocked.CompareExchange(ref _state, Executing, Waiting) == Waiting;
+
+    public bool TryAbandon() => Interlocked.CompareExchange(ref _state, Abandoned, Waiting) == Waiting;
 }
 
 [ComImport]

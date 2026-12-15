@@ -224,6 +224,10 @@ internal static class UpdateStrings
             "管理者として開いている PCミエルが閉じるのを待っています…",
             "Waiting for the PC Mieru that is open as administrator to close…"),
         new(
+            "gui.update.helper.parentopen",
+            "管理者として開いている PCミエルが閉じきらなかったため、更新しませんでした。PCミエルを閉じてから、もう一度「更新」を押してください。",
+            "Not updated because the PC Mieru that is open as administrator did not close. Close it, then press Update again."),
+        new(
             "gui.update.helper.mode",
             "更新の確認が選ばれていないため、更新を始めませんでした。設定の「更新の確認」で選んでから、もう一度「更新」を押してください。",
             "Not started because no update check is chosen. Choose one under Update check in Settings, then press Update again."),
@@ -524,6 +528,7 @@ internal static class UpdateText
 
         return reason switch
         {
+            UpdateNowReasons.ParentOpen => Strings.Get("gui.update.helper.parentopen"),
             UpdateNowReasons.Mode => Strings.Get("gui.update.helper.mode"),
             UpdateNowReasons.NoCandidate => Strings.Get("gui.update.helper.nocandidate"),
             UpdateNowReasons.StageFailed => Strings.Get("gui.update.helper.stagefailed"),

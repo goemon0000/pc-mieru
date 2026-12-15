@@ -89,15 +89,69 @@ public sealed class UpdateNowEntryTests
     }
 
     [Fact]
-    public async Task A_window_that_is_still_open_after_the_limit_ends_the_helper_without_a_second_window_and_without_a_record()
+    public async Task A_helper_that_is_itself_elevated_hands_the_no_shell_refusal_to_the_next_window_in_memory_only()
+    {
+        var rig = new Rig { Elevated = true };
+
+        await rig.RunAsync();
+
+        Assert.Equal([nameof(UpdateNowRefusal.ElevatedNoShell)], rig.Carried);
+        Assert.Empty(rig.Service.Recorded);
+        Assert.Empty(rig.View.Steps);
+    }
+
+    [Fact]
+    public async Task A_helper_that_is_not_elevated_hands_nothing_to_the_next_window()
+    {
+        var rig = new Rig();
+
+        await rig.RunAsync();
+
+        Assert.Empty(rig.Carried);
+    }
+
+    [Fact]
+    public async Task A_window_that_is_still_open_after_the_limit_is_said_on_the_small_window_then_recorded_and_the_helper_ends_without_a_second_window()
     {
         var rig = new Rig { Parent = { Result = ParentWaitResult.StillRunning } };
 
         var outcome = await rig.RunAsync();
 
         Assert.Equal(UpdateNowOutcome.ParentStillOpen, outcome);
-        Assert.Equal(["wait 4321"], rig.Order);
+        Assert.Equal(["wait 4321", "pause", "wait 4321"], rig.Order);
+        Assert.Equal(UpdateNowStep.ParentOpen, rig.View.Steps[^1]);
+        Assert.True(rig.View.CancelOff);
+        Assert.Equal([(UpdateNowReasons.ParentOpen, (string?)null)], rig.Service.Recorded);
+        Assert.Equal(0, rig.Service.Checks);
+        Assert.Equal(0, rig.Runner.Calls);
+    }
+
+    [Fact]
+    public async Task The_sentence_stays_for_the_time_the_seam_says_and_the_second_look_does_not_wait()
+    {
+        var rig = new Rig { Parent = { Result = ParentWaitResult.StillRunning } };
+
+        await rig.RunAsync();
+
+        Assert.Equal([rig.Seams.ParentOpenShown], rig.Paused);
+        Assert.True(rig.Seams.ParentOpenShown > TimeSpan.Zero);
+        Assert.Equal(TimeSpan.Zero, rig.Parent.Calls[^1].Limit);
+    }
+
+    [Fact]
+    public async Task A_window_that_closes_while_the_sentence_is_shown_lets_the_start_go_on_normally_with_no_record()
+    {
+        var rig = new Rig();
+        rig.Parent.Script.Enqueue(ParentWaitResult.StillRunning);
+        rig.Parent.Script.Enqueue(ParentWaitResult.Gone);
+
+        var outcome = await rig.RunAsync();
+
+        Assert.Equal(UpdateNowOutcome.StartNormally, outcome);
+        Assert.Equal(UpdateNowStep.ParentOpen, rig.View.Steps[^1]);
         Assert.Empty(rig.Service.Recorded);
+        Assert.Equal(0, rig.Runner.Calls);
+        Assert.Equal(0, rig.Service.Checks);
     }
 
     [Fact]
@@ -111,6 +165,93 @@ public sealed class UpdateNowEntryTests
         Assert.Equal(UpdateNowOutcome.StartNormally, outcome);
         Assert.Empty(rig.Service.Recorded);
         Assert.Equal(0, rig.Runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_cancel_while_the_window_is_still_open_waits_on_for_it_without_the_cancel_and_then_starts_normally()
+    {
+        var rig = new Rig();
+        rig.Parent.Script.Enqueue(ParentWaitResult.StillRunning); // what the real wait answers when the cancel ended it early
+        rig.Parent.Script.Enqueue(ParentWaitResult.Gone);
+        rig.Parent.OnWait = () =>
+        {
+            if (rig.Parent.Calls.Count == 1)
+            {
+                rig.View.PressCancel();
+            }
+        };
+
+        var outcome = await rig.RunAsync();
+
+        Assert.Equal(UpdateNowOutcome.StartNormally, outcome);
+        Assert.Equal(2, rig.Parent.Calls.Count);
+        Assert.False(rig.Parent.Calls[1].Cancel.CanBeCanceled);
+        Assert.Equal(rig.Seams.ParentLimit, rig.Parent.Calls[1].Limit);
+        Assert.True(rig.View.CancelOff);
+        Assert.Empty(rig.Service.Recorded);
+        Assert.Equal(0, rig.Runner.Calls);
+        Assert.Equal(0, rig.Service.Checks);
+        Assert.Empty(rig.Paused);
+    }
+
+    [Fact]
+    public async Task A_cancel_does_not_end_the_helper_while_the_window_is_open_it_says_the_window_did_not_close_and_records_it()
+    {
+        var rig = new Rig { Parent = { Result = ParentWaitResult.StillRunning } };
+        rig.Parent.OnWait = () => rig.View.PressCancel();
+
+        var outcome = await rig.RunAsync();
+
+        Assert.Equal(UpdateNowOutcome.ParentStillOpen, outcome);
+        Assert.Equal(3, rig.Parent.Calls.Count);
+        Assert.Equal(UpdateNowStep.ParentOpen, rig.View.Steps[^1]);
+        Assert.Equal([(UpdateNowReasons.ParentOpen, (string?)null)], rig.Service.Recorded);
+    }
+
+    [Fact]
+    public async Task A_live_process_of_another_program_under_the_number_is_not_waited_for_and_nothing_is_updated()
+    {
+        var rig = new Rig { Parent = { Result = ParentWaitResult.OtherProgram } };
+
+        var outcome = await rig.RunAsync();
+
+        Assert.Equal(UpdateNowOutcome.StartNormally, outcome);
+        Assert.Equal(["wait 4321"], rig.Order);
+        Assert.Equal([(UpdateNowReasons.NotParent, (string?)null)], rig.Service.Recorded);
+        Assert.Equal(0, rig.Service.Checks);
+        Assert.Equal(0, rig.Service.Stages);
+        Assert.Equal(0, rig.Runner.Calls);
+        Assert.Empty(rig.Paused);
+    }
+
+    [Fact]
+    public void The_window_did_not_close_sentence_exists_in_both_languages_and_is_not_the_general_failure()
+    {
+        foreach (var language in new[] { Language.Ja, Language.En })
+        {
+            using var _ = Harness.Locale(language);
+            var text = UpdateText.UserRefusalText(UpdateNowReasons.ParentOpen);
+
+            Assert.False(SmokeText.IsPlaceholder(text));
+            Assert.NotEqual(UpdateText.UserRefusalText(UpdateNowReasons.Failed), text);
+            Assert.Equal(text, Strings.Get("gui.update.helper.parentopen"));
+        }
+
+        using var ja = Harness.Locale(Language.Ja);
+        Assert.Contains("閉じきらなかった", UpdateText.UserRefusalText(UpdateNowReasons.ParentOpen), StringComparison.Ordinal);
+        Assert.Equal(UpdateText.UserRefusalText(UpdateNowReasons.Failed), UpdateText.UserRefusalText(UpdateNowReasons.NotParent));
+    }
+
+    [Fact]
+    public void The_real_wait_says_other_program_for_a_live_process_of_another_image_and_gone_for_a_number_that_is_no_process()
+    {
+        var own = Environment.ProcessId;
+        var elsewhere = new ProcessParentWait("C:\\Fake\\Elsewhere\\PCMieru.exe");
+        var mine = new ProcessParentWait(Environment.ProcessPath!);
+
+        Assert.Equal(ParentWaitResult.OtherProgram, elsewhere.Wait(own, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(ParentWaitResult.StillRunning, mine.Wait(own, TimeSpan.Zero, CancellationToken.None));
+        Assert.Equal(ParentWaitResult.Gone, elsewhere.Wait(int.MaxValue, TimeSpan.FromSeconds(30), CancellationToken.None));
     }
 
     [Theory]
@@ -410,6 +551,10 @@ public sealed class UpdateNowEntryTests
 
         public List<string> Logged { get; } = [];
 
+        public List<string> Carried { get; } = [];
+
+        public List<TimeSpan> Paused { get; } = [];
+
         public FakeParent Parent { get; }
 
         public FakeView View { get; }
@@ -437,6 +582,13 @@ public sealed class UpdateNowEntryTests
             HandOffPressed = Runner.Run,
             View = View,
             Log = Logged.Add,
+            Carry = Carried.Add,
+            Pause = span =>
+            {
+                Order.Add("pause");
+                Paused.Add(span);
+                return Task.CompletedTask;
+            },
         };
 
         public Task<UpdateNowOutcome> RunAsync(int pid = 4321) => UpdateNowEntry.RunAsync(pid, Seams);
@@ -446,6 +598,9 @@ public sealed class UpdateNowEntryTests
     {
         public ParentWaitResult Result { get; set; } = ParentWaitResult.Gone;
 
+        /// <summary>Answers given first, one per call; when it is empty <see cref="Result"/> answers.</summary>
+        public Queue<ParentWaitResult> Script { get; } = new();
+
         public Action? OnWait { get; set; }
 
         public int Pid { get; private set; }
@@ -454,14 +609,17 @@ public sealed class UpdateNowEntryTests
 
         public CancellationToken Cancel { get; private set; }
 
+        public List<(int Pid, TimeSpan Limit, CancellationToken Cancel)> Calls { get; } = [];
+
         public ParentWaitResult Wait(int pid, TimeSpan limit, CancellationToken cancel)
         {
             rig.Order.Add("wait " + pid);
             Pid = pid;
             Limit = limit;
             Cancel = cancel;
+            Calls.Add((pid, limit, cancel));
             OnWait?.Invoke();
-            return Result;
+            return Script.Count > 0 ? Script.Dequeue() : Result;
         }
     }
 
