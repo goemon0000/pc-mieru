@@ -4,6 +4,52 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.4
+
+0.8.3 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。更新の「新しい版が起動できたかの確認」と、更新の状態の文を直した版です。
+
+**0.8.3 は、ある PC で起動できず、自動で 0.8.2 に戻りました。これは仕組みの設計どおりの動きです。**
+
+- 0.8.3 への更新で、入れ替えのあと新しい版を 3 回起動しようとしましたが、確認が取れませんでした。更新の仕組みは、自動で 0.8.2 に戻し、0.8.3 をその PC では使わない印を付けました。0.8.2 は正常に動いています。戻す動きも印も、設計どおりです。
+- その PC の 0.8.3 の印は、外していません。0.8.4 は新しい版なので、アプリの「更新」ボタンで更新できます。手作業は要りません。
+- **起動できなかった原因は、特定できていません。** 配布した 0.8.3 のフォルダーそのものは、手元の PC では確認を通ります。0.8.2 と 0.8.3 の間に、起動に関わる変更もありません。そのため、この版では原因を決めつけず、次に同じことが起きたときに理由が分かるようにしました。
+
+**変えたこと**
+
+- 起動の確認が失敗したとき、3 回それぞれの理由（例:「画面を描く前に終わった（コード N）」「呼びかけに 2 秒以内に答えなかった」）を記録します。更新の結果の記録に、`1: …; 2: …; 3: …` の形で残ります。
+- 起動の確認を繰り返すとき、2 回目の前に 5 秒、3 回目の前に 10 秒待ちます（ウイルス対策ソフトなどが、入れ替えたばかりのファイルを調べている間に、立て続けに失敗するのを避けるためです）。
+- 配布する zip を、更新と同じやり方で実際に起動する確認を、CI とリリースの手順に足しました。zip を展開し、画面を描き、呼びかけに答え、終わるまでを見ます。起動できない zip があれば、リリースがそこで止まります。足りないファイルがある複製は通らないこと（対照）も、同じ試験で確かめます。これまでの試験は、ビルドした場所のものを起動していて、配布する zip そのものは起動していませんでした。
+- 更新の状態の文を、言葉を選び直して分かりやすくしました。戻した・使わない印を付けた・入れ替えを始めなかった、などの理由ごとに、日本語と英語の試験があります。「確かめられなかった」は「確認できなかった」に改めました。
+
+**確かめていないこと・限界**
+
+- **0.8.3 が起動できなかった原因は、この版でも分かっていません。** 次に起きたとき、上の記録で理由が分かる状態にしたところまでです。待ち時間の追加で直るかも、確かめていません。
+- 待ち時間を足したので、起動できない版を戻すまでの時間が、最大で 15 秒ほど長くなります。
+- 実機（実際の PC の画面）での目視確認はしていません。確かめたのは、自動の試験と、画面写しです。
+
+### English
+
+Includes the changes of 0.8.3. **No new language ships in this version** (Japanese and English only). This version changes how the update checks that the new version started, and rewrites the update status texts.
+
+**0.8.3 could not start on one PC and was rolled back to 0.8.2 automatically. This is the mechanism working as designed.**
+
+- During the update to 0.8.3, the new version was started three times after the swap and none of the starts could be confirmed. The update mechanism rolled back to 0.8.2 on its own and marked 0.8.3 as not to be used on that PC. 0.8.2 runs normally. The rollback and the mark are as designed.
+- The 0.8.3 mark on that PC has not been cleared. 0.8.4 is a new version, so it can be installed with the "Update" button in the app. No manual steps are needed.
+- **The cause of the failed start has not been found.** The shipped 0.8.3 folder itself passes the check on a development PC, and nothing that affects starting changed between 0.8.2 and 0.8.3. So this version does not guess a cause; it makes sure the reason is recorded the next time it happens.
+
+**What changed**
+
+- When the launch check fails, the reason for each of the three attempts is recorded (for example "it ended (code N) before it drew its window" or "it did not answer within 2 s"). The record of the update result keeps them as `1: …; 2: …; 3: …`.
+- When the launch check is repeated, it waits 5 s before the second attempt and 10 s before the third (so that a virus scanner or similar that is still looking at freshly swapped files does not make all attempts fail in a row).
+- CI and the release now start the shipped zip the way an update starts the new version: unzip, draw the window, answer the pings, end. A zip that cannot start stops the release there. The same test checks that a copy lacking a file does not pass (a negative control). Until now the tests started the build output, not the shipped zip itself.
+- The update status texts are reworded in plainer words. Each reason (rolled back, marked as not to be used, swap not started, and so on) has a Japanese and an English test. "could not be verified" is now "could not be confirmed" in the same sense in both languages.
+
+**What was not checked, and limits**
+
+- **The cause of the 0.8.3 failure is still unknown in this version.** It only makes the reason visible the next time. Whether the added waits fix it has not been checked.
+- Because of the waits, rolling back a version that cannot start takes up to about 15 s longer.
+- No check was made by eye on a real PC screen. What was checked: the automated tests and screenshots.
+
 ## 0.8.3
 
 0.8.2 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。設定ページの「更新」の節のボタンの並びの版です。
