@@ -188,6 +188,18 @@ public partial class WorkflowPolicyTests
             Assert.Contains("--logger \"trx;LogFileName=shipped-zip.trx\"", code, StringComparison.Ordinal);
             Assert.Matches(@"executed\s+-lt\s+3", code);
             Assert.Matches(@"failed\s+-ne\s+0", code);
+
+            // The step is outside the hang-timeout policy of the test steps (it builds nothing and runs one class), but a hang in the started zip must be stopped and named, before the limit of its job.
+            var hang = Regex.Match(code, @"--blame-hang-timeout\s+(?<n>\d+)(?<unit>m|min|s|h)\b");
+            Assert.True(hang.Success, $"{name}: the shipped-zip step has no --blame-hang-timeout");
+            Assert.Matches(@"--blame-hang-dump-type\s+none\b", code);
+            var minutes = int.Parse(hang.Groups["n"].Value) * hang.Groups["unit"].Value switch { "s" => 1.0 / 60, "h" => 60.0, _ => 1.0 };
+            var yaml = Read(".github", "workflows", name);
+            var at = yaml.IndexOf("Start the shipped zip", StringComparison.Ordinal);
+            Assert.True(at > 0, $"{name}: cannot find the shipped-zip step in the file");
+            var limit = Regex.Matches(yaml[..at], @"^    timeout-minutes:\s*(?<n>\d+)", RegexOptions.Multiline).Last().Groups["n"].Value;
+            Assert.InRange(minutes, 1, 10);
+            Assert.True(minutes < int.Parse(limit), $"{name}: the hang timeout ({minutes} min) is not shorter than the limit of the job ({limit} min)");
         }
     }
 

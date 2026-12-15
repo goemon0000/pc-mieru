@@ -49,6 +49,17 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
         return LaunchVerdict.Failed;
     }
 
+    /// <summary>
+    /// For a reason that is worked out with <see cref="Ended"/>, which may wait up to 2 s for the exit code: the elapsed time is read first, so the time in the text is the time of the failure and not of the wait.
+    /// That wait happens only after the attempt has already failed (the verdict is Failed whatever it finds), so it is deliberately outside the budget of <see cref="LaunchRequest.Total"/>.
+    /// </summary>
+    private LaunchVerdict Failed(Func<string> why, Stopwatch total)
+    {
+        var elapsed = total.Elapsed;
+        LastFailure = $"{why()} after {elapsed.TotalSeconds:0.0} s";
+        return LaunchVerdict.Failed;
+    }
+
     /// <summary>The program to start. Null: <c>I\PCMieru.exe</c>. A test names a double that speaks the same protocol.</summary>
     internal string? Executable { get; init; }
 
@@ -137,7 +148,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
             var leftToDraw = drawnBy - total.Elapsed;
             if (leftToDraw <= TimeSpan.Zero)
             {
-                return Failed(child.HasExited ? $"{Ended(child)} before it drew its window" : "it did not draw its window in time", total);
+                return Failed(() => child.HasExited ? $"{Ended(child)} before it drew its window" : "it did not draw its window in time", total);
             }
 
             if (channel.TryReceive(leftToDraw < slice ? leftToDraw : slice, out var line))
@@ -152,7 +163,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
             if (child.HasExited || channel.IsClosed)
             {
-                return Failed($"{Ended(child)} before it drew its window", total);
+                return Failed(() => $"{Ended(child)} before it drew its window", total);
             }
         }
 
@@ -176,12 +187,12 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
             if (!channel.Send(VerifyProtocol.Ping(n), pongBy))
             {
-                return Failed($"ping {n} could not be sent" + (child.HasExited ? $" ({Ended(child)})" : string.Empty), total);
+                return Failed(() => $"ping {n} could not be sent" + (child.HasExited ? $" ({Ended(child)})" : string.Empty), total);
             }
 
             if (!AnsweredInTime(child, channel, n, sent, pongBy))
             {
-                return Failed(child.HasExited || channel.IsClosed ? $"{Ended(child)} while it was being checked" : $"ping {n} was not answered within {pongBy.TotalSeconds:0.#} s", total);
+                return Failed(() => child.HasExited || channel.IsClosed ? $"{Ended(child)} while it was being checked" : $"ping {n} was not answered within {pongBy.TotalSeconds:0.#} s", total);
             }
 
             var rest = _timings.PingInterval - sent.Elapsed;
@@ -193,7 +204,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
             if ((rest > TimeSpan.Zero && child.WaitForExit(rest)) || child.HasExited)
             {
-                return Failed($"{Ended(child)} while it was being checked", total); // it ended while it was supposed to be alive
+                return Failed(() => $"{Ended(child)} while it was being checked", total); // it ended while it was supposed to be alive
             }
         }
 

@@ -103,6 +103,7 @@ internal static class UpdateStrings
         new("gui.update.reason.checking", "確認しているところです", "A check is running"),
         new("gui.update.reason.nocandidate", "新しい版が見つかっていないため、開くものがありません", "No newer version found, so there is nothing to open"),
         new("gui.update.reason.refused", "この版は入れられないため、更新内容は開けません", "This version will not be installed, so its notes cannot be opened."),
+        new("gui.update.reason.notyet", "この版はまだ入れられないため、更新内容は開けません", "This version cannot be installed yet, so its notes cannot be opened."),
 
         // --- why 更新 is grey (the line under it; the button is always there, see UpdateText.ApplyReason). The mode, "not saved", "checking" and "read-only" sentences are the ones above and gui.update.now.readonly ---
         new("gui.update.reason.apply.notchecked", "「今すぐ確認」で新しい版を探してください", "Press Check now to look for a new version"),
@@ -111,6 +112,7 @@ internal static class UpdateStrings
         new("gui.update.reason.apply.verifying", "ダウンロードした版を確かめています", "Checking the download"),
         new("gui.update.reason.apply.applying", "入れ替えています", "Switching over now"),
         new("gui.update.reason.apply.refused", "新しい版は入れられないため、更新できません", "The new version will not be installed, so there is nothing to update to"),
+        new("gui.update.reason.apply.notyet", "新しい版はまだ入れられません。ファイルが揃ったら更新できます", "The new version cannot be installed yet. You can update once its files are all there"),
         new("gui.update.reason.apply.unavailable", "いまは更新を始められません", "Update cannot be started right now"),
 
         // --- what the status line says ---
@@ -336,7 +338,7 @@ internal static class UpdateStrings
 }
 
 /// <summary>What the status line of the settings page says and in which tone. A pure function of what the controller knows, so a test needs no window.</summary>
-internal readonly record struct UpdateLine(string Text, CellTone Tone, bool VersionRefused = false);
+internal readonly record struct UpdateLine(string Text, CellTone Tone, bool VersionRefused = false, bool NotYet = false);
 
 /// <summary>The words of the update check that are built from data (a mode, a refusal, a placement, a time).</summary>
 internal static class UpdateText
@@ -522,7 +524,7 @@ internal static class UpdateText
     /// Order: the mode (Ask, Off: nothing is checked, same words as 今すぐ確認), a choice that could not be saved, a run in progress (applying, downloading, checking the download, a check), nothing on offer
     /// (a release that was refused, a check that found nothing, no usable answer yet), an install that cannot be swapped, and last a candidate that is there but the button is still not on offer.
     /// </summary>
-    public static string ApplyReason(bool enabled, UpdateMode mode, bool allowed, bool checking, UpdateCheck? last, UpdateStatus status, UpdateView view, bool hasOffer, bool cannotSwap, bool versionRefused, DateTimeOffset? now = null)
+    public static string ApplyReason(bool enabled, UpdateMode mode, bool allowed, bool checking, UpdateCheck? last, UpdateStatus status, UpdateView view, bool hasOffer, bool cannotSwap, bool versionRefused, DateTimeOffset? now = null, bool notYet = false)
     {
         if (enabled)
         {
@@ -560,7 +562,7 @@ internal static class UpdateText
         {
             if (versionRefused)
             {
-                return Strings.Get("gui.update.reason.apply.refused");
+                return Strings.Get(notYet ? "gui.update.reason.apply.notyet" : "gui.update.reason.apply.refused");
             }
 
             // During a wait GitHub asked for, pressing 今すぐ確認 is not the way out, so the line says until when nothing can be checked (the same words as under that button).
@@ -582,8 +584,8 @@ internal static class UpdateText
     /// Why 「更新内容をブラウザーで開く」 is off; empty when it is on. A check that judged a release and refused it (<see cref="UpdateLine.VersionRefused"/>) says so (the version was found, but it
     /// will not be installed, so its notes are not offered); otherwise there is no newer version to open the notes of.
     /// </summary>
-    public static string NotesReason(bool hasCandidate, bool versionRefused = false) =>
-        hasCandidate ? string.Empty : Strings.Get(versionRefused ? "gui.update.reason.refused" : "gui.update.reason.nocandidate");
+    public static string NotesReason(bool hasCandidate, bool versionRefused = false, bool notYet = false) =>
+        hasCandidate ? string.Empty : Strings.Get(versionRefused ? (notYet ? "gui.update.reason.notyet" : "gui.update.reason.refused") : "gui.update.reason.nocandidate");
 
     /// <summary>The newer version that an earlier check found and the state file still holds (what the candidate row and the notice show); null when there is none.</summary>
     private static AppVersion? EarlierCandidate(UpdateStatus status, AppVersion running) =>
@@ -610,7 +612,7 @@ internal static class UpdateText
             var wait = version is { } pending
                 ? Strings.Format("gui.update.state.notready", Fmt.Dict(("version", pending.ToString())))
                 : Strings.Get("gui.update.state.notreadynoversion");
-            return new UpdateLine(wait, CellTone.Warning, VersionRefused: true);
+            return new UpdateLine(wait, CellTone.Warning, VersionRefused: true, NotYet: true);
         }
 
         var because = Fmt.Dict(("reason", RefusalText(reason)));

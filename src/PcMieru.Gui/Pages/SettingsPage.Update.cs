@@ -344,7 +344,7 @@ internal sealed partial class SettingsPage
             ? Strings.Format("gui.update.stage.failed", Fmt.Dict(("reason", UpdateText.RefusalText(refusal))))
             : line.Text);
         _updateStatus.SetTone(pressText is not null || rememberedText is not null || updates.StageRefusal is not null ? CellTone.Warning : line.Tone);
-        ShowDownload(view, status, line.VersionRefused, now);
+        ShowDownload(view, status, line.VersionRefused, line.NotYet, now);
         var result = Context.LastUpdate.Value;
         var failure = updates.HandOffFailure;
         var failureText = failure.Failure switch
@@ -373,7 +373,7 @@ internal sealed partial class SettingsPage
 
         _updateCheckNow.Enabled = checkReason.Length == 0;
         ShowReason(_updateCheckNowReason, checkReason);
-        var notesReason = UpdateText.NotesReason(_notesUrl is not null, line.VersionRefused);
+        var notesReason = UpdateText.NotesReason(_notesUrl is not null, line.VersionRefused, line.NotYet);
         _updateNotes.Enabled = notesReason.Length == 0;
         ShowReason(_updateNotesReason, notesReason);
     }
@@ -382,7 +382,7 @@ internal sealed partial class SettingsPage
     /// 更新 is always on the page; it is on while a version or a stage is there and nothing runs, and grey otherwise, with the reason under it and in its tooltip (<see cref="UpdateText.ApplyReason"/>:
     /// it is never empty while the button is grey). While a download runs the bar and 取り消し are in a row of their own above the buttons.
     /// </summary>
-    private void ShowDownload(UpdateView view, UpdateStatus status, bool versionRefused, DateTimeOffset now)
+    private void ShowDownload(UpdateView view, UpdateStatus status, bool versionRefused, bool notYet, DateTimeOffset now)
     {
         var updates = Context.Updates;
         var running = view.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying;
@@ -400,7 +400,7 @@ internal sealed partial class SettingsPage
             && view.Phase != UpdatePhase.Checking && hasOffer;
         var enabled = offered && view.ButtonAvailable;
         var cannotSwap = updates.PlacementSeen is { Kind: PlacementKind.ReadOnly or PlacementKind.NotFixedDrive or PlacementKind.NotNtfs };
-        var reason = UpdateText.ApplyReason(enabled, updates.Mode, updates.Allowed, updates.Checking, updates.Last, status, view, hasOffer, cannotSwap, versionRefused, now);
+        var reason = UpdateText.ApplyReason(enabled, updates.Mode, updates.Allowed, updates.Checking, updates.Last, status, view, hasOffer, cannotSwap, versionRefused, now, notYet);
         _updateApply.Enabled = enabled;
         ShowReason(_updateApplyReason, reason);
         SetApplyTip(reason);

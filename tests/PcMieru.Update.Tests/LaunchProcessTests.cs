@@ -223,6 +223,22 @@ public sealed class LaunchProcessTests
     }
 
     [Fact]
+    public void A_closed_pipe_of_a_program_that_still_runs_says_so_with_the_time_of_the_failure_not_of_the_wait_for_its_exit_code()
+    {
+        using var rig = Rig.Create("lp-closepipe", recorded: true, ManagedChild.Shape());
+        var run = SwapWith("closepipe", rig);
+        Assert.Equal(TxOutcome.RolledBack, run.Result.Outcome);
+        Assert.Equal(TxReason.LaunchFailed, run.Result.Reason);
+        Assert.Contains("the pipe closed while it was still running", run.Result.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("code 259", run.Result.Detail, StringComparison.Ordinal);
+
+        // Naming the state takes up to 2 s of waiting for an exit code that never comes (it still runs). The seconds in the text must not include that wait: they add up to the swap's time minus (about) 2 s per attempt.
+        var told = System.Text.RegularExpressions.Regex.Matches(run.Result.Detail, @"after (\d+(?:\.\d)?) s")
+            .Sum(m => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.True(told <= run.Took.TotalSeconds - 1.9 * TxLimits.MaxLaunchAttempts, $"the attempts say {told} s in all but the swap took {run.Took.TotalSeconds:0.0} s");
+    }
+
+    [Fact]
     public void A_failed_attempt_is_followed_by_a_pause_that_grows_before_the_next_one()
     {
         using var rig = Rig.Create("lp-pause", recorded: true, ManagedChild.Shape());

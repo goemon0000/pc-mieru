@@ -314,6 +314,21 @@ public sealed class UpdateUiTests
         Assert.Equal(withVersion, found.Text);
         Assert.Equal(withoutVersion, unknown.Text);
         Assert.True(found.VersionRefused);
+        Assert.True(found.NotYet);
+        Assert.True(unknown.NotYet);
+    }
+
+    [Theory]
+    [InlineData(Language.Ja, "この版はまだ入れられないため、更新内容は開けません", "新しい版はまだ入れられません。ファイルが揃ったら更新できます", "この版は入れられないため、更新内容は開けません", "新しい版は入れられないため、更新できません")]
+    [InlineData(Language.En, "This version cannot be installed yet, so its notes cannot be opened.", "The new version cannot be installed yet. You can update once its files are all there", "This version will not be installed, so its notes cannot be opened.", "The new version will not be installed, so there is nothing to update to")]
+    public void The_reasons_under_the_buttons_say_not_yet_for_files_that_are_not_all_there_and_not_never(Language language, string notesNotYet, string applyNotYet, string notesRefused, string applyRefused)
+    {
+        using var locale = Harness.Locale(language);
+        var view = new UpdateView();
+        Assert.Equal(notesNotYet, UpdateText.NotesReason(false, versionRefused: true, notYet: true));
+        Assert.Equal(notesRefused, UpdateText.NotesReason(false, versionRefused: true));
+        Assert.Equal(applyNotYet, UpdateText.ApplyReason(false, UpdateMode.Notify, true, false, null, UpdateStatus.Empty, view, false, false, versionRefused: true, notYet: true));
+        Assert.Equal(applyRefused, UpdateText.ApplyReason(false, UpdateMode.Notify, true, false, null, UpdateStatus.Empty, view, false, false, versionRefused: true));
     }
 
     [Theory]
