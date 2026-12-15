@@ -19,8 +19,10 @@ public interface IFeedTransport : IDisposable
     /// GET the zip into <paramref name="destination"/> (the stage of DESIGN-B 3.3; only <see cref="IUpdateService.StageAsync"/> calls it, and only in Automatic mode). The same rules as a small
     /// asset for every address (this repo's download address first, hops only to the release-asset hosts, https only, no credential, at most five redirects), and the limit is counted on the
     /// bytes that really arrive. The bytes are hashed as they are written. A failure of <paramref name="destination"/> (a full disk, no right) is <see cref="UpdateRefusal.StageFailed"/>.
+    /// <paramref name="progress"/> (optional) is told the running byte count: never less than the one before, at most about every <see cref="UpdateHttp.ProgressInterval"/>, and once more with the final
+    /// count when the body is complete. Reporting changes nothing else (the limit, the hash and the declared-size checks are the same with or without it).
     /// </summary>
-    Task<AssetDownload> DownloadAssetAsync(Uri url, long declaredSize, long maxBytes, Stream destination, CancellationToken ct);
+    Task<AssetDownload> DownloadAssetAsync(Uri url, long declaredSize, long maxBytes, Stream destination, CancellationToken ct, IProgress<long>? progress = null);
 }
 
 /// <summary>What <see cref="IFeedTransport.DownloadAssetAsync"/> wrote: how many bytes and their SHA-256 (64 lower-case hex digits).</summary>
