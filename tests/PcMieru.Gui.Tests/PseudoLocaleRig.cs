@@ -16,39 +16,83 @@ internal sealed class QpsRig : IDisposable
     private const int WmDpiChanged = 0x02E0;
     private static readonly IntPtr PerMonitorV2 = new(-4);
 
-    private readonly IDisposable _locale;
-    private readonly PcMieruServices _services;
-    private readonly SnapshotPump _pump;
-    private readonly IntPtr _awareness;
-    private readonly FieldInfo? _processAwareField;
-    private readonly object? _processAware;
+    private const string ProcessAwareField = "s_processPerMonitorAware";
 
-    public QpsRig(Language language, ThemeMode theme, int dpiPercent)
+    private readonly bool? _autoAnswer;
+    private readonly IntPtr _awareness;
+    private FieldInfo? _processAwareField;
+    private object? _processAware;
+    private IDisposable? _locale;
+    private PcMieruServices? _services;
+    private SnapshotPump? _pump;
+    private ThemeService? _theme;
+    private GuiContext? _context;
+    private MainForm? _form;
+    private bool _disposed;
+
+    /// <summary>
+    /// <paramref name="afterShown"/> runs once the window is up, before the DPI is changed: for a test of what the rig does when its own set-up fails (it must put back everything it changed
+    /// before it throws).
+    /// </summary>
+    public QpsRig(Language language, ThemeMode theme, int dpiPercent, Action? afterShown = null)
     {
+        _autoAnswer = Dialogs.AutoAnswer;
         // The test host is not DPI aware, and WinForms rescales a window on WM_DPICHANGED only on a thread that is: the window is made on a per-monitor-v2 thread.
         _awareness = SetThreadDpiAwarenessContext(PerMonitorV2);
-        _processAwareField = Type.GetType("System.Windows.Forms.ScaleHelper, System.Windows.Forms.Primitives")?.GetField("s_processPerMonitorAware", BindingFlags.Static | BindingFlags.NonPublic);
-        _processAware = _processAwareField?.GetValue(null);
-        // WinForms looks once per process whether it is per-monitor aware (from the thread that makes the first window) and rescales a window on WM_DPICHANGED only if it was: when an earlier test made
-        // a window first, on a thread that was not, the message is ignored for good. It is set for this run and put back at the end.
-        _processAwareField?.SetValue(null, true);
-        _locale = Harness.Locale(language);
-        _services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
-        _pump = new SnapshotPump(_services);
-        Theme = new ThemeService(theme);
-        Context = new GuiContext(_services, _pump, Theme, new GuiSettings());
-        SmokeRun.Prepare(Context);
-        Context.SetLanguage(language);
-        Dialogs.AutoAnswer = false;
-        Form = new MainForm(Context) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-24000, -24000) };
-        Form.PreventActivation();
-        Form.Show();
-        Assert.True(Ui.PumpUntil(() => Form.IsHandleCreated && Form.Visible));
-        if (dpiPercent != 100)
+        try
         {
-            EmulateDpi(Form, 96 * dpiPercent / 100);
-            Assert.True(96 * dpiPercent / 100 == Form.DeviceDpi, $"the window did not take {96 * dpiPercent / 100} dpi: it has {Form.DeviceDpi} (window {GetDpiForWindow(Form.Handle)}, thread context before {_awareness}, now {GetThreadDpiAwarenessContext()}, per-monitor-v2 thread {AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), PerMonitorV2)})");
+            // WinForms looks once per process whether it is per-monitor aware (from the thread that makes the first window) and rescales a window on WM_DPICHANGED only if it was: when an earlier test
+            // made a window first, on a thread that was not, the message is ignored for good. It is set for this run and put back at the end. If WinForms stops having the field, the emulation
+            // cannot be trusted: that is said here, not found out as a window that never took its DPI.
+            var field = FindProcessAwareField();
+            _processAware = field.GetValue(null);
+            _processAwareField = field;
+            field.SetValue(null, true);
+            _locale = Harness.Locale(language);
+            _services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            _pump = new SnapshotPump(_services);
+            _theme = new ThemeService(theme);
+            _context = new GuiContext(_services, _pump, _theme, new GuiSettings());
+            SmokeRun.Prepare(_context);
+            _context.SetLanguage(language);
+            Dialogs.AutoAnswer = false;
+            _form = new MainForm(_context) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-24000, -24000) };
+            _form.PreventActivation();
+            _form.Show();
+            Assert.True(Ui.PumpUntil(() => _form.IsHandleCreated && _form.Visible));
+            afterShown?.Invoke();
+            if (dpiPercent != 100)
+            {
+                MoveTo(dpiPercent);
+            }
         }
+        catch
+        {
+            // A constructor that throws is never disposed by the caller: what it changed in the process is put back here.
+            Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The thread's DPI awareness now (what the rig sets and puts back).</summary>
+    internal static IntPtr ThreadAwareness => GetThreadDpiAwarenessContext();
+
+    /// <summary>WinForms' own once-per-process answer to "is this process per-monitor aware" (what the rig sets and puts back).</summary>
+    internal static object? ProcessAware => FindProcessAwareField().GetValue(null);
+
+    private static FieldInfo FindProcessAwareField()
+    {
+        var field = Type.GetType("System.Windows.Forms.ScaleHelper, System.Windows.Forms.Primitives")?.GetField(ProcessAwareField, BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.True(field is not null, "WinForms has no ScaleHelper." + ProcessAwareField + " any more (System.Windows.Forms.Primitives): the DPI emulation of the pseudo-locale walk has to be rebuilt for the new WinForms, it cannot be trusted as it is");
+        return field;
+    }
+
+    /// <summary>The window moves to a monitor of another density (what Windows does when it is dragged there, or when the scale is changed): every part that exists is rescaled, every page made later is born at it.</summary>
+    public void MoveTo(int dpiPercent)
+    {
+        var target = 96 * dpiPercent / 100;
+        EmulateDpi(Form, target);
+        Assert.True(target == Form.DeviceDpi, $"the window did not take {target} dpi: it has {Form.DeviceDpi} (window {GetDpiForWindow(Form.Handle)}, thread context before {_awareness}, now {GetThreadDpiAwarenessContext()}, per-monitor-v2 thread {AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), PerMonitorV2)})");
     }
 
     /// <summary>The smallest window the user can make (the minimum size of the window, in the pixels of this DPI): the least room every text has.</summary>
@@ -59,11 +103,11 @@ internal sealed class QpsRig : IDisposable
         Assert.Equal(Form.MinimumSize, Form.Size);
     }
 
-    public GuiContext Context { get; }
+    public GuiContext Context => _context ?? throw new InvalidOperationException("the rig is not built");
 
-    public ThemeService Theme { get; }
+    public ThemeService Theme => _theme ?? throw new InvalidOperationException("the rig is not built");
 
-    public MainForm Form { get; }
+    public MainForm Form => _form ?? throw new InvalidOperationException("the rig is not built");
 
     /// <summary>The message Windows sends a window that moves to a denser monitor; the window keeps its place and grows by the factor, up to the work area.</summary>
     public static void EmulateDpi(Form window, int target)
@@ -123,20 +167,38 @@ internal sealed class QpsRig : IDisposable
 
     public void Dispose()
     {
-        Dialogs.AutoAnswer = null;
-        Form.Close();
-        Form.Dispose();
-        _pump.Dispose();
-        _services.Dispose();
-        SmokeRun.Discard(Context);
-        Theme.Dispose();
-        _locale.Dispose();
-        if (_awareness != IntPtr.Zero)
+        if (_disposed)
         {
-            SetThreadDpiAwarenessContext(_awareness);
+            return;
         }
 
-        _processAwareField?.SetValue(null, _processAware);
+        _disposed = true;
+        // Each step on its own: a part that was never made (the set-up failed on the way) or that does not close must not keep the rest from being put back.
+        Dialogs.AutoAnswer = _autoAnswer;
+        try
+        {
+            _form?.Close();
+            _form?.Dispose();
+            _pump?.Dispose();
+            _services?.Dispose();
+            if (_context is not null)
+            {
+                SmokeRun.Discard(_context);
+            }
+
+            _theme?.Dispose();
+        }
+        finally
+        {
+            _locale?.Dispose();
+            if (_awareness != IntPtr.Zero)
+            {
+                SetThreadDpiAwarenessContext(_awareness);
+            }
+
+            // Only if it was found and read (when it is the missing field that failed the set-up, nothing was set).
+            _processAwareField?.SetValue(null, _processAware);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -170,42 +232,65 @@ internal sealed class QpsRig : IDisposable
 }
 
 /// <summary>
-/// What a walk found on one screen, as a map from a stable key (which part and what kind of cut, never the text or the pixels, so a clock that ticks does not move it)
-/// to one example in words.
+/// What a walk found on one screen, as a map from a stable key (which part and what kind of cut, never the text or the pixels, so a clock that ticks does not move it) to how many there
+/// were. A part with a name is one finding however many texts it cut; the parts nobody named ("ToneLabel:") are many different parts under one key, so they are counted: a key of theirs
+/// that ends in "x7" says seven, and an eighth is a new cut-off even though the key is the same.
 /// </summary>
 internal sealed class ScreenFindings
 {
-    private readonly Dictionary<string, string> _found = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _examples = new(StringComparer.Ordinal);
 
     public int Drawn { get; set; }
 
-    public IReadOnlyDictionary<string, string> Found => _found;
+    /// <summary>Key ("Type:Name | kind") to how many (1 for a named part).</summary>
+    public IReadOnlyDictionary<string, int> Counts => _counts;
 
-    public void Add(string message)
+    /// <summary>One example in words for each key.</summary>
+    public IReadOnlyDictionary<string, string> Examples => _examples;
+
+    public void Add(SmokeFinding finding)
     {
-        _found.TryAdd(KeyOf(message), message);
+        var key = KeyOf(finding);
+        _counts[key] = IsUnnamed(finding.Part) ? _counts.GetValueOrDefault(key) + 1 : 1;
+        _examples.TryAdd(key, finding.Text);
+    }
+
+    /// <summary>Puts a count in as it is (the shell's share of a screen's findings is worked out from the counts, not the findings).</summary>
+    public void Set(string key, int count, string example)
+    {
+        _counts[key] = count;
+        _examples.TryAdd(key, example);
     }
 
     /// <summary>"Type:Name" of the part and the kind of the cut: what stays the same when the text, the DPI or the data changes.</summary>
-    public static string KeyOf(string message)
-    {
-        var space = message.IndexOf(' ');
-        var who = space < 0 ? message : message[..space];
-        string[] kinds =
-        [
-            "sticks out of", "horizontal scroll bar", "header \"", "is wider than the list", "wider than its field", "wrapped taller", "taller than its room", "cut to an ellipsis",
-            "cut off at its edge", "rectangle that ends", "tool tip", "cell tip", "menu item", "title", "needs ",
-        ];
-        foreach (var kind in kinds)
-        {
-            if (message.Contains(kind, StringComparison.Ordinal))
-            {
-                return who + " | " + kind.Trim('"', ' ');
-            }
-        }
+    public static string KeyOf(SmokeFinding finding) => finding.Part + " | " + Label(finding.Kind);
 
-        return who + " | other";
-    }
+    /// <summary>A part nobody gave a name ("Type:" with nothing after the colon).</summary>
+    public static bool IsUnnamed(string part) => part.EndsWith(':');
+
+    /// <summary>A key as it is written in the lists: the keys of unnamed parts carry their count.</summary>
+    public static string Line(string key, int count) => IsUnnamed(key[..key.IndexOf(" | ", StringComparison.Ordinal)]) ? key + " x" + count : key;
+
+    private static string Label(ClipKind kind) => kind switch
+    {
+        ClipKind.Needs => "needs",
+        ClipKind.ComboItemWide => "is wider than the list",
+        ClipKind.ComboFieldWide => "wider than its field",
+        ClipKind.HeaderWide => "header",
+        ClipKind.HorizontalScrollBar => "horizontal scroll bar",
+        ClipKind.SticksOut => "sticks out of",
+        ClipKind.LabelEllipsis or ClipKind.DrawnEllipsisCut => "cut to an ellipsis",
+        ClipKind.Title => "title",
+        ClipKind.MenuItem => "menu item",
+        ClipKind.ToolTip => "tool tip",
+        ClipKind.CellTip => "cell tip",
+        ClipKind.DrawnEdgeCut => "cut off at its edge",
+        ClipKind.DrawnWrapsTooTall => "wrapped taller",
+        ClipKind.DrawnTooTall => "taller than its room",
+        ClipKind.DrawnOutsidePart => "rectangle that ends",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
 }
 
 /// <summary>A walk of every page of the window, collecting what does not fit.</summary>
@@ -230,13 +315,31 @@ internal static class PseudoLocaleWalk
         return screens;
     }
 
+    /// <summary>Every screen shown once (so every page and every tab is made), nothing painted or collected.</summary>
+    public static void Visit(QpsRig rig)
+    {
+        foreach (var screen in Screens(rig))
+        {
+            var slash = screen.IndexOf('/');
+            Assert.True(rig.Form.ShowPage(slash < 0 ? screen : screen[..slash]), screen);
+            var page = rig.Form.CurrentPage ?? throw new InvalidOperationException(screen);
+            if (slash >= 0)
+            {
+                ((ChecksPage)page).SelectTab(screen[(slash + 1)..]);
+            }
+
+            Assert.True(Ui.PumpUntil(() => page.IsReady, 15_000), screen + " never got its data");
+        }
+
+        Ui.Settle(() => rig.Form.Size.ToString());
+    }
+
     public static Dictionary<string, ScreenFindings> All(QpsRig rig)
     {
         var form = rig.Form;
         var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1040);
         var results = new Dictionary<string, ScreenFindings>(StringComparer.Ordinal);
-        var shell = new Dictionary<string, int>(StringComparer.Ordinal);
-        var perScreen = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var perScreen = new Dictionary<string, ScreenFindings>(StringComparer.Ordinal);
         var screens = Screens(rig);
         foreach (var screen in screens)
         {
@@ -252,30 +355,34 @@ internal static class PseudoLocaleWalk
             Assert.True(Ui.PumpUntil(() => page.IsReady, 15_000), screen + " never got its data");
             Ui.Settle(() => form.Size + "|" + page.Size + "|" + page.IsReady);
             var trace = QpsRig.Paint(form);
-            var messages = SmokeClip.Clipped(form).Concat(SmokeClip.Gaps(form, work)).Concat(trace.Problems.Select(SmokeClip.Describe)).ToList();
             var found = new ScreenFindings { Drawn = trace.Drawn };
-            perScreen[screen] = messages;
-            results[screen] = found;
-            foreach (var key in messages.Select(ScreenFindings.KeyOf).Distinct())
+            foreach (var finding in SmokeClip.ClippedList(form).Concat(SmokeClip.GapList(form, work)).Concat(trace.Problems.Select(SmokeClip.Find)))
             {
-                shell[key] = shell.GetValueOrDefault(key) + 1;
+                found.Add(finding);
+            }
+
+            perScreen[screen] = found;
+            results[screen] = new ScreenFindings { Drawn = trace.Drawn };
+        }
+
+        // What is in every screen's list is the window's own (the navigation, the status bar), not the page's: as many of a key as every screen has (the fewest) are the shell's, the rest the page's.
+        var shellFindings = new ScreenFindings();
+        foreach (var key in perScreen.Values.SelectMany(static f => f.Counts.Keys).Distinct(StringComparer.Ordinal))
+        {
+            var common = perScreen.Values.Min(f => f.Counts.GetValueOrDefault(key));
+            if (common > 0)
+            {
+                shellFindings.Set(key, common, perScreen.Values.First(f => f.Examples.ContainsKey(key)).Examples[key]);
             }
         }
 
-        // What is in every screen's list is the window's own (the navigation, the status bar), not the page's.
-        var shellKeys = shell.Where(p => p.Value == screens.Count).Select(static p => p.Key).ToHashSet(StringComparer.Ordinal);
-        var shellFindings = new ScreenFindings();
         foreach (var screen in screens)
         {
-            foreach (var message in perScreen[screen])
+            foreach (var (key, count) in perScreen[screen].Counts)
             {
-                if (shellKeys.Contains(ScreenFindings.KeyOf(message)))
+                if (count - shellFindings.Counts.GetValueOrDefault(key) is > 0 and var rest)
                 {
-                    shellFindings.Add(message);
-                }
-                else
-                {
-                    results[screen].Add(message);
+                    results[screen].Set(key, rest, perScreen[screen].Examples[key]);
                 }
             }
         }
@@ -321,22 +428,23 @@ internal static class PseudoLocaleDialogs
             Ui.Settle(() => dialog.Size.ToString());
             var trace = QpsRig.Paint(dialog);
             var found = new ScreenFindings { Drawn = trace.Drawn };
-            foreach (var message in SmokeClip.Clipped(dialog).Concat(SmokeClip.Gaps(dialog, work)).Concat(trace.Problems.Select(SmokeClip.Describe)))
+            foreach (var finding in SmokeClip.ClippedList(dialog).Concat(SmokeClip.GapList(dialog, work)).Concat(trace.Problems.Select(SmokeClip.Find)))
             {
                 // The trimmed sample's long part names are cut by the table on purpose (the tip holds the whole text; the smoke run accepts exactly that).
-                if (name == "buildcode-trimmed" && message.StartsWith("GridView:pcb1Parts ", StringComparison.Ordinal))
+                if (name == "buildcode-trimmed" && finding.Part == "GridView:pcb1Parts")
                 {
                     continue;
                 }
 
-                found.Add(message);
+                found.Add(finding);
             }
 
             // A window that did not fit the screen is as bad as text that does not fit its window.
             var bounds = dialog.Bounds;
             if (bounds.Width > work.Width || bounds.Height > work.Height)
             {
-                found.Add($"{dialog.GetType().Name}:{dialog.Name} sticks out of the screen ({bounds.Width}x{bounds.Height} in {work.Width}x{work.Height})");
+                var part = $"{dialog.GetType().Name}:{dialog.Name}";
+                found.Add(new SmokeFinding(part, ClipKind.SticksOut, $"{part} sticks out of the screen ({bounds.Width}x{bounds.Height} in {work.Width}x{work.Height})"));
             }
 
             results["dialog/" + name] = found;

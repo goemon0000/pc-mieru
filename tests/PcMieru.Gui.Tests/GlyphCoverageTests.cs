@@ -33,6 +33,32 @@ public sealed class GlyphCoverageTests(ITestOutputHelper output)
     [Fact]
     public void Qps_characters_all_have_a_glyph_in_the_window_font()
     {
+        var (characters, whereFound, count) = QpsCharacters();
+        var windowFont = SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Segoe UI";
+        output.WriteLine($"{characters.Count} different characters in {count} texts; the window font on this machine is {windowFont}");
+        // The font the windows use here, and the one they use on a machine that is set to a Latin language: the pseudo-locale is made to run on both.
+        foreach (var font in new[] { windowFont, "Segoe UI" }.Distinct(StringComparer.Ordinal))
+        {
+            var missing = Missing(font, new string([.. characters]));
+            Assert.True(missing.Length == 0, $"{font} has no glyph for: " + Describe(missing) + " first seen in " + string.Join(", ", missing.Select(c => whereFound[c]).Distinct()));
+        }
+    }
+
+    [Fact]
+    public void Qps_characters_and_the_ASCII_of_a_code_box_have_a_glyph_in_Consolas()
+    {
+        // The code boxes (the diagnosis text, the report preview) are drawn in Consolas, not in the window font: one line of every Qps character plus every printable ASCII character.
+        var (characters, whereFound, _) = QpsCharacters();
+        var line = new string([.. characters, .. Enumerable.Range(0x20, 0x5F).Select(static i => (char)i)]);
+        var missing = Missing("Consolas", line);
+        Assert.True(missing.Length == 0, "Consolas has no glyph for: " + Describe(missing) + " first seen in " + string.Join(", ", missing.Select(c => whereFound.GetValueOrDefault(c, "ASCII")).Distinct()));
+        // Drawn, too: the line comes out as ink (a Consolas that is not installed would be replaced by another font that is).
+        Assert.True(Ink("Consolas", line) > line.Length * 4, "Consolas draws hardly any ink");
+    }
+
+    /// <summary>Every character of every Qps text (not the one entry that has Japanese in its English text on purpose), where each was first seen, and how many texts there were.</summary>
+    private static (SortedSet<char> Characters, Dictionary<char, string> WhereFound, int Count) QpsCharacters()
+    {
         using var locale = Harness.Locale(Language.Qps);
         var characters = new SortedSet<char>();
         var whereFound = new Dictionary<char, string>();
@@ -58,15 +84,7 @@ public sealed class GlyphCoverageTests(ITestOutputHelper output)
         // Looked at the texts of the app (a table that is empty has nothing to be missing), and the accents are really there.
         Assert.True(count > 500, "only " + count + " texts");
         Assert.True(characters.Count(static c => c > 0x7F) >= 20, "the pseudo-locale made hardly any accented letter: " + characters.Count);
-
-        var windowFont = SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Segoe UI";
-        output.WriteLine($"{characters.Count} different characters in {count} texts; the window font on this machine is {windowFont}");
-        // The font the windows use here, and the one they use on a machine that is set to a Latin language: the pseudo-locale is made to run on both.
-        foreach (var font in new[] { windowFont, "Segoe UI" }.Distinct(StringComparer.Ordinal))
-        {
-            var missing = Missing(font, new string([.. characters]));
-            Assert.True(missing.Length == 0, $"{font} has no glyph for: " + Describe(missing) + " first seen in " + string.Join(", ", missing.Select(c => whereFound[c]).Distinct()));
-        }
+        return (characters, whereFound, count);
     }
 
     [Theory]

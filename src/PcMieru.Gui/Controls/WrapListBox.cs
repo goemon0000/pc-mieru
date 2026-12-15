@@ -85,6 +85,16 @@ internal sealed class WrapListBox : ListBox, IThemed
         }
     }
 
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        // The rows were measured in the pixels of the old DPI; they are measured again for the new one.
+        if (Items.Count > 0 && IsHandleCreated)
+        {
+            RefreshItems();
+        }
+    }
+
     protected override void OnMeasureItem(MeasureItemEventArgs e)
     {
         base.OnMeasureItem(e);

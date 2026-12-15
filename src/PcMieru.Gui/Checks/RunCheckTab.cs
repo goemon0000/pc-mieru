@@ -64,7 +64,7 @@ internal abstract class RunCheckTab : CheckTab
         StopButton.MinimumSize = new Size(Px(88), Px(30));
         IntroLabel.Dock = DockStyle.Top;
         IntroLabel.Height = Px(38);
-        PageLayout.GrowToFit(IntroLabel, Px(38));
+        PageLayout.GrowToFit(IntroLabel, 38);
         IntroLabel.Padding = new Padding(pad, 0, pad, 0);
         IntroLabel.TextAlign = ContentAlignment.MiddleLeft;
         Grid.PrepareColumns(Px, Strings.Get("gui.chk.table.name"));

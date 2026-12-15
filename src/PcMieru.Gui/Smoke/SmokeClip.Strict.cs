@@ -11,8 +11,11 @@ internal static partial class SmokeClip
 {
     private const TextFormatFlags OneLine = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
 
-    /// <summary>What <see cref="Clipped"/> does not see, in a window and everything in it.</summary>
-    public static IEnumerable<string> Gaps(Form form, Rectangle screen)
+    /// <summary>What <see cref="Clipped"/> does not see, in a window and everything in it, in words.</summary>
+    public static IEnumerable<string> Gaps(Form form, Rectangle screen) => GapList(form, screen).Select(static g => g.Text);
+
+    /// <summary>What <see cref="Clipped"/> does not see, in a window and everything in it: the part ("Type:Name"), the kind of gap and the words.</summary>
+    internal static IEnumerable<SmokeFinding> GapList(Form form, Rectangle screen)
     {
         if (TitleProblem(form) is { } title)
         {
@@ -25,7 +28,7 @@ internal static partial class SmokeClip
         }
     }
 
-    private static IEnumerable<string> GapsIn(Control root, Rectangle screen)
+    private static IEnumerable<SmokeFinding> GapsIn(Control root, Rectangle screen)
     {
         foreach (Control child in root.Controls)
         {
@@ -60,7 +63,7 @@ internal static partial class SmokeClip
         }
     }
 
-    private static string? GapProblem(Control c)
+    private static SmokeFinding? GapProblem(Control c)
     {
         var name = $"{c.GetType().Name}:{c.Name}";
         if (c is Label { AutoEllipsis: true } label && label.Text.Length > 0)
@@ -70,14 +73,14 @@ internal static partial class SmokeClip
             var wanted = TextRenderer.MeasureText(label.Text, label.Font, new Size(room, 100000), Wrap);
             if (wanted.Height > label.ClientSize.Height - label.Padding.Vertical + 2)
             {
-                return $"{name} \"{Short(label.Text)}\" is cut to an ellipsis (needs {wanted.Height}px of height in {room}px of width, has {label.ClientSize.Height - label.Padding.Vertical}px)";
+                return new SmokeFinding(name, ClipKind.LabelEllipsis, $"{name} \"{Short(label.Text)}\" is cut to an ellipsis (needs {wanted.Height}px of height in {room}px of width, has {label.ClientSize.Height - label.Padding.Vertical}px)");
             }
         }
 
         return null;
     }
 
-    private static string? TitleProblem(Form form)
+    private static SmokeFinding? TitleProblem(Form form)
     {
         if (form.Text.Length == 0 || form.FormBorderStyle == FormBorderStyle.None)
         {
@@ -88,10 +91,11 @@ internal static partial class SmokeClip
         var buttons = (form.ControlBox ? 1 : 0) + (form.MinimizeBox ? 1 : 0) + (form.MaximizeBox ? 1 : 0);
         var room = form.Width - form.LogicalToDeviceUnits((buttons * 46) + (form.ShowIcon ? 32 : 12) + 12);
         var need = TextRenderer.MeasureText(form.Text, SystemFonts.CaptionFont ?? form.Font, new Size(int.MaxValue, int.MaxValue), OneLine).Width;
-        return need > room ? $"{form.GetType().Name}:{form.Name} title \"{Short(form.Text)}\" is wider than its title bar ({need}px in {room}px)" : null;
+        var part = $"{form.GetType().Name}:{form.Name}";
+        return need > room ? new SmokeFinding(part, ClipKind.Title, $"{part} title \"{Short(form.Text)}\" is wider than its title bar ({need}px in {room}px)") : null;
     }
 
-    private static IEnumerable<string> MenuProblems(Control owner, ContextMenuStrip menu, Rectangle screen)
+    private static IEnumerable<SmokeFinding> MenuProblems(Control owner, ContextMenuStrip menu, Rectangle screen)
     {
         foreach (ToolStripItem item in menu.Items)
         {
@@ -103,13 +107,14 @@ internal static partial class SmokeClip
             var need = TextRenderer.MeasureText(item.Text!, item.Font, new Size(int.MaxValue, int.MaxValue), OneLine).Width + (owner.LogicalToDeviceUnits(60));
             if (need > screen.Width)
             {
-                yield return $"{owner.GetType().Name}:{owner.Name} menu item \"{Short(item.Text)}\" is wider than the screen ({need}px in {screen.Width}px)";
+                var part = $"{owner.GetType().Name}:{owner.Name}";
+                yield return new SmokeFinding(part, ClipKind.MenuItem, $"{part} menu item \"{Short(item.Text)}\" is wider than the screen ({need}px in {screen.Width}px)");
             }
         }
     }
 
     /// <summary>A tool tip is one line wide unless its text has line breaks; a tip longer than the screen is shown cut at the screen's edge.</summary>
-    private static IEnumerable<string> TipProblems(Control owner, Rectangle screen)
+    private static IEnumerable<SmokeFinding> TipProblems(Control owner, Rectangle screen)
     {
         foreach (var field in owner.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly))
         {
@@ -122,7 +127,8 @@ internal static partial class SmokeClip
             {
                 if (tip.GetToolTip(target) is { Length: > 0 } text && WidestLine(text, SystemFonts.StatusFont ?? target.Font) > screen.Width)
                 {
-                    yield return $"{target.GetType().Name}:{target.Name} tool tip \"{Short(text)}\" is wider than the screen";
+                    var part = $"{target.GetType().Name}:{target.Name}";
+                    yield return new SmokeFinding(part, ClipKind.ToolTip, $"{part} tool tip \"{Short(text)}\" is wider than the screen");
                 }
             }
         }
@@ -135,7 +141,8 @@ internal static partial class SmokeClip
                 {
                     if (cellTip(row, column) is { Length: > 0 } text && WidestLine(text, SystemFonts.StatusFont ?? grid.Font) > screen.Width)
                     {
-                        yield return $"{grid.GetType().Name}:{grid.Name} cell tip \"{Short(text)}\" ({row},{column}) is wider than the screen";
+                        var part = $"{grid.GetType().Name}:{grid.Name}";
+                        yield return new SmokeFinding(part, ClipKind.CellTip, $"{part} cell tip \"{Short(text)}\" ({row},{column}) is wider than the screen");
                     }
                 }
             }
@@ -165,6 +172,16 @@ internal static partial class SmokeClip
         return widest;
     }
 
+    /// <summary>One text a custom-drawn part did not fit: the part, the kind and the words of <see cref="Clipped"/>.</summary>
+    internal static SmokeFinding Find(DrawnProblem p) => new(p.Owner, p.Miss switch
+    {
+        DrawnMiss.EllipsisCut => ClipKind.DrawnEllipsisCut,
+        DrawnMiss.EdgeCut => ClipKind.DrawnEdgeCut,
+        DrawnMiss.WrapsTooTall => ClipKind.DrawnWrapsTooTall,
+        DrawnMiss.TooTall => ClipKind.DrawnTooTall,
+        _ => ClipKind.DrawnOutsidePart,
+    }, Describe(p));
+
     /// <summary>One text a custom-drawn part did not fit, in the words of <see cref="Clipped"/>.</summary>
     public static string Describe(DrawnProblem p) => p.Miss switch
     {
@@ -175,3 +192,30 @@ internal static partial class SmokeClip
         _ => $"{p.Owner} draws \"{Short(p.Text)}\" in a rectangle that ends at {p.Needed}px of {p.Had}px",
     };
 }
+
+/// <summary>What kind of fault a text or a part has: what <see cref="SmokeClip"/> found, so that nothing has to read it back out of the words.</summary>
+internal enum ClipKind
+{
+    /// <summary>A wrapped label, button or check box taller than its control.</summary>
+    Needs,
+    ComboItemWide,
+    ComboFieldWide,
+    HeaderWide,
+    HorizontalScrollBar,
+    SticksOut,
+    /// <summary>A label that cuts its text to an ellipsis (found by looking at the label, not at a paint).</summary>
+    LabelEllipsis,
+    Title,
+    MenuItem,
+    ToolTip,
+    CellTip,
+    /// <summary>Drawn text cut to an ellipsis.</summary>
+    DrawnEllipsisCut,
+    DrawnEdgeCut,
+    DrawnWrapsTooTall,
+    DrawnTooTall,
+    DrawnOutsidePart,
+}
+
+/// <summary>One fault: the part it is in ("Type:Name"; the name is empty for a part nobody named), its kind and the words.</summary>
+internal readonly record struct SmokeFinding(string Part, ClipKind Kind, string Text);

@@ -101,7 +101,7 @@ internal sealed class DiagnosePage : PageBase
         var bar = PageLayout.Bar("diagnoseBar", pad, [_durationLabel, _duration, _start], [_views, _redact, _copy, _save]);
         _intro.Dock = DockStyle.Top;
         _intro.Height = Px(34);
-        PageLayout.GrowToFit(_intro, Px(34));
+        PageLayout.GrowToFit(_intro, 34);
         _intro.Padding = new Padding(pad, 0, pad, 0);
         _intro.TextAlign = ContentAlignment.MiddleLeft;
 

@@ -164,6 +164,7 @@ internal sealed partial class SettingsPage : PageBase
         ConnectLogon();
         _grid = grid;
         ClientSizeChanged += (_, _) => FitWidths();
+        FontChanged += (_, _) => FitWidths();
         ApplyLanguage();
     }
 
@@ -182,11 +183,9 @@ internal sealed partial class SettingsPage : PageBase
         }
 
         var room = ClientSize.Width - grid.Padding.Horizontal;
-        var labels = 0;
-        foreach (var label in new Control[] { _intervalLabel, _themeLabel, _languageLabel, _textSizeLabel, _netUnitLabel, _updateVersionLabel, _updateModeLabel, _updateLastLabel, _updatePlacementLabel, _updateCandidateLabel, _updateStatusLabel })
-        {
-            labels = Math.Max(labels, label.PreferredSize.Width + label.Margin.Horizontal);
-        }
+        // The width of the first column as the grid has laid it out for the labels in it as they are now (not worked out again from the labels here, which could differ from what the grid did).
+        grid.PerformLayout();
+        var labels = grid.GetColumnWidths() is { Length: > 0 } columns ? columns[0] : 0;
 
         void Limit(Control control, bool second, int old)
         {
@@ -299,6 +298,9 @@ internal sealed partial class SettingsPage : PageBase
         {
             _filling = false;
         }
+
+        // The texts changed, so the room the first column needs did too.
+        FitWidths();
     }
 
     protected override void Dispose(bool disposing)
