@@ -1,7 +1,7 @@
 namespace PcMieru.Gui;
 
 /// <summary>
-/// The few settings there are: update interval and pause, theme, language, always on top. Each takes effect at once and is
+/// The few settings there are: the interval at which the display is read again and pause, theme, language, always on top. Each takes effect at once and is
 /// written to gui.ini; there is no Apply button. The same pause switch is in the status bar and the two stay in step.
 /// The "Updates" section (what the check of new versions does and whether it may run) is in <c>SettingsPage.Update.cs</c>.
 /// </summary>
@@ -9,6 +9,7 @@ internal sealed partial class SettingsPage : PageBase
 {
     private readonly Label _intervalLabel = new() { AutoSize = true };
     private readonly ComboBox _interval = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "settingsInterval" };
+    private readonly ToneLabel _intervalHint = new() { AutoSize = true, Name = "settingsIntervalHint" };
     private readonly CheckBox _pause = new() { AutoSize = true, Name = "settingsPause" };
     private readonly Label _themeLabel = new() { AutoSize = true };
     private readonly ComboBox _theme = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "settingsTheme" };
@@ -56,15 +57,21 @@ internal sealed partial class SettingsPage : PageBase
         }
 
         AddRow(grid, _intervalLabel, _interval, 0);
-        AddWide(grid, _pause, 1);
-        AddRow(grid, _themeLabel, _theme, 2);
-        AddRow(grid, _languageLabel, _language, 3);
-        AddRow(grid, _textSizeLabel, _textSize, 4);
-        AddRow(grid, _netUnitLabel, _netUnit, 5);
-        AddWide(grid, _onTop, 6);
-        AddWide(grid, _netAutostart, 7);
-        BuildLogonRow(grid, 8);
-        var next = BuildUpdateSection(grid, 9);
+        // The one place the interval is set: a line under the box says what it is (the status bar has only the pause button).
+        _interval.Margin = new Padding(0, 0, 0, Px(4));
+        _intervalHint.SetTone(CellTone.Dim);
+        _intervalHint.Anchor = AnchorStyles.Left;
+        _intervalHint.Margin = new Padding(0, 0, 0, Px(14));
+        grid.Controls.Add(_intervalHint, 1, 1);
+        AddWide(grid, _pause, 2);
+        AddRow(grid, _themeLabel, _theme, 3);
+        AddRow(grid, _languageLabel, _language, 4);
+        AddRow(grid, _textSizeLabel, _textSize, 5);
+        AddRow(grid, _netUnitLabel, _netUnit, 6);
+        AddWide(grid, _onTop, 7);
+        AddWide(grid, _netAutostart, 8);
+        BuildLogonRow(grid, 9);
+        var next = BuildUpdateSection(grid, 10);
         AddWide(grid, _adminAlways, next);
         _adminList.SetTone(CellTone.Dim);
         _adminList.MaximumSize = new Size(Px(640), 0);
@@ -201,6 +208,7 @@ internal sealed partial class SettingsPage : PageBase
         Limit(_adminList, second: false, old: Px(640));
         Limit(_privacy, second: false, old: Px(640));
         Limit(_partyLogonLine, second: false, old: Px(520));
+        Limit(_intervalHint, second: true, old: Px(520));
         Limit(_updatePlacement, second: true, old: Px(520));
         Limit(_updateStatus, second: true, old: Px(520));
         Limit(_updateResult, second: true, old: Px(520));
@@ -254,6 +262,7 @@ internal sealed partial class SettingsPage : PageBase
         try
         {
             _intervalLabel.Text = Strings.Get("gui.interval.label");
+            _intervalHint.Text = Strings.Get("gui.interval.hint");
             _interval.Items.Clear();
             foreach (var choice in GuiSettings.IntervalChoices)
             {
@@ -399,7 +408,7 @@ internal static class SettingsStrings
 {
     public static readonly StringEntry[] All =
     [
-        new("gui.settings.pause", "更新を一時停止する", "Pause updates"),
+        new("gui.settings.pause", "表示を一時停止する", "Pause display"),
         new("gui.settings.language", "表示言語", "Language"),
         new("gui.settings.theme", "テーマ", "Theme"),
         new("gui.settings.theme.system", "Windows の設定に合わせる", "Follow Windows"),

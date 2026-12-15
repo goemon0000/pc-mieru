@@ -550,6 +550,7 @@ internal static partial class SmokeRun
                 Check("settings: pause reaches the sampler", context.Pump.Paused);
                 settings.PauseBox.Checked = false;
                 Check("settings: resume reaches the sampler", !context.Pump.Paused);
+                FooterChecks();
 
                 // The network unit has four choices and bits-per-second automatic is the default; measuring at startup is off by default.
                 var unitDefault = context.Settings.NetworkUnit;

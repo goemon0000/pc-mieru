@@ -60,7 +60,8 @@ internal sealed partial class SettingsPage
         panel.Controls.Add(_partyLogon);
         panel.Controls.Add(_partyLogonLine);
         AddWide(grid, panel, row);
-        _partyLogon.TabIndex = row;
+        // The tab order is not the grid row (the interval's hint line takes a row and no focus): after the network-meter box (7), before the update section (9).
+        _partyLogon.TabIndex = 8;
     }
 
     private void ConnectLogon()
