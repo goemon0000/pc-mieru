@@ -159,7 +159,7 @@ internal sealed class MetricCard : Control, IThemed
         var flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         var y = LogicalToDeviceUnits(10);
         var titleHeight = Font.Height + 2;
-        TextRenderer.DrawText(g, Title, Font, new Rectangle(pad, y, width, titleHeight), palette.TextDim, flags);
+        DrawnText.Draw(this, g, Title, Font, new Rectangle(pad, y, width, titleHeight), palette.TextDim, flags);
         y += titleHeight + LogicalToDeviceUnits(2);
 
         var bigHeight = Big.Height + 2;
@@ -167,7 +167,8 @@ internal sealed class MetricCard : Control, IThemed
         if (StateText.Length > 0)
         {
             stateWidth = TextRenderer.MeasureText(g, StateText, Font, new Size(width, titleHeight), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + LogicalToDeviceUnits(4);
-            TextRenderer.DrawText(
+            DrawnText.Draw(
+                this,
                 g,
                 StateText,
                 Font,
@@ -176,7 +177,7 @@ internal sealed class MetricCard : Control, IThemed
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
-        TextRenderer.DrawText(g, ValueText, Big, new Rectangle(pad, y, Math.Max(width - stateWidth, 0), bigHeight), High ? palette.Accent : palette.Text, flags);
+        DrawnText.Draw(this, g, ValueText, Big, new Rectangle(pad, y, Math.Max(width - stateWidth, 0), bigHeight), High ? palette.Accent : palette.Text, flags);
         y += bigHeight;
 
         if (SubText.Length > 0)
@@ -187,7 +188,7 @@ internal sealed class MetricCard : Control, IThemed
             {
                 var cut = rest.IndexOf('\n');
                 var text = cut < 0 || line == MaxSubLines - 1 ? rest : rest[..cut];
-                TextRenderer.DrawText(g, text, Small, new Rectangle(pad, y, width, Small.Height + 2), palette.TextDim, flags);
+                DrawnText.Draw(this, g, text, Small, new Rectangle(pad, y, width, Small.Height + 2), palette.TextDim, flags);
                 y += Small.Height + LogicalToDeviceUnits(2);
                 rest = cut < 0 ? default : rest[(cut + 1)..];
             }

@@ -246,7 +246,8 @@ internal sealed class ThemeService : IDisposable
                 e.Graphics.FillRectangle(back, inner);
             }
 
-            TextRenderer.DrawText(
+            DrawnText.Draw(
+                button,
                 e.Graphics,
                 button.Text,
                 button.Font,

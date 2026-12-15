@@ -64,7 +64,8 @@ internal sealed class NavListBox : ListBox, IThemed
         }
 
         var bounds = new Rectangle(e.Bounds.X + LogicalToDeviceUnits(14), e.Bounds.Y, e.Bounds.Width - LogicalToDeviceUnits(14), e.Bounds.Height);
-        TextRenderer.DrawText(
+        DrawnText.Draw(
+            this,
             e.Graphics,
             Items[e.Index].ToString(),
             Font,
