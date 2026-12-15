@@ -83,9 +83,41 @@ public sealed class UpdateNowEntryTests
         var outcome = await rig.RunAsync();
 
         Assert.Equal(UpdateNowOutcome.StartNormally, outcome);
-        Assert.Empty(rig.Order);
+        Assert.Equal(["wait 4321"], rig.Order);
         Assert.Empty(rig.Service.Recorded);
+        Assert.Equal(0, rig.Service.Checks);
+        Assert.Equal(0, rig.Service.Stages);
+        Assert.Equal(0, rig.Runner.Calls);
         Assert.Contains(rig.Logged, line => line.Contains("elevated", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_helper_that_is_itself_elevated_waits_for_the_window_that_asked_before_it_starts_normally()
+    {
+        var rig = new Rig { Elevated = true };
+
+        await rig.RunAsync();
+
+        Assert.Equal(4321, rig.Parent.Pid);
+        Assert.Equal(rig.Seams.ParentLimit, rig.Parent.Limit);
+        Assert.False(rig.Parent.Cancel.CanBeCanceled);
+        Assert.Equal([UpdateNowStep.Waiting], rig.View.Steps);
+        Assert.True(rig.View.CancelOff);
+    }
+
+    [Theory]
+    [InlineData("StillRunning")]
+    [InlineData("OtherProgram")]
+    public async Task A_helper_that_is_itself_elevated_starts_normally_as_before_when_the_wait_is_not_over(string answer)
+    {
+        var rig = new Rig { Elevated = true, Parent = { Result = Enum.Parse<ParentWaitResult>(answer) } };
+
+        var outcome = await rig.RunAsync();
+
+        Assert.Equal(UpdateNowOutcome.StartNormally, outcome);
+        Assert.Equal([nameof(UpdateNowRefusal.ElevatedNoShell)], rig.Carried);
+        Assert.Empty(rig.Service.Recorded);
+        Assert.Empty(rig.Paused);
     }
 
     [Fact]
@@ -97,7 +129,6 @@ public sealed class UpdateNowEntryTests
 
         Assert.Equal([nameof(UpdateNowRefusal.ElevatedNoShell)], rig.Carried);
         Assert.Empty(rig.Service.Recorded);
-        Assert.Empty(rig.View.Steps);
     }
 
     [Fact]

@@ -79,7 +79,7 @@ internal sealed class UpdateNowSeams
 /// page (<see cref="IUpdateService.RecordUserUpdateRefusal"/>) and a normal start of the program.
 ///
 /// <b>An elevated helper does nothing</b>: if the shell that started it was itself elevated, this process finds out that it is, records nothing (an elevated process writes nothing under L), checks nothing and
-/// starts a normal window. It does say so: <see cref="UpdateNowRefusal.ElevatedNoShell"/> is handed to that window in memory (<see cref="UpdateNowSeams.Carry"/>), and its update page shows the sentence. No update is
+/// starts a normal window, after the window that asked has ended (the usual wait; not waited out, it starts anyway). It does say so: <see cref="UpdateNowRefusal.ElevatedNoShell"/> is handed to that window in memory (<see cref="UpdateNowSeams.Carry"/>), and its update page shows the sentence. No update is
 /// ever swapped in by an elevated process, so the runner's own refusal (<see cref="ApplyRefusal.Elevated"/>) is never the only guard.
 ///
 /// <b>The window that asked</b> is waited for up to a minute. If it is still open then, the small window says so (<c>parentopen</c>) for a few seconds, and then: gone by now, start normally; still open, record the
@@ -112,6 +112,11 @@ internal static class UpdateNowEntry
             {
                 seams.Log?.Invoke("update helper: this process is elevated, so it does nothing");
                 seams.Carry?.Invoke(nameof(UpdateNowRefusal.ElevatedNoShell));
+
+                // The window that asked is waited for (up to the usual limit) before this process opens its own, so two windows are not open at once; not waited out, it starts as it did before. Nothing is checked or written.
+                view.Say(UpdateNowStep.Waiting);
+                view.NoMoreCancel();
+                await Task.Run(() => seams.Parent.Wait(pid, seams.ParentLimit, CancellationToken.None)).ConfigureAwait(true);
                 return UpdateNowOutcome.StartNormally;
             }
 
@@ -326,7 +331,7 @@ internal static class UpdateNowEntry
                 }
                 finally
                 {
-                    form.Close();
+                    form.Finish();
                 }
             };
             Application.Run(form);

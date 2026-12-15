@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using PcMieru.Update.Feed;
 using PcMieru.Update.Launch;
+using PcMieru.Update.Transaction;
 
 namespace PcMieru.Gui;
 
@@ -271,6 +272,27 @@ internal sealed class UpdateHandOff(
             _trying = false;
         }
     }
+
+    /// <summary>
+    /// The window's reader of who holds the install, built once from the facts about this process. It is the one the real window gives <see cref="UpdateHandOff"/> (and a test builds with fakes for the three outside
+    /// questions). A window that can swap asks <paramref name="placementOf"/> first (<see cref="InstallPlacement.Check(string)"/> writes a probe file into the install). An elevated window must NOT ask it: the answer is
+    /// "elevated" whatever the folder is, which would read as <see cref="GateHolders.ReadOnly"/> and stop every press, and an elevated process must not create a file in the install anyway. It only reads the holders (Restart Manager).
+    /// </summary>
+    internal static Func<GateHolders> HoldersReader(string install, string gateFile, Func<HashSet<int>> ownPids, Func<bool> isElevated, Func<string, Placement> placementOf, Func<string, IReadOnlyList<RestartManager.Holder>?> readGate) => () =>
+    {
+        if (!isElevated() && !placementOf(install).CanSwap)
+        {
+            return GateHolders.ReadOnly;
+        }
+
+        var own = ownPids();
+        own.Add(Environment.ProcessId);
+        return RestartManager.Classify(readGate(gateFile), own);
+    };
+
+    /// <summary>The real reader: this process's token, the real placement probe (normal window only) and the real Restart Manager.</summary>
+    internal static Func<GateHolders> RealHoldersReader(string install, string gateFile, Func<HashSet<int>> ownPids) =>
+        HoldersReader(install, gateFile, ownPids, ProcessElevation.IsElevated, InstallPlacement.Check, RestartManager.ReadHolders);
 
     private static UpdateNowRefusal HoldersRefusal(GateHolders held) => held switch
     {

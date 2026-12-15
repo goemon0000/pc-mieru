@@ -203,6 +203,23 @@ public sealed class UnelevatedStartTests
     }
 
     [Fact]
+    public void A_start_that_had_begun_and_is_still_not_over_after_the_second_limit_is_said_apart_from_the_first_timeout()
+    {
+        using var release = new ManualResetEventSlim();
+        var gate = new ShellStartGate();
+        Assert.True(gate.TryBeginExecute()); // the start has begun before the limit is looked at: no race with the thread
+        var shell = new ExplorerUnelevatedShell(TimeSpan.Zero, (_, _, _, _) =>
+        {
+            release.Wait(TimeSpan.FromSeconds(30));
+            return (true, null);
+        }, () => gate);
+
+        Assert.False(shell.TryStart(Program, "--update-now 7", "C:\\Fake\\Install", out var detail));
+        Assert.Equal("explorer-late", detail);
+        release.Set();
+    }
+
+    [Fact]
     public async Task A_start_that_began_in_time_is_reported_as_made_even_when_explorer_is_slow_to_return()
     {
         using var begun = new ManualResetEventSlim();

@@ -198,7 +198,7 @@ internal static class StartupApply
             }
             finally
             {
-                form.Close();
+                form.Finish();
             }
         };
         Application.Run(form);

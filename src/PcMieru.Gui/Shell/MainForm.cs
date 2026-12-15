@@ -508,18 +508,7 @@ internal sealed class MainForm : Form
                 || PageById("diagnose") is DiagnosePage { IsRunning: true },
                 // The window's recording (DESIGN-B §8): starting, recording and stopping all hold the hand-off back.
                 UpdateHandOff.ActivityOf(_context.Recording.Phase), _context.PendingUac, ProcessElevation.IsElevated()),
-            () =>
-            {
-                if (!InstallPlacement.Check(install).CanSwap)
-                {
-                    return GateHolders.ReadOnly;
-                }
-
-                var holders = RestartManager.ReadHolders(gateFile);
-                var own = _context.Services.OwnedChildPids();
-                own.Add(Environment.ProcessId);
-                return RestartManager.Classify(holders, own);
-            },
+            UpdateHandOff.RealHoldersReader(install, gateFile, _context.Services.OwnedChildPids),
             (stage, id) => GuiHandOff.Run(install, stage, attemptId: id), updates.SetDeferral, Close,
             attempts: updates.HandOffService, failure: updates.SetHandOffFailure,
             handOffPressed: (stage, id) => HandOffPressed(install, updates, stage, id), elevated: UnelevatedUpdateStarter.Real(), closed: () => IsDisposed, applying: updates.BeginApplying);

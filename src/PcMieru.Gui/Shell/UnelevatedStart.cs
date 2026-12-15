@@ -39,22 +39,25 @@ internal sealed class ExplorerUnelevatedShell : IUnelevatedShell
 
     private readonly Func<string, string, string, ShellStartGate, (bool Started, string? Reason)> _run;
 
+    private readonly Func<ShellStartGate> _newGate;
+
     public ExplorerUnelevatedShell(TimeSpan? limit = null)
         : this(limit ?? TimeSpan.FromSeconds(15), RunReal)
     {
     }
 
     /// <summary>A test gives its own <paramref name="run"/> (the COM part): it must ask the gate before it asks explorer to start anything.</summary>
-    internal ExplorerUnelevatedShell(TimeSpan limit, Func<string, string, string, ShellStartGate, (bool Started, string? Reason)> run)
+    internal ExplorerUnelevatedShell(TimeSpan limit, Func<string, string, string, ShellStartGate, (bool Started, string? Reason)> run, Func<ShellStartGate>? newGate = null)
     {
         _limit = limit;
         _run = run;
+        _newGate = newGate ?? (static () => new ShellStartGate());
     }
 
     public bool TryStart(string exePath, string arguments, string workingDirectory, out string detail)
     {
         var done = new ManualResetEventSlim();
-        var gate = new ShellStartGate();
+        var gate = _newGate();
         string? reason = null;
         var started = false;
         var thread = new Thread(() =>
@@ -82,9 +85,16 @@ internal sealed class ExplorerUnelevatedShell : IUnelevatedShell
         if (!done.Wait(_limit))
         {
             // Past the limit the thread must not go on to start anything later (the caller has been told "not started" and keeps its window). If it had already begun the start, it is given the limit once more.
-            if (gate.TryAbandon() || !done.Wait(_limit))
+            if (gate.TryAbandon())
             {
                 detail = "explorer-timeout";
+                return false;
+            }
+
+            // The start had begun: it may still finish after this report, and then the helper it starts waits for this window to close (60 s) and does nothing (nothing is closed here). Said apart from the first timeout.
+            if (!done.Wait(_limit))
+            {
+                detail = "explorer-late";
                 return false;
             }
         }

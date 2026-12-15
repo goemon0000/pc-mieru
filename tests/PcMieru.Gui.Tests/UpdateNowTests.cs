@@ -339,6 +339,117 @@ public sealed class UpdateNowTests
         Assert.Equal(texts.Count, texts.Distinct().Count());
     }
 
+    // ---- the real wiring of the holders reader (UpdateHandOff.HoldersReader: what MainForm gives the hand-off), with a real folder and a fake Restart Manager ----
+
+    private sealed class Wiring : IDisposable
+    {
+        public Wiring(bool elevated)
+        {
+            Elevated = elevated;
+            Install = Path.Combine(Path.GetTempPath(), "pcmieru-gui-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Install);
+            Reader = UpdateHandOff.HoldersReader(
+                Install,
+                Path.Combine(Install, "gate"),
+                () => new HashSet<int>(),
+                () => Elevated,
+                folder =>
+                {
+                    PlacementAsked.Add(folder);
+
+                    // The real placement rule with this window's elevation (the fake token is the same one the reader is given): in an elevated window it answers "elevated" before any probe.
+                    return InstallPlacement.Check(folder, () => Elevated, _ => DriveType.Fixed, _ => "NTFS");
+                },
+                gate =>
+                {
+                    GateRead.Add(gate);
+                    return Holders;
+                });
+        }
+
+        public bool Elevated { get; }
+
+        public string Install { get; }
+
+        public Func<GateHolders> Reader { get; }
+
+        public List<string> PlacementAsked { get; } = [];
+
+        public List<string> GateRead { get; } = [];
+
+        public IReadOnlyList<RestartManager.Holder>? Holders { get; set; } = [];
+
+        public string[] FilesInInstall() => Directory.GetFileSystemEntries(Install);
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Install, recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task An_elevated_window_through_the_real_wiring_reads_only_the_holders_leaves_no_probe_in_the_install_and_reaches_the_starter()
+    {
+        using var wiring = new Wiring(elevated: true);
+        var started = new List<StagedUpdate?>();
+        var rig = new Rig { Facts = Busy with { Elevated = true }, HoldersRead = wiring.Reader, Elevated = new Starter(started, UpdateNowResult.Done) };
+
+        var result = await rig.Make().TryNowAsync();
+
+        Assert.Equal(UpdateNowResult.Done, result);
+        Assert.Single(started);
+        Assert.Empty(wiring.PlacementAsked);
+        Assert.Single(wiring.GateRead);
+        Assert.Empty(wiring.FilesInInstall());
+    }
+
+    [Fact]
+    public async Task An_elevated_window_through_the_real_wiring_that_cannot_read_the_holders_says_unknown_and_asks_nobody()
+    {
+        using var wiring = new Wiring(elevated: true) { Holders = null };
+        var started = new List<StagedUpdate?>();
+        var rig = new Rig { Facts = Busy with { Elevated = true }, HoldersRead = wiring.Reader, Elevated = new Starter(started, UpdateNowResult.Done) };
+
+        var result = await rig.Make().TryNowAsync();
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.Unknown), result);
+        Assert.Empty(started);
+        Assert.Equal(0, rig.Closes);
+        Assert.Empty(wiring.FilesInInstall());
+    }
+
+    [Fact]
+    public void An_elevated_window_through_the_real_wiring_reads_another_program_as_other_and_its_own_process_as_nobody()
+    {
+        using var wiring = new Wiring(elevated: true) { Holders = [new RestartManager.Holder(Environment.ProcessId, "PCMieru"), new RestartManager.Holder(int.MaxValue, "other")] };
+
+        Assert.Equal(GateHolders.Other, wiring.Reader());
+
+        wiring.Holders = [new RestartManager.Holder(Environment.ProcessId, "PCMieru")];
+        Assert.Equal(GateHolders.Clear, wiring.Reader());
+        Assert.Empty(wiring.FilesInInstall());
+    }
+
+    [Fact]
+    public void A_normal_window_through_the_real_wiring_still_asks_the_placement_first_and_a_folder_it_cannot_swap_in_is_read_only()
+    {
+        using var wiring = new Wiring(elevated: false);
+
+        Assert.Equal(GateHolders.Clear, wiring.Reader());
+        Assert.Equal([wiring.Install], wiring.PlacementAsked);
+        Assert.Single(wiring.GateRead);
+        Assert.Empty(wiring.FilesInInstall()); // the probe cleans up after itself
+
+        var unwritable = UpdateHandOff.HoldersReader(wiring.Install, "gate", () => [], () => false, _ => new Placement(PlacementKind.ReadOnly, "read-only"), _ => throw new InvalidOperationException("the holders are not read in a place that cannot swap"));
+        Assert.Equal(GateHolders.ReadOnly, unwritable());
+    }
+
     private sealed class Starter(List<StagedUpdate?> started, UpdateNowResult answer) : IElevatedUpdateStarter
     {
         public Task<UpdateNowResult> StartAsync(StagedUpdate? stage)
