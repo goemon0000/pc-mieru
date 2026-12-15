@@ -20,7 +20,7 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 - **実機（実際の PC の画面）での目視確認はしていません。** 確かめたのは、サンプルデータで起こした窓の画面写し（日本語・英語、ライト・ダーク、更新の節の各状態）を見たことと、自動試験です。DPI を変えた実機・文字サイズを変えた実機での見え方は見ていません。
 - 「更新の確認」が「あとで選ぶ」「確認してから」「オフ」のとき、または GitHub への問い合わせを待っている間は、「今すぐ確認」も灰色のままです（確認しない設定の意図どおりで、変えていません。理由の行は出ます）。
-- ボタンの下の理由の文が長いときは、折り返して 2 行になります（画面写しで確認）。ボタン自体の位置は揃ったままです。ウィンドウをかなり狭くしたときの見え方は見ていません。
+- ボタンの下の理由の文が長いときは、折り返して 2 行になります（画面写しで確認）。ウィンドウの幅が 3 つの列に足りないとき（幅の目安は測っていません。画面写しの幅では 1 本に並び、自動試験の狭い窓では下に回りました）は、3 つ目の「更新内容」が下の段に回ります。この回り方は状態では変わりませんが、理由の行が出たり消えたりすると、下の段の高さは理由の行の分だけ動きます。広いウィンドウでは 3 つとも 1 本の線上に並びます。
 - 更新の仕組み（ダウンロード・検証・入れ替え）は変えていません。変えたのは、ボタンの並び・理由の文・Tab の順番だけです。
 - 伏せ字・言語の下準備の限りは、0.8.0 の記載のままです。
 
@@ -40,7 +40,7 @@ Includes the changes of 0.8.2. **No new language ships in this version** (Japane
 
 - **No check was made by eye on a real PC screen.** What was checked: screenshots of the window started on sample data (Japanese and English, light and dark, each state of the Updates section) and the automated tests. How it looks on a real machine at other DPI settings or text sizes was not looked at.
 - When "Update check" is "Choose later", "Ask first" or "Off", or while a wait for GitHub is in force, "Check now" also stays grey (this is by design, unchanged, and the reason line is shown).
-- A long reason text under a button wraps to two lines (seen in the screenshots). The buttons themselves stay aligned. How it looks with a very narrow window was not looked at.
+- A long reason text under a button wraps to two lines (seen in the screenshots). When the window is too narrow for the three columns (the exact width was not measured: in the screenshot width they sit on one line, and in the narrow window of the automated test the third went under), the third button, "Open the update notes", goes to a second row. That does not depend on the state, but when a reason line appears or disappears, the height of the second row moves by that line. In a wide window all three sit on one line.
 - The update mechanism (download, verification, switching over) is unchanged. Only the button layout, the reason texts and the Tab order changed.
 - The limits of redaction and the language preparation stay as written for 0.8.0.
 

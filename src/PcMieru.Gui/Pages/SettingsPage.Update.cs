@@ -62,6 +62,20 @@ internal sealed partial class SettingsPage
     /// <summary>The short line under 更新 that says why it is grey (nothing found yet, a run in progress, a mode that checks nothing, an install folder that cannot take a swap...); empty while the button is on.</summary>
     internal string UpdateApplyReasonText => _updateApplyReason.Visible ? _updateApplyReason.Text : string.Empty;
 
+    /// <summary>The row that holds the three columns of the buttons, and for each column its button and the reason line under it, in the order they are in the row (for the smoke's structure check).</summary>
+    internal FlowLayoutPanel? UpdateButtonRow => _grid?.Controls.Find("settingsUpdateButtons", false).FirstOrDefault() as FlowLayoutPanel;
+
+    internal IReadOnlyList<(Control Column, Control Button, Control Reason)> UpdateButtonColumns =>
+        _updateButtonColumns.Select(c => ((Control)c.Column, (Control)c.Button, (Control)c.Reason)).ToList();
+
+    /// <summary>The width the three columns need side by side (each with its right margin) and the width the row may take; the third goes under only when the first is smaller than the second.</summary>
+    internal (int Needed, int Room) UpdateButtonRowWidths()
+    {
+        var needed = _updateButtonColumns.Sum(c => c.Column.Width + c.Column.Margin.Horizontal);
+        var room = UpdateButtonRow is { MaximumSize.Width: > 0 } row ? row.MaximumSize.Width : int.MaxValue;
+        return (needed, room);
+    }
+
     internal string UpdateLastText => _updateLast.Text;
 
     /// <summary>The "Install folder" value: "Writable", or that updates can only be announced here and why; "checking" until the first probe ended.</summary>
