@@ -212,9 +212,10 @@ internal sealed partial class SettingsPage : PageBase
         Limit(_updatePlacement, second: true, old: Px(520));
         Limit(_updateStatus, second: true, old: Px(520));
         Limit(_updateResult, second: true, old: Px(520));
+        SizeUpdateButtonColumns();
         if (grid.Controls.Find("settingsUpdateButtons", false).FirstOrDefault() is FlowLayoutPanel buttons)
         {
-            // The two buttons side by side while they fit; the second goes under the first when they do not.
+            // The three buttons side by side while they fit; the next goes under when they do not (a matter of the window's width, never of the state: the columns keep their width).
             buttons.WrapContents = true;
             Limit(buttons, second: false, old: 0);
         }

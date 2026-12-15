@@ -98,6 +98,15 @@ internal static class UpdateStrings
         new("gui.update.reason.nocandidate", "新しい版が見つかっていないため、開くものがありません", "No newer version found, so there is nothing to open"),
         new("gui.update.reason.refused", "この版は確かめられなかったため開けません", "This version could not be verified, so its notes cannot be opened."),
 
+        // --- why 更新 is grey (the line under it; the button is always there, see UpdateText.ApplyReason). The mode, "not saved", "checking" and "read-only" sentences are the ones above and gui.update.now.readonly ---
+        new("gui.update.reason.apply.notchecked", "「今すぐ確認」で新しい版を探してください", "Press Check now to look for a new version"),
+        new("gui.update.reason.apply.none", "新しい版はありません", "There is no new version"),
+        new("gui.update.reason.apply.downloading", "ダウンロード中です", "Downloading now"),
+        new("gui.update.reason.apply.verifying", "ダウンロードした版を確かめています", "Checking the download"),
+        new("gui.update.reason.apply.applying", "入れ替えています", "Switching over now"),
+        new("gui.update.reason.apply.refused", "新しい版は確かめられなかったため、更新できません", "The new version could not be verified, so it cannot be installed"),
+        new("gui.update.reason.apply.unavailable", "いまは更新を始められません", "Update cannot be started right now"),
+
         // --- what the status line says ---
         new("gui.update.state.checking", "確認しています…", "Checking…"),
         new("gui.update.state.ask", "まだ選んでいないため、確認しません。上の「更新の確認」で選べます。", "Nothing is checked until you choose above."),
@@ -455,6 +464,76 @@ internal static class UpdateText
         }
 
         return checking ? Strings.Get("gui.update.reason.checking") : string.Empty;
+    }
+
+    /// <summary>The line for a download, its verification or a swap in progress (null in any other phase); shared by the lines under 今すぐ確認 and 更新.</summary>
+    public static string? PhaseReason(UpdatePhase phase) => phase switch
+    {
+        UpdatePhase.Applying => Strings.Get("gui.update.reason.apply.applying"),
+        UpdatePhase.Downloading => Strings.Get("gui.update.reason.apply.downloading"),
+        UpdatePhase.Verifying => Strings.Get("gui.update.reason.apply.verifying"),
+        _ => null,
+    };
+
+    /// <summary>
+    /// Why 更新 is grey, as the short line under it (and in its tooltip); empty exactly when it is on (<paramref name="enabled"/>); <paramref name="now"/> lets it name the end of a wait GitHub asked for. The button is always there, so the line is never empty while it is grey.
+    /// Order: the mode (Ask, Off: nothing is checked, same words as 今すぐ確認), a choice that could not be saved, a run in progress (applying, downloading, checking the download, a check), nothing on offer
+    /// (a release that was refused, a check that found nothing, no usable answer yet), an install that cannot be swapped, and last a candidate that is there but the button is still not on offer.
+    /// </summary>
+    public static string ApplyReason(bool enabled, UpdateMode mode, bool allowed, bool checking, UpdateCheck? last, UpdateStatus status, UpdateView view, bool hasOffer, bool cannotSwap, bool versionRefused, DateTimeOffset? now = null)
+    {
+        if (enabled)
+        {
+            return string.Empty;
+        }
+
+        if (mode is UpdateMode.Ask or UpdateMode.Off)
+        {
+            return Strings.Get("gui.update.reason.choosemode");
+        }
+
+        if (!allowed)
+        {
+            return Strings.Get("gui.update.reason.notsaved");
+        }
+
+        switch (view.Phase)
+        {
+            case UpdatePhase.Applying:
+                return Strings.Get("gui.update.reason.apply.applying");
+            case UpdatePhase.Downloading:
+                return Strings.Get("gui.update.reason.apply.downloading");
+            case UpdatePhase.Verifying:
+                return Strings.Get("gui.update.reason.apply.verifying");
+            case UpdatePhase.Checking:
+                return Strings.Get("gui.update.reason.checking");
+        }
+
+        if (checking)
+        {
+            return Strings.Get("gui.update.reason.checking");
+        }
+
+        if (!hasOffer)
+        {
+            if (versionRefused)
+            {
+                return Strings.Get("gui.update.reason.apply.refused");
+            }
+
+            // During a wait GitHub asked for, pressing 今すぐ確認 is not the way out, so the line says until when nothing can be checked (the same words as under that button).
+            if (now is { } at && BackoffEnd(last, status, at) is { } until)
+            {
+                return Strings.Format("gui.update.reason.backoff", Fmt.Dict(("time", When(until, at))));
+            }
+
+            // "Nothing newer" is said only when a check really answered so; a check that failed, or none yet, says to press the button.
+            var answeredNone = last is { Kind: UpdateCheckKind.NoCandidate, Fetched: true }
+                || (last is not { Kind: UpdateCheckKind.Refused } && status.LastCheckUtc is not null && status.LastRefusal == UpdateRefusal.None);
+            return Strings.Get(answeredNone ? "gui.update.reason.apply.none" : "gui.update.reason.apply.notchecked");
+        }
+
+        return Strings.Get(cannotSwap ? "gui.update.now.readonly" : "gui.update.reason.apply.unavailable");
     }
 
     /// <summary>

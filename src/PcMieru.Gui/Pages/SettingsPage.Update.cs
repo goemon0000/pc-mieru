@@ -33,7 +33,7 @@ internal sealed partial class SettingsPage
     private readonly ToneLabel _updateResult = new() { AutoSize = true, Name = "settingsUpdateResult", Visible = false };
     private readonly Button _updateCheckNow = new() { AutoSize = true, Name = "settingsUpdateCheckNow" };
     private readonly Button _updateNotes = new() { AutoSize = true, Name = "settingsUpdateNotes" };
-    private readonly Button _updateApply = new() { AutoSize = true, Name = "settingsUpdateApply", Visible = false };
+    private readonly Button _updateApply = new() { AutoSize = true, Name = "settingsUpdateApply" };
     private readonly Button _updateCancel = new() { AutoSize = true, Name = "settingsUpdateCancel", Visible = false };
     private readonly CheckProgressBar _updateProgress = new() { Name = "settingsUpdateProgress", Visible = false };
     private readonly ToneLabel _updateApplyReason = new() { AutoSize = true, Name = "settingsUpdateApplyReason" };
@@ -51,7 +51,7 @@ internal sealed partial class SettingsPage
 
     internal Button UpdateNotesButton => _updateNotes;
 
-    /// <summary>The 更新 button (shown while an update can be put in place or a version is on offer).</summary>
+    /// <summary>The 更新 button: always there, between 今すぐ確認 and 更新内容; grey (with its reason under it) until an update can be put in place.</summary>
     internal Button UpdateApplyButton => _updateApply;
 
     /// <summary>The 取り消し button next to the download's bar (shown only while a download or its check runs).</summary>
@@ -59,7 +59,7 @@ internal sealed partial class SettingsPage
 
     internal CheckProgressBar UpdateProgressBar => _updateProgress;
 
-    /// <summary>The short line under 更新 that says why it is off (an install folder that cannot take a swap); empty while there is none.</summary>
+    /// <summary>The short line under 更新 that says why it is grey (nothing found yet, a run in progress, a mode that checks nothing, an install folder that cannot take a swap...); empty while the button is on.</summary>
     internal string UpdateApplyReasonText => _updateApplyReason.Visible ? _updateApplyReason.Text : string.Empty;
 
     internal string UpdateLastText => _updateLast.Text;
@@ -141,37 +141,71 @@ internal sealed partial class SettingsPage
             Anchor = AnchorStyles.Left,
             Name = "settingsUpdateButtons",
         };
-        foreach (var (button, reason) in new[] { (_updateApply, _updateApplyReason), (_updateCheckNow, _updateCheckNowReason), (_updateNotes, _updateNotesReason) })
+        // The order is fixed, left to right, and all three buttons are always there: 今すぐ確認, 更新, 更新内容. A button that cannot be pressed is grey and says why in the line under it; it never
+        // appears, disappears or changes places. Each column is as wide as its button (or 220 px, for the line under it) and keeps that width in every state, so nothing next to it moves
+        // when a line appears or changes (see SizeUpdateButtonColumns).
+        var order = 0;
+        foreach (var (button, reason) in new[] { (_updateCheckNow, _updateCheckNowReason), (_updateApply, _updateApplyReason), (_updateNotes, _updateNotesReason) })
         {
             // A button with its reason under it: the reason is in the same column, so a person sees which button it belongs to.
-            var column = new FlowLayoutPanel
+            var column = new TableLayoutPanel
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                WrapContents = false,
-                FlowDirection = FlowDirection.TopDown,
+                ColumnCount = 1,
+                RowCount = 2,
                 Margin = new Padding(0, 0, Px(20), 0),
+                Padding = Padding.Empty,
+                TabIndex = order++,
+                Name = "settingsUpdateButtonColumn" + order,
             };
+            column.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(220)));
+            column.RowStyles.Add(new System.Windows.Forms.RowStyle(SizeType.AutoSize));
+            column.RowStyles.Add(new System.Windows.Forms.RowStyle(SizeType.AutoSize));
             button.MinimumSize = new Size(Px(120), Px(30));
             button.Margin = new Padding(0, 0, 0, Px(2));
+            button.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            button.TabIndex = 0;
             reason.SetTone(CellTone.Dim);
-            reason.MaximumSize = new Size(Px(240), 0);
+            reason.MaximumSize = new Size(Px(220), 0);
             reason.Margin = new Padding(0);
+            reason.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             reason.Visible = false;
-            column.Controls.Add(button);
-            column.Controls.Add(reason);
+            column.Controls.Add(button, 0, 0);
+            column.Controls.Add(reason, 0, 1);
             buttons.Controls.Add(column);
+            _updateButtonColumns.Add((column, button, reason));
         }
 
         grid.Controls.Add(buttons, 0, row + 9);
         grid.SetColumnSpan(buttons, 2);
 
+        // Tab goes through the buttons from left to right: the columns' TabIndex is their order in the row (the buttons are the only control in theirs).
         _updateMode.TabIndex = 9;
-        _updateApply.TabIndex = 10;
-        _updateCancel.TabIndex = 11;
-        _updateCheckNow.TabIndex = 12;
-        _updateNotes.TabIndex = 13;
         return row + 10;
+    }
+
+    private readonly List<(TableLayoutPanel Column, Button Button, ToneLabel Reason)> _updateButtonColumns = [];
+
+    /// <summary>
+    /// Gives every column of the button row the width its button needs (never less than 220 px, the width the line under it wraps at). A button's text is the same in every state, so the widths do not
+    /// move while the page is on show; they are worked out again when the language, the font or the scale changes.
+    /// </summary>
+    private void SizeUpdateButtonColumns()
+    {
+        foreach (var (column, button, reason) in _updateButtonColumns)
+        {
+            var width = Math.Max(Px(220), button.GetPreferredSize(Size.Empty).Width);
+            if ((int)column.ColumnStyles[0].Width != width)
+            {
+                column.ColumnStyles[0].Width = width;
+            }
+
+            if (reason.MaximumSize.Width != width)
+            {
+                reason.MaximumSize = new Size(width, 0);
+            }
+        }
     }
 
     /// <summary>The rows of this section are closer together than the ones above: eight more rows must still fit a normal window.</summary>
@@ -232,9 +266,10 @@ internal sealed partial class SettingsPage
         _updateCheckNow.Text = Strings.Get("gui.update.checknow");
         _updateNotes.Text = Strings.Get("gui.update.notes");
         _updateApply.Text = Strings.Get("gui.update.apply.button");
+        SizeUpdateButtonColumns();
         _updateCancel.Text = Strings.Get("gui.update.cancel.button");
         _updateProgress.AccessibleName = Strings.Get("gui.update.progress.name");
-        _tips.SetToolTip(_updateApply, Strings.Get("gui.update.apply.tip"));
+        SetApplyTip(string.Empty);
         _tips.SetToolTip(_updateCancel, Strings.Get("gui.update.cancel.tip"));
         _updateMode.AccessibleName = _updateModeLabel.Text;
         _tips.SetToolTip(_updateCheckNow, Strings.Get("gui.update.checknow.tip"));
@@ -295,7 +330,7 @@ internal sealed partial class SettingsPage
             ? Strings.Format("gui.update.stage.failed", Fmt.Dict(("reason", UpdateText.RefusalText(refusal))))
             : line.Text);
         _updateStatus.SetTone(pressText is not null || rememberedText is not null || updates.StageRefusal is not null ? CellTone.Warning : line.Tone);
-        ShowDownload(view);
+        ShowDownload(view, status, line.VersionRefused, now);
         var result = Context.LastUpdate.Value;
         var failure = updates.HandOffFailure;
         var failureText = failure.Failure switch
@@ -316,6 +351,12 @@ internal sealed partial class SettingsPage
 
         // Ask and Off never ask the network, so the button that would is off; so is it during a wait GitHub asked for and while a check runs. Each off button says why.
         var checkReason = UpdateText.CheckNowReason(updates.Mode, updates.Allowed, updates.Checking || view.Phase == UpdatePhase.Applying, updates.Last, status, now);
+        if (checkReason == Strings.Get("gui.update.reason.checking") && UpdateText.PhaseReason(view.Phase) is { } phaseReason)
+        {
+            // A download or a swap is what runs (not a check): say so, the same words as under 更新.
+            checkReason = phaseReason;
+        }
+
         _updateCheckNow.Enabled = checkReason.Length == 0;
         ShowReason(_updateCheckNowReason, checkReason);
         var notesReason = UpdateText.NotesReason(_notesUrl is not null, line.VersionRefused);
@@ -324,9 +365,10 @@ internal sealed partial class SettingsPage
     }
 
     /// <summary>
-    /// 更新 is on offer while a version or a stage is there and nothing runs; it is off (with the reason under it) when this install cannot take a swap. While a download runs the bar and 取り消し take its place.
+    /// 更新 is always on the page; it is on while a version or a stage is there and nothing runs, and grey otherwise, with the reason under it and in its tooltip (<see cref="UpdateText.ApplyReason"/>:
+    /// it is never empty while the button is grey). While a download runs the bar and 取り消し are in a row of their own above the buttons.
     /// </summary>
-    private void ShowDownload(UpdateView view)
+    private void ShowDownload(UpdateView view, UpdateStatus status, bool versionRefused, DateTimeOffset now)
     {
         var updates = Context.Updates;
         var running = view.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying;
@@ -339,12 +381,22 @@ internal sealed partial class SettingsPage
             ShowProgressBar(view);
         }
 
+        var hasOffer = updates.Candidate() is not null || status.Staged is not null;
         var offered = updates.Allowed && updates.Mode is UpdateMode.Notify or UpdateMode.Automatic && !running
-            && view.Phase != UpdatePhase.Checking && (updates.Candidate() is not null || updates.Status().Staged is not null);
-        _updateApply.Visible = offered;
-        _updateApply.Enabled = offered && view.ButtonAvailable;
-        var cannot = offered && !view.ButtonAvailable && updates.PlacementSeen is { Kind: PlacementKind.ReadOnly or PlacementKind.NotFixedDrive or PlacementKind.NotNtfs };
-        ShowReason(_updateApplyReason, cannot ? Strings.Get("gui.update.now.readonly") : string.Empty);
+            && view.Phase != UpdatePhase.Checking && hasOffer;
+        var enabled = offered && view.ButtonAvailable;
+        var cannotSwap = updates.PlacementSeen is { Kind: PlacementKind.ReadOnly or PlacementKind.NotFixedDrive or PlacementKind.NotNtfs };
+        var reason = UpdateText.ApplyReason(enabled, updates.Mode, updates.Allowed, updates.Checking, updates.Last, status, view, hasOffer, cannotSwap, versionRefused, now);
+        _updateApply.Enabled = enabled;
+        ShowReason(_updateApplyReason, reason);
+        SetApplyTip(reason);
+    }
+
+    /// <summary>The tooltip of 更新: what it does, and while it is grey the reason too (the line under it says the same, but a person pointing at the button sees it here).</summary>
+    private void SetApplyTip(string reason)
+    {
+        var tip = Strings.Get("gui.update.apply.tip");
+        _tips.SetToolTip(_updateApply, reason.Length == 0 ? tip : tip + Environment.NewLine + reason);
     }
 
     private void ShowProgressBar(UpdateView view) =>

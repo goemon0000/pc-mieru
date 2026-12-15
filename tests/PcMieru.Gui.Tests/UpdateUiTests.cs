@@ -26,7 +26,7 @@ public sealed class UpdateUiTests
     private static UpdateCheck Newer() => new FakeUpdateService(UpdateKit.Running).Candidate(1);
 
     // The page's continuations come back through the message loop, so the test thread has to run it while it waits.
-    private static void Finish(Task task)
+    internal static void Finish(Task task)
     {
         var clock = Stopwatch.StartNew();
         while (!task.IsCompleted && clock.ElapsedMilliseconds < 10_000)
@@ -40,14 +40,14 @@ public sealed class UpdateUiTests
         task.GetAwaiter().GetResult();
     }
 
-    private static T Finish<T>(Task<T> task)
+    internal static T Finish<T>(Task<T> task)
     {
         Finish((Task)task);
         return task.GetAwaiter().GetResult();
     }
 
     /// <summary>Runs the message loop until the condition holds (a check now starts on a worker thread, so "the service was called" is a thing to wait for). The bound only ends a broken test.</summary>
-    private static void WaitUntil(Func<bool> condition)
+    internal static void WaitUntil(Func<bool> condition)
     {
         var clock = Stopwatch.StartNew();
         while (!condition() && clock.ElapsedMilliseconds < 10_000)
@@ -98,7 +98,7 @@ public sealed class UpdateUiTests
     }
 
     /// <summary>The settings page on fake services, the window's context around it and a controller whose timers and service the test drives.</summary>
-    private sealed class PageRig : IDisposable
+    internal sealed class PageRig : IDisposable
     {
         private readonly IDisposable _locale;
         private readonly ThemeService _theme = new(ThemeMode.Light);
@@ -780,7 +780,10 @@ public sealed class UpdateUiTests
         using var rig = new PageRig("notify");
         rig.Controller.Start();
         var page = rig.Page;
-        Assert.False(page.UpdateApplyButton.Visible);
+        // 0.8.3: the button is always on the page; before a check it is grey and says what to do.
+        Assert.True(page.UpdateApplyButton.Visible);
+        Assert.False(page.UpdateApplyButton.Enabled);
+        Assert.Equal(Strings.Get("gui.update.reason.apply.notchecked"), page.UpdateApplyReasonText);
         Assert.False(page.UpdateCancelButton.Visible);
         Assert.False(page.UpdateProgressBar.Visible);
 
@@ -810,7 +813,9 @@ public sealed class UpdateUiTests
         Assert.InRange(page.UpdateProgressBar.Fraction ?? -1, 0.399, 0.401);
         Assert.True(page.UpdateCancelButton.Visible);
         Assert.True(page.UpdateCancelButton.Enabled);
-        Assert.False(page.UpdateApplyButton.Visible);
+        Assert.True(page.UpdateApplyButton.Visible);
+        Assert.False(page.UpdateApplyButton.Enabled);
+        Assert.Equal(Strings.Get("gui.update.reason.apply.downloading"), page.UpdateApplyReasonText);
         Assert.False(page.UpdateCheckNowButton.Enabled);
 
         page.UpdateCancelButton.PerformClick();

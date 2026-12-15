@@ -4,6 +4,46 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.3
+
+0.8.2 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。設定ページの「更新」の節のボタンの並びの版です。
+
+**「今すぐ確認」と「更新」が、同じ場所で入れ替わっていたのを直しました。**
+
+- 設定ページの「更新」の節のボタンは、左から「今すぐ確認」「更新」「更新内容をブラウザーで開く」の順に、いつも 3 つとも出ます。新しい版が見つかっても、ボタンの位置や幅は動きません（以前は、新しい版が見つかると「更新」が現れて、ほかのボタンが動いていました）。
+- 「更新」は、新しい版が見つかるまで灰色です。灰色の間は、ボタンの下に理由が出ます。マウスを重ねても同じ理由が出ます。理由は、まだ確認していない（「「今すぐ確認」で新しい版を探してください」）、新しい版がない（「新しい版はありません」）、確認中、ダウンロード中、ダウンロードした版を確かめている間、入れ替え中、確かめられなかった版、入れ替え先に書き込めない、「更新の確認」の設定が「あとで選ぶ」などで確認しない、のどれかです。
+- 「今すぐ確認」は、確認の最中とダウンロード中などを除いて、押せます。ダウンロード中は、ボタンの下に「ダウンロード中です」のように今の段階が出ます。
+- Tab キーの順番は、左から「今すぐ確認」「更新」「更新内容」です。
+- 試験を足しました。状態を 16 通りほど変えて（日本語・英語）、3 つのボタンがいつも出ていること、互いに重ならないこと、位置と幅が変わらないこと、「更新」が灰色のとき理由の行が空でないことを、単体試験と `--smoke` の両方で見ます。
+
+**確かめていないこと・限界**
+
+- **実機（実際の PC の画面）での目視確認はしていません。** 確かめたのは、サンプルデータで起こした窓の画面写し（日本語・英語、ライト・ダーク、更新の節の各状態）を見たことと、自動試験です。DPI を変えた実機・文字サイズを変えた実機での見え方は見ていません。
+- 「更新の確認」が「あとで選ぶ」「確認してから」「オフ」のとき、または GitHub への問い合わせを待っている間は、「今すぐ確認」も灰色のままです（確認しない設定の意図どおりで、変えていません。理由の行は出ます）。
+- ボタンの下の理由の文が長いときは、折り返して 2 行になります（画面写しで確認）。ボタン自体の位置は揃ったままです。ウィンドウをかなり狭くしたときの見え方は見ていません。
+- 更新の仕組み（ダウンロード・検証・入れ替え）は変えていません。変えたのは、ボタンの並び・理由の文・Tab の順番だけです。
+- 伏せ字・言語の下準備の限りは、0.8.0 の記載のままです。
+
+### English
+
+Includes the changes of 0.8.2. **No new language ships in this version** (Japanese and English only). This version fixes the layout of the buttons in the "Updates" section of the settings.
+
+**"Check now" and "Update" no longer swap places in the same spot.**
+
+- The three buttons in the "Updates" section are always shown, in this order from the left: "Check now", "Update", "Open the update notes in browser". When a newer version is found, no button moves or changes width (before, "Update" appeared at that point and pushed the other buttons).
+- "Update" is grey until a newer version is found. While it is grey, the reason is written under the button, and the same reason shows when you hold the mouse over it. The reason is one of: not checked yet ("Press Check now to look for a new version"), no new version ("There is no new version"), a check is running, downloading, checking the download, switching over, a version that could not be verified, the install folder is not writable, or the "Update check" setting is one that does not check, such as "Choose later".
+- "Check now" can be pressed except while a check or a download is running. While a download runs, the line under the button names the stage, for example "Downloading now".
+- The Tab order is "Check now", "Update", "Notes", left to right.
+- Tests added: across about 16 states (Japanese and English) they check that all three buttons are always shown, that they never overlap, that their positions and widths never change, and that the reason line is not empty while "Update" is grey. Both a unit test and `--smoke` check this.
+
+**What was not checked, and limits**
+
+- **No check was made by eye on a real PC screen.** What was checked: screenshots of the window started on sample data (Japanese and English, light and dark, each state of the Updates section) and the automated tests. How it looks on a real machine at other DPI settings or text sizes was not looked at.
+- When "Update check" is "Choose later", "Ask first" or "Off", or while a wait for GitHub is in force, "Check now" also stays grey (this is by design, unchanged, and the reason line is shown).
+- A long reason text under a button wraps to two lines (seen in the screenshots). The buttons themselves stay aligned. How it looks with a very narrow window was not looked at.
+- The update mechanism (download, verification, switching over) is unchanged. Only the button layout, the reason texts and the Tab order changed.
+- The limits of redaction and the language preparation stay as written for 0.8.0.
+
 ## 0.8.2
 
 0.8.1 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。画面の言葉と操作の整理の版です。
