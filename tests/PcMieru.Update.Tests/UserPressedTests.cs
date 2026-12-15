@@ -138,6 +138,36 @@ public sealed class StageProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task A_clock_set_back_does_not_stretch_the_hold_of_a_cancel()
+    {
+        var (release, check, _) = await CancelledInTheMiddle();
+        Assert.Equal(UpdateStageKind.NotAttempted, (await _r.Stage(check)).Kind);
+
+        // the clock was put back an hour since the cancel: the cancel is "in the future", which is not a reason to hold the release for a day and an hour
+        _r.Gh.Bytes(_r.ZipUrl(release), release.ZipBytes);
+        var state = _r.Feed.State();
+        state.UserCancelled = new CancelledStage("v0.5.0", _r.Feed.Clock.Now + TimeSpan.FromHours(1));
+        Assert.True(_r.Feed.Store.TryWrite(state));
+
+        Assert.Equal(UpdateStageKind.Staged, (await _r.Stage(check)).Kind);
+    }
+
+    [Fact]
+    public async Task A_listener_that_throws_does_not_take_the_stage_down()
+    {
+        var (_, check) = await _r.Found();
+
+        var result = await _r.Stage(check, UpdateMode.Automatic, StageIntent.Automatic, new ThrowingProgress());
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+    }
+
+    private sealed class ThrowingProgress : IProgress<StageProgress>
+    {
+        public void Report(StageProgress value) => throw new InvalidOperationException("a screen part touched from the wrong thread");
+    }
+
+    [Fact]
     public async Task A_press_stages_a_release_the_person_cancelled_and_forgets_the_cancel()
     {
         var (release, check, _) = await CancelledInTheMiddle();

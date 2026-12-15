@@ -36,6 +36,8 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
     public async Task<StageRun> RunAsync(ValidatedRelease release, string stateFolder, string localFolder, InstalledRecord? installed, string tx, CancellationToken ct, IProgress<StageProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(release);
+        // A report is a courtesy to the screen: whatever the listener throws must not take the download down.
+        progress = progress is null ? null : new GuardedProgress(progress);
         if (!TxPaths.IsValidTx(tx))
         {
             throw new ArgumentException("not a transaction id", nameof(tx));
@@ -257,6 +259,22 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
         }
 
         return null;
+    }
+
+    /// <summary>Passes the reports on and swallows what the listener throws (a screen part touched from the wrong thread, a closed window).</summary>
+    private sealed class GuardedProgress(IProgress<StageProgress> target) : IProgress<StageProgress>
+    {
+        public void Report(StageProgress value)
+        {
+            try
+            {
+                target.Report(value);
+            }
+            catch (Exception)
+            {
+                // the download does not depend on who is listening
+            }
+        }
     }
 
     /// <summary>Turns the transport's byte count into a <see cref="StageProgress"/>, on the spot (not posted: the order of the reports is the order of the bytes).</summary>

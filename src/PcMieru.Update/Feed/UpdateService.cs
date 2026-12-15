@@ -406,7 +406,7 @@ public sealed partial class UpdateService : IUpdateService
                 state.UserCancelled = null;
             }
             else if (state.UserCancelled is { } cancelledBefore && cancelledBefore.Tag == release.Tag
-                && _options.Clock.GetUtcNow() - cancelledBefore.Utc < CancelHold)
+                && _options.Clock.GetUtcNow() - cancelledBefore.Utc is { } sinceCancel && sinceCancel >= TimeSpan.Zero && sinceCancel < CancelHold) // a clock set back does not extend the hold
             {
                 return UpdateStageResult.NotAttempted("the download of this release was cancelled less than a day ago");
             }
