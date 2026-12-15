@@ -287,6 +287,8 @@ public sealed class UpdateButtonsFixedTests
             page.UpdateApplyButton.PerformClick();
             UpdateUiTests.WaitUntil(() => controller.Progress.Bytes == 4 * Megabyte);
             Expect(Look(rig, form, "downloading"), enabled: false, "gui.update.reason.apply.downloading");
+            // 今すぐ確認 says what really runs, with the same words (it is a download, not a check).
+            Assert.Equal(Strings.Get("gui.update.reason.apply.downloading"), page.UpdateCheckNowReasonText);
             Assert.True(page.UpdateProgressBar.Visible);
             page.UpdateCancelButton.PerformClick();
             UpdateUiTests.Finish(controller.Pending);
@@ -304,6 +306,7 @@ public sealed class UpdateButtonsFixedTests
             page.UpdateApplyButton.PerformClick();
             UpdateUiTests.WaitUntil(() => controller.Phase == UpdatePhase.Verifying);
             Expect(Look(rig, form, "verifying"), enabled: false, "gui.update.reason.apply.verifying");
+            Assert.Equal(Strings.Get("gui.update.reason.apply.verifying"), page.UpdateCheckNowReasonText);
             page.UpdateCancelButton.PerformClick();
             UpdateUiTests.Finish(controller.Pending);
 

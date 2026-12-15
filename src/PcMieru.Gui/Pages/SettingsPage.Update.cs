@@ -351,6 +351,12 @@ internal sealed partial class SettingsPage
 
         // Ask and Off never ask the network, so the button that would is off; so is it during a wait GitHub asked for and while a check runs. Each off button says why.
         var checkReason = UpdateText.CheckNowReason(updates.Mode, updates.Allowed, updates.Checking || view.Phase == UpdatePhase.Applying, updates.Last, status, now);
+        if (checkReason == Strings.Get("gui.update.reason.checking") && UpdateText.PhaseReason(view.Phase) is { } phaseReason)
+        {
+            // A download or a swap is what runs (not a check): say so, the same words as under 更新.
+            checkReason = phaseReason;
+        }
+
         _updateCheckNow.Enabled = checkReason.Length == 0;
         ShowReason(_updateCheckNowReason, checkReason);
         var notesReason = UpdateText.NotesReason(_notesUrl is not null, line.VersionRefused);

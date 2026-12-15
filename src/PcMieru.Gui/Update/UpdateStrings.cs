@@ -466,6 +466,15 @@ internal static class UpdateText
         return checking ? Strings.Get("gui.update.reason.checking") : string.Empty;
     }
 
+    /// <summary>The line for a download, its verification or a swap in progress (null in any other phase); shared by the lines under 今すぐ確認 and 更新.</summary>
+    public static string? PhaseReason(UpdatePhase phase) => phase switch
+    {
+        UpdatePhase.Applying => Strings.Get("gui.update.reason.apply.applying"),
+        UpdatePhase.Downloading => Strings.Get("gui.update.reason.apply.downloading"),
+        UpdatePhase.Verifying => Strings.Get("gui.update.reason.apply.verifying"),
+        _ => null,
+    };
+
     /// <summary>
     /// Why 更新 is grey, as the short line under it (and in its tooltip); empty exactly when it is on (<paramref name="enabled"/>); <paramref name="now"/> lets it name the end of a wait GitHub asked for. The button is always there, so the line is never empty while it is grey.
     /// Order: the mode (Ask, Off: nothing is checked, same words as 今すぐ確認), a choice that could not be saved, a run in progress (applying, downloading, checking the download, a check), nothing on offer
