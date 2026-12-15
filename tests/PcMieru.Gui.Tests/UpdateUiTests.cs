@@ -143,8 +143,9 @@ public sealed class UpdateUiTests
         /// <summary>The page becomes the one on show (what the main window does when it is opened) and the probe it starts ends.</summary>
         public void Activate()
         {
+            // Not RefreshPlacement() again: a probe that ended already (a fast worker, a busy machine) would be started a second time and the count of probes would be 2.
             Page.OnActivated();
-            Finish(Controller.RefreshPlacement());
+            Finish(Controller.PlacementProbe);
         }
 
         public ManualTimers Timers { get; } = new();
