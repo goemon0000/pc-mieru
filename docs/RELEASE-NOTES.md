@@ -4,6 +4,46 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.2
+
+0.8.1 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。画面の言葉と操作の整理の版です。
+
+**「更新」という言葉が、アプリの更新と、グラフや数値を読み直すことの 2 つに使われていたのを分けました。**
+
+- ウィンドウの下の帯にあった「更新間隔」の選択欄をなくしました。読み直す間隔は、設定ページの 1 か所だけで選びます（0.5／1／2／5 秒は変わりません）。設定ページの項目名は「表示の更新間隔」にし、下に「グラフや数値を読み直す間隔です」と添えました。
+- 下の帯の一時停止ボタンは残しました。文は「表示を一時停止」と「再開」です。止めている間の表示は「表示を一時停止中」、最後に読んだ時刻は「表示 16:44:18」になりました（以前は「更新 16:44:18」）。設定ページの一時停止の項目と、Space キーでの切り替えも、同じ言い方にそろえました。
+- 「更新」という言葉は、アプリを新しい版にすることだけに使います（設定ページの「更新」の節、新しい版のお知らせ、更新ページ）。英語も同じ分け方です（Display refresh interval／Pause display／Resume／Shown 16:44:18）。
+- 設定ページで、ログオン時の項目への Tab キーの順番を、行の並びに合わせて直しました。
+- 試験を足しました。下の帯のほかに間隔を決める操作が無いこと、下の帯の文に「更新」「update」「refresh」の言葉が単独で出ないこと（日本語・英語、動作中・一時停止中）を、`--smoke` と単体試験の両方で見ます。
+
+**確かめていないこと・限界**
+
+- 実機（実際の PC の画面）での目視確認はしていません。確かめたのは、サンプルデータで起こした窓の画面写し（日本語・ライト、英語・ダーク）を見たことと、自動試験です。DPI を変えた実機・文字サイズを変えた実機での見え方は見ていません。
+- 設定ファイル（`gui.ini`）の中身と、間隔の既定値・選べる値は変えていません。下の帯の欄を使っていた人は、設定ページで同じ値を選べます。
+- 下の帯の右側に出る「新しい版があります」の 1 行は、アプリの更新の話なので「更新」のままです。
+- ほかのページに「更新」の言葉が残っているかは、下の帯の文以外は、この版では見直していません。
+- 伏せ字・言語の下準備の限りは、0.8.0 の記載のままです。
+
+### English
+
+Includes the changes of 0.8.1. **No new language ships in this version** (Japanese and English only). This version tidies wording and one control.
+
+**The word "update" was used for two things, updating the app and reading the graphs and numbers again. They are now told apart.**
+
+- The interval box in the bar at the bottom of the window is gone. The interval at which the display is read again is chosen in one place only, the settings page (0.5 / 1 / 2 / 5 s are unchanged). Its label there is now "Display refresh interval", with the line "How often the graphs and numbers are read again" under it.
+- The pause button in the bottom bar stays. Its text is "Pause display" and "Resume". While paused the bar says "Display paused", and the time of the last reading is shown as "Shown 16:44:18" (it was "Updated 16:44:18"). The pause item on the settings page and the Space key use the same wording.
+- The word "update" is kept for updating the app itself (the "Updates" section of the settings, the notice of a newer version, the update page). Japanese has the same split.
+- On the settings page the Tab order to the log-on item now follows the order of the rows.
+- Tests added: no control other than the settings page's box can set the interval, and the bottom bar's texts never carry the words 更新, "update" or "refresh" on their own (Japanese and English, running and paused). Both `--smoke` and a unit test check this.
+
+**What was not checked, and limits**
+
+- **No check was made by eye on a real PC screen.** What was checked: screenshots of the window started on sample data (Japanese light, English dark) and the automated tests. How it looks on a real machine at other DPI settings or text sizes was not looked at.
+- The contents of `gui.ini` and the default and the selectable values of the interval are unchanged. A person who used the box in the bottom bar can choose the same value on the settings page.
+- The line "a newer version is available" on the right of the bottom bar is about updating the app, so it keeps the word "Update".
+- Apart from the bottom bar, whether other pages still use the word "update" for reading the numbers again was not reviewed in this version.
+- The limits of redaction and the language preparation stay as written for 0.8.0.
+
 ## 0.8.1
 
 0.8.0 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。自動更新まわりの変更の版です。

@@ -1,0 +1,2294 @@
+{
+  "ok": true,
+  "version": "0.5.0",
+  "updateNote": null,
+  "dpi": 96,
+  "sampleData": false,
+  "fakeAreas": [],
+  "timing": {
+    "shownMs": 386,
+    "firstRowsMs": 750,
+    "sinceProcessStartMs": 833,
+    "processRowsMs": 4168,
+    "partyImportMs": 1150,
+    "partyLogonMs": 2364
+  },
+  "checks": [
+    {
+      "name": "sampler produced snapshots",
+      "ok": true,
+      "detail": "2 samples"
+    },
+    {
+      "name": "first page shows rows",
+      "ok": true,
+      "detail": "OverviewPage"
+    },
+    {
+      "name": "a report reads the sampler\u0027s history instead of sampling again",
+      "ok": true,
+      "detail": "2026-12-15T08:37:27.7660583Z"
+    },
+    {
+      "name": "process list has an apps group (a window is open)",
+      "ok": true,
+      "detail": "1 group headers"
+    },
+    {
+      "name": "process list is filled",
+      "ok": true,
+      "detail": "537 rows, selected 0, row -1"
+    },
+    {
+      "name": "process list starts with name, CPU, memory, disk, network, GPU and state; PID, I/O and the network split are behind the column chooser",
+      "ok": true,
+      "detail": "Name,Cpu,Memory,Disk,Network,Gpu,State"
+    },
+    {
+      "name": "load cue bars are between 0 and 1 and the memory column has at least one",
+      "ok": true,
+      "detail": "memory max 1.00, cpu max 0.14"
+    },
+    {
+      "name": "fixing the memory unit to MB puts every process memory cell in MB",
+      "ok": true,
+      "detail": "314 MB | 376 MB | 120 MB | 37.2 MB (automatic: 314 MB | 376 MB | 120 MB | 37.2 MB)"
+    },
+    {
+      "name": "network column is the dash, with the reason in its tip, while the meter is not running",
+      "ok": true,
+      "detail": "- | - / \u901A\u4FE1\u91CF\u306F\u307E\u3060\u8A08\u6E2C\u3057\u3066\u3044\u307E\u305B\u3093\u3002\u4E0A\u306E\u300C\u901A\u4FE1\u91CF\u3092\u8A08\u6E2C\u300D\u3092\u62BC\u3059\u3068\u3001\u30D7\u30ED\u30BB\u30B9\u3054\u3068\u306E\u9001\u4FE1\u3068\u53D7\u4FE1\u304C\u51FA\u307E\u3059\uFF08Windows \u306E\u7BA1\u7406\u8005\u306E\u78BA\u8A8D\u304C 1 \u56DE\u51FA\u307E\u3059\uFF09\r\n\u7BA1\u7406\u8005\u3067\u8D77\u52D5\u3059\u308B\u3068\u3001\u8A08\u6E2C\u306E\u305F\u3073\u306E Windows \u306E\u78BA\u8A8D\uFF08UAC\uFF09\u304C\u51FA\u306A\u304F\u306A\u308A\u307E\u3059"
+    },
+    {
+      "name": "the meter button shows what the meter\u0027s state asks for",
+      "ok": true,
+      "detail": "Off: \u0027\u901A\u4FE1\u91CF\u3092\u8A08\u6E2C\u0027, visible True, enabled True, shield True"
+    },
+    {
+      "name": "hiding the process detail pane widens the list, and showing it again restores the width",
+      "ok": true,
+      "detail": "777 -\u003E 1071 -\u003E 777"
+    },
+    {
+      "name": "process list shows program icons",
+      "ok": true,
+      "detail": "17 of the first rows"
+    },
+    {
+      "name": "detail pane shows the selected process\u0027s icon",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "theme applies (Ja/Light)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/overview)",
+      "ok": true,
+      "detail": "asked overview, got overview, nav 0; later current overview, nav 0"
+    },
+    {
+      "name": "page has its data (Ja/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/overview)",
+      "ok": true,
+      "detail": "selected 0"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/processes)",
+      "ok": true,
+      "detail": "asked processes, got processes, nav 1; later current processes, nav 1"
+    },
+    {
+      "name": "page has its data (Ja/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/processes)",
+      "ok": true,
+      "detail": "selected 1"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/performance)",
+      "ok": true,
+      "detail": "asked performance, got performance, nav 2; later current performance, nav 2"
+    },
+    {
+      "name": "page has its data (Ja/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/performance)",
+      "ok": true,
+      "detail": "selected 2"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/startup)",
+      "ok": true,
+      "detail": "asked startup, got startup, nav 3; later current startup, nav 3"
+    },
+    {
+      "name": "page has its data (Ja/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/startup)",
+      "ok": true,
+      "detail": "selected 3"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/services)",
+      "ok": true,
+      "detail": "asked services, got services, nav 4; later current services, nav 4"
+    },
+    {
+      "name": "page has its data (Ja/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/services)",
+      "ok": true,
+      "detail": "selected 4"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/users)",
+      "ok": true,
+      "detail": "asked users, got users, nav 5; later current users, nav 5"
+    },
+    {
+      "name": "page has its data (Ja/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/users)",
+      "ok": true,
+      "detail": "selected 5"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/hardware)",
+      "ok": true,
+      "detail": "asked hardware, got hardware, nav 6; later current hardware, nav 6"
+    },
+    {
+      "name": "page has its data (Ja/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/hardware)",
+      "ok": true,
+      "detail": "selected 6"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/checks)",
+      "ok": true,
+      "detail": "asked checks, got checks, nav 7; later current checks, nav 7"
+    },
+    {
+      "name": "page has its data (Ja/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/checks)",
+      "ok": true,
+      "detail": "selected 7"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/diagnose)",
+      "ok": true,
+      "detail": "asked diagnose, got diagnose, nav 8; later current diagnose, nav 8"
+    },
+    {
+      "name": "page has its data (Ja/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/diagnose)",
+      "ok": true,
+      "detail": "selected 8"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/settings)",
+      "ok": true,
+      "detail": "asked settings, got settings, nav 9; later current settings, nav 9"
+    },
+    {
+      "name": "page has its data (Ja/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/settings)",
+      "ok": true,
+      "detail": "selected 9"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Light/party)",
+      "ok": true,
+      "detail": "asked party, got party, nav 10; later current party, nav 10"
+    },
+    {
+      "name": "page has its data (Ja/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Light/party)",
+      "ok": true,
+      "detail": "selected 10"
+    },
+    {
+      "name": "colours follow the theme (Ja/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "theme applies (Ja/Dark)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/overview)",
+      "ok": true,
+      "detail": "asked overview, got overview, nav 0; later current overview, nav 0"
+    },
+    {
+      "name": "page has its data (Ja/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/overview)",
+      "ok": true,
+      "detail": "selected 0"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/processes)",
+      "ok": true,
+      "detail": "asked processes, got processes, nav 1; later current processes, nav 1"
+    },
+    {
+      "name": "page has its data (Ja/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/processes)",
+      "ok": true,
+      "detail": "selected 1"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/performance)",
+      "ok": true,
+      "detail": "asked performance, got performance, nav 2; later current performance, nav 2"
+    },
+    {
+      "name": "page has its data (Ja/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/performance)",
+      "ok": true,
+      "detail": "selected 2"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/startup)",
+      "ok": true,
+      "detail": "asked startup, got startup, nav 3; later current startup, nav 3"
+    },
+    {
+      "name": "page has its data (Ja/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/startup)",
+      "ok": true,
+      "detail": "selected 3"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/services)",
+      "ok": true,
+      "detail": "asked services, got services, nav 4; later current services, nav 4"
+    },
+    {
+      "name": "page has its data (Ja/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/services)",
+      "ok": true,
+      "detail": "selected 4"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/users)",
+      "ok": true,
+      "detail": "asked users, got users, nav 5; later current users, nav 5"
+    },
+    {
+      "name": "page has its data (Ja/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/users)",
+      "ok": true,
+      "detail": "selected 5"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/hardware)",
+      "ok": true,
+      "detail": "asked hardware, got hardware, nav 6; later current hardware, nav 6"
+    },
+    {
+      "name": "page has its data (Ja/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/hardware)",
+      "ok": true,
+      "detail": "selected 6"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/checks)",
+      "ok": true,
+      "detail": "asked checks, got checks, nav 7; later current checks, nav 7"
+    },
+    {
+      "name": "page has its data (Ja/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/checks)",
+      "ok": true,
+      "detail": "selected 7"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/diagnose)",
+      "ok": true,
+      "detail": "asked diagnose, got diagnose, nav 8; later current diagnose, nav 8"
+    },
+    {
+      "name": "page has its data (Ja/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/diagnose)",
+      "ok": true,
+      "detail": "selected 8"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/settings)",
+      "ok": true,
+      "detail": "asked settings, got settings, nav 9; later current settings, nav 9"
+    },
+    {
+      "name": "page has its data (Ja/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/settings)",
+      "ok": true,
+      "detail": "selected 9"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (Ja/Dark/party)",
+      "ok": true,
+      "detail": "asked party, got party, nav 10; later current party, nav 10"
+    },
+    {
+      "name": "page has its data (Ja/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (Ja/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (Ja/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (Ja/Dark/party)",
+      "ok": true,
+      "detail": "selected 10"
+    },
+    {
+      "name": "colours follow the theme (Ja/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (Ja/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "theme applies (En/Light)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/overview)",
+      "ok": true,
+      "detail": "asked overview, got overview, nav 0; later current overview, nav 0"
+    },
+    {
+      "name": "page has its data (En/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/overview)",
+      "ok": true,
+      "detail": "selected 0"
+    },
+    {
+      "name": "colours follow the theme (En/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/processes)",
+      "ok": true,
+      "detail": "asked processes, got processes, nav 1; later current processes, nav 1"
+    },
+    {
+      "name": "page has its data (En/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/processes)",
+      "ok": true,
+      "detail": "selected 1"
+    },
+    {
+      "name": "colours follow the theme (En/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/performance)",
+      "ok": true,
+      "detail": "asked performance, got performance, nav 2; later current performance, nav 2"
+    },
+    {
+      "name": "page has its data (En/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/performance)",
+      "ok": true,
+      "detail": "selected 2"
+    },
+    {
+      "name": "colours follow the theme (En/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/startup)",
+      "ok": true,
+      "detail": "asked startup, got startup, nav 3; later current startup, nav 3"
+    },
+    {
+      "name": "page has its data (En/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/startup)",
+      "ok": true,
+      "detail": "selected 3"
+    },
+    {
+      "name": "colours follow the theme (En/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/services)",
+      "ok": true,
+      "detail": "asked services, got services, nav 4; later current services, nav 4"
+    },
+    {
+      "name": "page has its data (En/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/services)",
+      "ok": true,
+      "detail": "selected 4"
+    },
+    {
+      "name": "colours follow the theme (En/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/users)",
+      "ok": true,
+      "detail": "asked users, got users, nav 5; later current users, nav 5"
+    },
+    {
+      "name": "page has its data (En/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/users)",
+      "ok": true,
+      "detail": "selected 5"
+    },
+    {
+      "name": "colours follow the theme (En/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/hardware)",
+      "ok": true,
+      "detail": "asked hardware, got hardware, nav 6; later current hardware, nav 6"
+    },
+    {
+      "name": "page has its data (En/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/hardware)",
+      "ok": true,
+      "detail": "selected 6"
+    },
+    {
+      "name": "colours follow the theme (En/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/checks)",
+      "ok": true,
+      "detail": "asked checks, got checks, nav 7; later current checks, nav 7"
+    },
+    {
+      "name": "page has its data (En/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/checks)",
+      "ok": true,
+      "detail": "selected 7"
+    },
+    {
+      "name": "colours follow the theme (En/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/diagnose)",
+      "ok": true,
+      "detail": "asked diagnose, got diagnose, nav 8; later current diagnose, nav 8"
+    },
+    {
+      "name": "page has its data (En/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/diagnose)",
+      "ok": true,
+      "detail": "selected 8"
+    },
+    {
+      "name": "colours follow the theme (En/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/settings)",
+      "ok": true,
+      "detail": "asked settings, got settings, nav 9; later current settings, nav 9"
+    },
+    {
+      "name": "page has its data (En/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/settings)",
+      "ok": true,
+      "detail": "selected 9"
+    },
+    {
+      "name": "colours follow the theme (En/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Light/party)",
+      "ok": true,
+      "detail": "asked party, got party, nav 10; later current party, nav 10"
+    },
+    {
+      "name": "page has its data (En/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Light/party)",
+      "ok": true,
+      "detail": "selected 10"
+    },
+    {
+      "name": "colours follow the theme (En/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Light/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "theme applies (En/Dark)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/overview)",
+      "ok": true,
+      "detail": "asked overview, got overview, nav 0; later current overview, nav 0"
+    },
+    {
+      "name": "page has its data (En/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/overview)",
+      "ok": true,
+      "detail": "selected 0"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/processes)",
+      "ok": true,
+      "detail": "asked processes, got processes, nav 1; later current processes, nav 1"
+    },
+    {
+      "name": "page has its data (En/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/processes)",
+      "ok": true,
+      "detail": "selected 1"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/processes)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/performance)",
+      "ok": true,
+      "detail": "asked performance, got performance, nav 2; later current performance, nav 2"
+    },
+    {
+      "name": "page has its data (En/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/performance)",
+      "ok": true,
+      "detail": "selected 2"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/performance)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/startup)",
+      "ok": true,
+      "detail": "asked startup, got startup, nav 3; later current startup, nav 3"
+    },
+    {
+      "name": "page has its data (En/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/startup)",
+      "ok": true,
+      "detail": "selected 3"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/startup)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/services)",
+      "ok": true,
+      "detail": "asked services, got services, nav 4; later current services, nav 4"
+    },
+    {
+      "name": "page has its data (En/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/services)",
+      "ok": true,
+      "detail": "selected 4"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/services)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/users)",
+      "ok": true,
+      "detail": "asked users, got users, nav 5; later current users, nav 5"
+    },
+    {
+      "name": "page has its data (En/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/users)",
+      "ok": true,
+      "detail": "selected 5"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/users)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/hardware)",
+      "ok": true,
+      "detail": "asked hardware, got hardware, nav 6; later current hardware, nav 6"
+    },
+    {
+      "name": "page has its data (En/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/hardware)",
+      "ok": true,
+      "detail": "selected 6"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/hardware)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/checks)",
+      "ok": true,
+      "detail": "asked checks, got checks, nav 7; later current checks, nav 7"
+    },
+    {
+      "name": "page has its data (En/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/checks)",
+      "ok": true,
+      "detail": "selected 7"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/checks)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/diagnose)",
+      "ok": true,
+      "detail": "asked diagnose, got diagnose, nav 8; later current diagnose, nav 8"
+    },
+    {
+      "name": "page has its data (En/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/diagnose)",
+      "ok": true,
+      "detail": "selected 8"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/diagnose)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/settings)",
+      "ok": true,
+      "detail": "asked settings, got settings, nav 9; later current settings, nav 9"
+    },
+    {
+      "name": "page has its data (En/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/settings)",
+      "ok": true,
+      "detail": "selected 9"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/settings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page opens (En/Dark/party)",
+      "ok": true,
+      "detail": "asked party, got party, nav 10; later current party, nav 10"
+    },
+    {
+      "name": "page has its data (En/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no missing strings (En/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title is translated (En/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "navigation follows the page (En/Dark/party)",
+      "ok": true,
+      "detail": "selected 10"
+    },
+    {
+      "name": "colours follow the theme (En/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no cut-off text (En/Dark/party)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "detail pane still shows the icon after the language and theme walk",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "overview: cards carry values",
+      "ok": true,
+      "detail": "11.5 % / 68 %"
+    },
+    {
+      "name": "overview: heavy apps are listed",
+      "ok": true,
+      "detail": "5 apps"
+    },
+    {
+      "name": "overview: memory order ranks the list by memory",
+      "ok": true,
+      "detail": "Visual Studio Code - Insiders 3508891648, Brave Browser 2628460544, Claude Code 2363330560, Python 741634048, MsMpEng 492068864"
+    },
+    {
+      "name": "overview: CPU order ranks the list by CPU",
+      "ok": true,
+      "detail": "Python 2.9, PC Mieru 2.1, Claude Code 1.0, Visual Studio Code - Insiders 0.8, fontdrvhost 0.6"
+    },
+    {
+      "name": "overview: an insight with a headline offers a link to a page",
+      "ok": true,
+      "detail": "1 rows, 0 with a headline"
+    },
+    {
+      "name": "performance: one entry per device",
+      "ok": true,
+      "detail": "15 entries"
+    },
+    {
+      "name": "performance: a panel is shown",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "performance: graphs exist",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "performance: the time axis names how far back the left edge is",
+      "ok": true,
+      "detail": "60.7 s ago / Now (wanted 60.7 s ago)"
+    },
+    {
+      "name": "performance: the note under the graphs says the same span",
+      "ok": true,
+      "detail": "The right edge is \u0022Now\u0022 and the left edge is \u002260.7 s ago\u0022 (the last 60 readings, one every 1 s)"
+    },
+    {
+      "name": "performance: a graph that has readings is not shown as collecting",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "performance: the network axis is in bits per second by default (10 Mbps for 1.25 MB/s)",
+      "ok": true,
+      "detail": "10.0 Mbps"
+    },
+    {
+      "name": "performance: the network axis follows the unit setting at once",
+      "ok": true,
+      "detail": "1.25 MB/s"
+    },
+    {
+      "name": "performance: the network numbers follow the unit setting at once",
+      "ok": true,
+      "detail": "Send: 3.36 kbps | Receive: 0 bps | Link speed: 10 Gbps | Status: Connected -\u003E Send: 419 B/s | Receive: 0 B/s | Link speed: 10 Gbps | Status: Connected"
+    },
+    {
+      "name": "startup: items are listed",
+      "ok": true,
+      "detail": "4 rows"
+    },
+    {
+      "name": "startup: the page is served from memory, never from the real Run keys or Startup folder",
+      "ok": true,
+      "detail": "SmokeStartupManager"
+    },
+    {
+      "name": "services: services are listed",
+      "ok": true,
+      "detail": "357 rows"
+    },
+    {
+      "name": "services: the filter narrows the list",
+      "ok": true,
+      "detail": "0 rows left"
+    },
+    {
+      "name": "services: clearing the filter restores the list",
+      "ok": true,
+      "detail": "357 of 357"
+    },
+    {
+      "name": "users: sessions are listed",
+      "ok": true,
+      "detail": "2 rows"
+    },
+    {
+      "name": "users: the signed-in user\u0027s own row is marked",
+      "ok": true,
+      "detail": "Administrator (you)"
+    },
+    {
+      "name": "users: only that one row is marked",
+      "ok": true,
+      "detail": "1 rows marked"
+    },
+    {
+      "name": "hardware: all categories are in the tree",
+      "ok": true,
+      "detail": "11 categories"
+    },
+    {
+      "name": "hardware: properties are listed",
+      "ok": true,
+      "detail": "28 lines"
+    },
+    {
+      "name": "hardware: the source is not a column (item, value, status)",
+      "ok": true,
+      "detail": "3 columns"
+    },
+    {
+      "name": "hardware: the sample data\u0027s source is said as sample data",
+      "ok": true,
+      "detail": "Sample data"
+    },
+    {
+      "name": "hardware: a row\u0027s source is in its tip",
+      "ok": true,
+      "detail": "Source: cpuid"
+    },
+    {
+      "name": "hardware: the selected row\u0027s source is in the line under the list",
+      "ok": true,
+      "detail": "Source: cpuid"
+    },
+    {
+      "name": "settings: the interval reaches the sampler",
+      "ok": true,
+      "detail": "5000 ms"
+    },
+    {
+      "name": "settings: pause reaches the sampler",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "settings: resume reaches the sampler",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "footer: nothing but the settings page can set the interval",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "footer: no bare update/refresh word in the status bar (Ja, running)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "footer: no bare update/refresh word in the status bar (Ja, paused)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "footer: no bare update/refresh word in the status bar (En, running)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "footer: no bare update/refresh word in the status bar (En, paused)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "settings: the network unit lists its four choices",
+      "ok": true,
+      "detail": "4 items"
+    },
+    {
+      "name": "settings: the network unit box shows the current unit",
+      "ok": true,
+      "detail": "Auto (bps)"
+    },
+    {
+      "name": "settings: the network unit reaches the setting",
+      "ok": true,
+      "detail": "FixedMegabytes"
+    },
+    {
+      "name": "settings: a unit chosen elsewhere moves the box",
+      "ok": true,
+      "detail": "Auto (B/s)"
+    },
+    {
+      "name": "settings: measuring network traffic at startup is off by default",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "settings: the startup measuring choice reaches the setting",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "settings: the startup measuring choice can be turned off again",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: the tabs are system, load, storage, recording and history, in that order",
+      "ok": true,
+      "detail": "system,load,storage,record,history"
+    },
+    {
+      "name": "checks: opening the page starts no check",
+      "ok": true,
+      "detail": "NotRun"
+    },
+    {
+      "name": "checks: opening the page made no recorder and no store of recordings",
+      "ok": true,
+      "detail": "recorder False, store False"
+    },
+    {
+      "name": "checks: tab system has its texts",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: tab system has no cut-off text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: tab load has its texts",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: tab load has no cut-off text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: tab storage has its texts",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: tab storage has no cut-off text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: tab history has its texts",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: tab history has no cut-off text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "checks: the history was read",
+      "ok": true,
+      "detail": "List"
+    },
+    {
+      "name": "checks: walking the tabs started no check",
+      "ok": true,
+      "detail": "NotRun"
+    },
+    {
+      "name": "checks: without --fakes the smoke run starts no check",
+      "ok": true,
+      "detail": "NotRun"
+    },
+    {
+      "name": "record: without --fakes the smoke run made no recorder, no store and no recording",
+      "ok": true,
+      "detail": "recorder False, store False, phase Idle"
+    },
+    {
+      "name": "hardware: the configuration code button sits beside the share button (same bar, same height)",
+      "ok": true,
+      "detail": "252,0 31 / 12,0 31"
+    },
+    {
+      "name": "hardware: the configuration code button has its words",
+      "ok": true,
+      "detail": "Copy configuration code (for /my-config)"
+    },
+    {
+      "name": "hardware: without --fakes the smoke run does not press the configuration code button (it would read this PC)",
+      "ok": true,
+      "detail": "True"
+    },
+    {
+      "name": "update: without --fakes the smoke run makes no update timer and no request",
+      "ok": true,
+      "detail": "0 requests, 0 clients, mode Ask"
+    },
+    {
+      "name": "party import: the hint finds the dummy save of the old app in the scratch folder",
+      "ok": true,
+      "detail": "FromPartsLife"
+    },
+    {
+      "name": "party import: the hint finds nothing in a folder that is not there",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "party import: the page looked once and found the old save",
+      "ok": true,
+      "detail": "FromPartsLife"
+    },
+    {
+      "name": "party import: the page says that old progress is waiting (current)",
+      "ok": true,
+      "detail": "Old Parts Life progress is waiting. Open Parts Life to choose whether to bring it over."
+    },
+    {
+      "name": "party import: the page has no missing strings (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "party import: the page\u0027s line is not cut off (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "party import: in an unattended run the notice only logs and chooses nothing",
+      "ok": true,
+      "detail": "log 1, later False, page party -\u003E party, starts 0"
+    },
+    {
+      "name": "party import: the notice window asks the owner in an unattended run nothing (the answer is \u0027not answered\u0027)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "party import: the notice says which old app was found and opens Parts Life by default (current)",
+      "ok": true,
+      "detail": "Progress from the old Parts Life (PartsLife) was found. Open Parts Life to choose whether to bring it over. The old version\u0027s save stays as it is."
+    },
+    {
+      "name": "party import: the notice has no missing strings (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "party import: the notice has no cut-off text (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "party import: the notice fits on the screen and follows the theme (current)",
+      "ok": true,
+      "detail": "523x163 in 1920x1032"
+    },
+    {
+      "name": "party import: the notice for the former name says so",
+      "ok": true,
+      "detail": "Progress from Parts Life under its former name (PartsParty) was found. Open Parts Life to choose whether to bring it over. The old version\u0027s save stays as it is."
+    },
+    {
+      "name": "party import: the run wrote nothing under the scratch roaming folder (the dummy save is as it was, no folder of the new window was made)",
+      "ok": true,
+      "detail": "PartsLife, PartsLife\\state.json / {}"
+    },
+    {
+      "name": "party import: the run started no program",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: off by default, the box can be used, no line, nothing written",
+      "ok": true,
+      "detail": "False / True / Off / (ReadRun, PCMieru.Party),(ReadRun, PCMieru.Party),(ReadRun, PCMieru.Party),(ReadRun, PCMieru.Party),(ReadRun, PCMieru.Party),(ReadRun, PCMieru.Party),(ReadRun, PCMieru.Party)"
+    },
+    {
+      "name": "logon: the sign-in row has its texts, off (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row has no cut-off text, off (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row follows the theme, off (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: switching on writes exactly the expected value (a string with the quoted path and --logon)",
+      "ok": true,
+      "detail": "PCMieru.Party / \u0022C:\\Users\\Administrator\\dev\\pc-mieru-wt\\footer-082\\src\\PcMieru.Gui\\bin\\Release\\net10.0-windows\\PCMieru.Party.exe\u0022 --logon / \u0022C:\\Users\\Administrator\\dev\\pc-mieru-wt\\footer-082\\src\\PcMieru.Gui\\bin\\Release\\net10.0-windows\\PCMieru.Party.exe\u0022 --logon"
+    },
+    {
+      "name": "logon: after switching on the box is checked and the page read it back as On",
+      "ok": true,
+      "detail": "True / On / "
+    },
+    {
+      "name": "logon: the sign-in row has its texts, on (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row has no cut-off text, on (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row follows the theme, on (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: a stamp that says disabled shows DisabledInWindows, the box unchecked and its line",
+      "ok": true,
+      "detail": "DisabledInWindows / It is turned off in Windows settings. Tick the box to start it at sign-in again"
+    },
+    {
+      "name": "logon: the sign-in row has its texts, disabled (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the line is exactly the words of disabled in this language (current)",
+      "ok": true,
+      "detail": "It is turned off in Windows settings. Tick the box to start it at sign-in again / It is turned off in Windows settings. Tick the box to start it at sign-in again"
+    },
+    {
+      "name": "logon: the sign-in row has no cut-off text, disabled (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row follows the theme, disabled (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: ticking the box after a Windows-side disable makes the entry run again",
+      "ok": true,
+      "detail": "On / \u0022C:\\Users\\Administrator\\dev\\pc-mieru-wt\\footer-082\\src\\PcMieru.Gui\\bin\\Release\\net10.0-windows\\PCMieru.Party.exe\u0022 --logon"
+    },
+    {
+      "name": "logon: switching off removes the Run value and its stamp",
+      "ok": true,
+      "detail": "Off /  / "
+    },
+    {
+      "name": "logon: ticking the box while the old start is on switches it (the old value is gone, the new one is the expected one) and the line says so, in the good tone",
+      "ok": true,
+      "detail": "True / On / PCMieru.Party / Switched: from your next sign-in, this one starts instead of the old Parts Life"
+    },
+    {
+      "name": "logon: the sign-in row has its texts, switched (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the line is exactly the words of switched in this language (current)",
+      "ok": true,
+      "detail": "Switched: from your next sign-in, this one starts instead of the old Parts Life / Switched: from your next sign-in, this one starts instead of the old Parts Life"
+    },
+    {
+      "name": "logon: the sign-in row has no cut-off text, switched (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row follows the theme, switched (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: after the switch, switching off leaves no sign-in value of ours and no line",
+      "ok": true,
+      "detail": " / "
+    },
+    {
+      "name": "logon: a switch that cannot be finished is rolled back (old value untouched, no new one) and the line says it could not switch",
+      "ok": true,
+      "detail": "False / PartsLife / Could not switch; the old Parts Life still starts at sign-in. Tick the box to try again"
+    },
+    {
+      "name": "logon: the sign-in row has its texts, notswitched (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the line is exactly the words of notswitched in this language (current)",
+      "ok": true,
+      "detail": "Could not switch; the old Parts Life still starts at sign-in. Tick the box to try again / Could not switch; the old Parts Life still starts at sign-in. Tick the box to try again"
+    },
+    {
+      "name": "logon: the sign-in row has no cut-off text, notswitched (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row follows the theme, notswitched (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: after the rolled-back switch is cleared the box is off and has no line",
+      "ok": true,
+      "detail": " / "
+    },
+    {
+      "name": "logon: an entry of another folder shows OtherPlacement and its line, the entry stays as it was",
+      "ok": true,
+      "detail": "OtherPlacement / A Parts Life in another folder is registered. Tick the box to use this one instead"
+    },
+    {
+      "name": "logon: the sign-in row has its texts, other (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the line is exactly the words of other in this language (current)",
+      "ok": true,
+      "detail": "A Parts Life in another folder is registered. Tick the box to use this one instead / A Parts Life in another folder is registered. Tick the box to use this one instead"
+    },
+    {
+      "name": "logon: the sign-in row has no cut-off text, other (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row follows the theme, other (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: an unreadable key shows Unknown and its line, the box is off and cannot be used, nothing was written",
+      "ok": true,
+      "detail": "Unknown / Could not read the sign-in setting. Open another page and come back to try again"
+    },
+    {
+      "name": "logon: the sign-in row has its texts, unknown (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the line is exactly the words of unknown in this language (current)",
+      "ok": true,
+      "detail": "Could not read the sign-in setting. Open another page and come back to try again / Could not read the sign-in setting. Open another page and come back to try again"
+    },
+    {
+      "name": "logon: the sign-in row has no cut-off text, unknown (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: the sign-in row follows the theme, unknown (current)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "logon: when the key can be read again the box is usable and off",
+      "ok": true,
+      "detail": "Off / "
+    },
+    {
+      "name": "logon: the real registry store was never built in this run",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "report: redaction is on by default",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "report: a report was generated",
+      "ok": true,
+      "detail": "3146 characters"
+    },
+    {
+      "name": "report: it is not running any more",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "report: no missing strings in the text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "report: the formatted preview is what opens first",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "report: the preview has no Markdown marks left in it",
+      "ok": true,
+      "detail": "PC Mieru diagnostic report Generated: 2026-12-15 08:38:09Z O..."
+    },
+    {
+      "name": "report: Copy and Save give the Markdown text, not the preview",
+      "ok": true,
+      "detail": "# PC Mieru diagnostic report - Generated: 2026-12-15 08:38:0..."
+    },
+    {
+      "name": "report: the Markdown view shows the source text",
+      "ok": true,
+      "detail": "# PC Mieru diagnostic report - Generated: 2026-12-15 08:38:0..."
+    },
+    {
+      "name": "report: the JSON view shows JSON",
+      "ok": true,
+      "detail": "{   \u0022schemaVersion\u0022: \u00221\u0022,   \u0022generatedAtUtc\u0022: \u00222026-12-15T08..."
+    },
+    {
+      "name": "report: back to the preview",
+      "ok": true,
+      "detail": "PC Mieru diagnostic report Generated: 2026-12-15 08:38:09Z O..."
+    },
+    {
+      "name": "window title mentions sample data",
+      "ok": true,
+      "detail": "PC Mieru"
+    },
+    {
+      "name": "no unhandled exception on the UI thread",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "screenshots": []
+}
