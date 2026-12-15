@@ -43,7 +43,10 @@ public sealed partial class UpdateService
     }
 
     /// <inheritdoc />
-    public HandOffDecision InspectHandOff()
+    public HandOffDecision InspectHandOff() => InspectHandOff(userPressed: false);
+
+    /// <inheritdoc />
+    public HandOffDecision InspectHandOff(bool userPressed)
     {
         var read = _store.Read();
         if (read.Staged is null && read.HandOffAttempts is not { Count: > 0 })
@@ -58,12 +61,15 @@ public sealed partial class UpdateService
 
         using (held)
         {
-            return Reconcile(_store.Read());
+            return Reconcile(_store.Read(), userPressed);
         }
     }
 
     /// <inheritdoc />
-    public UpdateAttemptLease? BeginHandOff(StagedUpdate stage)
+    public UpdateAttemptLease? BeginHandOff(StagedUpdate stage) => BeginHandOff(stage, userPressed: false);
+
+    /// <inheritdoc />
+    public UpdateAttemptLease? BeginHandOff(StagedUpdate stage, bool userPressed)
     {
         if (_store.TryLock(out var held) != LockOutcome.Acquired)
         {
@@ -73,7 +79,7 @@ public sealed partial class UpdateService
         try
         {
             var state = _store.Read();
-            if (state.ToStatus(_options.StateFolder).Staged != stage || !Reconcile(state).MayStart)
+            if (state.ToStatus(_options.StateFolder).Staged != stage || !Reconcile(state, userPressed).MayStart)
             {
                 return null;
             }
@@ -114,8 +120,12 @@ public sealed partial class UpdateService
         }
     }
 
-    /// <summary>Called under check.lock; only a matching transaction can classify a recorded attempt.</summary>
-    private HandOffDecision Reconcile(UpdateState state)
+    /// <summary>
+    /// Called under check.lock; only a matching transaction can classify a recorded attempt. <paramref name="userPressed"/> (the person pressed the update button) skips the two waits (1 h after the first
+    /// failed attempt, 6 h after the second) and the "refused because the mode was not automatic" memory (the press is the consent); it does not touch anything that rejects a build: a build that failed three
+    /// times, failed for a reason that is not transient, or is blocked stays rejected, and the attempt is still counted by <see cref="BeginHandOff(StagedUpdate, bool)"/>.
+    /// </summary>
+    private HandOffDecision Reconcile(UpdateState state, bool userPressed = false)
     {
         var cleared = state.HandOffAttempts?.RemoveAll(attempt => AppVersion.TryParse(attempt.Version, out var version) && version <= _options.Running) > 0;
         var stage = state.ToStatus(_options.StateFolder).Staged;
@@ -151,7 +161,7 @@ public sealed partial class UpdateService
             return PermanentNotice(state, mayStart: true);
         }
 
-        if (attempt.Refusal is { } refusal && attempt.CheckGeneration == state.CheckGeneration)
+        if (attempt.Refusal is { } refusal && attempt.CheckGeneration == state.CheckGeneration && !(userPressed && refusal == ApplyRefusal.NotAutomatic))
         {
             return new HandOffDecision(false, refusal);
         }
@@ -170,7 +180,7 @@ public sealed partial class UpdateService
         }
 
         var delay = TimeSpan.FromHours(attempt.Count == 1 ? 1 : 6);
-        var mayStart = _options.Clock.GetUtcNow() - attempt.Utc >= delay;
+        var mayStart = userPressed || _options.Clock.GetUtcNow() - attempt.Utc >= delay;
         return PermanentNotice(state, mayStart) is { Failure: not null } notice
             ? notice : new HandOffDecision(mayStart, Failure: mayStart ? null : UpdateAttemptFailure.Waiting, AttemptId: attempt.Id);
     }

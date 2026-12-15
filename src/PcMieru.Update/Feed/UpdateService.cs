@@ -27,7 +27,7 @@ public interface IUpdateService
 
     /// <summary>
     /// Downloads and unpacks the zip of <paramref name="candidate"/> into this install's cache (DESIGN-B 3.3), and checks it in full. It does something ONLY when <paramref name="mode"/> is
-    /// <see cref="UpdateMode.Automatic"/>, this install can take a swap, and the candidate is one <see cref="CheckAsync"/> validated; in every other case it returns
+    /// <see cref="UpdateMode.Automatic"/> (or <see cref="UpdateMode.Notify"/> when <paramref name="intent"/> is <see cref="StageIntent.UserPressed"/>; never Ask or Off), this install can take a swap, and the candidate is one <see cref="CheckAsync"/> validated; in every other case it returns
     /// <see cref="UpdateStageKind.NotAttempted"/> and sends nothing. A fake service never stages.
     /// <para>
     /// <paramref name="progress"/> (optional) hears <see cref="StageProgress"/>: <see cref="StagePhase.Downloading"/> with growing byte counts (the first is 0), then <see cref="StagePhase.Verifying"/>. It is
@@ -58,8 +58,17 @@ public interface IUpdateService
     /// <summary>Reconciles the persisted attempt with the running version and the runner's last result.</summary>
     HandOffDecision InspectHandOff() => new(true);
 
+    /// <summary>
+    /// The same for a press of the update button: <paramref name="userPressed"/> skips the 1 h / 6 h wait after a failed attempt (it never un-rejects a build that failed three times, for a reason that is not
+    /// transient, or is blocked). A wrapper written before this overload falls back to <see cref="InspectHandOff()"/>, so the wait applies: it fails safe.
+    /// </summary>
+    HandOffDecision InspectHandOff(bool userPressed) => InspectHandOff();
+
     /// <summary>Records a hand-off before the runner can start, holding the check lock until its answer.</summary>
     UpdateAttemptLease? BeginHandOff(StagedUpdate stage) => null;
+
+    /// <summary>The same for a press of the update button (see <see cref="InspectHandOff(bool)"/>); the attempt is counted all the same, so three failures still reject the build.</summary>
+    UpdateAttemptLease? BeginHandOff(StagedUpdate stage, bool userPressed) => BeginHandOff(stage);
 
     /// <summary>Acknowledges the permanent failure when the settings page displays it.</summary>
     void MarkHandOffFailureShown(string attemptId)
@@ -122,7 +131,7 @@ public sealed class UpdateServiceOptions
 /// <summary>
 /// The check of the feed (DESIGN-B 3.1). Order of the rules: the mode first (nothing else is looked at in Ask / Off), then check.lock, then the wait after a rate limit
 /// (a manual check waits too), then "not due yet" (a scheduled check only), then the one write that says "I looked now", then the requests: the API, SHA256.txt and the
-/// outer manifest. <see cref="CheckAsync"/> never asks for the zip; <see cref="StageAsync"/> does, in Automatic mode only (DESIGN-B 3.3).
+/// outer manifest. <see cref="CheckAsync"/> never asks for the zip; <see cref="StageAsync"/> does, in Automatic mode (and in Notify when the person pressed the button; DESIGN-B 3.3).
 /// </summary>
 public sealed partial class UpdateService : IUpdateService
 {
@@ -322,6 +331,10 @@ public sealed partial class UpdateService : IUpdateService
         return UpdateCheck.FoundValidated(validated, release.PageUrl);
     }
 
+    /// <summary>Whether a stage of this <paramref name="intent"/> may download in <paramref name="mode"/>: Automatic always, <see cref="StageIntent.UserPressed"/> also in Notify; never in Ask or Off.</summary>
+    public static bool StageAllowed(UpdateMode mode, StageIntent intent) =>
+        mode == UpdateMode.Automatic || (intent == StageIntent.UserPressed && mode == UpdateMode.Notify);
+
     /// <inheritdoc />
     public Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct) => StageAsync(mode, candidate, ct, null, StageIntent.Automatic);
 
@@ -330,8 +343,8 @@ public sealed partial class UpdateService : IUpdateService
     {
         ArgumentNullException.ThrowIfNull(candidate);
 
-        // Only Automatic downloads the zip: Notify, Ask and Off never do, whatever the candidate is.
-        if (mode != UpdateMode.Automatic)
+        // The background check downloads the zip only in Automatic. A press of the update button is the person's consent, so it also downloads in Notify; Ask and Off refuse it too.
+        if (!StageAllowed(mode, intent))
         {
             return UpdateStageResult.NotAttempted($"the mode is {mode}");
         }

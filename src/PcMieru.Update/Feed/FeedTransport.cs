@@ -16,7 +16,7 @@ public interface IFeedTransport : IDisposable
     Task<byte[]> GetSmallAssetAsync(Uri url, long declaredSize, int maxBytes, CancellationToken ct);
 
     /// <summary>
-    /// GET the zip into <paramref name="destination"/> (the stage of DESIGN-B 3.3; only <see cref="IUpdateService.StageAsync"/> calls it, and only in Automatic mode). The same rules as a small
+    /// GET the zip into <paramref name="destination"/> (the stage of DESIGN-B 3.3; only <see cref="IUpdateService.StageAsync"/> calls it, and only in Automatic mode, or in Notify when the person pressed the update button). The same rules as a small
     /// asset for every address (this repo's download address first, hops only to the release-asset hosts, https only, no credential, at most five redirects), and the limit is counted on the
     /// bytes that really arrive. The bytes are hashed as they are written. A failure of <paramref name="destination"/> (a full disk, no right) is <see cref="UpdateRefusal.StageFailed"/>.
     /// <paramref name="progress"/> (optional) is told the running byte count: never less than the one before, at most about every <see cref="UpdateHttp.ProgressInterval"/>, and once more with the final
