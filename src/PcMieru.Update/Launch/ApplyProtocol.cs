@@ -17,13 +17,29 @@ public sealed record ApplyMessage(string Stage, string ManifestSha256, string Ve
     /// <summary>The GUI's persisted attempt id, also used as the transaction id. Earlier callers can omit it.</summary>
     public string? AttemptId { get; init; }
 
+    /// <summary>The word of the optional 8th field: the person pressed the update button for this very update (see <see cref="UserPressed"/>).</summary>
+    public const string UserField = "user";
+
+    /// <summary>
+    /// True when the person pressed the update button: the 8th field <c>user</c>. It changes one rule of the runner (<see cref="SwapApply.Check"/>): <c>update.mode=notify</c> is then enough, not only <c>auto</c>
+    /// (<c>off</c> and <c>ask</c> still refuse). Every other check stays. It travels after the attempt id, so it needs one: <see cref="ToLine"/> throws for <c>user</c> without an id, and a line with it is not read.
+    /// A runner built before this field existed does not understand eight fields and answers <c>refused BadMessage</c>: a pressed update fails safe, it is never taken as an automatic one.
+    /// </summary>
+    public bool UserPressed { get; init; }
+
     public string ToLine()
     {
         var line = string.Join('\t', Verb, Stage, ManifestSha256, Version, BuildId, Tag);
-        return AttemptId is null ? line : line + "\t" + AttemptId;
+        if (UserPressed && AttemptId is null)
+        {
+            throw new InvalidOperationException("a pressed update is sent with its attempt id");
+        }
+
+        line = AttemptId is null ? line : line + "\t" + AttemptId;
+        return UserPressed ? line + "\t" + UserField : line;
     }
 
-    /// <summary>False unless the line is the six release fields (and, optionally, a transaction id), each of the right shape (a plain X.Y.Z version, "v" + it as the tag, a lower-case GUID, 64 lower-case hex digits, an absolute path with no control character).</summary>
+    /// <summary>False unless the line is the six release fields (and, optionally, a transaction id, and after it the word <c>user</c>), each of the right shape (a plain X.Y.Z version, "v" + it as the tag, a lower-case GUID, 64 lower-case hex digits, an absolute path with no control character).</summary>
     public static bool TryParse(string? line, out ApplyMessage message)
     {
         message = new ApplyMessage(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty);
@@ -33,7 +49,7 @@ public sealed record ApplyMessage(string Stage, string ManifestSha256, string Ve
         }
 
         var fields = line.Split('\t');
-        if (fields.Length is not (6 or 7) || fields[0] != Verb || (fields.Length == 7 && !TxPaths.IsValidTx(fields[6])))
+        if (fields.Length is not (6 or 7 or 8) || fields[0] != Verb || (fields.Length >= 7 && !TxPaths.IsValidTx(fields[6])) || (fields.Length == 8 && fields[7] != UserField))
         {
             return false;
         }
@@ -47,7 +63,7 @@ public sealed record ApplyMessage(string Stage, string ManifestSha256, string Ve
             return false;
         }
 
-        message = new ApplyMessage(stage, sha, version, build, tag) { AttemptId = fields.Length == 7 ? fields[6] : null };
+        message = new ApplyMessage(stage, sha, version, build, tag) { AttemptId = fields.Length >= 7 ? fields[6] : null, UserPressed = fields.Length == 8 };
         return true;
     }
 }

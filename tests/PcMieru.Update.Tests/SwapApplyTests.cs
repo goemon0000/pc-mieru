@@ -489,6 +489,130 @@ public sealed class SwapApplyTests
         AssertRefused(new Harness(rig), rig, ApplyRefusal.NotAutomatic, before);
     }
 
+    // ---- the person pressed the button: the 8th field `user`
+
+    private const string PressedAttempt = "1123456789ab";
+
+    private static Harness Pressed(ApplyRig rig) => new(rig) { Channel = new ScriptedChannel((rig.Message with { AttemptId = PressedAttempt, UserPressed = true }).ToLine()) };
+
+    [Theory]
+    [InlineData("notify")]
+    [InlineData("auto")]
+    public void A_pressed_update_goes_on_when_gui_ini_says_notify_or_auto(string mode)
+    {
+        using var rig = new ApplyRig("apply-pressed-ok-" + mode, mode);
+        var run = Pressed(rig);
+        run.GuiEnds = false;
+
+        Assert.Equal(SwapExit.Busy, run.Run()); // accepted: it got as far as waiting for the program
+
+        Assert.Equal([ApplyAnswer.Accepted], run.Channel.Sent);
+    }
+
+    [Theory]
+    [InlineData("ask")]
+    [InlineData("off")]
+    [InlineData("automatic")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void A_pressed_update_is_still_refused_when_gui_ini_says_ask_off_or_nothing_known(string? mode)
+    {
+        using var rig = new ApplyRig("apply-pressed-no", mode);
+        var before = rig.Snapshot();
+
+        AssertRefused(Pressed(rig), rig, ApplyRefusal.NotAutomatic, before);
+    }
+
+    [Fact]
+    public void An_update_that_was_not_pressed_is_still_refused_in_notify_even_with_an_attempt_id()
+    {
+        using var rig = new ApplyRig("apply-notpressed-notify", "notify");
+        var before = rig.Snapshot();
+        var run = new Harness(rig) { Channel = new ScriptedChannel((rig.Message with { AttemptId = PressedAttempt }).ToLine()) };
+
+        AssertRefused(run, rig, ApplyRefusal.NotAutomatic, before);
+    }
+
+    [Fact]
+    public void A_pressed_update_is_still_refused_for_every_other_reason_in_notify()
+    {
+        using var rig = new ApplyRig("apply-pressed-others", "notify");
+        rig.Block(rig.Staged.Version, rig.Staged.BuildId);
+        var before = rig.Snapshot();
+
+        AssertRefused(Pressed(rig), rig, ApplyRefusal.Blocked, before);
+    }
+
+    [Fact]
+    public void A_pressed_update_is_looked_at_again_after_the_program_closed_and_a_mode_that_became_off_stops_it()
+    {
+        using var rig = new ApplyRig("apply-pressed-recheck", "notify");
+        var run = Pressed(rig);
+        run.OnGuiEnd = () => File.WriteAllText(rig.GuiIni, "update.mode=off\n");
+        run.Launcher = FakeLauncher.Ok();
+
+        Assert.Equal(SwapExit.Aborted, run.Run());
+
+        Assert.Equal([ApplyAnswer.Accepted], run.Channel.Sent);
+        Assert.Empty(((FakeLauncher)run.Launcher!).Calls);
+        Assert.Equal(("aborted", "updateNotAllowed"), rig.LastResultOnDisk());
+        rig.Rig.AssertTree(Generation.Old, "after an abort");
+    }
+
+    [Fact]
+    public void A_pressed_update_in_notify_is_swapped_like_any_other()
+    {
+        using var rig = new ApplyRig("apply-pressed-commit", "notify");
+        var run = Pressed(rig);
+        run.Launcher = FakeLauncher.Ok();
+
+        Assert.Equal(SwapExit.Committed, run.Run());
+
+        rig.Rig.AssertTree(Generation.New, "after the commit");
+        Assert.Equal(("committed", "none"), rig.LastResultOnDisk());
+    }
+
+    [Fact]
+    public void The_eighth_field_is_the_word_user_after_an_attempt_id_and_the_old_shapes_still_parse()
+    {
+        var good = new ApplyMessage(@"C:\Users\x\AppData\Local\PCMieru\update\11111111-0123456789abcdef\cache\0123456789ab", new string('a', 64), "1.12.3", "abcdef01-2222-4222-8222-222222222222", "v1.12.3");
+        var six = good.ToLine();
+        var seven = (good with { AttemptId = PressedAttempt }).ToLine();
+        var eight = (good with { AttemptId = PressedAttempt, UserPressed = true }).ToLine();
+
+        Assert.Equal(7, seven.Split('\t').Length);
+        Assert.Equal(8, eight.Split('\t').Length);
+        Assert.EndsWith("\tuser", eight, StringComparison.Ordinal);
+
+        Assert.True(ApplyMessage.TryParse(six, out var m6));
+        Assert.Null(m6.AttemptId);
+        Assert.False(m6.UserPressed);
+        Assert.True(ApplyMessage.TryParse(seven, out var m7));
+        Assert.Equal(PressedAttempt, m7.AttemptId);
+        Assert.False(m7.UserPressed);
+        Assert.True(ApplyMessage.TryParse(eight, out var m8));
+        Assert.Equal(PressedAttempt, m8.AttemptId);
+        Assert.True(m8.UserPressed);
+        Assert.Equal(good with { AttemptId = PressedAttempt, UserPressed = true }, m8);
+
+        foreach (var line in new[]
+        {
+            six + "\tuser",                       // `user` where the attempt id belongs
+            seven + "\tUser",                      // not the exact word
+            seven + "\tuser ",
+            seven + "\t",
+            seven + "\tyes",
+            seven + "\t1",
+            eight + "\textra",                      // nine fields
+            eight.Replace(PressedAttempt, "not-an-id", StringComparison.Ordinal), // the attempt id is still checked
+        })
+        {
+            Assert.False(ApplyMessage.TryParse(line, out _), "accepted: " + line);
+        }
+
+        Assert.Throws<InvalidOperationException>(() => (good with { UserPressed = true }).ToLine());
+    }
+
     [Fact]
     public void The_last_update_mode_in_gui_ini_wins_and_the_case_of_the_word_does_not_matter()
     {

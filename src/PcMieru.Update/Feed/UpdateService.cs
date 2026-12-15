@@ -21,13 +21,26 @@ public interface IUpdateService
     /// <summary>What the state file says (last check, wait, last candidate, the staged update). Reads a local file; asks nobody.</summary>
     UpdateStatus ReadStatus();
 
-    /// <summary>
-    /// Downloads and unpacks the zip of <paramref name="candidate"/> into this install's cache (DESIGN-B 3.3), and checks it in full. It does something ONLY when <paramref name="mode"/> is
-    /// <see cref="UpdateMode.Automatic"/>, this install can take a swap, and the candidate is one <see cref="CheckAsync"/> validated; in every other case it returns
-    /// <see cref="UpdateStageKind.NotAttempted"/> and sends nothing. A fake service never stages.
-    /// </summary>
+    /// <summary>The background stage (<see cref="StageIntent.Automatic"/>, no progress): the form every earlier caller and wrapper knows. See the overload with progress and intent.</summary>
     Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct) =>
         Task.FromResult(UpdateStageResult.NotAttempted("this service does not stage"));
+
+    /// <summary>
+    /// Downloads and unpacks the zip of <paramref name="candidate"/> into this install's cache (DESIGN-B 3.3), and checks it in full. It does something ONLY when <paramref name="mode"/> is
+    /// <see cref="UpdateMode.Automatic"/> (or <see cref="UpdateMode.Notify"/> when <paramref name="intent"/> is <see cref="StageIntent.UserPressed"/>; never Ask or Off), this install can take a swap, and the candidate is one <see cref="CheckAsync"/> validated; in every other case it returns
+    /// <see cref="UpdateStageKind.NotAttempted"/> and sends nothing. A fake service never stages.
+    /// <para>
+    /// <paramref name="progress"/> (optional) hears <see cref="StageProgress"/>: <see cref="StagePhase.Downloading"/> with growing byte counts (the first is 0), then <see cref="StagePhase.Verifying"/>. It is
+    /// called on a worker thread, in order; wrap a <see cref="Progress{T}"/> made on the UI thread to get the reports there. <paramref name="intent"/> says who asked (see <see cref="StageIntent"/>).
+    /// </para>
+    /// <para>
+    /// A cancelled <paramref name="ct"/> during the download or the checks ends in <see cref="UpdateStageKind.Cancelled"/> (the half-made stage is removed, no refusal and no wait is remembered); a
+    /// cancel that came before the download began (the lock, the reuse check) throws OperationCanceledException instead, and so does a token that was cancelled on entry.
+    /// </para>
+    /// </summary>
+    Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct, IProgress<StageProgress>? progress, StageIntent intent = StageIntent.Automatic) =>
+        // A service that only knows the three-argument form (a wrapper written before progress existed) is still asked for the background stage; it cannot be asked for a pressed one, and says so.
+        intent == StageIntent.Automatic ? StageAsync(mode, candidate, ct) : Task.FromResult(UpdateStageResult.NotAttempted("this service does not stage on request"));
 
     /// <summary>
     /// After a start: forgets what the install has outgrown (a candidate, a stage or a refusal that is not newer than <paramref name="installed"/>) and removes the stage folders that are no longer wanted
@@ -45,8 +58,17 @@ public interface IUpdateService
     /// <summary>Reconciles the persisted attempt with the running version and the runner's last result.</summary>
     HandOffDecision InspectHandOff() => new(true);
 
+    /// <summary>
+    /// The same for a press of the update button: <paramref name="userPressed"/> skips the 1 h / 6 h wait after a failed attempt (it never un-rejects a build that failed three times, for a reason that is not
+    /// transient, or is blocked). A wrapper written before this overload falls back to <see cref="InspectHandOff()"/>, so the wait applies: it fails safe.
+    /// </summary>
+    HandOffDecision InspectHandOff(bool userPressed) => InspectHandOff();
+
     /// <summary>Records a hand-off before the runner can start, holding the check lock until its answer.</summary>
     UpdateAttemptLease? BeginHandOff(StagedUpdate stage) => null;
+
+    /// <summary>The same for a press of the update button (see <see cref="InspectHandOff(bool)"/>); the attempt is counted all the same, so three failures still reject the build.</summary>
+    UpdateAttemptLease? BeginHandOff(StagedUpdate stage, bool userPressed) => BeginHandOff(stage);
 
     /// <summary>Acknowledges the permanent failure when the settings page displays it.</summary>
     void MarkHandOffFailureShown(string attemptId)
@@ -109,7 +131,7 @@ public sealed class UpdateServiceOptions
 /// <summary>
 /// The check of the feed (DESIGN-B 3.1). Order of the rules: the mode first (nothing else is looked at in Ask / Off), then check.lock, then the wait after a rate limit
 /// (a manual check waits too), then "not due yet" (a scheduled check only), then the one write that says "I looked now", then the requests: the API, SHA256.txt and the
-/// outer manifest. <see cref="CheckAsync"/> never asks for the zip; <see cref="StageAsync"/> does, in Automatic mode only (DESIGN-B 3.3).
+/// outer manifest. <see cref="CheckAsync"/> never asks for the zip; <see cref="StageAsync"/> does, in Automatic mode (and in Notify when the person pressed the button; DESIGN-B 3.3).
 /// </summary>
 public sealed partial class UpdateService : IUpdateService
 {
@@ -167,6 +189,11 @@ public sealed partial class UpdateService : IUpdateService
             state.LastCheckUtc = now;
             state.CheckGeneration = Guid.NewGuid().ToString("N");
             state.LastRefusal = null;
+            if (manual)
+            {
+                state.UserCancelled = null; // the person asks again: a cancel from earlier no longer holds the background check back
+            }
+
             if (!_store.TryWrite(state))
             {
                 return UpdateCheck.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be written", fetched: false);
@@ -304,13 +331,20 @@ public sealed partial class UpdateService : IUpdateService
         return UpdateCheck.FoundValidated(validated, release.PageUrl);
     }
 
+    /// <summary>Whether a stage of this <paramref name="intent"/> may download in <paramref name="mode"/>: Automatic always, <see cref="StageIntent.UserPressed"/> also in Notify; never in Ask or Off.</summary>
+    public static bool StageAllowed(UpdateMode mode, StageIntent intent) =>
+        mode == UpdateMode.Automatic || (intent == StageIntent.UserPressed && mode == UpdateMode.Notify);
+
     /// <inheritdoc />
-    public async Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct)
+    public Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct) => StageAsync(mode, candidate, ct, null, StageIntent.Automatic);
+
+    /// <inheritdoc />
+    public async Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct, IProgress<StageProgress>? progress, StageIntent intent = StageIntent.Automatic)
     {
         ArgumentNullException.ThrowIfNull(candidate);
 
-        // Only Automatic downloads the zip: Notify, Ask and Off never do, whatever the candidate is.
-        if (mode != UpdateMode.Automatic)
+        // The background check downloads the zip only in Automatic. A press of the update button is the person's consent, so it also downloads in Notify; Ask and Off refuse it too.
+        if (!StageAllowed(mode, intent))
         {
             return UpdateStageResult.NotAttempted($"the mode is {mode}");
         }
@@ -366,6 +400,17 @@ public sealed partial class UpdateService : IUpdateService
                 return UpdateStageResult.Done(existing, reused: true);
             }
 
+            // The person cancelled this very download less than a day ago: the background check leaves it alone (a press of the button, or a manual check, does not).
+            if (intent == StageIntent.UserPressed)
+            {
+                state.UserCancelled = null;
+            }
+            else if (state.UserCancelled is { } cancelledBefore && cancelledBefore.Tag == release.Tag
+                && _options.Clock.GetUtcNow() - cancelledBefore.Utc < CancelHold)
+            {
+                return UpdateStageResult.NotAttempted("the download of this release was cancelled less than a day ago");
+            }
+
             // A zip that the release itself published and that is bad (its contents are not its manifest, a program file has a broken signature) is bad every time: it is not downloaded again until
             // another release, or another zip under the same tag (a changed SHA256.txt), is offered. A zip that is not the one SHA256.txt names may be a transfer that was cut or a release that is still
             // being uploaded, so that one is asked again at the next check (a day later), and so is every failure of this PC or the network.
@@ -389,7 +434,14 @@ public sealed partial class UpdateService : IUpdateService
             StageRun run;
             try
             {
-                run = await stager.RunAsync(release, _options.StateFolder, _options.LocalFolder ?? _options.StateFolder, RunnerHandOff.CurrentRecord(new TxPaths(install)), TxPaths.NewTx(), ct).ConfigureAwait(false);
+                run = await stager.RunAsync(release, _options.StateFolder, _options.LocalFolder ?? _options.StateFolder, RunnerHandOff.CurrentRecord(new TxPaths(install)), TxPaths.NewTx(), ct, progress).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Not a refusal and not a failure: no StageRefused*, no backoff. The stager has removed what it made; the old stage was cleared above, so state.json must not name it any more.
+                state.UserCancelled = new CancelledStage(release.Tag, _options.Clock.GetUtcNow());
+                _store.TryWrite(state);
+                return UpdateStageResult.Cancelled("the download was cancelled");
             }
             catch (RateLimitedException limited)
             {
@@ -506,6 +558,9 @@ public sealed partial class UpdateService : IUpdateService
             StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
         }
     }
+
+    /// <summary>How long the background check leaves a release alone after the person cancelled its download.</summary>
+    internal static readonly TimeSpan CancelHold = TimeSpan.FromHours(24);
 
     /// <summary>The stage refusals that are remembered by tag and zip hash: the zip is what was published and is bad in itself.</summary>
     internal static bool IsRemembered(UpdateRefusal reason) => reason is UpdateRefusal.BundleInvalid or UpdateRefusal.SignatureInvalid;

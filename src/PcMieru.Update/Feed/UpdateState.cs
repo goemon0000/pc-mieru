@@ -46,6 +46,9 @@ public sealed class UpdateState
     /// <summary>The SHA-256 of the zip that was refused: a release whose zip was uploaded again is tried again.</summary>
     public string? StageRefusedZipSha256 { get; set; }
 
+    /// <summary>The release whose download the person cancelled, and when. The background check does not stage that tag again for a day; a manual check, or an update the person asks for, clears it.</summary>
+    public CancelledStage? UserCancelled { get; set; }
+
     /// <summary>The transaction id (12 hex) of the last result (last-result.json) the person has been shown; a result is shown once.</summary>
     public string? ShownResultTx { get; set; }
 
@@ -68,7 +71,10 @@ public sealed class UpdateState
         // A staged update is reported only while the candidate is still that release (a release that is no longer offered is not applied) and the record names a folder of this install.
         var staged = stateFolder is not null && candidate is { } offered && Staged is { } s && s.Tag == offered.Tag && s.IsWellFormedFor(stateFolder) ? s : null;
         var shown = ShownResultTx is { } tx && TxPaths.IsValidTx(tx) ? tx : null;
-        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown);
+
+        // A cancel is reported only for the release that is offered now.
+        var cancelled = candidate is { } current && UserCancelled is { } held && held.Tag == current.Tag ? held : null;
+        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown, cancelled);
     }
 }
 

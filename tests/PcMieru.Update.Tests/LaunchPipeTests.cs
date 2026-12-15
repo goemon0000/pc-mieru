@@ -1,5 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Text;
+using PcMieru.Update.Feed;
 using PcMieru.Update.Launch;
+using PcMieru.Update.Transaction;
 
 namespace PcMieru.Update.Tests;
 
@@ -286,5 +289,107 @@ public sealed class LaunchPipeTests : IDisposable
         _open.Add(clientChannel);
         Assert.True(clientChannel.Send("through the adopted handle"));
         Assert.Equal("through the adopted handle", Receive(serverChannel));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- GuiHandOff.Run: the line it sends
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DuplicateHandle(nint sourceProcess, nint source, nint targetProcess, out nint target, uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint options);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
+    private static readonly StagedUpdate Stage = new()
+    {
+        Version = "1.2.3", Tag = "v1.2.3", BuildId = "abcdef01-2222-4222-8222-222222222222", ManifestSha256 = new string('a', 64),
+        Folder = Path.Combine(Path.GetTempPath(), "pcm-pipe-stage", "cache", "0123456789ab"),
+    };
+
+    /// <summary>What a hand-off to a runner that answers <c>answer</c> sent: the line the runner read, the result the GUI side got, and how often the runner was started.</summary>
+    private sealed record HandOffRun(string? Line, ApplyHandOffResult Result, int Starts, int Prepared);
+
+    private static HandOffRun RunHandOff(string answer, string? attemptId, bool userPressed)
+    {
+        var starts = 0;
+        var prepared = 0;
+        var line = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = new HandOffOptions
+        {
+            Prepare = _ =>
+            {
+                prepared++;
+                return new HandOffResult(HandOffStatus.Ready, "the test places no recover.exe");
+            },
+            AnswerWithin = Wait,
+            Start = request =>
+            {
+                starts++;
+                // The runner of the test: its own copy of the pipe end the GUI side passes down (the GUI closes its copy right after the start, as with a real child).
+                Assert.True(DuplicateHandle(GetCurrentProcess(), request.InheritedHandles[0], GetCurrentProcess(), out var mine, 0, false, 2));
+                var runner = PipeChannel.FromInheritedHandle(mine)!;
+                _ = Task.Run(() =>
+                {
+                    using (runner)
+                    {
+                        var got = runner.TryReceive(Wait, out var received) ? received : null;
+                        line.TrySetResult(got);
+                        runner.Send(answer);
+                        runner.TryReceive(Wait, out _); // keep the pipe open until the GUI side lets go
+                    }
+                });
+                return (new LaunchNative.Child(new KernelHandle(), null, 0), 0);
+            },
+        };
+
+        var result = GuiHandOff.Run(Path.Combine(Path.GetTempPath(), "pcm-pipe-install"), Stage, options, attemptId, userPressed);
+        return new HandOffRun(starts == 0 ? null : line.Task.WaitAsync(Wait).GetAwaiter().GetResult(), result, starts, prepared);
+    }
+
+    [Fact]
+    public void A_pressed_hand_off_sends_the_eighth_field_after_the_attempt_id()
+    {
+        var run = RunHandOff(ApplyAnswer.Accepted, "1123456789ab", userPressed: true);
+
+        Assert.True(run.Result.Accepted);
+        Assert.True(ApplyMessage.TryParse(run.Line, out var message));
+        Assert.True(message.UserPressed);
+        Assert.Equal("1123456789ab", message.AttemptId);
+        Assert.EndsWith("\tuser", run.Line, StringComparison.Ordinal);
+        Assert.Equal(8, run.Line!.Split('\t').Length);
+    }
+
+    [Theory]
+    [InlineData("1123456789ab", 7)]
+    [InlineData(null, 6)]
+    public void A_hand_off_that_was_not_pressed_sends_the_old_shape_and_never_the_word_user(string? attemptId, int fields)
+    {
+        var run = RunHandOff(ApplyAnswer.Accepted, attemptId, userPressed: false);
+
+        Assert.True(run.Result.Accepted);
+        Assert.Equal(fields, run.Line!.Split('\t').Length);
+        Assert.DoesNotContain("user", run.Line, StringComparison.Ordinal);
+        Assert.True(ApplyMessage.TryParse(run.Line, out var message));
+        Assert.False(message.UserPressed);
+    }
+
+    [Fact]
+    public void A_pressed_hand_off_without_an_attempt_id_starts_nothing_and_is_a_bad_message()
+    {
+        var run = RunHandOff(ApplyAnswer.Accepted, attemptId: null, userPressed: true);
+
+        Assert.False(run.Result.Accepted);
+        Assert.Equal(ApplyRefusal.BadMessage, run.Result.Refusal);
+        Assert.Equal(0, run.Starts);
+        Assert.Equal(0, run.Prepared);
+    }
+
+    [Fact]
+    public void A_runner_that_does_not_know_the_eighth_field_refuses_it_as_a_bad_message_and_the_hand_off_says_so()
+    {
+        var run = RunHandOff(ApplyAnswer.Refuse(ApplyRefusal.BadMessage), "1123456789ab", userPressed: true);
+
+        Assert.False(run.Result.Accepted);
+        Assert.Equal(ApplyRefusal.BadMessage, run.Result.Refusal);
     }
 }

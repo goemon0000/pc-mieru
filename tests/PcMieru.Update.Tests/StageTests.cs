@@ -93,6 +93,10 @@ internal sealed class StageRig : IDisposable
     public Task<UpdateStageResult> Stage(UpdateCheck check, UpdateMode mode = UpdateMode.Automatic, CancellationToken ct = default) =>
         Feed.Service().StageAsync(mode, check, ct);
 
+    /// <summary>A stage that says who asked and wants progress (<see cref="StageIntent"/>).</summary>
+    public Task<UpdateStageResult> Stage(UpdateCheck check, UpdateMode mode, StageIntent intent, IProgress<StageProgress>? progress = null, CancellationToken ct = default) =>
+        Feed.Service().StageAsync(mode, check, ct, progress, intent);
+
     public string ZipUrl(FakeRelease release) => release.AssetUrl(release.ZipName);
 
     public int ZipRequests(FakeRelease release) => Gh.Urls.Count(u => u == ZipUrl(release));
@@ -441,7 +445,7 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
-    public async Task A_cancelled_stage_throws_and_leaves_no_folder()
+    public async Task A_cancelled_stage_is_a_cancelled_result_and_leaves_no_folder()
     {
         var (release, check) = await _r.Found();
         using var cts = new CancellationTokenSource();
@@ -452,8 +456,9 @@ public sealed class StageTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.OK);
         });
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _r.Stage(check, ct: cts.Token));
+        var result = await _r.Stage(check, ct: cts.Token);
 
+        Assert.Equal(UpdateStageKind.Cancelled, result.Kind);
         Assert.Empty(_r.CacheFolders());
         Assert.Null(_r.Feed.State().Staged);
     }
@@ -742,6 +747,117 @@ public sealed class StageDownloadTests
     private readonly FakeGitHub _gh = new();
 
     private UpdateHttp Client(TimeSpan? zipTimeout = null) => new("0.4.0", _gh, zipTimeout: zipTimeout);
+
+    private UpdateHttp ClientOn(ManualTimeProvider clock) => new("0.4.0", _gh, clock: clock);
+
+    private void Serve(PiecesStream body) => _gh.Respond(Zip, () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+
+    [Fact]
+    public void The_limits_of_the_zip_are_sixty_seconds_without_a_byte_and_two_hours_overall()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(60), UpdateHttp.ZipStallTimeout);
+        Assert.Equal(TimeSpan.FromHours(2), UpdateHttp.ZipTimeout);
+    }
+
+    [Fact]
+    public async Task Progress_reports_never_go_down_and_the_last_one_is_the_whole_body()
+    {
+        var clock = new ManualTimeProvider();
+        Serve(new PiecesStream(clock, TimeSpan.FromMilliseconds(300), pieces: 10, pieceSize: 1000, hang: false));
+        using var client = ClientOn(clock);
+        using var into = new MemoryStream();
+        var progress = new RecordingProgress<long>();
+
+        var result = await client.DownloadAssetAsync(new Uri(Zip), 10_000, 1_000_000, into, default, progress);
+
+        Assert.Equal(10_000, result.Bytes);
+        Assert.Equal(Enumerable.Range(1, 10).Select(i => i * 1000L), progress.Seen);
+        Assert.Equal(progress.Seen.Order(), progress.Seen);
+    }
+
+    [Fact]
+    public async Task Reports_closer_together_than_the_interval_are_dropped_but_the_last_one_is_never_lost()
+    {
+        var clock = new ManualTimeProvider();
+        Serve(new PiecesStream(clock, TimeSpan.FromMilliseconds(50), pieces: 10, pieceSize: 1000, hang: false));
+        using var client = ClientOn(clock);
+        using var into = new MemoryStream();
+        var progress = new RecordingProgress<long>();
+
+        await client.DownloadAssetAsync(new Uri(Zip), 10_000, 1_000_000, into, default, progress);
+
+        var seen = progress.Seen;
+        Assert.InRange(seen.Count, 2, 4);
+        Assert.Equal(10_000, seen[^1]);
+        Assert.Equal(seen.Order(), seen);
+    }
+
+    [Fact]
+    public async Task A_download_that_gets_no_byte_for_sixty_seconds_is_a_network_failure()
+    {
+        var clock = new ManualTimeProvider();
+        var body = new PiecesStream(clock, TimeSpan.Zero, pieces: 1, pieceSize: 1000, hang: true);
+        Serve(body);
+        using var client = ClientOn(clock);
+        using var into = new MemoryStream();
+
+        var task = client.DownloadAssetAsync(new Uri(Zip), 10_000, 1_000_000, into, default);
+        await body.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.False(task.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(UpdateRefusal.NetworkFailure, (await Refused(task)).Reason);
+    }
+
+    [Fact]
+    public async Task A_slow_download_that_keeps_sending_bytes_is_not_a_stall()
+    {
+        // 150 s in all, a byte every 50 s: far over the 60 s stall limit if it counted from the start, fine when every byte starts it again.
+        var clock = new ManualTimeProvider();
+        Serve(new PiecesStream(clock, TimeSpan.FromSeconds(50), pieces: 3, pieceSize: 1000, hang: false));
+        using var client = ClientOn(clock);
+        using var into = new MemoryStream();
+
+        var result = await client.DownloadAssetAsync(new Uri(Zip), 3000, 1_000_000, into, default);
+
+        Assert.Equal(3000, result.Bytes);
+    }
+
+    [Fact]
+    public async Task The_overall_cap_is_two_hours_even_when_bytes_keep_coming()
+    {
+        var clock = new ManualTimeProvider();
+        // A byte every 50 s: 140 pieces end at 7000 s (inside 2 h), 150 would end at 7500 s (outside).
+        Serve(new PiecesStream(clock, TimeSpan.FromSeconds(50), pieces: 140, pieceSize: 10, hang: false));
+        using var inside = ClientOn(clock);
+        using var intoInside = new MemoryStream();
+        Assert.Equal(1400, (await inside.DownloadAssetAsync(new Uri(Zip), 1400, 1_000_000, intoInside, default)).Bytes);
+
+        var clock2 = new ManualTimeProvider();
+        _gh.Respond(Zip, () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new PiecesStream(clock2, TimeSpan.FromSeconds(50), pieces: 150, pieceSize: 10, hang: false)) });
+        using var outside = ClientOn(clock2);
+        using var intoOutside = new MemoryStream();
+
+        Assert.Equal(UpdateRefusal.NetworkFailure, (await Refused(outside.DownloadAssetAsync(new Uri(Zip), 1500, 1_000_000, intoOutside, default))).Reason);
+    }
+
+    [Fact]
+    public async Task The_callers_cancellation_in_the_middle_of_a_download_is_a_cancellation_not_a_failure()
+    {
+        var clock = new ManualTimeProvider();
+        var body = new PiecesStream(clock, TimeSpan.Zero, pieces: 2, pieceSize: 1000, hang: true);
+        Serve(body);
+        using var client = ClientOn(clock);
+        using var into = new MemoryStream();
+        using var cts = new CancellationTokenSource();
+
+        var task = client.DownloadAssetAsync(new Uri(Zip), 10_000, 1_000_000, into, cts.Token, new RecordingProgress<long>());
+        await body.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+    }
 
     private static string Hop(int i) => $"https://release-assets.githubusercontent.com/github-production-release-asset/1/hop{i}?sig=x";
 
