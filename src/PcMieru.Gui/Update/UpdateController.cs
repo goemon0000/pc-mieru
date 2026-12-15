@@ -224,6 +224,9 @@ internal sealed class UpdateController : IDisposable
     /// </summary>
     public Placement? PlacementSeen => _placementSeen;
 
+    /// <summary>The probe that runs or ran last (a completed task before any). A test waits for the one a page started instead of asking for another: <see cref="RefreshPlacement"/> starts a new probe when the last one already ended.</summary>
+    internal Task PlacementProbe => _probing ?? Task.CompletedTask;
+
     /// <summary>
     /// Probes the install folder (a small file is written and removed) on a worker thread, once at a time, and remembers what it saw; <see cref="Changed"/> is raised
     /// when it is known. The settings page asks when it is activated and when the mode is changed; nothing else does. Returns the running probe if there is one.
