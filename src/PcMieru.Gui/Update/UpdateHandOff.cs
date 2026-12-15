@@ -18,7 +18,58 @@ internal readonly record struct UpdateDeferral(GateHolders Holders, ApplyRefusal
         : Strings.Get("gui.update.defer." + Holders.ToString().ToLowerInvariant());
 }
 
-/// <summary>Checks the gate on a worker, then checks the live facts again on the window's thread before handing over.</summary>
+/// <summary>Why a press of the update button did not hand over (one sentence each, <c>gui.update.now.&lt;name&gt;</c>; <see cref="Permanent"/> is the hand-off's own sentence). Never a silent wait.</summary>
+internal enum UpdateNowRefusal
+{
+    Recording,
+    Uac,
+    Busy,
+    Pcmi,
+    Other,
+    Unknown,
+    ReadOnly,
+    ElevatedNoShell,
+    CloseFailed,
+    Waiting,
+    NotReady,
+    Permanent,
+}
+
+/// <summary>
+/// What a press of the update button came to: <see cref="Started"/> (the runner took the update and the window is closing), a <see cref="Refusal"/> (a sentence of its own), or neither (the runner or the
+/// attempt record refused: <see cref="UpdateDeferral"/> was set with the reason, and the status line says it).
+/// </summary>
+internal readonly record struct UpdateNowResult(bool Started, UpdateNowRefusal? Refusal = null)
+{
+    public static UpdateNowResult Done => new(true);
+
+    public static UpdateNowResult Said => new(false);
+
+    public static UpdateNowResult Refuse(UpdateNowRefusal why) => new(false, why);
+}
+
+/// <summary>
+/// How a window that is open as administrator updates (DESIGN 3): a non-elevated helper must do it, never this process. <b>Not built yet</b>: the default (<see cref="RefusingElevatedUpdateStarter"/>) says so
+/// in a sentence of its own. The press calls it instead of the runner whenever <see cref="UpdateIdleFacts.Elevated"/> is true, with the stage this window knows (null when none exists yet). Returning
+/// <see cref="UpdateNowResult.Done"/> means the helper took over and the window must close.
+/// </summary>
+internal interface IElevatedUpdateStarter
+{
+    Task<UpdateNowResult> StartAsync(StagedUpdate? stage);
+}
+
+/// <summary>The default: an elevated window does not start an update (the sentence says to reopen it with normal rights).</summary>
+internal sealed class RefusingElevatedUpdateStarter : IElevatedUpdateStarter
+{
+    public static RefusingElevatedUpdateStarter Instance { get; } = new();
+
+    public Task<UpdateNowResult> StartAsync(StagedUpdate? stage) => Task.FromResult(UpdateNowResult.Refuse(UpdateNowRefusal.ElevatedNoShell));
+}
+
+/// <summary>
+/// Checks the gate on a worker, then checks the live facts again on the window's thread before handing over. <see cref="TryAsync"/> is the idle timer's way (it waits for a minute of quiet);
+/// <see cref="TryNowAsync"/> is the button's: the person just clicked, so the quiet, the dialogs, the menus and the drag are not asked, but every fact that makes a swap unsafe still is.
+/// </summary>
 internal sealed class UpdateHandOff(
     Func<(UpdateMode Mode, StagedUpdate? Stage)> candidate,
     Func<UpdateIdleFacts> facts,
@@ -28,7 +79,11 @@ internal sealed class UpdateHandOff(
     Action close,
     Func<uint>? tick = null,
     IUpdateService? attempts = null,
-    Action<HandOffDecision>? failure = null)
+    Action<HandOffDecision>? failure = null,
+    Func<StagedUpdate, string?, ApplyHandOffResult>? handOffPressed = null,
+    IElevatedUpdateStarter? elevated = null,
+    Func<bool>? closed = null,
+    Action? applying = null)
 {
     private bool _trying;
 
@@ -107,6 +162,127 @@ internal sealed class UpdateHandOff(
             _trying = false;
         }
     }
+
+    /// <summary>
+    /// A press of the update button. It does NOT wait for a minute without input and ignores a dialog, a menu and a drag (the person has just clicked a button on the page), and it skips the 1 h / 6 h wait
+    /// after a failed attempt; it still refuses, with a sentence each: a recording that is not idle, a UAC prompt that is waiting, a running 点検 or 診断, and an app that holds a file of this install.
+    /// An elevated window goes through <see cref="IElevatedUpdateStarter"/> instead. After the runner accepted, the window is closed; if it did not close, the answer is <see cref="UpdateNowRefusal.CloseFailed"/>.
+    /// </summary>
+    public async Task<UpdateNowResult> TryNowAsync()
+    {
+        if (_trying)
+        {
+            return UpdateNowResult.Refuse(UpdateNowRefusal.Waiting);
+        }
+
+        _trying = true;
+        try
+        {
+            defer(null);
+            var (mode, staged) = candidate();
+            var state = facts();
+            if (!UpdateModes.MayUseNetwork(mode) || (staged is null && !state.Elevated))
+            {
+                return UpdateNowResult.Refuse(UpdateNowRefusal.NotReady);
+            }
+
+            if (Unsafe(state) is { } now)
+            {
+                return UpdateNowResult.Refuse(now);
+            }
+
+            if (state.Elevated)
+            {
+                var started = await (elevated ?? RefusingElevatedUpdateStarter.Instance).StartAsync(staged).ConfigureAwait(true);
+                return started.Started ? Closed() : started;
+            }
+
+            if (attempts is not null)
+            {
+                var decision = await Task.Run(() => attempts.InspectHandOff(userPressed: true)).ConfigureAwait(true);
+                failure?.Invoke(decision);
+                if (!decision.MayStart)
+                {
+                    if (decision.Failure == UpdateAttemptFailure.Permanent)
+                    {
+                        return UpdateNowResult.Refuse(UpdateNowRefusal.Permanent);
+                    }
+
+                    if (decision.Refusal is { } why)
+                    {
+                        defer(new UpdateDeferral(GateHolders.Clear, why));
+                        return UpdateNowResult.Said;
+                    }
+
+                    return UpdateNowResult.Refuse(UpdateNowRefusal.Waiting);
+                }
+
+                (mode, staged) = candidate();
+            }
+
+            if (staged is null || handOffPressed is null)
+            {
+                return UpdateNowResult.Refuse(UpdateNowRefusal.NotReady);
+            }
+
+            var held = await Task.Run(holders).ConfigureAwait(true);
+            if (candidate() != (mode, staged))
+            {
+                return UpdateNowResult.Refuse(UpdateNowRefusal.NotReady);
+            }
+
+            if (Unsafe(facts()) is { } later)
+            {
+                return UpdateNowResult.Refuse(later);
+            }
+
+            if (held != GateHolders.Clear)
+            {
+                return UpdateNowResult.Refuse(held switch
+                {
+                    GateHolders.Pcmi => UpdateNowRefusal.Pcmi,
+                    GateHolders.Other => UpdateNowRefusal.Other,
+                    GateHolders.ReadOnly => UpdateNowRefusal.ReadOnly,
+                    _ => UpdateNowRefusal.Unknown,
+                });
+            }
+
+            using var attempt = attempts?.BeginHandOff(staged, userPressed: true);
+            if (attempts is not null && attempt is null)
+            {
+                return UpdateNowResult.Refuse(UpdateNowRefusal.Waiting);
+            }
+
+            applying?.Invoke();
+            var reply = await Task.Run(() => handOffPressed(staged, attempt?.Id)).ConfigureAwait(true);
+            if (reply.Accepted)
+            {
+                return Closed();
+            }
+
+            attempt?.Refused(reply.Refusal);
+            defer(new UpdateDeferral(GateHolders.Clear, reply.Refusal));
+            return UpdateNowResult.Said;
+        }
+        finally
+        {
+            _trying = false;
+        }
+    }
+
+    /// <summary>The runner (or the helper) accepted: close the window, and say so when it stayed open (the runner then waits for it up to its limit and starts nothing).</summary>
+    private UpdateNowResult Closed()
+    {
+        close();
+        return closed is not null && !closed() ? UpdateNowResult.Refuse(UpdateNowRefusal.CloseFailed) : UpdateNowResult.Done;
+    }
+
+    /// <summary>The facts that make a swap unsafe whoever asks: a recording that is not idle, a UAC prompt that is waiting, a 点検 or 診断 that is running.</summary>
+    private static UpdateNowRefusal? Unsafe(UpdateIdleFacts state) =>
+        state.Recording != RecordingActivity.Idle ? UpdateNowRefusal.Recording
+        : state.PendingUac ? UpdateNowRefusal.Uac
+        : state.Check ? UpdateNowRefusal.Busy
+        : null;
 
     private bool Idle()
     {

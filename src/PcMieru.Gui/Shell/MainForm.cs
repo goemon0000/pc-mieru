@@ -521,7 +521,10 @@ internal sealed class MainForm : Form
                 return RestartManager.Classify(holders, own);
             },
             (stage, id) => GuiHandOff.Run(install, stage, attemptId: id), updates.SetDeferral, Close,
-            attempts: updates.HandOffService, failure: updates.SetHandOffFailure);
+            attempts: updates.HandOffService, failure: updates.SetHandOffFailure,
+            handOffPressed: (stage, id) => HandOffPressed(install, updates, stage, id), closed: () => IsDisposed, applying: updates.BeginApplying);
+        updates.HandOffNow = handOff.TryNowAsync;
+        updates.IsElevated = ProcessElevation.IsElevated;
 
         _handOffTimer = new System.Windows.Forms.Timer { Interval = 5_000 };
         _handOffTimer.Tick += async (_, _) => await handOff.TryAsync().ConfigureAwait(true);
@@ -530,6 +533,15 @@ internal sealed class MainForm : Form
         _syncHandOffTimer();
         _ = handOff.TryAsync(reconcileOnly: true); // reconcile the previous run before the first timer tick
     }
+
+    /// <summary>
+    /// The update button's hand-off. The runner reads the mode from gui.ini (a press is accepted in Notify and Automatic), so the choice is written to the file first: a choice that lives only in memory would be
+    /// refused as "not automatic", which looks like a button that does nothing. A write that fails is said as that refusal, with the reason.
+    /// </summary>
+    private ApplyHandOffResult HandOffPressed(string install, UpdateController updates, StagedUpdate stage, string? attemptId) =>
+        _context.Settings.TrySaveUpdateMode(updates.Mode)
+            ? GuiHandOff.Run(install, stage, attemptId: attemptId, userPressed: true)
+            : new ApplyHandOffResult(false, ApplyRefusal.NotAutomatic, "gui.ini could not be written");
 
     private static bool HasOpenMenu(Control control) =>
         control.ContextMenuStrip is { Visible: true } || control is ComboBox { DroppedDown: true }

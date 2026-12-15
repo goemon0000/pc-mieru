@@ -83,9 +83,19 @@ internal sealed class DeferredUpdateService(Func<IUpdateService> make, Func<Upda
     public Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct) =>
         mode == UpdateMode.Automatic ? _inner.Value.StageAsync(mode, candidate, ct) : Task.FromResult(UpdateStageResult.NotAttempted("automatic updates are off"));
 
+    /// <summary>The stage with progress and an intent: Automatic only in Automatic; a press (<see cref="StageIntent.UserPressed"/>) also in Notify. Ask and Off never reach the real service.</summary>
+    public Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct, IProgress<StageProgress>? progress, StageIntent intent = StageIntent.Automatic) =>
+        UpdateService.StageAllowed(mode, intent)
+            ? _inner.Value.StageAsync(mode, candidate, ct, progress, intent)
+            : Task.FromResult(UpdateStageResult.NotAttempted("this mode does not stage"));
+
     public HandOffDecision InspectHandOff() => _inner.Value.InspectHandOff();
 
+    public HandOffDecision InspectHandOff(bool userPressed) => _inner.Value.InspectHandOff(userPressed);
+
     public UpdateAttemptLease? BeginHandOff(StagedUpdate stage) => _inner.Value.BeginHandOff(stage);
+
+    public UpdateAttemptLease? BeginHandOff(StagedUpdate stage, bool userPressed) => _inner.Value.BeginHandOff(stage, userPressed);
 
     public void MarkHandOffFailureShown(string attemptId) => _inner.Value.MarkHandOffFailureShown(attemptId);
 }
@@ -140,10 +150,34 @@ internal sealed class FakeUpdateService(AppVersion running, TimeProvider? clock 
     /// <summary>How many times the controller asked to stage (it must not in Notify, Ask and Off).</summary>
     public int StageCalls => Volatile.Read(ref _stageCalls);
 
-    public Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct)
+    public Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct) =>
+        StageAsync(mode, candidate, ct, null, StageIntent.Automatic);
+
+    /// <summary>
+    /// What a stage does when a test needs to hold it (a download that is still running): gets the progress sink, who asked and the token, and answers when the test lets it. Null: <see cref="StageAnswer"/>
+    /// answers at once. A <see cref="UpdateStageKind.Staged"/> answer is written into the status, as the real service does.
+    /// </summary>
+    public Func<IProgress<StageProgress>?, StageIntent, CancellationToken, Task<UpdateStageResult>>? StageRun { get; set; }
+
+    /// <summary>Who asked for the last stage (the background check or a press); null before one.</summary>
+    public StageIntent? LastStageIntent { get; private set; }
+
+    public async Task<UpdateStageResult> StageAsync(UpdateMode mode, UpdateCheck candidate, CancellationToken ct, IProgress<StageProgress>? progress, StageIntent intent = StageIntent.Automatic)
     {
         Interlocked.Increment(ref _stageCalls);
-        return Task.FromResult(StageAnswer?.Invoke() ?? UpdateStageResult.NotAttempted("the fake service does not stage"));
+        LastStageIntent = intent;
+        var result = StageRun is { } run
+            ? await run(progress, intent, ct).ConfigureAwait(false)
+            : StageAnswer?.Invoke() ?? UpdateStageResult.NotAttempted("the fake service does not stage");
+        if (result.Staged is { } staged)
+        {
+            lock (_gate)
+            {
+                _status = _status with { Staged = staged };
+            }
+        }
+
+        return result;
     }
 
     public UpdateStatus ReadStatus()
