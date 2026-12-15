@@ -108,6 +108,15 @@ public interface ILaunchVerifier
     LaunchVerdict LaunchAndVerify(LaunchRequest request);
 }
 
+/// <summary>
+/// What a launch verifier may add: the reason the LAST attempt failed, in a few plain ASCII words with the seconds in them (null when it did not fail). The transaction puts the reasons of all attempts into the
+/// detail of the rollback, which is what <c>last-result.json</c> keeps: a launch check that fails on a person's PC (where no one can attach anything) must say how, not only that it did.
+/// </summary>
+public interface ILaunchDiagnostics
+{
+    string? LastFailure { get; }
+}
+
 /// <summary>Why the recovery runner could not be placed.</summary>
 public sealed class RunnerUnavailableException(string message) : IOException(message);
 

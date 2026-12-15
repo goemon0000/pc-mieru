@@ -155,6 +155,7 @@ internal sealed partial class TxEngine
     private TxResult VerifyLoop(TxJournal j)
     {
         var launcher = _seams.Launcher ?? throw new InvalidOperationException("VerifyLoop needs a launcher");
+        var reasons = new List<string>();
         while (true)
         {
             var findings = SetFindings(j, includeRecord: true);
@@ -165,7 +166,7 @@ internal sealed partial class TxEngine
 
             if (j.LaunchAttempts >= TxLimits.MaxLaunchAttempts)
             {
-                return RollBack(j, TxReason.LaunchFailed, TxTag.LaunchFailed, $"the new version did not start in {j.LaunchAttempts} attempts");
+                return RollBack(j, TxReason.LaunchFailed, TxTag.LaunchFailed, $"the new version did not start in {j.LaunchAttempts} attempts" + (reasons.Count > 0 ? " (" + string.Join("; ", reasons) + ")" : string.Empty));
             }
 
             j.LaunchAttempts++;
@@ -188,6 +189,11 @@ internal sealed partial class TxEngine
                 j.Phase = TxPhase.CommitIntent;
                 WriteJournal(j, TxSteps.JournalCommitIntent);
                 return Commit(j);
+            }
+
+            if ((launcher as ILaunchDiagnostics)?.LastFailure is { Length: > 0 } why)
+            {
+                reasons.Add($"{j.LaunchAttempts}: {why}");
             }
         }
     }

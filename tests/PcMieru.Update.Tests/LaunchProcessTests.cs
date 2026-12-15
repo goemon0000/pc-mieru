@@ -18,7 +18,7 @@ internal static class ManagedChild
 
     public static string ChildFolder() => Path.Combine(RepoFiles.Root(), "tests", "PcMieru.TxChild", "bin", RepoFiles.Configuration(), "net10.0-windows");
 
-    public static string SwapFolder() => Path.Combine(RepoFiles.Root(), "tests", "PcMieru.Swap.TestBuild", "bin", RepoFiles.Configuration(), "net10.0-windows");
+    public static string SwapFolder() => Environment.GetEnvironmentVariable("PCM_SWAP_FOLDER") is { Length: > 0 } published ? published : Path.Combine(RepoFiles.Root(), "tests", "PcMieru.Swap.TestBuild", "bin", RepoFiles.Configuration(), "net10.0-windows");
 
     public static string ChildExe() => Path.Combine(ChildFolder(), "PCMieru.TxChild.exe");
 
@@ -55,7 +55,11 @@ internal static class ManagedChild
         File.Copy(Path.Combine(SwapFolder(), "PCMieru.Swap.TestBuild.exe"), Path.Combine(update, "recover.exe"), overwrite: true);
         foreach (var name in RunnerFiles)
         {
-            File.Copy(Path.Combine(SwapFolder(), name), Path.Combine(update, name), overwrite: true);
+            var source = Path.Combine(SwapFolder(), name);
+            if (File.Exists(source))
+            {
+                File.Copy(source, Path.Combine(update, name), overwrite: true); // a NativeAOT test build (PCM_SWAP_FOLDER) has no managed files beside it
+            }
         }
     }
 
@@ -91,9 +95,11 @@ internal static class ManagedChild
 public sealed class LaunchProcessTests
 {
     // Only the ping phase is shortened. The attempt's own Total stays the product's (TxLimits.LaunchTotal, 120 s): no mode below can reach it, so what ends a failing attempt is a short deadline and never that time.
-    private sealed class ShorterCheck(ILaunchVerifier inner) : ILaunchVerifier
+    private sealed class ShorterCheck(ILaunchVerifier inner) : ILaunchVerifier, ILaunchDiagnostics
     {
         public List<LaunchRequest> Requests { get; } = [];
+
+        public string? LastFailure => (inner as ILaunchDiagnostics)?.LastFailure;
 
         public LaunchVerdict LaunchAndVerify(LaunchRequest request)
         {
@@ -123,8 +129,8 @@ public sealed class LaunchProcessTests
         // speed. The ways to fail keep the short ones (4 s to draw, the product's 2 s per pong): their outcome is the deadline, and a slow machine only makes the deadline come sooner for them.
         var good = mode == "good";
         var timings = good
-            ? new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(60), PongDeadline = TimeSpan.FromSeconds(30) }
-            : new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(4) };
+            ? new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(60), PongDeadline = TimeSpan.FromSeconds(30), RetryPause = TimeSpan.Zero }
+            : new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(4), RetryPause = TimeSpan.Zero };
         var verifier = new ProductionLaunchVerifier(gate, timings)
         {
             ArgumentsOf = (tx, g, p) =>
@@ -182,6 +188,12 @@ public sealed class LaunchProcessTests
         Assert.Equal(TxOutcome.RolledBack, run.Result.Outcome);
         Assert.Equal(TxReason.LaunchFailed, run.Result.Reason);
         Assert.Equal(TxLimits.MaxLaunchAttempts, run.Attempts.Count);
+
+        // The reason of every attempt is in the detail (what last-result.json keeps): a launch check that fails on a person's PC must say how it failed.
+        Assert.Contains("did not start in 3 attempts (1: ", run.Result.Detail, StringComparison.Ordinal);
+        Assert.Contains("; 2: ", run.Result.Detail, StringComparison.Ordinal);
+        Assert.Contains("; 3: ", run.Result.Detail, StringComparison.Ordinal);
+        Assert.Contains(" s", run.Result.Detail, StringComparison.Ordinal);
         Assert.All(run.Attempts, attempt => Assert.True(ManagedChild.IsGone(attempt.Pid), $"attempt {attempt.Number} ({mode}): the child must be killed"));
         rig.AssertTree(Generation.Old, "after a failed launch check (" + mode + ")");
         var blocked = BlockedTags.Read(rig.Paths.Blocked);
@@ -190,6 +202,24 @@ public sealed class LaunchProcessTests
         // Each attempt ends by its short deadline (4 s to draw, 2 s per pong), so all of them together end before one whole-attempt time (120 s) could have run out. If a short deadline stopped firing, every attempt
         // would run to that 120 s and this would fail on any machine: the bound is a proof of the deadlines, not a speed.
         Assert.True(run.Took < TxLimits.LaunchTotal, $"the swap took {run.Took}");
+    }
+
+    [Fact]
+    public void A_failed_attempt_is_followed_by_a_pause_that_grows_before_the_next_one()
+    {
+        using var rig = Rig.Create("lp-pause", recorded: true, ManagedChild.Shape());
+        using var gate = rig.Enter();
+        Assert.True(gate.IsOpen, gate.Reason);
+        var timings = new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(4), RetryPause = TimeSpan.FromSeconds(1) };
+        var verifier = new ProductionLaunchVerifier(gate, timings) { Executable = Path.Combine(rig.Root, "no-such-program.exe") };
+        var first = Stopwatch.StartNew();
+        verifier.LaunchAndVerify(new LaunchRequest(rig.Paths.Install, "000000000000", 1, 3, rig.New.Version, rig.New.BuildId, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10)));
+        var firstTook = first.Elapsed;
+        var third = Stopwatch.StartNew();
+        verifier.LaunchAndVerify(new LaunchRequest(rig.Paths.Install, "000000000000", 3, 3, rig.New.Version, rig.New.BuildId, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10)));
+        Assert.True(firstTook < TimeSpan.FromSeconds(1), $"attempt 1 must not wait: {firstTook}");
+        Assert.True(third.Elapsed >= TimeSpan.FromSeconds(2), $"attempt 3 waits twice the step: {third.Elapsed}");
+        Assert.StartsWith("the program could not be started", verifier.LastFailure, StringComparison.Ordinal);
     }
 
     [Theory]

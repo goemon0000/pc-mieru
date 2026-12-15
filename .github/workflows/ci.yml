@@ -88,6 +88,23 @@ jobs:
         shell: powershell
         run: ./tools/publish.ps1 -Version 0.0.0 -Output "$env:RUNNER_TEMP/dist-ps51" -Verify -SmokeFakes
 
+      # The shipped zip, unzipped into a fresh folder, is started the way an update starts the new version (PCMieru.exe --verify-update with the inherited gate and pipe: it must draw its window,
+      # answer the pings and end on "done"). 0.8.3 was rolled back on a person's PC after three failed launches, and no test had ever started the zip itself: the tests started the build output. The
+      # negative control of the same test (a copy that lacks a file must fail) runs with it, so a folder that cannot start is what makes this step red.
+      - name: Start the shipped zip as an update does
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path "$env:RUNNER_TEMP/dist-pwsh" -Filter 'PCMieru-*-win-x64.zip' | Select-Object -First 1
+          if ($null -eq $zip) { throw 'there is no zip to start' }
+          $out = Join-Path $env:RUNNER_TEMP 'shipped-zip'
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          Expand-Archive -Path $zip.FullName -DestinationPath $out
+          $folder = Get-ChildItem -Path $out -Directory | Select-Object -First 1
+          if ($null -eq $folder -or -not (Test-Path (Join-Path $folder.FullName 'PCMieru.exe'))) { throw 'the zip has no PCMieru.exe in its folder' }
+          $env:PCM_VERIFY_FOLDER = $folder.FullName
+          dotnet test tests/PcMieru.Gui.Tests -c Release --nologo --filter "FullyQualifiedName~VerifyUpdateEntryTests" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw "starting the shipped zip failed with exit code $LASTEXITCODE" }
+
       # publish.ps1 removes the BundleCheck it built, so it is built again here, once, to read both zips.
       - name: Same entry names from both PowerShells
         shell: pwsh

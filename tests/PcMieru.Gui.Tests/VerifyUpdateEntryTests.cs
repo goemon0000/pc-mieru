@@ -9,7 +9,8 @@ public sealed class VerifyUpdateEntryTests
 {
     private const string Tx = "0123456789ab";
 
-    private static string BuildFolder => Path.Combine(Harness.GuiSource, "bin",
+    // PCM_VERIFY_FOLDER (a folder of a published build, e.g. the unzipped release) is used instead of the build output.
+    private static string BuildFolder => Environment.GetEnvironmentVariable("PCM_VERIFY_FOLDER") is { Length: > 0 } published ? published : Path.Combine(Harness.GuiSource, "bin",
 #if DEBUG
         "Debug",
 #else
@@ -51,6 +52,22 @@ public sealed class VerifyUpdateEntryTests
     [Fact]
     public void The_product_window_draws_answers_pings_and_exits_with_the_inherited_gate()
     {
+        var (verdict, why) = VerifyCopyOfBuild(damage: null);
+        Assert.True(verdict == LaunchVerdict.Ok, $"Product verify window did not complete the draw/ping/done exchange ({verdict}: {why}).");
+    }
+
+    // The negative control of the test above, which is the check CI runs on the published folder (PCM_VERIFY_FOLDER): a copy that lacks one of its files must NOT pass, so a folder that cannot start is what
+    // makes the check fail and the check is known to look at the folder it is given (0.8.3 was rolled back on a person's PC after its three launch attempts; no test had launched the shipped folder).
+    [Fact]
+    public void A_copy_that_lacks_a_file_of_the_program_does_not_pass_the_check_and_says_how_it_ended()
+    {
+        var (verdict, why) = VerifyCopyOfBuild(damage: install => File.Delete(Path.Combine(install, "PcMieru.Core.dll")));
+        Assert.Equal(LaunchVerdict.Failed, verdict);
+        Assert.Contains("it ended (code ", why, StringComparison.Ordinal);
+    }
+
+    private static (LaunchVerdict Verdict, string? Why) VerifyCopyOfBuild(Action<string>? damage)
+    {
         using var folder = new UpdateTestFolder();
         var paths = folder.Paths;
         foreach (var file in Directory.EnumerateFiles(BuildFolder))
@@ -58,6 +75,7 @@ public sealed class VerifyUpdateEntryTests
             File.Copy(file, Path.Combine(paths.Install, Path.GetFileName(file)));
         }
 
+        damage?.Invoke(paths.Install);
         var exe = Path.Combine(paths.Install, "PCMieru.exe");
         File.WriteAllBytes(paths.Gate, GateFile.Bytes());
         using var gate = InstallGate.EnterExclusive(exe);
@@ -72,7 +90,7 @@ public sealed class VerifyUpdateEntryTests
         var verifier = new ProductionLaunchVerifier(gate, new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(12) });
         var verdict = verifier.LaunchAndVerify(new LaunchRequest(paths.Install, Tx, 1, 3, after.Version, after.BuildId,
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(20)));
-        Assert.True(verdict == LaunchVerdict.Ok, $"Product verify window did not complete the draw/ping/done exchange ({verdict}).");
         Assert.Equal(bytes, File.ReadAllBytes(paths.Journal));
+        return (verdict, verifier.LastFailure);
     }
 }

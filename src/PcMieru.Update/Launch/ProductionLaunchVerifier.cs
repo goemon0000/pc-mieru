@@ -16,6 +16,12 @@ public sealed record VerifyTimings
 
     /// <summary>The program must have drawn its window within this time of its start (or within the whole attempt, whichever is shorter).</summary>
     public TimeSpan DrawnBudget { get; init; } = TimeSpan.FromSeconds(120);
+
+    /// <summary>
+    /// What is waited before attempt 2, and twice as long (in steps of this) before attempt 3. The attempts used to run back to back, so a condition that lasts a few seconds (a scanner that holds a freshly written program, a
+    /// file system filter) failed all three; a pause gives it the time to pass. A test sets it to zero.
+    /// </summary>
+    public TimeSpan RetryPause { get; init; } = TimeSpan.FromSeconds(5);
 }
 
 /// <summary>
@@ -30,9 +36,18 @@ public sealed record VerifyTimings
 /// A late answer, a dead program, a closed pipe, no <c>drawn</c> in time or an exit that does not come is <see cref="LaunchVerdict.Failed"/> and the job is killed. The transaction counts the attempts in its journal, so this
 /// does not count them again. It names no network type and writes no file (the runner is NativeAOT; tools/publish.ps1 checks the imports of the built exe).
 /// </summary>
-public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timings = null) : ILaunchVerifier
+public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timings = null) : ILaunchVerifier, ILaunchDiagnostics
 {
     private readonly VerifyTimings _timings = timings ?? new VerifyTimings();
+
+    /// <summary>Why the last attempt failed (what <see cref="ILaunchDiagnostics"/> gives); null after an attempt that did not fail.</summary>
+    public string? LastFailure { get; private set; }
+
+    private LaunchVerdict Failed(string why, Stopwatch total)
+    {
+        LastFailure = $"{why} after {total.Elapsed.TotalSeconds:0.0} s";
+        return LaunchVerdict.Failed;
+    }
 
     /// <summary>The program to start. Null: <c>I\PCMieru.exe</c>. A test names a double that speaks the same protocol.</summary>
     internal string? Executable { get; init; }
@@ -42,12 +57,18 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
     public LaunchVerdict LaunchAndVerify(LaunchRequest request)
     {
+        if (request.Attempt > 1 && _timings.RetryPause > TimeSpan.Zero)
+        {
+            Thread.Sleep(_timings.RetryPause * (request.Attempt - 1));
+        }
+
         var total = Stopwatch.StartNew();
+        LastFailure = null;
         var exe = Executable ?? Path.Combine(request.InstallFolder, "PCMieru.exe");
         var gateValue = gate.DuplicateForChild();
         if (gateValue == 0)
         {
-            return LaunchVerdict.Failed;
+            return Failed("the gate could not be handed down", total);
         }
 
         SafeFileHandle server;
@@ -55,7 +76,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
         if (!LaunchNative.TryCreatePipe(out server, out client))
         {
             LaunchNative.CloseHandle(gateValue);
-            return LaunchVerdict.Failed;
+            return Failed("no pipe could be made", total);
         }
 
         LaunchNative.Child? child = null;
@@ -66,7 +87,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
             var arguments = (ArgumentsOf ?? VerifyAdmission.ArgumentsFor)(request.Tx, gateValue, clientValue);
             child = LaunchNative.TryStart(
                 new LaunchNative.StartRequest(exe, LaunchNative.Quote(exe) + " " + arguments, request.InstallFolder, [gateValue, clientValue], NoWindow: false, InJob: true),
-                out _);
+                out var startError);
 
             // The child has its own copies now (or there is no child): these two are closed here so that nothing of the runner keeps the exclusive gate or the pipe's far end alive after the child is gone.
             LaunchNative.CloseHandle(gateValue);
@@ -74,7 +95,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
             client.Dispose();
             if (child is null)
             {
-                return LaunchVerdict.Failed;
+                return Failed($"the program could not be started (error {startError})", total);
             }
 
             channel = new PipeChannel(server);
@@ -116,7 +137,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
             var leftToDraw = drawnBy - total.Elapsed;
             if (leftToDraw <= TimeSpan.Zero)
             {
-                return LaunchVerdict.Failed;
+                return Failed(child.HasExited ? $"it ended (code {child.ExitCode}) before it drew its window" : "it did not draw its window in time", total);
             }
 
             if (channel.TryReceive(leftToDraw < slice ? leftToDraw : slice, out var line))
@@ -131,7 +152,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
             if (child.HasExited || channel.IsClosed)
             {
-                return LaunchVerdict.Failed;
+                return Failed($"it ended (code {child.ExitCode}) before it drew its window", total);
             }
         }
 
@@ -142,7 +163,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
         {
             if (total.Elapsed >= request.Total)
             {
-                return LaunchVerdict.Failed;
+                return Failed("the whole attempt ran out of time while it was being checked", total);
             }
 
             n++;
@@ -153,9 +174,14 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
                 pongBy = _timings.PongDeadline;
             }
 
-            if (!channel.Send(VerifyProtocol.Ping(n), pongBy) || !AnsweredInTime(child, channel, n, sent, pongBy))
+            if (!channel.Send(VerifyProtocol.Ping(n), pongBy))
             {
-                return LaunchVerdict.Failed;
+                return Failed($"ping {n} could not be sent" + (child.HasExited ? $" (it ended with code {child.ExitCode})" : string.Empty), total);
+            }
+
+            if (!AnsweredInTime(child, channel, n, sent, pongBy))
+            {
+                return Failed(child.HasExited ? $"it ended (code {child.ExitCode}) while it was being checked" : $"ping {n} was not answered within {pongBy.TotalSeconds:0.#} s", total);
             }
 
             var rest = _timings.PingInterval - sent.Elapsed;
@@ -165,14 +191,9 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
                 rest = leftInAttempt;
             }
 
-            if (rest > TimeSpan.Zero && child.WaitForExit(rest))
+            if ((rest > TimeSpan.Zero && child.WaitForExit(rest)) || child.HasExited)
             {
-                return LaunchVerdict.Failed; // it ended while it was supposed to be alive
-            }
-
-            if (child.HasExited)
-            {
-                return LaunchVerdict.Failed;
+                return Failed($"it ended (code {child.ExitCode}) while it was being checked", total); // it ended while it was supposed to be alive
             }
         }
 
@@ -180,11 +201,16 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
         var remaining = request.Total - total.Elapsed;
         if (!channel.Send(VerifyProtocol.Done, remaining))
         {
-            return LaunchVerdict.Failed;
+            return Failed("done could not be sent", total);
         }
 
         var left = request.Total - total.Elapsed;
-        return left > TimeSpan.Zero && child.WaitForExit(left) && child.ExitCode == VerifyExit.Done ? LaunchVerdict.Ok : LaunchVerdict.Failed;
+        if (left > TimeSpan.Zero && child.WaitForExit(left) && child.ExitCode == VerifyExit.Done)
+        {
+            return LaunchVerdict.Ok;
+        }
+
+        return Failed(child.HasExited ? $"it ended with code {child.ExitCode} (not {VerifyExit.Done}) after done" : "it did not end after done", total);
     }
 
     private static bool AnsweredInTime(LaunchNative.Child child, PipeChannel channel, int n, Stopwatch sent, TimeSpan deadline)
