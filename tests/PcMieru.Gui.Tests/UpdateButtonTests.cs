@@ -114,6 +114,24 @@ public sealed class UpdateButtonTests
     }
 
     [Fact]
+    public void A_new_press_clears_the_sentence_that_the_start_up_apply_or_the_helper_left()
+    {
+        Ui.Run(ui =>
+        {
+            var rig = new Rig();
+            rig.Found(ui);
+            rig.Fake.SetStatus(rig.Fake.ReadStatus() with { Staged = rig.Staged });
+            rig.Fake.RecordUserUpdateRefusal("Busy", rig.Staged.Version);
+            Assert.NotNull(rig.Fake.ReadStatus().LastUserUpdateRefusal);
+
+            var press = rig.Controller.ApplyNowAsync();
+            Assert.True(ui.Until(() => press.IsCompleted));
+
+            Assert.Null(rig.Fake.ReadStatus().LastUserUpdateRefusal);
+        });
+    }
+
+    [Fact]
     public void Reports_from_the_worker_make_one_waiting_call_at_most_and_never_a_layout()
     {
         Ui.Run(ui =>

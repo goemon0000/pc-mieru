@@ -522,7 +522,7 @@ internal sealed class MainForm : Form
             },
             (stage, id) => GuiHandOff.Run(install, stage, attemptId: id), updates.SetDeferral, Close,
             attempts: updates.HandOffService, failure: updates.SetHandOffFailure,
-            handOffPressed: (stage, id) => HandOffPressed(install, updates, stage, id), closed: () => IsDisposed, applying: updates.BeginApplying);
+            handOffPressed: (stage, id) => HandOffPressed(install, updates, stage, id), elevated: UnelevatedUpdateStarter.Real(), closed: () => IsDisposed, applying: updates.BeginApplying);
         updates.HandOffNow = handOff.TryNowAsync;
         updates.IsElevated = ProcessElevation.IsElevated;
 

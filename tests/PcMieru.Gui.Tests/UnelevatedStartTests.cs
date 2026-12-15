@@ -1,0 +1,187 @@
+using PcMieru.Update.Feed;
+using PcMieru.Update.Launch;
+
+namespace PcMieru.Gui.Tests;
+
+/// <summary>
+/// The elevated window's way to an update (<see cref="UnelevatedUpdateStarter"/>): it asks the desktop shell to start this program with a fixed command line, and when that cannot be done it says so and closes nothing.
+/// The shell is a fake here, so no explorer is asked, nothing is started and nothing is elevated.
+/// </summary>
+public sealed class UnelevatedStartTests
+{
+    private const string Program = "C:\\Fake\\Install\\PCMieru.exe";
+
+    private static readonly StagedUpdate Stage = new()
+    {
+        Folder = "stage", Version = "1.2.3", BuildId = "build", ManifestSha256 = "sha", Tag = "v1.2.3",
+    };
+
+    [Fact]
+    public async Task The_shell_is_asked_for_this_program_with_exactly_the_switch_and_this_process_id()
+    {
+        var shell = new FakeShell();
+        var starter = new UnelevatedUpdateStarter(shell, () => Program, () => 4242);
+
+        var result = await starter.StartAsync(null);
+
+        Assert.Equal(UpdateNowResult.Done, result);
+        var asked = Assert.Single(shell.Asked);
+        Assert.Equal(Program, asked.Exe);
+        Assert.Equal("--update-now 4242", asked.Arguments);
+        Assert.Equal("C:\\Fake\\Install", asked.Directory);
+        Assert.True(UpdateNowEntry.TryParse(asked.Arguments.Split(' '), out var pid));
+        Assert.Equal(4242, pid);
+    }
+
+    [Fact]
+    public async Task Nothing_of_the_stage_reaches_the_command_line()
+    {
+        var shell = new FakeShell();
+
+        await new UnelevatedUpdateStarter(shell, () => Program, () => 7).StartAsync(Stage);
+
+        var asked = Assert.Single(shell.Asked);
+        Assert.DoesNotContain("stage", asked.Arguments, StringComparison.Ordinal);
+        Assert.DoesNotContain("1.2.3", asked.Arguments, StringComparison.Ordinal);
+        Assert.DoesNotContain("sha", asked.Arguments, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shell_that_will_not_start_it_is_the_no_shell_refusal_and_is_logged()
+    {
+        var logged = new List<string>();
+        var shell = new FakeShell { Answer = false, Detail = "no explorer window" };
+
+        var result = await new UnelevatedUpdateStarter(shell, () => Program, () => 7, logged.Add).StartAsync(null);
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.ElevatedNoShell), result);
+        Assert.Contains(logged, line => line.Contains("no explorer window", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_shell_that_throws_is_the_no_shell_refusal_and_is_logged()
+    {
+        var logged = new List<string>();
+        var shell = new FakeShell { Throws = new InvalidOperationException("com broke") };
+
+        var result = await new UnelevatedUpdateStarter(shell, () => Program, () => 7, logged.Add).StartAsync(null);
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.ElevatedNoShell), result);
+        Assert.Contains(logged, line => line.Contains("com broke", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task An_unknown_program_path_asks_nobody_and_is_the_no_shell_refusal(string? path)
+    {
+        var shell = new FakeShell();
+
+        var result = await new UnelevatedUpdateStarter(shell, () => path, () => 7).StartAsync(null);
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.ElevatedNoShell), result);
+        Assert.Empty(shell.Asked);
+    }
+
+    [Fact]
+    public async Task A_path_that_cannot_be_read_is_the_no_shell_refusal_and_not_an_exception()
+    {
+        var shell = new FakeShell();
+
+        var result = await new UnelevatedUpdateStarter(shell, () => throw new InvalidOperationException("no path"), () => 7).StartAsync(null);
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.ElevatedNoShell), result);
+        Assert.Empty(shell.Asked);
+    }
+
+    [Fact]
+    public async Task An_elevated_window_whose_shell_could_not_be_asked_closes_nothing_and_says_so()
+    {
+        var closes = 0;
+        var runner = 0;
+        var hand = Make(new UnelevatedUpdateStarter(new FakeShell { Answer = false, Detail = "none" }, () => Program, () => 7), () => closes++, () => runner++);
+
+        var result = await hand.TryNowAsync();
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.ElevatedNoShell), result);
+        Assert.Equal(0, closes);
+        Assert.Equal(0, runner);
+    }
+
+    [Fact]
+    public async Task An_elevated_window_whose_shell_took_the_request_closes_and_never_reaches_the_runner_itself()
+    {
+        var closes = 0;
+        var runner = 0;
+        var shell = new FakeShell();
+        var hand = Make(new UnelevatedUpdateStarter(shell, () => Program, () => 7), () => closes++, () => runner++);
+
+        var result = await hand.TryNowAsync();
+
+        Assert.Equal(UpdateNowResult.Done, result);
+        Assert.Equal(1, closes);
+        Assert.Equal(0, runner);
+        Assert.Single(shell.Asked);
+    }
+
+    [Fact]
+    public async Task A_recording_in_an_elevated_window_still_stops_it_before_the_shell_is_asked()
+    {
+        var shell = new FakeShell();
+        var hand = Make(new UnelevatedUpdateStarter(shell, () => Program, () => 7), () => { }, () => { }, RecordingActivity.Recording);
+
+        Assert.Equal(UpdateNowResult.Refuse(UpdateNowRefusal.Recording), await hand.TryNowAsync());
+        Assert.Empty(shell.Asked);
+    }
+
+    [Fact]
+    public void The_no_shell_sentence_exists_in_both_languages_and_says_what_to_do()
+    {
+        foreach (var language in new[] { Language.Ja, Language.En })
+        {
+            using var _ = Harness.Locale(language);
+            var text = UpdateText.NowRefusalText(UpdateNowRefusal.ElevatedNoShell);
+
+            Assert.False(SmokeText.IsPlaceholder(text));
+            Assert.NotEmpty(text);
+        }
+    }
+
+    private static UpdateHandOff Make(IElevatedUpdateStarter starter, Action close, Action runner, RecordingActivity recording = RecordingActivity.Idle) => new(
+        () => (UpdateMode.Notify, Stage),
+        () => new UpdateIdleFacts(1001, true, true, true, false, recording, false, true),
+        () => GateHolders.Clear,
+        (_, _) =>
+        {
+            runner();
+            return ApplyHandOffResult.Yes;
+        },
+        _ => { },
+        close,
+        () => 1002,
+        handOffPressed: (_, _) =>
+        {
+            runner();
+            return ApplyHandOffResult.Yes;
+        },
+        elevated: starter,
+        closed: () => true);
+
+    private sealed class FakeShell : IUnelevatedShell
+    {
+        public bool Answer { get; set; } = true;
+
+        public string Detail { get; set; } = string.Empty;
+
+        public Exception? Throws { get; set; }
+
+        public List<(string Exe, string Arguments, string Directory)> Asked { get; } = [];
+
+        public bool TryStart(string exePath, string arguments, string workingDirectory, out string detail)
+        {
+            Asked.Add((exePath, arguments, workingDirectory));
+            detail = Detail;
+            return Throws is null ? Answer : throw Throws;
+        }
+    }
+}

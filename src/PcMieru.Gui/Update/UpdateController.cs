@@ -359,6 +359,7 @@ internal sealed class UpdateController : IDisposable
         {
             StageCancelled = false;
             NowRefusal = null;
+            ForgetRememberedRefusal();
             if (!IsElevated() && Status().Staged is null)
             {
                 // Nothing on this PC yet: what this run found earlier is staged without asking GitHub again; otherwise one check first. Either way it is ONE run, so the page goes
@@ -381,6 +382,25 @@ internal sealed class UpdateController : IDisposable
             {
                 Changed?.Invoke();
             }
+        }
+    }
+
+    /// <summary>
+    /// A new press replaces the sentence that the start-up apply or the helper left (<see cref="UserUpdateRefusal"/>): this press says its own. An elevated window writes nothing under L, so it leaves it
+    /// (the helper it starts overwrites or clears it itself).
+    /// </summary>
+    private void ForgetRememberedRefusal()
+    {
+        try
+        {
+            if (!IsElevated() && Status().LastUserUpdateRefusal is not null)
+            {
+                _service.RecordUserUpdateRefusal(null, null);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Failed?.Invoke(ex);
         }
     }
 

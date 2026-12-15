@@ -34,3 +34,9 @@ public enum StageIntent
 
 /// <summary>The tag of a release whose download the person cancelled, and when.</summary>
 public sealed record CancelledStage(string Tag, DateTimeOffset Utc);
+
+/// <summary>
+/// The last update that the person asked for (a press of the button, or the start-up apply of Automatic mode) and that did not happen, with the reason as a word the GUI knows (an UpdateNowRefusal name, an ApplyRefusal name,
+/// or one of Mode, NoCandidate, StageFailed, Failed), the version it was for, and when. It is shown on the update page until that release is installed or another press clears it; it is a remembered sentence, not a gate.
+/// </summary>
+public sealed record UserUpdateRefusal(string Reason, string? Version, DateTimeOffset Utc);

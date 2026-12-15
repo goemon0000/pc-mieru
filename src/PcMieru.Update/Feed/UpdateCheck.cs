@@ -259,7 +259,8 @@ public sealed record UpdateStatus(
     AppVersion? RefusedVersion = null,
     StagedUpdate? Staged = null,
     string? ShownResultTx = null,
-    CancelledStage? UserCancelled = null)
+    CancelledStage? UserCancelled = null,
+    UserUpdateRefusal? LastUserUpdateRefusal = null)
 {
     public static UpdateStatus Empty { get; } = new(null, null, null, null, UpdateRefusal.None);
 }

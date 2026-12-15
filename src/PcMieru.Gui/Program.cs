@@ -14,6 +14,20 @@ internal static class Program
             return VerifyUpdate.Run(args);
         }
 
+        // The helper an elevated window starts through explorer (PCMieru.exe --update-now <pid>, normal rights): it waits for that window, then updates like a press of the button does. Only this exact command
+        // line is it. When the update did not happen the start goes on as a normal one, with no arguments (and without trying the start-up apply a second time).
+        var helperFellThrough = false;
+        if (!GuiArgs.IsTaskManagerInvocation(args) && UpdateNowEntry.TryParse(args, out var updatePid))
+        {
+            if (UpdateNowEntry.RunReal(updatePid) != UpdateNowOutcome.StartNormally)
+            {
+                return 0;
+            }
+
+            args = [];
+            helperFellThrough = true;
+        }
+
         var startedAt = DateTime.Now;
         if (!GuiArgs.TryParse(args, out var options, out var problem))
         {
@@ -37,6 +51,13 @@ internal static class Program
         }
 
         if (options.TryActivateTaskManagerWindow(static () => SiblingWindows.ActivateForTaskManager()))
+        {
+            return 0;
+        }
+
+        // An update that is already on this PC and that Automatic mode would apply is applied now, before the window and before the relaunch as administrator below (so the hand-off is made with normal
+        // rights even on a PC that always starts elevated). Only a real start that is not elevated, in Automatic, with a newer stage and no other holder of the install; anything else (and any failure) is a normal start.
+        if (StartupApply.RunReal(new StartupKind(options.SmokeOutput is not null, options.MeasureOutput is not null, options.ForceFakes, options.FromTaskManager, helperFellThrough)) == StartupApplyOutcome.Accepted)
         {
             return 0;
         }
@@ -77,7 +98,7 @@ internal static class Program
         }
 
         Strings.Register(GuiStrings.All);
-        ApplicationConfiguration.Initialize();
+        UiBootstrap.EnsureInitialized();
         // A smoke run records an exception for its verdict instead of waiting on a message box nobody can click.
         Application.ThreadException += (_, e) =>
         {

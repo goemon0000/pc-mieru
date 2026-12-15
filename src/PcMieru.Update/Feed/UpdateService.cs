@@ -79,6 +79,11 @@ public interface IUpdateService
     void DiscardStage()
     {
     }
+
+    /// <summary>Remembers why an update the person asked for (or the start-up apply) did not happen, for the update page (<see cref="UpdateStatus.LastUserUpdateRefusal"/>). Null <paramref name="reason"/> clears it. Never throws.</summary>
+    void RecordUserUpdateRefusal(string? reason, string? version)
+    {
+    }
 }
 
 /// <summary>What <see cref="UpdateService"/> needs to know.</summary>
@@ -547,6 +552,35 @@ public sealed partial class UpdateService : IUpdateService
         using (held)
         {
             DiscardStage(_store.Read());
+        }
+    }
+
+    /// <inheritdoc />
+    public void RecordUserUpdateRefusal(string? reason, string? version)
+    {
+        try
+        {
+            if (_store.TryLock(out var held) != LockOutcome.Acquired)
+            {
+                return; // somebody is checking or staging; a sentence that cannot be kept is only not shown
+            }
+
+            using (held)
+            {
+                var state = _store.Read();
+                var next = reason is null ? null : new UserUpdateRefusal(reason, version, _options.Clock.GetUtcNow());
+                if (state.LastUserUpdateRefusal is null && next is null)
+                {
+                    return;
+                }
+
+                state.LastUserUpdateRefusal = next;
+                _store.TryWrite(state);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // the sentence is a convenience: the state file that cannot be written is the case TryWrite already answers with false
         }
     }
 
