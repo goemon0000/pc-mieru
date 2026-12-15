@@ -746,7 +746,8 @@ internal class GridView : ListView, IThemed
             _ => TextFormatFlags.Left,
         };
         var textBounds = new Rectangle(e.Bounds.Left + pad8, e.Bounds.Top, Math.Max(e.Bounds.Width - (pad8 * 2) - arrow, 0), e.Bounds.Height);
-        TextRenderer.DrawText(
+        DrawnText.Draw(
+            this,
             e.Graphics,
             column.Text,
             Font,
@@ -873,7 +874,8 @@ internal class GridView : ListView, IThemed
             _ => TextFormatFlags.Left,
         };
         var font = cell.Link ? UnderlineFont : (cell.Bold || header) ? BoldFont : Font;
-        TextRenderer.DrawText(
+        DrawnText.Draw(
+            this,
             e.Graphics,
             cell.Text,
             font,

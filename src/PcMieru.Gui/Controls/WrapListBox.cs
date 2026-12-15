@@ -114,19 +114,19 @@ internal sealed class WrapListBox : ListBox, IThemed
         var width = Math.Max(e.Bounds.Width - row.TextLeft - pad, 1);
         if (item.Tag.Length > 0)
         {
-            TextRenderer.DrawText(e.Graphics, item.Tag, Bold, new Rectangle(e.Bounds.Left + pad, e.Bounds.Top + row.TextTop, row.TagWidth, Font.Height + 2), item.Firm ? palette.Accent : palette.TextDim, TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            DrawnText.Draw(this, e.Graphics, item.Tag, Bold, new Rectangle(e.Bounds.Left + pad, e.Bounds.Top + row.TextTop, row.TagWidth, Font.Height + 2), item.Firm ? palette.Accent : palette.TextDim, TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
         if (item.Headline.Length > 0)
         {
-            TextRenderer.DrawText(e.Graphics, item.Headline, Bold, new Rectangle(x, e.Bounds.Top + row.TextTop, width, row.HeadlineHeight), textColor, wrap);
+            DrawnText.Draw(this, e.Graphics, item.Headline, Bold, new Rectangle(x, e.Bounds.Top + row.TextTop, width, row.HeadlineHeight), textColor, wrap);
         }
 
-        TextRenderer.DrawText(e.Graphics, item.Text, Font, new Rectangle(x, e.Bounds.Top + row.BodyTop, width, row.BodyHeight), textColor, wrap);
+        DrawnText.Draw(this, e.Graphics, item.Text, Font, new Rectangle(x, e.Bounds.Top + row.BodyTop, width, row.BodyHeight), textColor, wrap);
         if (item.LinkText.Length > 0)
         {
             // Underlined, and in the accent colour: the one blue text in the window that can be clicked.
-            TextRenderer.DrawText(e.Graphics, item.LinkText, Underline, new Rectangle(x, e.Bounds.Top + row.LinkTop, row.LinkWidth, row.LinkHeight), selected ? palette.SelectionText : palette.Accent, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            DrawnText.Draw(this, e.Graphics, item.LinkText, Underline, new Rectangle(x, e.Bounds.Top + row.LinkTop, row.LinkWidth, row.LinkHeight), selected ? palette.SelectionText : palette.Accent, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
         }
 
         using var line = new Pen(palette.Border);

@@ -1105,7 +1105,7 @@ internal static class SmokeTheme
 /// a label, button or check box whose wrapped text is taller than the control, a combo box whose text is wider than its
 /// field, a column header wider than its column, a control that sticks out of its parent.
 /// </summary>
-internal static class SmokeClip
+internal static partial class SmokeClip
 {
     private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl;
 

@@ -154,8 +154,8 @@ internal sealed class SummaryListBox : ListBox, IThemed
         var flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         var line = Font.Height + 2;
         var top = e.Bounds.Y + LogicalToDeviceUnits(9);
-        TextRenderer.DrawText(e.Graphics, item.Title, Font, new Rectangle(left, top, width, line), selected ? palette.SelectionText : palette.Text, flags);
-        TextRenderer.DrawText(e.Graphics, item.Value, Font, new Rectangle(left, top + line + LogicalToDeviceUnits(2), width, line), selected ? palette.SelectionText : palette.TextDim, flags);
+        DrawnText.Draw(this, e.Graphics, item.Title, Font, new Rectangle(left, top, width, line), selected ? palette.SelectionText : palette.Text, flags);
+        DrawnText.Draw(this, e.Graphics, item.Value, Font, new Rectangle(left, top + line + LogicalToDeviceUnits(2), width, line), selected ? palette.SelectionText : palette.TextDim, flags);
 
         if ((e.State & DrawItemState.Focus) != 0 && Focused)
         {

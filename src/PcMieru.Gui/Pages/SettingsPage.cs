@@ -162,7 +162,55 @@ internal sealed partial class SettingsPage : PageBase
         context.Pump.StateChanged += OnPumpState;
         ConnectUpdateSection();
         ConnectLogon();
+        _grid = grid;
+        ClientSizeChanged += (_, _) => FitWidths();
         ApplyLanguage();
+    }
+
+    private TableLayoutPanel? _grid;
+
+    /// <summary>
+    /// What wraps (the check boxes, the notes, the update buttons) never gets wider than the room the page has: the grid is as wide as the page, so a line that is longer was cut off at the page's
+    /// edge (a longer text of another language, a narrow window). Where the room is more than the limits the notes already had (640 and 520 pixels) nothing changes, so a window of the usual size
+    /// looks as it did.
+    /// </summary>
+    private void FitWidths()
+    {
+        if (_grid is not { } grid || IsDisposed || ClientSize.Width <= 0)
+        {
+            return;
+        }
+
+        var room = ClientSize.Width - grid.Padding.Horizontal;
+        var labels = 0;
+        foreach (var label in new Control[] { _intervalLabel, _themeLabel, _languageLabel, _textSizeLabel, _netUnitLabel, _updateVersionLabel, _updateModeLabel, _updateLastLabel, _updatePlacementLabel, _updateCandidateLabel, _updateStatusLabel })
+        {
+            labels = Math.Max(labels, label.PreferredSize.Width + label.Margin.Horizontal);
+        }
+
+        void Limit(Control control, bool second, int old)
+        {
+            var width = Math.Max(Px(120), (second ? room - labels : room) - control.Margin.Horizontal);
+            control.MaximumSize = new Size(old > 0 ? Math.Min(width, old) : width, 0);
+        }
+
+        foreach (var box in new Control[] { _pause, _onTop, _netAutostart, _adminAlways, _partyLogon })
+        {
+            Limit(box, second: false, old: 0);
+        }
+
+        Limit(_adminList, second: false, old: Px(640));
+        Limit(_privacy, second: false, old: Px(640));
+        Limit(_partyLogonLine, second: false, old: Px(520));
+        Limit(_updatePlacement, second: true, old: Px(520));
+        Limit(_updateStatus, second: true, old: Px(520));
+        Limit(_updateResult, second: true, old: Px(520));
+        if (grid.Controls.Find("settingsUpdateButtons", false).FirstOrDefault() is FlowLayoutPanel buttons)
+        {
+            // The two buttons side by side while they fit; the second goes under the first when they do not.
+            buttons.WrapContents = true;
+            Limit(buttons, second: false, old: 0);
+        }
     }
 
     internal ComboBox IntervalBox => _interval;
