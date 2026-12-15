@@ -349,7 +349,7 @@ internal sealed class OverviewPage : PageBase
         var memoryPercent = used * 100.0 / total;
         _memory.Commit(
             Strings.Get("gui.overview.card.memory"),
-            memoryPercent.ToString("0", CultureInfo.CurrentCulture) + " %",
+            UnitText.With("core.unit.percent", memoryPercent.ToString("0", CultureInfo.CurrentCulture)),
             Fmt.Bytes(used) + " / " + Fmt.Bytes(memory.TotalPhysicalBytes),
             memoryPercent >= HighMemoryPercent ? Strings.Get("gui.overview.high") : string.Empty,
             memoryPercent >= HighMemoryPercent);
@@ -488,7 +488,7 @@ internal sealed class OverviewPage : PageBase
         return column switch
         {
             0 => new GridCell(app.ProcessCount > 1 ? app.Name + " (" + app.ProcessCount.ToString(CultureInfo.CurrentCulture) + ")" : app.Name),
-            1 => new GridCell(app.Cpu.ToString("0.0", CultureInfo.CurrentCulture) + " %", app.Cpu >= 50 ? CellTone.Accent : CellTone.Normal),
+            1 => new GridCell(UnitText.With("core.unit.percent", app.Cpu.ToString("0.0", CultureInfo.CurrentCulture)), app.Cpu >= 50 ? CellTone.Accent : CellTone.Normal),
             2 => new GridCell(Fmt.Bytes(app.MemoryBytes)),
             _ => default,
         };

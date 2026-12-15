@@ -16,7 +16,7 @@ internal static class RecordFormat
     public static string StartText(DateTime utc)
     {
         var local = DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime();
-        return local.ToString(Strings.Current == Language.Ja ? "yyyy/MM/dd HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", Inv);
+        return local.ToString(UnitText.DateTimePattern(), Inv);
     }
 
     /// <summary>The time a recording has been going: 1:05, or 1:02:03 from an hour on.</summary>
@@ -143,12 +143,12 @@ internal static class RecordFormat
         return unit switch
         {
             "B" => Fmt.Bytes((long)Math.Round(value)),
-            "%" => value.ToString("0.#", CultureInfo.CurrentCulture) + " %",
-            "MHz" => value.ToString("N0", CultureInfo.CurrentCulture) + " MHz",
-            "W" => value.ToString("0.#", CultureInfo.CurrentCulture) + " W",
-            "°C" => value.ToString("0.#", CultureInfo.CurrentCulture) + " °C",
+            "%" => UnitText.With("core.unit.percent", value.ToString("0.#", CultureInfo.CurrentCulture)),
+            "MHz" => UnitText.With("core.unit.mhz", value.ToString("N0", CultureInfo.CurrentCulture)),
+            "W" => UnitText.With("core.unit.w", value.ToString("0.#", CultureInfo.CurrentCulture)),
+            "°C" => UnitText.With("core.unit.celsius", value.ToString("0.#", CultureInfo.CurrentCulture)),
             "" => value.ToString("0.##", CultureInfo.CurrentCulture),
-            _ => value.ToString("0.##", CultureInfo.CurrentCulture) + " " + unit,
+            _ => UnitText.Generic(value.ToString("0.##", CultureInfo.CurrentCulture), unit),
         };
     }
 

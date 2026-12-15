@@ -53,9 +53,31 @@ public static class Strings
     static Strings()
     {
         Register(CoreStrings.All);
+        Register(UnitStrings.All);
     }
 
     public static Language Current { get; set; } = DefaultFromCulture();
+
+    /// <summary>The overlay a test installed for its own flow of execution (<see cref="UseOverlay"/>), null in the product.</summary>
+    private static readonly AsyncLocal<TranslationOverlay?> Scoped = new();
+
+    private static TranslationOverlay ActiveOverlay => Scoped.Value ?? TranslationOverlay.Default;
+
+    /// <summary>
+    /// Makes <see cref="Get(string, Language)"/> and the plural lookups read <paramref name="overlay"/> instead of the embedded files until the result is disposed, for the calling flow of
+    /// execution only. A test uses it to show a language that has its text (the shipped files are still empty stubs) without writing a file or touching what other tests see.
+    /// </summary>
+    internal static IDisposable UseOverlay(TranslationOverlay overlay)
+    {
+        var previous = Scoped.Value;
+        Scoped.Value = overlay;
+        return new ScopeEnd(previous);
+    }
+
+    private sealed class ScopeEnd(TranslationOverlay? previous) : IDisposable
+    {
+        public void Dispose() => Scoped.Value = previous;
+    }
 
     public static IReadOnlyCollection<StringEntry> All => Table.Values.ToArray();
 
@@ -122,7 +144,7 @@ public static class Strings
     /// The text of a key in a language. Ja and En come straight from the table. Qps is En run through <see cref="PseudoLocale"/>. Any other language is looked up in its translation
     /// file and falls back to En when the file has no usable text for the key (missing, stale or malformed); a key nobody registered shows as <c>[key]</c>.
     /// </summary>
-    public static string Get(string key, Language language) => Get(key, language, TranslationOverlay.Default);
+    public static string Get(string key, Language language) => Get(key, language, ActiveOverlay);
 
     internal static string Get(string key, Language language, TranslationOverlay overlay)
     {
@@ -148,13 +170,13 @@ public static class Strings
     /// <see cref="Get(string, Language)"/> does, so existing ja/en wording does not change. A language whose translation file has nothing usable answers with the English chain under the English rule.
     /// </summary>
     public static string GetPlural(string key, decimal count, Language? language = null) =>
-        GetPlural(key, count, language ?? Current, TranslationOverlay.Default);
+        GetPlural(key, count, language ?? Current, ActiveOverlay);
 
     /// <summary>
     /// <see cref="GetPlural(string, decimal, Language?)"/> with the placeholders filled. <c>{count}</c> is filled with the number (invariant text) unless the caller passes its own <c>count</c>.
     /// </summary>
     public static string FormatPlural(string key, decimal count, IReadOnlyDictionary<string, string>? args = null, Language? language = null) =>
-        FormatPlural(key, count, args, language ?? Current, TranslationOverlay.Default);
+        FormatPlural(key, count, args, language ?? Current, ActiveOverlay);
 
     internal static string FormatPlural(string key, decimal count, IReadOnlyDictionary<string, string>? args, Language language, TranslationOverlay overlay)
     {
@@ -320,8 +342,6 @@ internal static class CoreStrings
         new("core.status.error", "取得に失敗", "Failed"),
         new("core.status.gone", "終了済み", "Gone"),
         new("core.fake.notice", "サンプルデータで動作中（実測値ではありません）", "Running on sample data (not real measurements)"),
-        new("core.unit.percent", "%", "%"),
-        new("core.unit.bytesPerSec", "B/秒", "B/s"),
         // A refused --lang / MCP language is reported before any language is chosen, so this one sentence is deliberately the same, in both languages, in both columns.
         new("core.lang.notavailable", "'{tag}' is not available yet (この言語はまだ提供されていません); use {provided}", "'{tag}' is not available yet (この言語はまだ提供されていません); use {provided}"),
     ];

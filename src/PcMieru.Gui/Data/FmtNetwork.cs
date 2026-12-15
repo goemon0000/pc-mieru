@@ -42,8 +42,9 @@ internal static class NetworkUnits
 
 internal static partial class Fmt
 {
-    private static readonly string[] BitPrefixes = ["bps", "kbps", "Mbps", "Gbps", "Tbps"];
-    private static readonly string[] BytePrefixes = ["B/s", "kB/s", "MB/s", "GB/s", "TB/s"];
+    // Keys of the unit templates (core.unit.bitrate.* and core.unit.byterate.*), smallest first; index 2 is mega.
+    private static readonly string[] BitPrefixes = ["core.unit.bitrate.bps", "core.unit.bitrate.kbps", "core.unit.bitrate.mbps", "core.unit.bitrate.gbps", "core.unit.bitrate.tbps"];
+    private static readonly string[] BytePrefixes = ["core.unit.byterate.b", "core.unit.byterate.kb", "core.unit.byterate.mb", "core.unit.byterate.gb", "core.unit.byterate.tb"];
 
     /// <summary>
     /// A rate given in bytes per second, in the chosen unit. A negative or non-number rate counts as zero. Automatic units
@@ -86,7 +87,7 @@ internal static partial class Fmt
                 decimals = 0;
             }
 
-            return rounded.ToString("F" + decimals, CultureInfo.CurrentCulture) + " " + names[step];
+            return UnitText.With(names[step], rounded.ToString("F" + decimals, CultureInfo.CurrentCulture));
         }
     }
 
@@ -95,10 +96,10 @@ internal static partial class Fmt
         var rounded = Math.Round(mega, 2, MidpointRounding.AwayFromZero);
         if (rounded == 0 && mega > 0)
         {
-            return "<" + 0.01.ToString("F2", CultureInfo.CurrentCulture) + " " + name;
+            return UnitText.With(name, UnitText.LessThan(0.01.ToString("F2", CultureInfo.CurrentCulture)));
         }
 
-        return rounded.ToString("N2", CultureInfo.CurrentCulture) + " " + name;
+        return UnitText.With(name, rounded.ToString("N2", CultureInfo.CurrentCulture));
     }
 
     public static string NetRate(Value<double> value, NetworkUnit unit) =>

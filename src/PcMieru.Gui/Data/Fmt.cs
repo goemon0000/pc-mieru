@@ -2,7 +2,11 @@ using System.Globalization;
 
 namespace PcMieru.Gui;
 
-/// <summary>Display formatting. A value that was not collected is a dash, never a zero.</summary>
+/// <summary>
+/// Display formatting. A value that was not collected is a dash, never a zero.
+/// Culture policy (0.8.0, design memo 4.2): the NUMBER follows the OS region (<see cref="CultureInfo.CurrentCulture"/>: decimal mark, digit groups); the UNIT symbol and the pattern around
+/// it follow the display language (<see cref="UnitText"/>, the core.unit.* and core.fmt.* keys). Machine-readable output (reports, MCP JSON, CSV) never comes through here and stays invariant.
+/// </summary>
 internal static partial class Fmt
 {
     public const string Dash = "-";
@@ -11,14 +15,14 @@ internal static partial class Fmt
     internal static bool IsWindows10 { get; set; } = Environment.OSVersion.Version.Build < 22000;
 
     public static string Percent(Value<double> value) =>
-        value.TryGet(out var v) ? v.ToString("0.0", CultureInfo.CurrentCulture) + " %" : Dash;
+        value.TryGet(out var v) ? UnitText.With("core.unit.percent", v.ToString("0.0", CultureInfo.CurrentCulture)) : Dash;
 
     public static string Mhz(Value<double> value) =>
-        value.TryGet(out var v) ? v.ToString("0", CultureInfo.CurrentCulture) + " MHz" : Dash;
+        value.TryGet(out var v) ? UnitText.With("core.unit.mhz", v.ToString("0", CultureInfo.CurrentCulture)) : Dash;
 
     public static string Bytes(long bytes)
     {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        string[] units = ["core.unit.size.b", "core.unit.size.kb", "core.unit.size.mb", "core.unit.size.gb", "core.unit.size.tb"];
         double size = bytes;
         var unit = 0;
         while (size >= 1024 && unit < units.Length - 1)
@@ -28,8 +32,8 @@ internal static partial class Fmt
         }
 
         return unit == 0
-            ? bytes.ToString(CultureInfo.CurrentCulture) + " B"
-            : size.ToString(size >= 100 ? "0" : "0.0", CultureInfo.CurrentCulture) + " " + units[unit];
+            ? UnitText.With(units[0], bytes.ToString(CultureInfo.CurrentCulture))
+            : UnitText.With(units[unit], size.ToString(size >= 100 ? "0" : "0.0", CultureInfo.CurrentCulture));
     }
 
     public static string Bytes(Value<long> value) => value.TryGet(out var v) ? Bytes(v) : Dash;
@@ -42,19 +46,19 @@ internal static partial class Fmt
     {
         var megabytes = Math.Max(bytes, 0) / (1024.0 * 1024.0);
         return megabytes == 0
-            ? "0 MB"
-            : megabytes.ToString(megabytes >= 100 ? "N0" : "N1", CultureInfo.CurrentCulture) + " MB";
+            ? UnitText.With("core.unit.size.mb", "0")
+            : UnitText.With("core.unit.size.mb", megabytes.ToString(megabytes >= 100 ? "N0" : "N1", CultureInfo.CurrentCulture));
     }
 
     public static string Rate(Value<double> value) =>
-        value.TryGet(out var v) ? Bytes((long)Math.Max(0, v)) + "/s" : Dash;
+        value.TryGet(out var v) ? UnitText.PerSecond(Bytes((long)Math.Max(0, v))) : Dash;
 
     /// <summary>Read plus write. A dash only when neither side was collected.</summary>
     public static string Rate(Value<double> read, Value<double> write)
     {
         var haveRead = read.TryGet(out var r);
         var haveWrite = write.TryGet(out var w);
-        return haveRead || haveWrite ? Bytes((long)Math.Max(0, (haveRead ? r : 0) + (haveWrite ? w : 0))) + "/s" : Dash;
+        return haveRead || haveWrite ? UnitText.PerSecond(Bytes((long)Math.Max(0, (haveRead ? r : 0) + (haveWrite ? w : 0)))) : Dash;
     }
 
     public static string Uptime(long seconds)
@@ -73,7 +77,7 @@ internal static partial class Fmt
         var text = Strings.Format("gui.common.na.tip", new Dictionary<string, string> { ["status"] = Strings.Status(value.Status) });
         if (!string.IsNullOrWhiteSpace(value.Detail))
         {
-            text += " - " + value.Detail;
+            text = UnitText.WithDetail(text, value.Detail);
         }
 
         return string.IsNullOrWhiteSpace(value.Source)

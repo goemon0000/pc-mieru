@@ -12,7 +12,7 @@ internal sealed class PerformancePage : PageBase
     private const string PerCoreSetting = "perf.percore";
     private const int SeriesPerGraph = 2;
 
-    private static readonly Func<double, string> PercentAxis = v => v.ToString("0", System.Globalization.CultureInfo.CurrentCulture) + " %";
+    private static readonly Func<double, string> PercentAxis = v => UnitText.With("core.unit.percent", v.ToString("0", System.Globalization.CultureInfo.CurrentCulture));
     private static readonly Func<double, string> RateAxis = v => Fmt.Bytes((long)v) + "/s";
 
     private readonly SummaryListBox _list = new() { Name = "perfList", Dock = DockStyle.Left };
