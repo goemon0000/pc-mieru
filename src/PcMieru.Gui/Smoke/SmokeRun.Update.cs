@@ -462,7 +462,7 @@ internal static partial class SmokeRun
 
                 var buttons = UpdateButtonRules.Look(page);
                 var wrong = UpdateButtonRules.Problems(buttons);
-                Check($"update-buttons: the three buttons are all there, in order, on one line, and 更新 says why exactly when it is grey, {state} ({look})", wrong.Count == 0, string.Join("; ", wrong) + " / " + buttons.ApplyReason);
+                Check($"update-buttons: the three buttons are all there, in order, on one line, and 更新 says why exactly when it is grey, {state} ({look})", wrong.Count == 0, string.Join("; ", wrong) + " / " + buttons.ApplyReason + (wrong.Count == 0 ? string.Empty : $" / {buttons.Check} {buttons.Apply} {buttons.Notes}"));
                 if (!updateButtonsFirst.TryGetValue(look, out var first))
                 {
                     updateButtonsFirst[look] = first = buttons;

@@ -22,8 +22,23 @@ internal static class UpdateButtonRules
             page.UpdateApplyReasonText);
     }
 
-    private static Rectangle In(Control page, Control button) =>
-        new(page.PointToClient(button.Parent!.PointToScreen(button.Location)), button.Size);
+    /// <summary>
+    /// The button's rectangle in the page's own coordinates, by adding up the Location of each parent on the way up.
+    /// Not by mapping through the screen: on a runner with no interactive desktop the page has no window on screen and
+    /// PointToScreen/PointToClient give back the point unchanged, which put every button at the start of its own column.
+    /// </summary>
+    internal static Rectangle In(Control page, Control button)
+    {
+        var x = 0;
+        var y = 0;
+        for (var c = button; c is not null && !ReferenceEquals(c, page); c = c.Parent)
+        {
+            x += c.Left;
+            y += c.Top;
+        }
+
+        return new Rectangle(x, y, button.Width, button.Height);
+    }
 
     /// <summary>What is wrong with one state on its own; empty when it is right.</summary>
     internal static IReadOnlyList<string> Problems(Seen seen)

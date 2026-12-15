@@ -153,7 +153,7 @@ public sealed class UpdateButtonsFixedTests
     /// <summary>Where a button is (in the grid of the page, whatever the scroll), its state and the line under it.</summary>
     private sealed record Seen(string State, Rectangle Check, Rectangle Apply, Rectangle Notes, bool CheckVisible, bool ApplyVisible, bool NotesVisible, bool ApplyEnabled, string Reason, string Tip);
 
-    private static Rectangle InGrid(Control grid, Control button) => new(grid.PointToClient(button.Parent!.PointToScreen(button.Location)), button.Size);
+    private static Rectangle InGrid(Control grid, Control button) => UpdateButtonRules.In(grid, button);
 
     private static Seen Look(UpdateUiTests.PageRig rig, Form form, string state)
     {
