@@ -23,7 +23,6 @@ internal sealed class MainForm : Form
     /// <summary>The quiet line about a newer version (<see cref="GuiContext.UpdateNotice"/>): between the messages and the time of the last update, in the normal text colour (it is not a link and not an alarm).</summary>
     private readonly Label _notice = new() { AutoSize = false, AutoEllipsis = true, Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, Name = "updateNotice", Visible = false };
     private readonly Button _pause = new() { Name = "pauseButton", TabStop = true, UseVisualStyleBackColor = false };
-    private readonly ComboBox _interval = new() { Name = "intervalCombo", DropDownStyle = ComboBoxStyle.DropDownList, TabStop = true };
     private readonly Panel _controls = new() { Dock = DockStyle.Right, Name = "statusControls" };
     private readonly ToolTip _tips = new();
     private readonly PageBase?[] _pages = new PageBase?[PageCatalog.All.Count];
@@ -35,17 +34,14 @@ internal sealed class MainForm : Form
     private Action? _syncHandOffTimer;
 
     /// <summary>
-    /// The pause button and the interval box are the same height and centred in the bar. A docked combo box would stay at
-    /// its own (smaller) height at the top of the bar, next to a button as tall as the bar.
+    /// The pause button is centred in the bar at its own height (the interval is a setting and lives on the settings page only).
     /// </summary>
     private void PlaceStatusControls()
     {
-        var comboHeight = _interval.Height;
-        var buttonHeight = Math.Max(comboHeight, _pause.GetPreferredSize(Size.Empty).Height);
+        var buttonHeight = _pause.GetPreferredSize(Size.Empty).Height;
         var barHeight = _controls.ClientSize.Height;
         var right = _controls.ClientSize.Width - LogicalToDeviceUnits(12);
-        _interval.SetBounds(right - _interval.Width, Math.Max((barHeight - comboHeight) / 2, 0), _interval.Width, comboHeight);
-        _pause.SetBounds(_interval.Left - LogicalToDeviceUnits(8) - _pause.Width, Math.Max((barHeight - buttonHeight) / 2, 0), _pause.Width, buttonHeight);
+        _pause.SetBounds(right - _pause.Width, Math.Max((barHeight - buttonHeight) / 2, 0), _pause.Width, buttonHeight);
     }
 
     public MainForm(GuiContext context)
@@ -68,7 +64,6 @@ internal sealed class MainForm : Form
         _pause.Margin = Padding.Empty;
         SizeChrome();
         _controls.Controls.Add(_pause);
-        _controls.Controls.Add(_interval);
         _controls.Layout += (_, _) => PlaceStatusControls();
 
         // Dock order: the last control added is laid out first (outermost on its edge), so Fill goes in first.
@@ -82,13 +77,6 @@ internal sealed class MainForm : Form
         Controls.Add(_statusBar);
 
         _pause.Click += (_, _) => _context.SetPaused(!_context.Pump.Paused);
-        _interval.SelectedIndexChanged += (_, _) =>
-        {
-            if (!_rebuildingNav && _interval.SelectedIndex >= 0)
-            {
-                _context.SetInterval(GuiSettings.IntervalChoices[_interval.SelectedIndex]);
-            }
-        };
         _nav.SelectedIndexChanged += (_, _) =>
         {
             if (!_rebuildingNav)
@@ -138,8 +126,7 @@ internal sealed class MainForm : Form
         _statusBar.Height = Chrome(38);
         _updated.Width = Chrome(230);
         _pause.Width = Chrome(140);
-        _interval.Width = Chrome(120);
-        _controls.Width = LogicalToDeviceUnits(12 + 8) + _pause.Width + _interval.Width;
+        _controls.Width = LogicalToDeviceUnits(12) + _pause.Width;
     }
 
     private void OnTextSizeChanged()
@@ -172,6 +159,23 @@ internal sealed class MainForm : Form
     public PageBase? PageAt(int index) => _pages[index];
 
     public int SelectedNavIndex => _nav.SelectedIndex;
+
+    /// <summary>The status bar (smoke and tests walk it: it holds no control that sets the interval).</summary>
+    internal Control StatusBar => _statusBar;
+
+    /// <summary>
+    /// What the status bar says about the display, every text a person can read or hear there: the time of the last reading or the pause, the pause button (text, name for screen readers, tip) and the recording
+    /// indicator (text, tip). Not the two lines that carry other things: the messages of the pages (<c>statusText</c>) and the note about a newer version (<c>updateNotice</c>, which is about updating the app and says so).
+    /// </summary>
+    internal IReadOnlyList<string> FooterTexts() =>
+    [
+        _updated.Text,
+        _pause.Text,
+        _pause.AccessibleName ?? string.Empty,
+        _tips.GetToolTip(_pause) ?? string.Empty,
+        _recording.Text,
+        _tips.GetToolTip(_recording) ?? string.Empty,
+    ];
 
     /// <summary>The page with this id if it is currently instantiated. Smoke and tests use it.</summary>
     public PageBase? PageById(string id)
@@ -880,20 +884,6 @@ internal sealed class MainForm : Form
             OnSampled(latest);
         }
 
-        var index = Array.IndexOf(GuiSettings.IntervalChoices, _context.Pump.IntervalMs);
-        if (index >= 0 && _interval.SelectedIndex != index)
-        {
-            _rebuildingNav = true;
-            try
-            {
-                _interval.SelectedIndex = index;
-            }
-            finally
-            {
-                _rebuildingNav = false;
-            }
-        }
-
         _updated.ForeColor = paused ? _context.Theme.Palette.Accent : _context.Theme.Palette.Text;
     }
 
@@ -909,9 +899,7 @@ internal sealed class MainForm : Form
     {
         Text = Strings.Get("core.app.name") + (_context.Services.UsesFakeData ? " - " + Strings.Get("core.fake.notice") : string.Empty);
         _nav.AccessibleName = Strings.Get("gui.nav.label");
-        _interval.AccessibleName = Strings.Get("gui.interval.label");
         _pause.AccessibleName = Strings.Get("gui.pause.tip");
-        _tips.SetToolTip(_interval, Strings.Get("gui.interval.label"));
         _tips.SetToolTip(_pause, Strings.Get("gui.pause.tip"));
 
         var keep = _nav.SelectedIndex;
@@ -930,16 +918,6 @@ internal sealed class MainForm : Form
             {
                 _nav.SelectedIndex = keep;
             }
-
-            _interval.BeginUpdate();
-            _interval.Items.Clear();
-            foreach (var ms in GuiSettings.IntervalChoices)
-            {
-                _interval.Items.Add(Strings.Get("gui.interval." + ms));
-            }
-
-            _interval.EndUpdate();
-            _interval.SelectedIndex = Math.Max(Array.IndexOf(GuiSettings.IntervalChoices, _context.Pump.IntervalMs), 0);
         }
         finally
         {

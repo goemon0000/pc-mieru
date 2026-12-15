@@ -16,7 +16,7 @@ internal static class GuiStrings
         new("gui.nav.startup", "スタートアップ", "Start-up"),
         new("gui.nav.settings", "設定", "Settings"),
 
-        new("gui.status.updated", "更新 {time}", "Updated {time}"),
+        new("gui.status.updated", "表示 {time}", "Shown {time}"),
         new("gui.status.failed", "失敗しました: {error}", "Failed: {error}"),
         new("gui.fmt.uptime", "{days} 日 {time}", "{days} d {time}"),
     ];
