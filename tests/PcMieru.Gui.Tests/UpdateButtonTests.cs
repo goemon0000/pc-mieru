@@ -114,6 +114,68 @@ public sealed class UpdateButtonTests
     }
 
     [Fact]
+    public void A_new_press_clears_the_sentence_that_the_start_up_apply_or_the_helper_left()
+    {
+        Ui.Run(ui =>
+        {
+            var rig = new Rig();
+            rig.Found(ui);
+            rig.Fake.SetStatus(rig.Fake.ReadStatus() with { Staged = rig.Staged });
+            rig.Fake.RecordUserUpdateRefusal("Busy", rig.Staged.Version);
+            Assert.NotNull(rig.Fake.ReadStatus().LastUserUpdateRefusal);
+
+            var press = rig.Controller.ApplyNowAsync();
+            Assert.True(ui.Until(() => press.IsCompleted));
+
+            Assert.Null(rig.Fake.ReadStatus().LastUserUpdateRefusal);
+        });
+    }
+
+    [Fact]
+    public void A_reason_the_elevated_helper_left_in_memory_shows_like_a_remembered_sentence_and_goes_with_the_next_press_even_when_elevated()
+    {
+        Ui.Run(ui =>
+        {
+            var rig = new Rig();
+            rig.Found(ui);
+            var carry = new UpdateNowCarry();
+            rig.Controller.Carry = carry;
+            carry.Set(nameof(UpdateNowRefusal.ElevatedNoShell));
+
+            var shown = rig.Controller.Status().LastUserUpdateRefusal;
+
+            Assert.Equal(nameof(UpdateNowRefusal.ElevatedNoShell), shown?.Reason);
+            Assert.Null(shown?.Version);
+            Assert.Null(rig.Fake.ReadStatus().LastUserUpdateRefusal);
+
+            rig.Controller.IsElevated = () => true;
+            var press = rig.Controller.ApplyNowAsync();
+            Assert.True(ui.Until(() => press.IsCompleted));
+
+            Assert.Null(carry.Peek());
+            Assert.Null(rig.Controller.Status().LastUserUpdateRefusal);
+        });
+    }
+
+    [Fact]
+    public void A_sentence_on_disk_wins_over_the_one_in_memory_and_nothing_in_memory_changes_the_status()
+    {
+        Ui.Run(ui =>
+        {
+            var rig = new Rig();
+            rig.Found(ui);
+            var carry = new UpdateNowCarry();
+            rig.Controller.Carry = carry;
+            Assert.Null(rig.Controller.Status().LastUserUpdateRefusal);
+
+            carry.Set(nameof(UpdateNowRefusal.ElevatedNoShell));
+            rig.Fake.RecordUserUpdateRefusal("Busy", null);
+
+            Assert.Equal("Busy", rig.Controller.Status().LastUserUpdateRefusal?.Reason);
+        });
+    }
+
+    [Fact]
     public void Reports_from_the_worker_make_one_waiting_call_at_most_and_never_a_layout()
     {
         Ui.Run(ui =>

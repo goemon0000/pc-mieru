@@ -398,6 +398,12 @@ internal static partial class SmokeRun
                     return context.LastUpdate.Value;
                 }
 
+                // --- b2: the holders reader of an elevated window reads only the holders: no placement question (its answer is "elevated", which read as "read-only" and stopped every press) ---
+                var placementAsked = 0;
+                var elevatedReader = UpdateHandOff.HoldersReader("install", "gate", () => [], () => true, _ => { placementAsked++; return new Placement(PlacementKind.Elevated, "elevated"); }, _ => []);
+                var elevatedHolders = elevatedReader();
+                Check("update: an elevated window's holders reader asks no placement and reads the holders only", elevatedHolders == GateHolders.Clear && placementAsked == 0, elevatedHolders + ", placement asked " + placementAsked);
+
                 // --- c: updated (the note after a committed swap; this program is the new version) ---
                 var before = new AppVersion(running.Major, Math.Max(running.Minor - 1, 0), 0);
                 var committed = await ShowNote(InstallWithNote("committed", "committed", "none", before, running, blocked: false)).ConfigureAwait(true);

@@ -1,5 +1,6 @@
 using System.Globalization;
 using PcMieru.Update.Feed;
+using PcMieru.Update.Launch;
 
 namespace PcMieru.Gui;
 
@@ -212,6 +213,36 @@ internal static class UpdateStrings
             "gui.update.now.notready",
             "更新の準備ができていないため、始めませんでした。もう一度「更新」を押してください。",
             "Not started because the update is not ready. Press Update again."),
+
+        // The small window of the start-up apply and of the helper an elevated window starts (UpdateNowForm), and the sentences remembered when they did not update (UpdateText.UserRefusalText).
+        new(
+            "gui.update.state.startupapply",
+            "新しい版 {version} に入れ替えています…",
+            "Switching to version {version}…"),
+        new(
+            "gui.update.helper.waiting",
+            "管理者として開いている PCミエルが閉じるのを待っています…",
+            "Waiting for the PC Mieru that is open as administrator to close…"),
+        new(
+            "gui.update.helper.parentopen",
+            "管理者として開いている PCミエルが閉じきらなかったため、更新しませんでした。PCミエルを閉じてから、もう一度「更新」を押してください。",
+            "Not updated because the PC Mieru that is open as administrator did not close. Close it, then press Update again."),
+        new(
+            "gui.update.helper.mode",
+            "更新の確認が選ばれていないため、更新を始めませんでした。設定の「更新の確認」で選んでから、もう一度「更新」を押してください。",
+            "Not started because no update check is chosen. Choose one under Update check in Settings, then press Update again."),
+        new(
+            "gui.update.helper.nocandidate",
+            "新しい版を確かめられなかったため、更新を始めませんでした。しばらくしてから、もう一度「更新」を押してください。",
+            "Not started because a new version could not be confirmed. Wait a while and press Update again."),
+        new(
+            "gui.update.helper.stagefailed",
+            "新しい版をこのPCに用意できなかったため、更新を始めませんでした。しばらくしてから、もう一度「更新」を押してください。",
+            "Not started because the new version could not be prepared on this PC. Wait a while and press Update again."),
+        new(
+            "gui.update.helper.failed",
+            "更新を始める途中でうまくいかなかったため、更新しませんでした。PCミエルはこれまでの版のまま開きました。しばらくしてから、もう一度「更新」を押してください。",
+            "The update could not be started, so nothing was changed. PC Mieru opened as the version it was. Wait a while and press Update again."),
 
         // --- the quiet notice on the status bar ---
         new("gui.update.notice", "新しい版 {version} があります。内容は設定の「更新」で開けます。", "Version {version} is available. Open its notes under Updates in Settings."),
@@ -473,11 +504,37 @@ internal static class UpdateText
     /// <summary>The share done as a whole number between 0 and 100 (the size is always known once the first report came; 0 before).</summary>
     public static int Percent(long bytes, long total) => total <= 0 ? 0 : (int)Math.Clamp(bytes * 100 / total, 0, 100);
 
-    private static string Downloading(UpdateView view) => view.Total <= 0
+    internal static string Downloading(UpdateView view) => view.Total <= 0
         ? Strings.Format("gui.update.state.downloadingnosize", Fmt.Dict(("version", VersionOf(view))))
         : Strings.Format(
             "gui.update.state.downloading",
             Fmt.Dict(("version", VersionOf(view)), ("done", Megabytes(view.Bytes)), ("total", Megabytes(view.Total)), ("percent", Percent(view.Bytes, view.Total).ToString(CultureInfo.InvariantCulture))));
+
+    /// <summary>
+    /// The sentence for what the helper or the start-up apply remembered (<see cref="UserUpdateRefusal.Reason"/>): the name of an <see cref="UpdateNowRefusal"/> (the same sentence as the button's), of an
+    /// <see cref="ApplyRefusal"/> (the runner's own), or one of <see cref="UpdateNowReasons"/>; anything else is the general failure.
+    /// </summary>
+    public static string UserRefusalText(string reason)
+    {
+        if (Enum.TryParse<UpdateNowRefusal>(reason, out var now) && Enum.IsDefined(now) && now.ToString() == reason)
+        {
+            return NowRefusalText(now);
+        }
+
+        if (Enum.TryParse<ApplyRefusal>(reason, out var apply) && Enum.IsDefined(apply) && apply.ToString() == reason)
+        {
+            return Strings.Current == Language.Ja ? ApplyAnswer.Ja(apply) : ApplyAnswer.En(apply);
+        }
+
+        return reason switch
+        {
+            UpdateNowReasons.ParentOpen => Strings.Get("gui.update.helper.parentopen"),
+            UpdateNowReasons.Mode => Strings.Get("gui.update.helper.mode"),
+            UpdateNowReasons.NoCandidate => Strings.Get("gui.update.helper.nocandidate"),
+            UpdateNowReasons.StageFailed => Strings.Get("gui.update.helper.stagefailed"),
+            _ => Strings.Get("gui.update.helper.failed"),
+        };
+    }
 
     /// <summary>The sentence that says why the update button did not start; <see cref="UpdateNowRefusal.Permanent"/> is the one the hand-off already had.</summary>
     public static string NowRefusalText(UpdateNowRefusal refusal) =>

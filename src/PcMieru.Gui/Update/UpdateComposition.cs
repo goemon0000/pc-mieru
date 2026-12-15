@@ -45,6 +45,12 @@ internal static class UpdateComposition
         return new UpdateWiring(new UpdateController(service, settings, timers, () => PlacementOf(programFile), running), null);
     }
 
+    /// <summary>The real service for this install (what <see cref="Create"/> makes lazily), made at once, for the two entries that must act before a window exists (the start-up apply and the update helper). Null when this PC cannot say who it is or what version it is. Reads nothing but the gate file's id and blocked.json.</summary>
+    internal static UpdateService? CreateService(string versionText, string localFolder, string programFile) =>
+        AppVersion.TryParse(versionText, out var running) && InstallId.StateFolder(localFolder, programFile) is { } folder
+            ? new UpdateService(OptionsFor(running, folder, InstallGate.InstallFolderOf(programFile), localFolder))
+            : null;
+
     internal static UpdateServiceOptions OptionsFor(AppVersion running, string state, string install, string? localFolder = null) => new()
     {
         Running = running,
@@ -98,6 +104,8 @@ internal sealed class DeferredUpdateService(Func<IUpdateService> make, Func<Upda
     public UpdateAttemptLease? BeginHandOff(StagedUpdate stage, bool userPressed) => _inner.Value.BeginHandOff(stage, userPressed);
 
     public void MarkHandOffFailureShown(string attemptId) => _inner.Value.MarkHandOffFailureShown(attemptId);
+
+    public void RecordUserUpdateRefusal(string? reason, string? version) => _inner.Value.RecordUserUpdateRefusal(reason, version);
 }
 
 /// <summary>A service that cannot check (this PC cannot say who it is, or what version it is): it refuses with the reason and asks nobody.</summary>
@@ -185,6 +193,15 @@ internal sealed class FakeUpdateService(AppVersion running, TimeProvider? clock 
         lock (_gate)
         {
             return _status;
+        }
+    }
+
+    /// <summary>Remembers the sentence of a refused press as the real service does (a null reason clears it).</summary>
+    public void RecordUserUpdateRefusal(string? reason, string? version)
+    {
+        lock (_gate)
+        {
+            _status = _status with { LastUserUpdateRefusal = reason is null ? null : new UserUpdateRefusal(reason, version, _clock.GetUtcNow()) };
         }
     }
 

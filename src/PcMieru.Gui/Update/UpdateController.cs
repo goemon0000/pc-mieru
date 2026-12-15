@@ -204,13 +204,19 @@ internal sealed class UpdateController : IDisposable
     {
         try
         {
-            return _service.ReadStatus();
+            var status = _service.ReadStatus();
+            return status.LastUserUpdateRefusal is null && Carry.Peek() is { } carried
+                ? status with { LastUserUpdateRefusal = new UserUpdateRefusal(carried, null, _clock.GetUtcNow()) }
+                : status;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return UpdateStatus.Empty;
         }
     }
+
+    /// <summary>What the process that started this one left in memory for this window (the elevated helper that could not update says why); shown like a remembered refusal, gone with the next press of Update.</summary>
+    internal UpdateNowCarry Carry { get; set; } = UpdateNowCarry.Process;
 
     /// <summary>
     /// Whether an update could be put in place here, as the last probe saw it; null before the first probe ended. The probe writes a file, so it is not made on the UI
@@ -359,6 +365,7 @@ internal sealed class UpdateController : IDisposable
         {
             StageCancelled = false;
             NowRefusal = null;
+            ForgetRememberedRefusal();
             if (!IsElevated() && Status().Staged is null)
             {
                 // Nothing on this PC yet: what this run found earlier is staged without asking GitHub again; otherwise one check first. Either way it is ONE run, so the page goes
@@ -381,6 +388,26 @@ internal sealed class UpdateController : IDisposable
             {
                 Changed?.Invoke();
             }
+        }
+    }
+
+    /// <summary>
+    /// A new press replaces the sentence that the start-up apply or the helper left (<see cref="UserUpdateRefusal"/>): this press says its own. An elevated window writes nothing under L, so it leaves it
+    /// (the helper it starts overwrites or clears it itself).
+    /// </summary>
+    private void ForgetRememberedRefusal()
+    {
+        try
+        {
+            Carry.Clear();
+            if (!IsElevated() && Status().LastUserUpdateRefusal is not null)
+            {
+                _service.RecordUserUpdateRefusal(null, null);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Failed?.Invoke(ex);
         }
     }
 

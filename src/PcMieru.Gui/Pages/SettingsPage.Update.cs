@@ -288,10 +288,13 @@ internal sealed partial class SettingsPage
 
         // What the press of 更新 was told comes first (a sentence of its own, never a silence); then a deferral of the hand-off, a stage that failed, and the line of the state.
         var pressText = updates.NowRefusal is { } said ? UpdateText.NowRefusalText(said) : null;
-        _updateStatus.Text = pressText ?? updates.Deferral?.Text ?? (updates.StageRefusal is { } refusal
+
+        // What the start-up apply or the helper of an elevated window remembered (it ran before this window, so the press above cannot have said it); gone with the next press or the release it was for.
+        var rememberedText = status.LastUserUpdateRefusal is { } remembered ? UpdateText.UserRefusalText(remembered.Reason) : null;
+        _updateStatus.Text = pressText ?? updates.Deferral?.Text ?? rememberedText ?? (updates.StageRefusal is { } refusal
             ? Strings.Format("gui.update.stage.failed", Fmt.Dict(("reason", UpdateText.RefusalText(refusal))))
             : line.Text);
-        _updateStatus.SetTone(pressText is not null || updates.StageRefusal is not null ? CellTone.Warning : line.Tone);
+        _updateStatus.SetTone(pressText is not null || rememberedText is not null || updates.StageRefusal is not null ? CellTone.Warning : line.Tone);
         ShowDownload(view);
         var result = Context.LastUpdate.Value;
         var failure = updates.HandOffFailure;

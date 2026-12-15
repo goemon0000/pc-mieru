@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using PcMieru.Update.Feed;
 using PcMieru.Update.Launch;
+using PcMieru.Update.Transaction;
 
 namespace PcMieru.Gui;
 
@@ -193,6 +194,14 @@ internal sealed class UpdateHandOff(
 
             if (state.Elevated)
             {
+                // Before this window is closed for the helper: a holder of the install that the helper would refuse anyway (another PC Mieru, another program, a read-only install, or holders that cannot be read, which
+                // an elevated child of this one can be) is said here, and the window stays open. This window's own process and its own children are not holders (the same list as the idle timer's).
+                var heldByOthers = await Task.Run(holders).ConfigureAwait(true);
+                if (heldByOthers != GateHolders.Clear)
+                {
+                    return UpdateNowResult.Refuse(HoldersRefusal(heldByOthers));
+                }
+
                 var started = await (elevated ?? RefusingElevatedUpdateStarter.Instance).StartAsync(staged).ConfigureAwait(true);
                 return started.Started ? Closed() : started;
             }
@@ -238,13 +247,7 @@ internal sealed class UpdateHandOff(
 
             if (held != GateHolders.Clear)
             {
-                return UpdateNowResult.Refuse(held switch
-                {
-                    GateHolders.Pcmi => UpdateNowRefusal.Pcmi,
-                    GateHolders.Other => UpdateNowRefusal.Other,
-                    GateHolders.ReadOnly => UpdateNowRefusal.ReadOnly,
-                    _ => UpdateNowRefusal.Unknown,
-                });
+                return UpdateNowResult.Refuse(HoldersRefusal(held));
             }
 
             using var attempt = attempts?.BeginHandOff(staged, userPressed: true);
@@ -269,6 +272,35 @@ internal sealed class UpdateHandOff(
             _trying = false;
         }
     }
+
+    /// <summary>
+    /// The window's reader of who holds the install, built once from the facts about this process. It is the one the real window gives <see cref="UpdateHandOff"/> (and a test builds with fakes for the three outside
+    /// questions). A window that can swap asks <paramref name="placementOf"/> first (<see cref="InstallPlacement.Check(string)"/> writes a probe file into the install). An elevated window must NOT ask it: the answer is
+    /// "elevated" whatever the folder is, which would read as <see cref="GateHolders.ReadOnly"/> and stop every press, and an elevated process must not create a file in the install anyway. It only reads the holders (Restart Manager).
+    /// </summary>
+    internal static Func<GateHolders> HoldersReader(string install, string gateFile, Func<HashSet<int>> ownPids, Func<bool> isElevated, Func<string, Placement> placementOf, Func<string, IReadOnlyList<RestartManager.Holder>?> readGate) => () =>
+    {
+        if (!isElevated() && !placementOf(install).CanSwap)
+        {
+            return GateHolders.ReadOnly;
+        }
+
+        var own = ownPids();
+        own.Add(Environment.ProcessId);
+        return RestartManager.Classify(readGate(gateFile), own);
+    };
+
+    /// <summary>The real reader: this process's token, the real placement probe (normal window only) and the real Restart Manager.</summary>
+    internal static Func<GateHolders> RealHoldersReader(string install, string gateFile, Func<HashSet<int>> ownPids) =>
+        HoldersReader(install, gateFile, ownPids, ProcessElevation.IsElevated, InstallPlacement.Check, RestartManager.ReadHolders);
+
+    private static UpdateNowRefusal HoldersRefusal(GateHolders held) => held switch
+    {
+        GateHolders.Pcmi => UpdateNowRefusal.Pcmi,
+        GateHolders.Other => UpdateNowRefusal.Other,
+        GateHolders.ReadOnly => UpdateNowRefusal.ReadOnly,
+        _ => UpdateNowRefusal.Unknown,
+    };
 
     /// <summary>The runner (or the helper) accepted: close the window, and say so when it stayed open (the runner then waits for it up to its limit and starts nothing).</summary>
     private UpdateNowResult Closed()
