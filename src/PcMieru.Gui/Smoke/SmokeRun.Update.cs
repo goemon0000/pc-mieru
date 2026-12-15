@@ -157,6 +157,7 @@ internal static partial class SmokeRun
             var untilText = UpdateText.When(until, updates.Now);
             Check("update: a wait is said with the time until which nothing is asked, and the button is off with that time beside it", updates.Last is { Kind: UpdateCheckKind.Waiting } && settings.UpdateStatusText == Strings.Format("gui.update.state.waiting", Fmt.Dict(("time", untilText))) && settings.UpdateStatusTone == CellTone.Dim && !settings.UpdateCheckNowButton.Enabled && settings.UpdateCheckNowReasonText == Strings.Format("gui.update.reason.backoff", Fmt.Dict(("time", untilText))), settings.UpdateStatusText + " / " + settings.UpdateCheckNowReasonText);
             Check("update: a folder that cannot be written to says it will only notify and why", settings.UpdatePlacementText == UpdateText.PlacementText(new Placement(PlacementKind.ReadOnly, "sample")) && settings.UpdatePlacementTone == CellTone.Warning, settings.UpdatePlacementText);
+            Check("update-buttons: during a wait 更新 is grey and says until when nothing is checked, not to press 今すぐ確認", !settings.UpdateApplyButton.Enabled && settings.UpdateApplyReasonText == Strings.Format("gui.update.reason.backoff", Fmt.Dict(("time", untilText))), settings.UpdateApplyReasonText);
             await ShootUpdateSettings(settings, "backoff").ConfigureAwait(true);
 
             // --- Off: the button goes off, the feed is never asked again ---
@@ -230,7 +231,7 @@ internal static partial class SmokeRun
                 string Downloading() => Strings.Format("gui.update.state.downloading", Fmt.Dict(("version", found.ToString()), ("done", "4.0"), ("total", "10.0"), ("percent", "40")));
                 settings.UpdateApplyButton.PerformClick();
                 await Until(() => updates.Phase == UpdatePhase.Downloading && updates.Progress.Bytes == 4 * Megabyte, 4000).ConfigureAwait(true);
-                Check("update: 更新 shows the download with its size, a bar and 取り消し, and takes 更新 and 今すぐ確認 away", settings.UpdateStatusText == Downloading() && settings.UpdateProgressBar.Visible && settings.UpdateProgressBar.Fraction is { } share && Math.Abs(share - 0.4) < 0.001 && settings.UpdateCancelButton.Visible && settings.UpdateCancelButton.Enabled && !settings.UpdateApplyButton.Visible && !settings.UpdateCheckNowButton.Enabled && fake.LastStageIntent == StageIntent.UserPressed, settings.UpdateStatusText + ", intent " + fake.LastStageIntent);
+                Check("update: 更新 shows the download with its size, a bar and 取り消し, and greys 更新 and 今すぐ確認", settings.UpdateStatusText == Downloading() && settings.UpdateProgressBar.Visible && settings.UpdateProgressBar.Fraction is { } share && Math.Abs(share - 0.4) < 0.001 && settings.UpdateCancelButton.Visible && settings.UpdateCancelButton.Enabled && settings.UpdateApplyButton.Visible && !settings.UpdateApplyButton.Enabled && !settings.UpdateCheckNowButton.Enabled && fake.LastStageIntent == StageIntent.UserPressed, settings.UpdateStatusText + ", intent " + fake.LastStageIntent);
                 await ShootUpdateSettings(settings, "downloading", expectedStatus: Downloading).ConfigureAwait(true);
 
                 // --- 取り消し: back to the offer, with a sentence that is not an error ---
@@ -432,6 +433,9 @@ internal static partial class SmokeRun
             }
         }
 
+        /// <summary>Where the three buttons were the first time they were looked at in each look (the later states are compared with it).</summary>
+        private readonly Dictionary<string, UpdateButtonRules.Seen> updateButtonsFirst = new(StringComparer.Ordinal);
+
         /// <summary>
         /// The settings section of the update check in one state, in every look: its words, no cut-off text, the theme, and (with --shots) its picture.
         /// <paramref name="expectedStatus"/> and <paramref name="expectedResult"/> give the exact words the status line and the note about the last update must have in the
@@ -456,6 +460,16 @@ internal static partial class SmokeRun
                     Check($"update: the note about the last update is exactly the words of {state} in this language ({look})", page.UpdateResultText == expectedResult(), page.UpdateResultText + " / " + expectedResult());
                 }
 
+                var buttons = UpdateButtonRules.Look(page);
+                var wrong = UpdateButtonRules.Problems(buttons);
+                Check($"update-buttons: the three buttons are all there, in order, on one line, and 更新 says why exactly when it is grey, {state} ({look})", wrong.Count == 0, string.Join("; ", wrong) + " / " + buttons.ApplyReason);
+                if (!updateButtonsFirst.TryGetValue(look, out var first))
+                {
+                    updateButtonsFirst[look] = first = buttons;
+                }
+
+                var moved = UpdateButtonRules.Moved(first, buttons);
+                Check($"update-buttons: no button changes its Left or Width from the first state seen, {state} ({look})", moved.Count == 0, string.Join("; ", moved));
                 var clipped = SmokeClip.Clipped(form).Distinct().Take(6).ToList();
                 Check($"update: the settings section has no cut-off text, {state} ({look})", clipped.Count == 0, string.Join(" | ", clipped));
                 var off = SmokeTheme.Mismatches(form, context.Theme.Palette).Take(5).ToList();

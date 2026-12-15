@@ -1,0 +1,77 @@
+namespace PcMieru.Gui;
+
+/// <summary>
+/// The rules about the three buttons of the "Updates" section, written once for the smoke run (<c>update-buttons: ...</c>):
+/// 今すぐ確認, 更新 and 更新内容をブラウザーで開く are always on the page, left to right in that order on one line, none over another, and in a given look
+/// none of them changes its Left or Width from one state to the next; 更新 says why under it exactly when it is grey.
+/// </summary>
+internal static class UpdateButtonRules
+{
+    /// <summary>Where the buttons are (relative to the settings page, so scrolling does not count), and what 更新 says.</summary>
+    internal sealed record Seen(Rectangle Check, Rectangle Apply, Rectangle Notes, bool AllVisible, bool ApplyEnabled, string ApplyReason);
+
+    internal static Seen Look(SettingsPage page)
+    {
+        page.PerformLayout();
+        return new Seen(
+            In(page, page.UpdateCheckNowButton),
+            In(page, page.UpdateApplyButton),
+            In(page, page.UpdateNotesButton),
+            page.UpdateCheckNowButton.Visible && page.UpdateApplyButton.Visible && page.UpdateNotesButton.Visible,
+            page.UpdateApplyButton.Enabled,
+            page.UpdateApplyReasonText);
+    }
+
+    private static Rectangle In(Control page, Control button) =>
+        new(page.PointToClient(button.Parent!.PointToScreen(button.Location)), button.Size);
+
+    /// <summary>What is wrong with one state on its own; empty when it is right.</summary>
+    internal static IReadOnlyList<string> Problems(Seen seen)
+    {
+        var found = new List<string>();
+        if (!seen.AllVisible)
+        {
+            found.Add("a button is not visible");
+        }
+
+        if (seen.Check.IntersectsWith(seen.Apply) || seen.Apply.IntersectsWith(seen.Notes) || seen.Check.IntersectsWith(seen.Notes))
+        {
+            found.Add($"buttons overlap ({seen.Check} {seen.Apply} {seen.Notes})");
+        }
+
+        if (!(seen.Check.Right <= seen.Apply.Left && seen.Apply.Right <= seen.Notes.Left))
+        {
+            found.Add("the order is not 今すぐ確認, 更新, 更新内容");
+        }
+
+        if (seen.Check.Top != seen.Apply.Top || seen.Apply.Top != seen.Notes.Top)
+        {
+            found.Add("the buttons are not on one line");
+        }
+
+        if (seen.ApplyEnabled == (seen.ApplyReason.Length > 0))
+        {
+            found.Add(seen.ApplyEnabled ? "更新 is on and still says a reason" : "更新 is grey and says nothing");
+        }
+
+        return found;
+    }
+
+    /// <summary>What differs in this state from the first one seen in the same look: a button that moved left/right or changed its width.</summary>
+    internal static IReadOnlyList<string> Moved(Seen first, Seen now)
+    {
+        var found = new List<string>();
+        void Compare(string name, Rectangle was, Rectangle is_)
+        {
+            if (was.Left != is_.Left || was.Width != is_.Width)
+            {
+                found.Add($"{name} was at {was.Left}+{was.Width}, now at {is_.Left}+{is_.Width}");
+            }
+        }
+
+        Compare("今すぐ確認", first.Check, now.Check);
+        Compare("更新", first.Apply, now.Apply);
+        Compare("更新内容", first.Notes, now.Notes);
+        return found;
+    }
+}
