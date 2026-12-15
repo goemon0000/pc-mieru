@@ -383,7 +383,7 @@ internal sealed class OverviewPage : PageBase
             _disk.Commit(
                 Strings.Get("gui.overview.card.disk"),
                 Fmt.Percent(disk.ActivePercent),
-                Strings.Format("gui.overview.disk.sub", Fmt.Dict(("read", Fmt.Bytes((long)diskRead) + "/s"), ("write", Fmt.Bytes((long)diskWrite) + "/s"))),
+                DiskSub(diskRead, diskWrite),
                 diskOk && diskPercent >= HighPercent ? Strings.Get("gui.overview.high") : string.Empty,
                 diskOk && diskPercent >= HighPercent);
         }
@@ -408,6 +408,10 @@ internal sealed class OverviewPage : PageBase
     /// <summary>What a card says when its list is empty: the status word when the list could not be read ("none" would be a lie), else the usual text.</summary>
     private static string EmptyList(Value<int> state, string fallbackKey) =>
         ListStatus.ExplainsEmptyList(0, state) ? Strings.Status(state.Status) : Strings.Get(fallbackKey);
+
+    /// <summary>The sub line of the disk card: the read and write rates, each with the size unit and the "per second" pattern of the language.</summary>
+    internal static string DiskSub(double readBytesPerSecond, double writeBytesPerSecond) =>
+        Strings.Format("gui.overview.disk.sub", Fmt.Dict(("read", Fmt.BytesPerSecond((long)readBytesPerSecond)), ("write", Fmt.BytesPerSecond((long)writeBytesPerSecond))));
 
     private static string Join(string first, string? second) => string.IsNullOrEmpty(second) ? first : first + "\n" + second;
 

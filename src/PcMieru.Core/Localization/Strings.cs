@@ -58,7 +58,7 @@ public static class Strings
 
     public static Language Current { get; set; } = DefaultFromCulture();
 
-    /// <summary>The overlay a test installed for its own flow of execution (<see cref="UseOverlay"/>), null in the product.</summary>
+    /// <summary>The overlay a test installed for its own flow of execution (<see cref="UseOverlay"/>), null in the product. Ja, En and Qps never read it (the overloads take a null overlay and read this only for another language).</summary>
     private static readonly AsyncLocal<TranslationOverlay?> Scoped = new();
 
     private static TranslationOverlay ActiveOverlay => Scoped.Value ?? TranslationOverlay.Default;
@@ -144,9 +144,9 @@ public static class Strings
     /// The text of a key in a language. Ja and En come straight from the table. Qps is En run through <see cref="PseudoLocale"/>. Any other language is looked up in its translation
     /// file and falls back to En when the file has no usable text for the key (missing, stale or malformed); a key nobody registered shows as <c>[key]</c>.
     /// </summary>
-    public static string Get(string key, Language language) => Get(key, language, ActiveOverlay);
+    public static string Get(string key, Language language) => Get(key, language, null);
 
-    internal static string Get(string key, Language language, TranslationOverlay overlay)
+    internal static string Get(string key, Language language, TranslationOverlay? overlay)
     {
         if (!Table.TryGetValue(key, out var entry))
         {
@@ -158,7 +158,7 @@ public static class Strings
             Language.Ja => entry.Ja,
             Language.En => entry.En,
             Language.Qps => Pseudo(entry.En),
-            _ => overlay.TryGet(language, key, entry.En, isVariant: false, out var translated) ? translated : entry.En,
+            _ => (overlay ?? ActiveOverlay).TryGet(language, key, entry.En, isVariant: false, out var translated) ? translated : entry.En,
         };
     }
 
@@ -170,15 +170,15 @@ public static class Strings
     /// <see cref="Get(string, Language)"/> does, so existing ja/en wording does not change. A language whose translation file has nothing usable answers with the English chain under the English rule.
     /// </summary>
     public static string GetPlural(string key, decimal count, Language? language = null) =>
-        GetPlural(key, count, language ?? Current, ActiveOverlay);
+        GetPlural(key, count, language ?? Current, null);
 
     /// <summary>
     /// <see cref="GetPlural(string, decimal, Language?)"/> with the placeholders filled. <c>{count}</c> is filled with the number (invariant text) unless the caller passes its own <c>count</c>.
     /// </summary>
     public static string FormatPlural(string key, decimal count, IReadOnlyDictionary<string, string>? args = null, Language? language = null) =>
-        FormatPlural(key, count, args, language ?? Current, ActiveOverlay);
+        FormatPlural(key, count, args, language ?? Current, null);
 
-    internal static string FormatPlural(string key, decimal count, IReadOnlyDictionary<string, string>? args, Language language, TranslationOverlay overlay)
+    internal static string FormatPlural(string key, decimal count, IReadOnlyDictionary<string, string>? args, Language language, TranslationOverlay? overlay)
     {
         var text = GetPlural(key, count, language, overlay);
         if (text.IndexOf('{') < 0)
@@ -199,7 +199,7 @@ public static class Strings
         return Substitute(text, merged);
     }
 
-    internal static string GetPlural(string key, decimal count, Language language, TranslationOverlay overlay)
+    internal static string GetPlural(string key, decimal count, Language language, TranslationOverlay? overlay)
     {
         switch (language)
         {
@@ -212,6 +212,7 @@ public static class Strings
         }
 
         var category = PluralRules.Category(language, count);
+        overlay ??= ActiveOverlay;
         foreach (var candidate in PluralRules.Candidates(key, category))
         {
             var english = EnglishOfForm(key, candidate);

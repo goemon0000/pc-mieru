@@ -270,8 +270,8 @@ internal static class PerfMetrics
                 }
 
                 lines.Add(Line("gui.perf.s.active", disk.ActivePercent, v => UnitText.With("core.unit.percent", v.ToString("0.0", CultureInfo.CurrentCulture))));
-                lines.Add(Line("gui.perf.s.read", disk.ReadBytesPerSec, v => Fmt.Bytes((long)Math.Max(0, v)) + "/s"));
-                lines.Add(Line("gui.perf.s.write", disk.WriteBytesPerSec, v => Fmt.Bytes((long)Math.Max(0, v)) + "/s"));
+                lines.Add(Line("gui.perf.s.read", disk.ReadBytesPerSec, v => Fmt.BytesPerSecond((long)Math.Max(0, v))));
+                lines.Add(Line("gui.perf.s.write", disk.WriteBytesPerSec, v => Fmt.BytesPerSecond((long)Math.Max(0, v))));
                 lines.Add(Line("gui.perf.s.response", disk.ResponseTimeMs, v => UnitText.With("core.unit.ms", v.ToString("0.0", CultureInfo.CurrentCulture))));
                 break;
             default:

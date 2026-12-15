@@ -29,6 +29,8 @@ public class UnitFormatTests
         ("rate", Fmt.Rate(Value.Ok(1024.0, "t")), "1.0 KB/s"),
         ("rate negative", Fmt.Rate(Value.Ok(-5.0, "t")), "0 B/s"),
         ("rate sum", Fmt.Rate(Value.Ok(1024.0, "t"), Value.Ok(2048.0, "t")), "3.0 KB/s"),
+        ("bytes per second", Fmt.BytesPerSecond(1536), "1.5 KB/s"),
+        ("performance axis", PerformancePage.RateAxisText(1536.7), "1.5 KB/s"),
         ("net auto bits", Fmt.NetRate(5_000_000, NetworkUnit.AutoBits), "40.0 Mbps"),
         ("net auto bits zero", Fmt.NetRate(0, NetworkUnit.AutoBits), "0 bps"),
         ("net auto bits mega", Fmt.NetRate(125_000, NetworkUnit.AutoBits), "1.00 Mbps"),
@@ -99,6 +101,60 @@ public class UnitFormatTests
     {
         using var _ = Harness.Locale(language);
         Assert.Equal(expected, Fmt.MissingTip(Value.Denied<double>(string.Empty, "reason")));
+    }
+
+    [Theory]
+    [InlineData(Language.Ja, "読み取り 1.0 KB/s\n書き込み 2.0 MB/s")]
+    [InlineData(Language.En, "Read 1.0 KB/s\nWrite 2.0 MB/s")]
+    public void The_disk_card_of_the_overview_writes_its_rates_as_it_always_did(Language language, string expected)
+    {
+        using var _ = Harness.Locale(language);
+        Assert.Equal(expected, OverviewPage.DiskSub(1024, 2.0 * 1024 * 1024));
+    }
+
+    [Theory]
+    [InlineData(Language.Ja, "1.5 KB/s", "2.0 MB/s")]
+    [InlineData(Language.En, "1.5 KB/s", "2.0 MB/s")]
+    public async Task The_disk_read_and_write_lines_of_the_performance_page_write_their_rates_as_they_always_did(Language language, string read, string write)
+    {
+        using var _ = Harness.Locale(language);
+        var (readLine, writeLine) = await DiskRateLinesAsync();
+        Assert.Equal(read, readLine);
+        Assert.Equal(write, writeLine);
+    }
+
+    [Fact]
+    public async Task A_language_that_writes_per_second_differently_changes_every_rate_on_the_screens()
+    {
+        using var overlay = Strings.UseOverlay(German());
+        using var _ = Harness.Locale(Language.De);
+        var (readLine, writeLine) = await DiskRateLinesAsync();
+        Assert.Equal("1.5 KiB pro Sek", readLine);
+        Assert.Equal("2.0 MiB pro Sek", writeLine);
+        Assert.Equal("1.5 KiB pro Sek", PerformancePage.RateAxisText(1536.7));
+        Assert.Equal("Read 1.0 KiB pro Sek\nWrite 2.0 MiB pro Sek", OverviewPage.DiskSub(1024, 2.0 * 1024 * 1024));
+    }
+
+    [Fact]
+    public async Task A_per_second_pattern_written_with_a_word_is_followed_by_all_three_places()
+    {
+        var words = Overlay(Language.De, new Dictionary<string, string> { ["core.fmt.perSec"] = "{value}/Sekunde" });
+        using var scope = Strings.UseOverlay(words);
+        using var _ = Harness.Locale(Language.De);
+        var (readLine, writeLine) = await DiskRateLinesAsync();
+        Assert.Equal("1.5 KB/Sekunde", readLine);
+        Assert.Equal("2.0 MB/Sekunde", writeLine);
+        Assert.Equal("1.5 KB/Sekunde", PerformancePage.RateAxisText(1536.7));
+        Assert.Contains("1.0 KB/Sekunde", OverviewPage.DiskSub(1024, 2.0 * 1024 * 1024), StringComparison.Ordinal);
+    }
+
+    private static async Task<(string Read, string Write)> DiskRateLinesAsync()
+    {
+        var snapshot = await Harness.FakeSnapshotAsync();
+        var disk = snapshot.System.Disks[0] with { ReadBytesPerSec = Value.Ok(1536.0, "t"), WriteBytesPerSec = Value.Ok(2.0 * 1024 * 1024, "t") };
+        var changed = snapshot with { System = snapshot.System with { Disks = [disk] } };
+        var lines = PerfMetrics.Stats(new PerfPanel(PerfKind.Disk, disk.Id, disk.Name), changed, PerfFacts.Empty);
+        return (lines.Single(l => l.Label == Strings.Get("gui.perf.s.read")).Value, lines.Single(l => l.Label == Strings.Get("gui.perf.s.write")).Value);
     }
 
     [Fact]

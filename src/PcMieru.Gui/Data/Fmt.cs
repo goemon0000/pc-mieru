@@ -36,6 +36,9 @@ internal static partial class Fmt
             : UnitText.With(units[unit], size.ToString(size >= 100 ? "0" : "0.0", CultureInfo.CurrentCulture));
     }
 
+    /// <summary>"12.5 MB/s" from a whole number of bytes per second (the size text and the "/s" pattern both follow the language).</summary>
+    public static string BytesPerSecond(long bytes) => UnitText.PerSecond(Bytes(bytes));
+
     public static string Bytes(Value<long> value) => value.TryGet(out var v) ? Bytes(v) : Dash;
 
     /// <summary>

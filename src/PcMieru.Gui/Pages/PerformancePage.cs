@@ -13,7 +13,10 @@ internal sealed class PerformancePage : PageBase
     private const int SeriesPerGraph = 2;
 
     private static readonly Func<double, string> PercentAxis = v => UnitText.With("core.unit.percent", v.ToString("0", System.Globalization.CultureInfo.CurrentCulture));
-    private static readonly Func<double, string> RateAxis = v => Fmt.Bytes((long)v) + "/s";
+    private static readonly Func<double, string> RateAxis = RateAxisText;
+
+    /// <summary>The label of a bytes-per-second axis tick ("1.5 MB/s"); unit and pattern follow the language.</summary>
+    internal static string RateAxisText(double bytesPerSecond) => Fmt.BytesPerSecond((long)bytesPerSecond);
 
     private readonly SummaryListBox _list = new() { Name = "perfList", Dock = DockStyle.Left };
     private readonly SectionLabel _heading = new() { Name = "perfHeading" };
