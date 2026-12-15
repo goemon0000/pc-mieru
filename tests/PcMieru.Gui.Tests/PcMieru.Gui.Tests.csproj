@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <Compile Include="../Shared/BoundedProcess.cs" Link="Shared/BoundedProcess.cs" />
+    <Compile Include="../Shared/LanguageSweep.cs" Link="Shared/LanguageSweep.cs" />
+    <Compile Include="../Shared/RedactionCases.cs" Link="Shared/RedactionCases.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -51,7 +51,7 @@ internal sealed class ImportDialogWindow : Window
             stack.Children.Add(new TextBlock { Text = header, TextWrapping = TextWrapping.Wrap, Foreground = Sub, Margin = new Thickness(0, 12, 0, 4) });
             foreach (var field in model.List)
             {
-                stack.Children.Add(new TextBlock { Text = "・" + field, TextWrapping = TextWrapping.Wrap, Foreground = Text, Margin = new Thickness(10, 0, 0, 0) });
+                stack.Children.Add(new TextBlock { Text = "・" + field, TextWrapping = TextWrapping.Wrap, Foreground = Text, Margin = new Thickness(10, 0, 0, 0) }); // i18n-ok: symbol
             }
         }
 

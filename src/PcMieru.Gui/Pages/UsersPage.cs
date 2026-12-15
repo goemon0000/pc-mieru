@@ -353,7 +353,7 @@ internal sealed class UsersPage : PageBase
                 UserColumn => new GridCell(p.Name) { Indent = 1 },
                 // A process row's number is its PID, not a session: say so, or it reads as a session number under that heading.
                 SessionColumn => new GridCell(Strings.Format("gui.users.pid", Fmt.Dict(("pid", p.Key.Pid.ToString(CultureInfo.CurrentCulture)))), CellTone.Dim),
-                CpuColumn => p.CpuPercent.TryGet(out var cpu) ? new GridCell(cpu.ToString("0.0", CultureInfo.CurrentCulture) + " %") : new GridCell(Fmt.Dash, CellTone.Dim),
+                CpuColumn => p.CpuPercent.TryGet(out var cpu) ? new GridCell(UnitText.With("core.unit.percent", cpu.ToString("0.0", CultureInfo.CurrentCulture))) : new GridCell(Fmt.Dash, CellTone.Dim),
                 MemoryColumn => new GridCell(Fmt.Bytes(p.PrivateWorkingSetBytes)),
                 _ => new GridCell(string.Empty),
             };
@@ -372,7 +372,7 @@ internal sealed class UsersPage : PageBase
             StateColumn => new GridCell(Strings.Get(r.Session.UserName.Length == 0 ? "gui.users.state.system" : StateKey(r.Session.State)), r.Session.State == SessionConnectState.Active ? CellTone.Normal : CellTone.Dim),
             CpuColumn => !r.Visible
                 ? new GridCell(Fmt.Dash, CellTone.Dim)
-                : new GridCell(r.Cpu.ToString("0.0", CultureInfo.CurrentCulture) + " %" + (r.CpuPartial ? " *" : string.Empty), r.Cpu >= 50 ? CellTone.Accent : CellTone.Normal),
+                : new GridCell(UnitText.With("core.unit.percent", r.Cpu.ToString("0.0", CultureInfo.CurrentCulture)) + (r.CpuPartial ? " *" : string.Empty), r.Cpu >= 50 ? CellTone.Accent : CellTone.Normal),
             MemoryColumn => r.Visible ? new GridCell(Fmt.Bytes(r.MemoryBytes)) : new GridCell(Fmt.Dash, CellTone.Dim),
             CountColumn => r.Visible ? new GridCell(r.ProcessCount.ToString(CultureInfo.CurrentCulture)) : new GridCell(Fmt.Dash, CellTone.Dim),
             _ => default,

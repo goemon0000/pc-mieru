@@ -5,6 +5,7 @@ using System.Text.Json;
 using PcMieru.Core.Hardware.Collectors;
 using PcMieru.Core.Hardware.Model;
 using PcMieru.Core.Hardware.Sensors;
+using PcMieru.Core.Reporting;
 
 namespace PcMieru.Core.Hardware.Share;
 
@@ -104,7 +105,7 @@ public static class PartsShare
     public static PartsDocument Build(HardwareInfo info, string appVersion, bool includeUsb)
     {
         var formFactor = FormFactorOf(info);
-        return new PartsDocument(
+        var document = new PartsDocument(
             "PCMieru " + (Clean(appVersion) ?? "0.0.0"),
             Cpus(info),
             Board(info),
@@ -113,6 +114,49 @@ public static class PartsShare
             Storage(info),
             Displays(info),
             includeUsb ? Usb(info) : null);
+        return Scrub(document, SerialMatcher.FromTree(PcMieruJson.ToNode(info)));
+    }
+
+    /// <summary>
+    /// A model name that an OEM filled with the machine's serial number is hidden here by the same field entry the report, the MCP detail and
+    /// the GUI copy use (<see cref="SerialMatcher.ScrubField(string, string, string)"/>), with the paths the report gives these fields.
+    /// A text that is hidden whole is left out ("not known means left out"); a text that only has a serial cut out of it keeps the placeholder in that place.
+    /// </summary>
+    private static PartsDocument Scrub(PartsDocument document, SerialMatcher serials)
+    {
+        if (serials.IsEmpty)
+        {
+            return document;
+        }
+
+        string? Field(string path, string? text)
+        {
+            if (text is null)
+            {
+                return null;
+            }
+
+            var scrubbed = serials.ScrubField(path, text, SimpleRedactor.Placeholder);
+            return scrubbed == SimpleRedactor.Placeholder ? null : scrubbed;
+        }
+
+        var scrubbedBoard = document.Board is { } board
+            ? board with { Manufacturer = Field("board.manufacturer", board.Manufacturer), Product = Field("board.product", board.Product) }
+            : null;
+        if (scrubbedBoard is { Manufacturer: null, Product: null })
+        {
+            scrubbedBoard = null;
+        }
+
+        return document with
+        {
+            Cpu = document.Cpu.Select(c => c with { Name = Field("cpu.name", c.Name), Vendor = Field("cpu.vendor", c.Vendor) }).ToList(),
+            Board = scrubbedBoard,
+            Memory = document.Memory.Select(m => m with { Manufacturer = Field("memory.manufacturer", m.Manufacturer), PartNumber = Field("memory.partNumber", m.PartNumber) }).ToList(),
+            Gpus = document.Gpus.Select(g => g with { Name = Field("gpu.name", g.Name) }).ToList(),
+            Storage = document.Storage.Select(d => d with { Model = Field("storage.model", d.Model) }).ToList(),
+            Displays = document.Displays.Select(d => d with { EdidModel = Field("displays.model", d.EdidModel) }).ToList(),
+        };
     }
 
     /// <summary>

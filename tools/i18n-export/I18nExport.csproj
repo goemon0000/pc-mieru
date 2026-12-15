@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The translation tooling (docs/i18n): export what a language still needs, import what a translator sends back, validate the files of src/PcMieru.Core/Localization/i18n.
+       A tool of the build, never part of the shipped folder. It reads the real string tables (the same assemblies the app loads) and calls the app's own functions for the
+       source hash, the English of a plural form and the placeholder rules, so it cannot judge differently from the app. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>PcMieru.I18nExport</RootNamespace>
+    <AssemblyName>i18n-export</AssemblyName>
+  </PropertyGroup>
+
+  <!-- Every project that has a StringEntry table must be here and its AssemblyName in SourceCatalog.AssemblyNames (a test compares both with src). PcMieru.Party (and Party.Core), Helper, Swap, NetMeter, SensorHost have none. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PcMieru.Core\PcMieru.Core.csproj" />
+    <ProjectReference Include="..\..\src\PcMieru.Checks\PcMieru.Checks.csproj" />
+    <ProjectReference Include="..\..\src\PcMieru.Cli\PcMieru.Cli.csproj" />
+    <ProjectReference Include="..\..\src\PcMieru.Gui\PcMieru.Gui.csproj" />
+    <ProjectReference Include="..\..\src\PcMieru.Update\PcMieru.Update.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -120,7 +120,7 @@ public sealed class ReportBuilder : IReportBuilder
         // The board name is printed in the Markdown too, and an OEM can write the machine's serial number there. A serial with a digit is cut out
         // of the text afterwards; one of letters only is hidden here when it is the whole product (the JSON pass does the same).
         if (hardware is not null && hardware.Board.TryGet(out var board) && board.Product.TryGet(out var product)
-            && SerialMatcher.FromTree(PcMieruJson.ToNode(document)).IsWholeValue(product))
+            && SerialMatcher.FromTree(PcMieruJson.ToNode(document)).IsWholeValueAt("board.product", product))
         {
             hardware = hardware with
             {

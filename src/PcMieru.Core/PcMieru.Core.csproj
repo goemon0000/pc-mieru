@@ -11,11 +11,18 @@
     <ProjectReference Include="..\PcMieru.Wire\PcMieru.Wire.csproj" />
   </ItemGroup>
 
+  <!-- Translations of the languages that are not in the C# string table (Localization/Strings.cs): one UTF-8 JSON per language, read by TranslationOverlay. Empty stubs until the language ships. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\i18n\*.json" LogicalName="PcMieru.Core.i18n.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="PcMieru.Core.Tests" />
     <InternalsVisibleTo Include="PcMieru.Gui.Tests" />
     <InternalsVisibleTo Include="PcMieru.Cli.Tests" />
     <InternalsVisibleTo Include="PcMieru.Checks.Tests" />
+    <!-- The tests of tools/i18n-export drive the plural lookup (Strings.GetPlural with an overlay of their own) after the tool wrote a translation file. -->
+    <InternalsVisibleTo Include="PcMieru.I18nExport.Tests" />
     <!-- The real-machine trial of the GPU load (tests/PcMieru.GpuTrial.Tests, outside the solution) reads the one NVML binding, DESIGN-D 6. -->
     <InternalsVisibleTo Include="PcMieru.GpuTrial.Tests" />
     <!-- The CPU check (Checks/Load) reads the logical-processor map and opens its own PDH session, both internal read-only pieces here. -->

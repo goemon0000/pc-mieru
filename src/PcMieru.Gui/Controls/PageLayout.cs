@@ -114,6 +114,47 @@ internal static class PageLayout
         private int MinimumHeight() => Math.Max(_pad * 8 / 3, Font.Height + (_pad * 7 / 12) + (_pad * 2 / 3));
     }
 
+    /// <summary>
+    /// A text line of a fixed height (the intro under a bar) that grows when its text wraps onto more lines than that height holds: a longer text (another language) or a narrower window no
+    /// longer cuts the last line off. Never shorter than <paramref name="logicalMinimumHeight"/> (in 96-dpi pixels, turned into the pixels of the window's DPI at each fit, as the page's own
+    /// <c>Px</c> does), so a text that fits is laid out exactly as before, and a window that moves to another DPI keeps the scaling WinForms gave the label.
+    /// </summary>
+    public static void GrowToFit(Label label, int logicalMinimumHeight)
+    {
+        var fitting = false;
+        void Fit()
+        {
+            if (fitting || label.IsDisposed || label.Width <= 0 || label.Text.Length == 0)
+            {
+                return;
+            }
+
+            // The wrapped height depends on the width only (never on the height), so setting the height cannot start a loop.
+            var minimum = (int)Math.Round(logicalMinimumHeight * (label.FindForm()?.DeviceDpi ?? label.DeviceDpi) / 96.0);
+            var wanted = Math.Max(minimum, label.GetPreferredSize(new Size(label.Width, 0)).Height);
+            if (wanted == label.Height)
+            {
+                return;
+            }
+
+            fitting = true;
+            try
+            {
+                label.Height = wanted;
+            }
+            finally
+            {
+                fitting = false;
+            }
+        }
+
+        label.TextChanged += (_, _) => Fit();
+        label.SizeChanged += (_, _) => Fit();
+        label.FontChanged += (_, _) => Fit();
+        // After the label has been scaled for the new DPI (before it, the height is still the old one).
+        label.DpiChangedAfterParent += (_, _) => Fit();
+    }
+
     /// <summary>Common settings of a simple virtual list.</summary>
     public static void Prepare(GridView grid, string accessibleName, params (string Text, int Width, HorizontalAlignment Align)[] columns)
     {

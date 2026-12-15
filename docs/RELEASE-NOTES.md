@@ -4,6 +4,86 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.0
+
+0.7.9 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。多くの言語に対応するための下準備と、伏せ字（Redactor）の穴をふさぐ変更の版です。
+
+**報告書・MCP・GUI のコピーを、同じ伏せ字の仕組みに通すようにしました。** 0.7.9 では、文字だけのシリアルの伏せが JSON と Markdown の報告書に限られていました。
+
+- 報告書（`pcmi report`）、MCP の詳細（`get_hardware_details`）、GUI の「コピー」の 3 つの出力が、1 つの Redactor を通ります。3 つを同じ入力で比べる試験（共通の事例表 `RedactionCases`）を足しました。
+- MCP の `get_hardware` は、追加のカテゴリを読むときに、そのページ自身が読んだ SMBIOS の写しからシリアルを取って突き合わせます。この追加の読み取りには 8 秒の上限があり、時間切れや失敗のときは、そのページの文字列の値をすべて `<redacted>` にします（伏せる側に倒します）。最初の 1 回の呼び出しが 60〜90 ミリ秒ほど長くなります（手元の測定）。
+- `--no-redact` を付けたときは、これまでどおり伏せません。
+- MCP のエラーの文面は、例外の型の名前だけになりました（例外の中身の文字列は出しません）。
+- MCP の言語の入力を、前後の空白・大文字小文字・`pt_br` の書き方まで受け付けるようにしました（` ja `、`JA`、`pt_br`）。拒否するときの文面も変わりました（「ja か en」「16 文字より長い」）。
+- `docs/REDACTION.md` を、この仕組みに合わせて書き直しました。
+
+**多言語対応の下準備をしました。**
+
+- 画面・CLI・MCP の文字列を、言語ごとの資源表（`i18n/<言語>.json`、キー → 訳と原文の版）から引く仕組みにしました。引き順は、選んだ言語 → 英語 → `[キー]` です。複数形は CLDR の形（`キー#one|few|many|other`）に対応します。
+- 言語は 11 個を定義済みで、提供しているのは日本語と英語だけです。`--lang` と MCP の言語指定に、提供していない言語を渡すと断ります（CLI は終了コード 2）。言語を選ぶ画面の下地も入れましたが、選べるのは日本語と英語です。
+- 単位と日付・時刻の書式を、資源表のキーにしました。数字の書き方は OS の地域設定、単位と書式の型は表示する言語に従います。報告書・MCP の JSON・CLI の `--json` のような機械向けの出力は、言語や地域によらず固定です。
+- 擬似ロケール `qps`（文字を約 40% 長くし、アクセント付きにしたもの）を足しました。これで画面を開き、100% と 150% の DPI で文字が切れる箇所を数える試験（切れる箇所の一覧が増えると赤）と、フォントに無い文字の試験を足しました。
+- 文字列を資源表の外に直接書くと赤になる番人（I18nGuard）と、単位の直書きが増えると赤になる番人を足しました。番人は、今ある直書きを上限として登録してあり、増えると赤、直して減ったのに表が古いままでも赤になります。
+- 翻訳の取り出し・取り込み・検査をする道具（`tools/i18n-export`）と、翻訳の手引き（`docs/i18n/` の GLOSSARY・INSTRUCTIONS・PLURALS）を足しました。取り込む前に、`{count}` などの差し込み、括弧の対応、制御文字・向きを変える文字、16 MB の上限、`_lang` の食い違いを検査します。
+- 画面の組み方の変更として、ページの最小の高さを DPI に合わせて決める処理（`PageLayout.GrowToFit`）、設定ページの幅の調整、一覧の DPI 変更時の再配置を入れました。
+
+**確かめていないこと・限界**
+
+伏せ字（REDACT4）
+
+- 組み立て用のコードの出力（construct-code）は、突き合わせの対象にしていません。
+- 部品の共有（PartsShare）の見た目には限りがあります。
+- 読み取りに応じない機器は、8 秒の上限まで残ることがあります。
+
+言語の下準備（実際の翻訳はまだ入っていません。同梱の `i18n/*.json` は空の枠です）
+
+- 翻訳の道具の限りが残っています。`export --out` が別の言語のファイルを上書きできること。見えない文字の検査が U+061C、C1 制御文字、DEL、U+2028・U+2029、U+FEFF を取りこぼすこと。`_lang` の比較が言語タグの正規化を通らないこと。`cli.help.globals` の `--lang ja|en` の値が訳されても通ること。手で編集して見えない文字を入れても、アプリは表示すること（検査を通す運用が前提です）。次の版（翻訳に入る前）で直す予定です。
+- 画面の切れの検査は、手元の 100% と 150% の DPI での擬似ロケールだけです。実機・ほかの DPI・実際の CJK フォントでの表示は確かめていません。DPI が変わった後の一覧の再配置の経路は、試験で通していません。名前のない性能の表示（性能ページの文字）は、時計の揺れで切れ方の数え方がずれることがあります。150% で作った System タブの二重拡大（前からの問題）は直していません。同じ名前の部品が複数あるときは数を 1 に畳みます。英語だけで起きる切れは数えていません。150% の歩き回りの試験は、H1 の退行を捕まえられません。
+- 単位の直書きは、次の場所にまだ残っています（番人に上限として登録済み）: CheckFormat 3 か所・BuildCodeStrings 3 か所・SmokeRun 1 か所。CLI・ReportMarkdown・ObservationRules の単位、CpuLiveRowFormatter、NetMeterUi.WithDetail、Started("G") は資源表に移していません。単位の引きは 1 回あたり約 0.3〜0.7 マイクロ秒の確保が増えます（手元の測定）。
+- 資源表の外の文字列（Core の理由コード → CLI・MCP → 画面 → Update・Swap・Party の順）は、まだ多く残っています。0.8.x で減らします。
+- `--lang` が提供していない言語を断る文面（`core.lang.notavailable`）には、英語の文の中に日本語が入っています（設計上そうしています。言語を増やす前に見直します）。
+- ブランド名の扱い（PC Mieru を音訳しない、Parts Life は日本語以外で原語のまま）は、オーナーの確認待ちです。
+
+### English
+
+Includes the changes of 0.7.9. **No new language ships in this version** (Japanese and English only). This is a version of preparation for supporting many languages, plus changes that close gaps in the redaction (Redactor).
+
+**The report, MCP and the GUI copy now go through the same redaction.** In 0.7.9 the hiding of a letters-only serial was limited to the JSON and Markdown reports.
+
+- The three outputs (the `pcmi report` report, the MCP details `get_hardware_details`, and the GUI "copy") go through one Redactor. A test that runs the same input through all three and compares them (a shared case table, `RedactionCases`) was added.
+- When MCP `get_hardware` reads extra categories, it takes the serials from the SMBIOS snapshot the page itself read and matches them. That extra read has an 8 s limit; on a timeout or a failure every string value of that page becomes `<redacted>` (it fails closed). The first call takes about 60–90 ms longer (measured on this PC).
+- With `--no-redact` nothing is hidden, as before.
+- MCP error text is now only the name of the exception type (the exception's own message is not shown).
+- The MCP language input now accepts surrounding spaces, any letter case and the `pt_br` spelling (` ja `, `JA`, `pt_br`). The rejection text also changed ("must be ja or en", "longer than 16").
+- `docs/REDACTION.md` was rewritten to match.
+
+**Preparation for many languages.**
+
+- Strings in the GUI, CLI and MCP are now looked up in per-language resource tables (`i18n/<language>.json`, key → translation and source hash). The lookup order is the chosen language → English → `[key]`. Plurals follow CLDR forms (`key#one|few|many|other`).
+- 11 languages are defined; only Japanese and English are provided. `--lang` and the MCP language setting refuse a language that is not provided (exit code 2 for the CLI). The groundwork for a language picker is in, but only Japanese and English can be chosen.
+- Units and date-time formats are now resource keys. The way numbers are written follows the OS region; the unit and the format pattern follow the display language. Machine outputs (the report, MCP JSON, CLI `--json`) stay fixed regardless of language and region.
+- A pseudo-locale `qps` (text about 40% longer, with accents) was added. With it, new tests open the screens at 100% and 150% DPI and count where text is cut off (a ratchet: the list going up is red), and check for characters missing from the fonts.
+- A guard (I18nGuard) goes red when a string is written outside the resource tables, and another goes red when a unit literal is added. Both register the existing literals as a ceiling; they go red when the count rises, and also when a fix lowers it but the table is left stale.
+- A tool to export, import and validate translations (`tools/i18n-export`) and translator guides (`docs/i18n/` GLOSSARY, INSTRUCTIONS, PLURALS) were added. Before an import it checks placeholders such as `{count}`, brace balance, control and direction-changing characters, a 16 MB limit and a `_lang` mismatch.
+- Layout changes: the page minimum height is now decided in line with the DPI (`PageLayout.GrowToFit`), the settings page widths are fitted, and list re-layout on a DPI change was added.
+
+**What was not checked, and limits**
+
+Redaction (REDACT4)
+
+- The output for build codes (construct-code) is not matched.
+- The cosmetic side of the parts share (PartsShare) has limits.
+- A device that does not respond to a read can linger up to the 8 s limit.
+
+Preparation for languages (no real translation ships yet; the bundled `i18n/*.json` are empty shells)
+
+- Limits remain in the translation tool: `export --out` can overwrite another language's file; the hidden-character check misses U+061C, C1 controls, DEL, U+2028/U+2029 and U+FEFF; the `_lang` comparison does not go through language-tag normalisation; the `--lang ja|en` value in `cli.help.globals` passes even if translated; and if hidden characters are put in by hand the app still shows them (passing the check is assumed). These are planned to be fixed in the next version, before translation starts.
+- The cut-off checks cover only the pseudo-locale at 100% and 150% DPI on this machine. Real devices, other DPIs and real CJK fonts were not checked. The re-layout path after a DPI change is not covered by a test. Counts for unnamed performance labels (the performance page) can shift with the clock tick. A double scaling of the System tab created at 150% (an older problem) is not fixed. Several parts with the same name are collapsed to a count of 1. Cuts that occur only in English are not counted. The 150% walk test cannot catch an H1 regression.
+- Unit literals remain in: CheckFormat (3), BuildCodeStrings (3), SmokeRun (1) (registered as a ceiling). The units in the CLI, ReportMarkdown and ObservationRules, CpuLiveRowFormatter, NetMeterUi.WithDetail and Started("G") were not moved to the tables. Each unit lookup adds about 0.3–0.7 µs of allocation (measured on this PC).
+- Many strings outside the resource tables remain (Core reason codes → CLI and MCP → GUI → Update, Swap, Party). They will be reduced in 0.8.x.
+- The sentence refusing an unprovided `--lang` (`core.lang.notavailable`) contains Japanese inside the English sentence (by design; to be revisited before more languages are added).
+- The handling of brand names (not transliterating PC Mieru; keeping Parts Life in the original outside Japanese) is waiting for the owner's confirmation.
+
 ## 0.7.9
 
 0.7.8 の変更を含みます。

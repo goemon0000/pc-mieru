@@ -75,7 +75,8 @@ public sealed partial class SerialMatcher
         _whole = whole;
     }
 
-    public bool IsEmpty => _regex is null;
+    /// <summary>True when this matcher can hide nothing: it has neither an echo pattern nor a set of letters-only serials for the whole-value rule.</summary>
+    public bool IsEmpty => _regex is null && _whole is null;
 
     /// <summary>The matcher for every serial in this tree (the values under <c>serialNumber</c> and <c>uniqueId</c>, plain or in a Value&lt;T&gt; wrapper).</summary>
     public static SerialMatcher FromTree(JsonNode? node) => FromTree(node, DefaultTimeout);
@@ -85,7 +86,34 @@ public sealed partial class SerialMatcher
     {
         var found = new List<string>();
         Collect(node, found);
+        if (node is not null && Sources.TryGetValue(node, out var extra))
+        {
+            Collect(extra, found);
+        }
+
         return FromSerials(found, timeout);
+    }
+
+    /// <summary>
+    /// The hardware categories whose data has a serial number (a <c>SerialNumber</c> or <c>UniqueId</c> in the model: the board with its system and
+    /// chassis, memory modules, storage devices, displays). A test reads the model by reflection and fails when one is missing here.
+    /// </summary>
+    public static readonly IReadOnlyList<Hardware.Model.HardwareCategory> HardwareSerialCategories =
+        [Hardware.Model.HardwareCategory.Board, Hardware.Model.HardwareCategory.Memory, Hardware.Model.HardwareCategory.Storage, Hardware.Model.HardwareCategory.Display];
+
+    // Trees that are a part of a bigger machine (the MCP get_hardware narrowed to one category) and the whole tree their serials come from.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, JsonNode> Sources = new();
+
+    /// <summary>
+    /// Says that <paramref name="data"/> is only a part of a machine whose whole tree is <paramref name="source"/>: <see cref="FromTree(JsonNode?)"/>
+    /// of <paramref name="data"/> then also collects the serials of <paramref name="source"/>, so a serial of another category is still found
+    /// in this one (the MCP get_hardware answers one category, and a serial of the board can be copied into a memory part number).
+    /// <paramref name="source"/> is read, never written. Returns <paramref name="data"/>.
+    /// </summary>
+    public static JsonNode WithSerialsFrom(JsonNode data, JsonNode source)
+    {
+        Sources.AddOrUpdate(data, source);
+        return data;
     }
 
     public static SerialMatcher FromSerials(IEnumerable<string> serials) => FromSerials(serials, DefaultTimeout);
@@ -141,6 +169,26 @@ public sealed partial class SerialMatcher
         var word = LettersOnly(text);
         return word is not null && _whole.Contains(word);
     }
+
+    /// <summary>True when <paramref name="path"/> is one of <see cref="SimpleRedactor.WholeValuePaths"/> and the whole of <paramref name="text"/> is a letters-only serial of this hardware.</summary>
+    public bool IsWholeValueAt(string path, string text) => SimpleRedactor.IsWholeValuePath(path) && IsWholeValue(text);
+
+    /// <summary>
+    /// The one entry every output uses for a string field of the hardware (the report JSON, the Markdown, the MCP detail, the GUI copy):
+    /// the whole-value rule, then the shape rule, then the echo. See <see cref="ScrubField(string, string, string, string)"/>.
+    /// </summary>
+    public string ScrubField(string path, string text, string placeholder) => ScrubField(path, text, text, placeholder);
+
+    /// <summary>
+    /// <paramref name="original"/> is the text as the hardware wrote it, <paramref name="cleaned"/> the same text after the content pass
+    /// (user name, host name and so on). The whole-value rule is asked of the original (a cleaned text no longer equals the serial); the
+    /// shape rule and the echo cut work on the cleaned one. A field outside <see cref="SimpleRedactor.WholeValuePaths"/> and
+    /// <see cref="SimpleRedactor.SerialShapedPaths"/> only has the echo.
+    /// </summary>
+    public string ScrubField(string path, string original, string cleaned, string placeholder) =>
+        IsWholeValueAt(path, original)
+            ? placeholder
+            : Apply(SimpleRedactor.ScrubSerialShape(path, cleaned), placeholder);
 
     /// <summary>The upper-case letters of a serial that is worth hiding whole: letters only, 6 or more, 3 different at least, not a word that is no secret.</summary>
     internal static string? WholeValueCore(string? serial)

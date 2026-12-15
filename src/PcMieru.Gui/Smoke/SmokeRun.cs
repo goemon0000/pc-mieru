@@ -1105,11 +1105,14 @@ internal static class SmokeTheme
 /// a label, button or check box whose wrapped text is taller than the control, a combo box whose text is wider than its
 /// field, a column header wider than its column, a control that sticks out of its parent.
 /// </summary>
-internal static class SmokeClip
+internal static partial class SmokeClip
 {
     private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl;
 
-    public static IEnumerable<string> Clipped(Control root)
+    public static IEnumerable<string> Clipped(Control root) => ClippedList(root).Select(static f => f.Text);
+
+    /// <summary>What does not fit in a control tree: the part ("Type:Name"), the kind of fault and the words.</summary>
+    internal static IEnumerable<SmokeFinding> ClippedList(Control root)
     {
         foreach (Control child in root.Controls)
         {
@@ -1123,14 +1126,14 @@ internal static class SmokeClip
                 yield return problem;
             }
 
-            foreach (var inner in Clipped(child))
+            foreach (var inner in ClippedList(child))
             {
                 yield return inner;
             }
         }
     }
 
-    private static string? Problem(Control c)
+    private static SmokeFinding? Problem(Control c)
     {
         var name = $"{c.GetType().Name}:{c.Name}";
         switch (c)
@@ -1144,7 +1147,7 @@ internal static class SmokeClip
                 var wanted = TextRenderer.MeasureText(c.Text, c.Font, new Size(width, 100000), Wrap);
                 if (wanted.Height > c.ClientSize.Height - c.Padding.Vertical + 2)
                 {
-                    return $"{name} \"{Short(c.Text)}\" needs {wanted.Height}px, has {c.ClientSize.Height - c.Padding.Vertical}px";
+                    return new SmokeFinding(name, ClipKind.Needs, $"{name} \"{Short(c.Text)}\" needs {wanted.Height}px, has {c.ClientSize.Height - c.Padding.Vertical}px");
                 }
 
                 break;
@@ -1158,13 +1161,13 @@ internal static class SmokeClip
                     var text = item.ToString() ?? string.Empty;
                     if (TextRenderer.MeasureText(text, combo.Font).Width > Math.Max(room, combo.DropDownWidth - combo.LogicalToDeviceUnits(10)))
                     {
-                        return $"{name} item \"{Short(text)}\" is wider than the list";
+                        return new SmokeFinding(name, ClipKind.ComboItemWide, $"{name} item \"{Short(text)}\" is wider than the list");
                     }
                 }
 
                 if (combo.SelectedItem?.ToString() is { } selected && TextRenderer.MeasureText(selected, combo.Font).Width > room)
                 {
-                    return $"{name} shows \"{Short(selected)}\" wider than its field";
+                    return new SmokeFinding(name, ClipKind.ComboFieldWide, $"{name} shows \"{Short(selected)}\" wider than its field");
                 }
 
                 break;
@@ -1176,7 +1179,7 @@ internal static class SmokeClip
                     var headerNeed = column.Text.Length == 0 ? 0 : TextRenderer.MeasureText(column.Text, list.Font).Width + list.LogicalToDeviceUnits(14);
                     if (column.Width > 0 && headerNeed > column.Width)
                     {
-                        return $"{name} header \"{Short(column.Text)}\" is wider than its column ({column.Width}px, needs {headerNeed}px at {list.DeviceDpi} dpi)";
+                        return new SmokeFinding(name, ClipKind.HeaderWide, $"{name} header \"{Short(column.Text)}\" is wider than its column ({column.Width}px, needs {headerNeed}px at {list.DeviceDpi} dpi)");
                     }
                 }
 
@@ -1199,7 +1202,7 @@ internal static class SmokeClip
 
                     var info = new ScrollInfo { Size = (uint)Marshal.SizeOf<ScrollInfo>(), Mask = 0x17 };
                     GetScrollInfo(list.Handle, 0, ref info);
-                    return $"{name} has a horizontal scroll bar (columns {total}px in {list.ClientSize.Width}px; range {info.Min}..{info.Max}, page {info.Page}, pos {info.Pos})";
+                    return new SmokeFinding(name, ClipKind.HorizontalScrollBar, $"{name} has a horizontal scroll bar (columns {total}px in {list.ClientSize.Width}px; range {info.Min}..{info.Max}, page {info.Page}, pos {info.Pos})");
                 }
 
                 break;
@@ -1208,7 +1211,7 @@ internal static class SmokeClip
         if (c.Parent is { } parent && c.Dock == DockStyle.None && parent is not ScrollableControl { AutoScroll: true } && c.Visible
             && (c.Right > parent.ClientSize.Width + 1 || c.Bottom > parent.ClientSize.Height + 1))
         {
-            return $"{name} sticks out of {parent.Name} ({c.Right}x{c.Bottom} in {parent.ClientSize.Width}x{parent.ClientSize.Height})";
+            return new SmokeFinding(name, ClipKind.SticksOut, $"{name} sticks out of {parent.Name} ({c.Right}x{c.Bottom} in {parent.ClientSize.Width}x{parent.ClientSize.Height})");
         }
 
         return null;

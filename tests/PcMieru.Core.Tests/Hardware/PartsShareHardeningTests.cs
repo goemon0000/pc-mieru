@@ -42,6 +42,70 @@ public partial class PartsShareTests
         Assert.DoesNotContain("KBC", json, StringComparison.Ordinal);
     }
 
+    // ---- a serial an OEM wrote into a model field (0.7.10: the same rule as the report, the MCP detail and the GUI copy) ----
+
+    [Theory]
+    [InlineData("ZQKMXPWRTV", "zqk-mxp-wrtv")] // letters only, the whole product: the whole-value rule
+    [InlineData("ZQ7KMXPWRTV", "Board ZQ7KMXPWRTV")] // with digits, inside the text: the echo
+    public void ASerialCopiedIntoTheBoardProductIsNotExported(string serial, string product)
+    {
+        var loaded = Loaded(new Marks());
+        var info = loaded with { Board = Plain(loaded.Board.Data! with { SerialNumber = Plain(serial), Product = Plain(product) }) };
+
+        var json = Json(info, includeUsb: true);
+        Assert.DoesNotContain(serial, json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(product, json, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(serial.Contains('7') ? "Board <redacted>" : null, Parse(json).GetProperty("board").TryGetProperty("product", out var kept) ? kept.GetString() : null);
+    }
+
+    [Fact]
+    public void ABoardProductThatIsAModelNameIsExportedEvenWhenTheBoardHasASerial()
+    {
+        var loaded = Loaded(new Marks());
+        var info = loaded with { Board = Plain(loaded.Board.Data! with { SerialNumber = Plain("ZQKMXPWRTV"), Product = Plain("ROG STRIX X670E-F") }) };
+
+        Assert.Contains("ROG STRIX X670E-F", Json(info, includeUsb: true), StringComparison.Ordinal);
+    }
+
+    // ---- what is left after the serial is cut: the document is made first (same modules are merged), then scrubbed ----
+
+    [Fact]
+    public void TwoModulesWhosePartNumbersDifferOnlyByTheirSerialGiveTwoRowsThatLookAlike()
+    {
+        // KNOWN LIMIT (docs/REDACTION.md): the modules are merged by model before the serial is cut out, so they are two rows. After the cut the
+        // two rows have the same text. Nothing leaks; the count of each stays 1 (the page shows "PN-<redacted>" twice instead of once with 2).
+        var loaded = Loaded(new Marks());
+        var modules = loaded.Memory.Data!.Modules
+            .Select((m, i) => m with { SerialNumber = Plain(i == 0 ? "ZQ7KMXPWRTV" : "YR8LNYQSUWA"), PartNumber = Plain(i == 0 ? "PN-ZQ7KMXPWRTV" : "PN-YR8LNYQSUWA") })
+            .ToList();
+        var info = loaded with { Memory = Plain(loaded.Memory.Data! with { Modules = modules }) };
+
+        var json = Json(info);
+        Assert.DoesNotContain("ZQ7KMXPWRTV", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("YR8LNYQSUWA", json, StringComparison.OrdinalIgnoreCase);
+        var rows = Parse(json).GetProperty("memory").EnumerateArray().ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal("PN-<redacted>", r.GetProperty("partNumber").GetString()));
+        Assert.All(rows, r => Assert.Equal(1, r.GetProperty("count").GetInt32()));
+    }
+
+    [Fact]
+    public void ACpuWhoseNameAndVendorAreBothTheSerialKeepsAnIdOnlyRow()
+    {
+        // KNOWN LIMIT: the row is not dropped when name and vendor are cut away, the CPUID is still in it (a made-up case: a CPU name is not a serial).
+        var loaded = Loaded(new Marks());
+        var info = loaded with
+        {
+            Board = Plain(loaded.Board.Data! with { SerialNumber = Plain("ZQ7KMXPWRTV") }),
+            Cpu = Plain(loaded.Cpu.Data! with { Name = Plain("ZQ7KMXPWRTV"), Vendor = Plain("ZQ7KMXPWRTV") }),
+        };
+
+        var json = Json(info);
+        Assert.DoesNotContain("ZQ7KMXPWRTV", json, StringComparison.OrdinalIgnoreCase);
+        var cpu = Assert.Single(Parse(json).GetProperty("cpu").EnumerateArray().ToList());
+        Assert.Equal(["cpuid"], cpu.EnumerateObject().Select(p => p.Name));
+    }
+
     // ---- storage that is not part of the PC ----
 
     private static HardwareInfo WithDrives(HardwareInfo loaded, params StorageDevice[] drives) =>

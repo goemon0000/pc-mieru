@@ -206,6 +206,27 @@ internal static class PartsModel
         }
     }
 
+    /// <summary>
+    /// Runs every text of the static details through the matcher's one field entry (<see cref="PcMieru.Core.Reporting.SerialMatcher.ScrubField(string, string, string)"/>),
+    /// with the path the report uses for the same field (<c>board.product</c>, <c>memory.partNumber</c>). The details are put back into a copy
+    /// after the tree was redacted and are not in it, so the tree's own pass never saw them.
+    /// </summary>
+    public static void ScrubStaticFields(PartsNode node, PcMieru.Core.Reporting.SerialMatcher serials, string placeholder)
+    {
+        if (node.StaticFields.Count > 0)
+        {
+            node.StaticFields = node.StaticFields.Select(field =>
+                field.Value.Data?.Text is { } text
+                    ? field with { Value = field.Value with { Data = field.Value.Data with { Text = serials.ScrubField(node.CategoryKey + "." + field.Key, text, placeholder) } } }
+                    : field).ToList();
+        }
+
+        foreach (var child in node.Children)
+        {
+            ScrubStaticFields(child, serials, placeholder);
+        }
+    }
+
     /// <summary>The rows of one node, in the model's order. Expert rows are marked, not removed: the page decides whether to fold them.</summary>
     public static List<PartsRow> Rows(PartsNode node, StaticHardwareStrings? labels = null)
     {
@@ -324,9 +345,9 @@ internal static class PartsModel
         {
             { Boolean: { } flag } when key == "memoryOccupied" => strings.Get(flag ? "gui.hw.static.occupiedSlot" : "gui.hw.static.emptySlot"),
             { Boolean: { } flag } => Strings.Get(flag ? "gui.hw.yes" : "gui.hw.no"),
-            { Int32: { } n } when key.EndsWith("Mhz", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " MHz",
-            { Int32: { } n } when key.EndsWith("Millivolts", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " mV",
-            { Int32: { } n } when key.StartsWith("cacheLineBytes", StringComparison.Ordinal) => n.ToString(CultureInfo.CurrentCulture) + " B",
+            { Int32: { } n } when key.EndsWith("Mhz", StringComparison.Ordinal) => UnitText.With("core.unit.mhz", n.ToString(CultureInfo.CurrentCulture)),
+            { Int32: { } n } when key.EndsWith("Millivolts", StringComparison.Ordinal) => UnitText.With("core.unit.mv", n.ToString(CultureInfo.CurrentCulture)),
+            { Int32: { } n } when key.StartsWith("cacheLineBytes", StringComparison.Ordinal) => UnitText.With("core.unit.size.b", n.ToString(CultureInfo.CurrentCulture)),
             { Int32: { } n } => Number(key, n),
             { Int64: { } n } => Number(key.Split(' ', 2)[0], n),
             { Text: { } s } => s,
@@ -511,13 +532,7 @@ internal static class PartsModel
             sb.Append("- ").Append(row.Label).Append(": ").Append(row.Text);
             if (row.Status != ValueStatus.Ok)
             {
-                sb.Append(" (").Append(StatusText(row.Status));
-                if (!string.IsNullOrWhiteSpace(row.Detail))
-                {
-                    sb.Append(": ").Append(row.Detail);
-                }
-
-                sb.Append(')');
+                sb.Append(UnitText.StatusAfter(StatusText(row.Status), row.Detail));
             }
 
             sb.Append('\n');
@@ -544,7 +559,7 @@ internal static class PartsModel
 
         if (key.EndsWith("MtPerSec", StringComparison.Ordinal))
         {
-            return n.ToString("0", c) + " MT/s";
+            return UnitText.With("core.unit.mts", n.ToString("0", c));
         }
 
         if (key.EndsWith("BitsPerSec", StringComparison.Ordinal))
@@ -554,37 +569,37 @@ internal static class PartsModel
 
         if (key.EndsWith("Millivolts", StringComparison.Ordinal))
         {
-            return (n / 1000).ToString("0.00", c) + " V";
+            return UnitText.With("core.unit.v", (n / 1000).ToString("0.00", c));
         }
 
         if (key.EndsWith("Watts", StringComparison.Ordinal))
         {
-            return n.ToString("0.#", c) + " W";
+            return UnitText.With("core.unit.w", n.ToString("0.#", c));
         }
 
         if (key.EndsWith("MilliwattHours", StringComparison.Ordinal))
         {
-            return (n / 1000).ToString("0.0", c) + " Wh";
+            return UnitText.With("core.unit.wh", (n / 1000).ToString("0.0", c));
         }
 
         if (key.EndsWith("Hz", StringComparison.Ordinal))
         {
-            return n.ToString("0.##", c) + " Hz";
+            return UnitText.With("core.unit.hz", n.ToString("0.##", c));
         }
 
         if (key.EndsWith("Mm", StringComparison.Ordinal))
         {
-            return n.ToString("0", c) + " mm";
+            return UnitText.With("core.unit.mm", n.ToString("0", c));
         }
 
         if (key.EndsWith("Percent", StringComparison.Ordinal))
         {
-            return n.ToString("0.#", c) + " %";
+            return UnitText.With("core.unit.percent", n.ToString("0.#", c));
         }
 
         if (key.EndsWith("BitsPerSample", StringComparison.Ordinal))
         {
-            return n.ToString("0", c) + " bit";
+            return UnitText.With("core.unit.bit", n.ToString("0", c));
         }
 
         if (key.EndsWith("UptimeSec", StringComparison.OrdinalIgnoreCase))

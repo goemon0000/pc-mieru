@@ -264,7 +264,7 @@ internal static class SystemJudge
         }
 
         var name = gpu.Name.Value;
-        var generic = name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase) || name.Contains("基本ディスプレイ", StringComparison.Ordinal);
+        var generic = name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase) || name.Contains("基本ディスプレイ", StringComparison.Ordinal); // i18n-ok: os-name
         var verdict = statusNonZero ? ItemVerdict.Info : generic ? ItemVerdict.Caution : ItemVerdict.Ok;
         return CheckItem.Create(Id, CheckValue.Bool(generic), verdict, CheckSource.Dxgi, null, subject);
     }

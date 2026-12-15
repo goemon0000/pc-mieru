@@ -42,10 +42,15 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
             "Checks boot and shutdown records when they are inaccessible."),
     ];
 
+    /// <summary>The tags the tool accepts: the provided languages (today ja and en); the schema and the check both read this one list.</summary>
+    private static string LanguageEnum => string.Join(",", Strings.ProvidedLanguages.Select(l => "\"" + LanguageTags.ToTag(l) + "\""));
+
     public static JsonObject InputSchema() => JsonNode.Parse("""
         {"type":"object","additionalProperties":false,"properties":{
            "category":{"type":"string","enum":["securityLog","systemFiles","componentStore","energy","bootLog","all"],"default":"all","description":"Select the guidance topic. Default all."},
-           "language":{"type":"string","enum":["ja","en"],"default":"ja","description":"Language for the instructions. Default Japanese (ja); en for English."}
+           "language":{"type":"string","enum":[
+        """ + LanguageEnum + """
+        ],"default":"ja","description":"Language for the instructions. Default Japanese (ja); en for English."}
         }}
         """)!.AsObject();
 
@@ -57,16 +62,16 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
         }
         var args = new ToolArgs(arguments, "category", "language");
         var category = args.Text("category", 16) ?? "all";
-        var language = args.Text("language", 2) ?? "ja";
+        var language = args.Text("language", 16) ?? "ja";
         if (category != "all" && !Catalog.Any(item => item.Category == category))
         {
             throw new ToolException("category must be securityLog, systemFiles, componentStore, energy, bootLog or all");
         }
-        if (language is not ("ja" or "en"))
+        if (Strings.CheckSelectable(language, allowPseudo: false, out var chosen) is { } languageProblem)
         {
-            throw new ToolException("language must be ja or en");
+            throw new ToolException("language " + languageProblem);
         }
-        return ct => Task.FromResult<JsonNode?>(Project(category, language == "ja", ct));
+        return ct => Task.FromResult<JsonNode?>(Project(category, chosen == Language.Ja, ct));
     }
 
     private JsonObject Project(string category, bool japanese, CancellationToken ct)

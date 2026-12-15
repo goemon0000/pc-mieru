@@ -1177,7 +1177,7 @@ internal sealed partial class ProcessesPage : PageBase
 
     private static GridCell Number(Value<double> value, double highlight) =>
         value.TryGet(out var v)
-            ? new GridCell(v.ToString("0.0", CultureInfo.CurrentCulture) + " %", v >= highlight ? CellTone.Accent : CellTone.Normal)
+            ? new GridCell(UnitText.With("core.unit.percent", v.ToString("0.0", CultureInfo.CurrentCulture)), v >= highlight ? CellTone.Accent : CellTone.Normal)
             : new GridCell(Fmt.Dash, CellTone.Dim);
 
     private static GridCell Rate(Value<double> value) =>

@@ -289,14 +289,16 @@ internal sealed class GraphControl : Control, IThemed
         var headerHeight = Font.Height + LogicalToDeviceUnits(4);
         var titleBounds = new Rectangle(pad, pad - 2, Math.Max(Width - (pad * 2), 0), headerHeight);
         var valueWidth = TextRenderer.MeasureText(g, _valueText, BoldFont, new Size(Width, headerHeight), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
-        TextRenderer.DrawText(
+        DrawnText.Draw(
+            this,
             g,
             _title,
             Font,
             new Rectangle(titleBounds.Left, titleBounds.Top, Math.Max(titleBounds.Width - valueWidth - LogicalToDeviceUnits(8), 0), titleBounds.Height),
             palette.TextDim,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(
+        DrawnText.Draw(
+            this,
             g,
             _valueText,
             BoldFont,
@@ -307,7 +309,8 @@ internal sealed class GraphControl : Control, IThemed
         var top = titleBounds.Bottom + LogicalToDeviceUnits(2);
         if (_detailText.Length > 0)
         {
-            TextRenderer.DrawText(
+            DrawnText.Draw(
+                this,
                 g,
                 _detailText,
                 SmallFont,
@@ -387,18 +390,18 @@ internal sealed class GraphControl : Control, IThemed
             // The top, the middle and the bottom line say what they are: a graph with only its maximum labelled hides where zero is.
             var line = SmallFont.Height;
             var flags = TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            TextRenderer.DrawText(g, format(max), SmallFont, new Rectangle(plot.Left + 2, plot.Top + 1, plot.Width, line), palette.TextDim, flags);
+            DrawnText.Draw(this, g, format(max), SmallFont, new Rectangle(plot.Left + 2, plot.Top + 1, plot.Width, line), palette.TextDim, flags);
             if (plot.Height >= line * 4)
             {
                 var middle = plot.Top + ((plot.Height - 1) * 2 / 4);
-                TextRenderer.DrawText(g, format(max / 2), SmallFont, new Rectangle(plot.Left + 2, middle - line, plot.Width, line), palette.TextDim, flags);
-                TextRenderer.DrawText(g, format(0), SmallFont, new Rectangle(plot.Left + 2, plot.Bottom - 1 - line, plot.Width, line), palette.TextDim, flags);
+                DrawnText.Draw(this, g, format(max / 2), SmallFont, new Rectangle(plot.Left + 2, middle - line, plot.Width, line), palette.TextDim, flags);
+                DrawnText.Draw(this, g, format(0), SmallFont, new Rectangle(plot.Left + 2, plot.Bottom - 1 - line, plot.Width, line), palette.TextDim, flags);
             }
         }
 
         if (_emptyText.Length > 0 && Collecting)
         {
-            TextRenderer.DrawText(g, _emptyText, Font, plot, palette.TextDim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            DrawnText.Draw(this, g, _emptyText, Font, plot, palette.TextDim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
     }
 
@@ -407,8 +410,8 @@ internal sealed class GraphControl : Control, IThemed
     {
         var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
         var half = Math.Max((area.Width / 2) - 4, 0);
-        TextRenderer.DrawText(g, _timeStart, SmallFont, new Rectangle(area.Left + 2, area.Top, half, area.Height), palette.TextDim, flags | TextFormatFlags.Left);
-        TextRenderer.DrawText(g, _timeEnd, SmallFont, new Rectangle(area.Right - 2 - half, area.Top, half, area.Height), palette.TextDim, flags | TextFormatFlags.Right);
+        DrawnText.Draw(this, g, _timeStart, SmallFont, new Rectangle(area.Left + 2, area.Top, half, area.Height), palette.TextDim, flags | TextFormatFlags.Left);
+        DrawnText.Draw(this, g, _timeEnd, SmallFont, new Rectangle(area.Right - 2 - half, area.Top, half, area.Height), palette.TextDim, flags | TextFormatFlags.Right);
     }
 
     private void DrawLegend(Graphics g, Rectangle area, Palette palette)
@@ -429,7 +432,7 @@ internal sealed class GraphControl : Control, IThemed
 
             x += swatch + LogicalToDeviceUnits(6);
             var size = TextRenderer.MeasureText(g, _names[s], SmallFont, new Size(area.Width, area.Height), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, _names[s], SmallFont, new Rectangle(x, area.Top, size.Width + 2, area.Height), palette.TextDim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            DrawnText.Draw(this, g, _names[s], SmallFont, new Rectangle(x, area.Top, size.Width + 2, area.Height), palette.TextDim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             x += size.Width + LogicalToDeviceUnits(16);
         }
     }

@@ -125,7 +125,7 @@ public class McpHardwareDetailsEchoTests
     private static string Shape(string json) =>
         System.Text.RegularExpressions.Regex.Replace(json, "\"(takenAtUtc|deviceId)\":\"[^\"]*\"", "\"$1\":\"\"");
 
-    private static async Task<JsonNode> CallAsync(string category, Value<SmbiosTable> table, IHardwareProvider? provider = null,
+    internal static async Task<JsonNode> CallAsync(string category, Value<SmbiosTable> table, IHardwareProvider? provider = null,
         Func<Value<SmbiosTable>, SerialMatcher>? serialsOf = null)
     {
         var reader = new HardwareDetailReader(provider ?? new QuickProvider(), new FakeSensorClient(), new PcMieruOptions { ForceFakes = true },
@@ -140,7 +140,7 @@ public class McpHardwareDetailsEchoTests
         return McpRun.Reply(sink.Messages, "c");
     }
 
-    private static JsonNode Data(JsonNode reply)
+    internal static JsonNode Data(JsonNode reply)
     {
         var result = reply["result"]!;
         Assert.False((bool)result["isError"]!, result.ToJsonString());
@@ -154,7 +154,8 @@ public class McpHardwareDetailsEchoTests
     /// A made-up SMBIOS table: BIOS (vendor, version), system, board and chassis (each with its own serial), and two memory modules. The
     /// serial of the first module is <see cref="MemorySerial"/>, the others are the constants above whatever the text of the fields says.
     /// </summary>
-    private static Value<SmbiosTable> Firmware(string boardMaker, string biosVersion, string product, string revision, string part1, string part2, string socket = "AM5")
+    internal static Value<SmbiosTable> Firmware(string boardMaker, string biosVersion, string product, string revision, string part1, string part2, string socket = "AM5",
+        string systemSerial = SystemSerial, string boardSerial = BoardSerial, string memorySerial = MemorySerial)
     {
         var bios = new byte[9];
         bios[4] = 1; bios[5] = 2; bios[8] = 3;
@@ -172,12 +173,12 @@ public class McpHardwareDetailsEchoTests
         return Value.Ok(SmbiosTable.ParseStructures(
         [
             .. Structure(0, 0, bios, "Fake BIOS Vendor", biosVersion, "2025-10-01"),
-            .. Structure(1, 1, system, "Fake Computer Co.", "Fake System", SystemSerial),
-            .. Structure(2, 2, board, boardMaker, product, revision, BoardSerial),
+            .. Structure(1, 1, system, "Fake Computer Co.", "Fake System", systemSerial),
+            .. Structure(2, 2, board, boardMaker, product, revision, boardSerial),
             .. Structure(3, 3, chassis, "Fake Computer Co.", ChassisSerial),
             .. Structure(4, 4, cpu, socket, CpuSerial),
             .. Structure(16, 16, array),
-            .. Slot(18, "DIMM_A1", part1, MemorySerial),
+            .. Slot(18, "DIMM_A1", part1, memorySerial),
             .. Slot(19, "DIMM_A2", part2, "ZQ1X2Y3Z4"),
         ], 3, 5), "fake");
     }

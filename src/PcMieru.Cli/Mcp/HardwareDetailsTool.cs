@@ -64,7 +64,7 @@ internal static class HardwareDetailsTool
             {
                 ["deviceId"] = item.DeviceId,
                 ["kind"] = item.Kind,
-                ["fields"] = Scrub(item.Fields.DeepClone(), page.Serials),
+                ["fields"] = Scrub(item.Fields.DeepClone(), page.Serials, JsonName(query.Category)),
             });
         }
 
@@ -86,12 +86,28 @@ internal static class HardwareDetailsTool
         return result;
     }
 
-    /// <summary>The fields with every copy of a serial number of this hardware replaced (deviceId and kind are not text of the hardware and stay).</summary>
-    private static JsonNode Scrub(JsonNode fields, SerialMatcher? serials)
+    /// <summary>
+    /// The fields with every copy of a serial number of this hardware replaced (deviceId and kind are not text of the hardware and stay).
+    /// Every text reading goes through <see cref="SerialMatcher.ScrubField"/> with the path the report uses for it (<c>board.product</c>), so
+    /// the whole-value rule and the echo rule are the report's; any other string of the fields (a detail, a source) has the echo only.
+    /// </summary>
+    private static JsonNode Scrub(JsonNode fields, SerialMatcher? serials, string category)
     {
         if (serials is null || serials.IsEmpty)
         {
             return fields;
+        }
+
+        if (fields is JsonObject members)
+        {
+            foreach (var (key, field) in members)
+            {
+                if (field is JsonObject { } holder && holder["reading"] is JsonObject reading
+                    && reading["value"] is JsonValue value && value.TryGetValue<string>(out var text))
+                {
+                    reading["value"] = serials.ScrubField(category + "." + key, text, SimpleRedactor.Placeholder);
+                }
+            }
         }
 
         serials.ScrubStrings(fields, SimpleRedactor.Placeholder);

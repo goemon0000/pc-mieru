@@ -46,7 +46,7 @@ internal static class Dialogs
         form.ShowDialog(owner);
     }
 
-    private static Form Build(
+    internal static Form Build(
         ThemeService theme,
         string title,
         string message,
