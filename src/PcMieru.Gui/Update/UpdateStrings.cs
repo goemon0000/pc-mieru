@@ -1,6 +1,7 @@
 using System.Globalization;
 using PcMieru.Update.Feed;
 using PcMieru.Update.Launch;
+using PcMieru.Update.Transaction;
 
 namespace PcMieru.Gui;
 
@@ -9,7 +10,7 @@ namespace PcMieru.Gui;
 /// (one string per <see cref="UpdateRefusal"/>, kept in step with the enum by a test).
 ///
 /// Stage B step 2 review: a reason is a phrase that goes after a colon in a sentence of its own ("確認できませんでした: {reason}。" for a check that did not finish,
-/// "版 {version} は確かめられなかったため使いません: {reason}。" for a release whose own rules did not hold, see <see cref="UpdateRefusals"/>), so it has no
+/// "版 {version} は入れません。理由: {reason}。いまの版はそのまま使えます。" for a release whose own rules did not hold, see <see cref="UpdateRefusals"/>), so it has no
 /// full stop and says what happened in the words of the person who runs the app, not the names of the checks.
 /// </summary>
 internal static class UpdateStrings
@@ -18,15 +19,20 @@ internal static class UpdateStrings
     [
         new("gui.update.defer.pcmi", "AI アプリが pcmi を使っているため、更新を待っています。", "Waiting to update because an AI app is using pcmi."),
         new("gui.update.defer.other", "ほかの PCミエルが開いているため、更新を待っています。", "Waiting to update because another PC Mieru is open."),
-        new("gui.update.defer.unknown", "PCミエルを使っているアプリを確かめられなかったため、更新を待っています。", "Waiting to update because PC Mieru could not check which apps are using its files."),
+        new("gui.update.defer.unknown", "PCミエルを使っているアプリを確認できなかったため、更新を待っています。", "Waiting to update because PC Mieru could not confirm which apps are using its files."),
         new("gui.update.defer.readonly", "この配置には書き込めないため、更新を通知します。", "This installation cannot be written to, so PC Mieru will only notify you about updates."),
         new("gui.update.apply.permanent", "この版の更新は入れられませんでした。PCミエルはこれまでの版のまま使えます。次の版が出たら、また自動で更新します。",
             "This version could not be installed. PC Mieru keeps working as before. The next version will be installed automatically."),
         new("gui.update.apply.waiting", "更新を入れられなかったため、しばらくしてからもう一度試します。PCミエルはこれまでの版のまま使えます。",
             "The update could not be installed. It will try again later. PC Mieru keeps working as before."),
         new("gui.update.result.committed", "{to} に更新しました。", "Updated to {to}."),
-        new("gui.update.result.blocked", "{to} の起動を確認できなかったため、PCミエルを {from} に戻しました。{to} は今後、自動では入れません。このままお使いいただけます。",
-            "{to} could not be confirmed to start, so PC Mieru went back to {from}. {to} will not be installed automatically again. You can keep using PC Mieru as it is."),
+        new("gui.update.result.blocked", "{to} に入れ替えましたが起動できなかったため、自動で {from} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "PC Mieru switched to {to}, but it would not start, so it automatically went back to {from}. The version you have works as before. You can update again when a fixed version comes out."),
+        // The same note for the other reasons a version is marked as not to be used: its files did not match what was expected (generation-mismatch), and any other reason blocked.json may hold.
+        new("gui.update.result.blockedmismatch", "{to} に入れ替えましたが、入れ替えたファイルが想定と合わなかったため、自動で {from} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "PC Mieru switched to {to}, but the installed files did not match what was expected, so it automatically went back to {from}. The version you have works as before. You can update again when a fixed version comes out."),
+        new("gui.update.result.blockedother", "{to} への入れ替えがうまくいかなかったため、自動で {from} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "The switch to {to} did not work out, so PC Mieru automatically went back to {from}. The version you have works as before. You can update again when a fixed version comes out."),
         new("gui.update.result.retry", "{to} に更新できなかったため、PCミエルを {from} に戻しました。あとでもう一度試します。このままお使いいただけます。",
             "{to} could not be installed, so PC Mieru went back to {from}. It will try again later. You can keep using PC Mieru as it is."),
         new("gui.update.stage.failed", "更新を準備できませんでした: {reason}。", "The update could not be prepared: {reason}."),
@@ -96,7 +102,8 @@ internal static class UpdateStrings
         new("gui.update.reason.backoff", "{time} まで確認できません", "Checks resume {time}"),
         new("gui.update.reason.checking", "確認しているところです", "A check is running"),
         new("gui.update.reason.nocandidate", "新しい版が見つかっていないため、開くものがありません", "No newer version found, so there is nothing to open"),
-        new("gui.update.reason.refused", "この版は確かめられなかったため開けません", "This version could not be verified, so its notes cannot be opened."),
+        new("gui.update.reason.refused", "この版は入れられないため、更新内容は開けません", "This version will not be installed, so its notes cannot be opened."),
+        new("gui.update.reason.notyet", "この版はまだ入れられないため、更新内容は開けません", "This version cannot be installed yet, so its notes cannot be opened."),
 
         // --- why 更新 is grey (the line under it; the button is always there, see UpdateText.ApplyReason). The mode, "not saved", "checking" and "read-only" sentences are the ones above and gui.update.now.readonly ---
         new("gui.update.reason.apply.notchecked", "「今すぐ確認」で新しい版を探してください", "Press Check now to look for a new version"),
@@ -104,7 +111,8 @@ internal static class UpdateStrings
         new("gui.update.reason.apply.downloading", "ダウンロード中です", "Downloading now"),
         new("gui.update.reason.apply.verifying", "ダウンロードした版を確かめています", "Checking the download"),
         new("gui.update.reason.apply.applying", "入れ替えています", "Switching over now"),
-        new("gui.update.reason.apply.refused", "新しい版は確かめられなかったため、更新できません", "The new version could not be verified, so it cannot be installed"),
+        new("gui.update.reason.apply.refused", "新しい版は入れられないため、更新できません", "The new version will not be installed, so there is nothing to update to"),
+        new("gui.update.reason.apply.notyet", "新しい版はまだ入れられません。ファイルが揃ったら更新できます", "The new version cannot be installed yet. You can update once its files are all there"),
         new("gui.update.reason.apply.unavailable", "いまは更新を始められません", "Update cannot be started right now"),
 
         // --- what the status line says ---
@@ -121,12 +129,48 @@ internal static class UpdateStrings
             "The latest check failed. Showing the version {version} found earlier."),
         new(
             "gui.update.state.refused",
-            "版 {version} は確かめられなかったため使いません: {reason}。",
-            "Version {version} could not be verified and will not be used: {reason}."),
+            "版 {version} は入れません。理由: {reason}。いまの版はそのまま使えます。",
+            "Version {version} will not be installed. Reason: {reason}. The version you have works as before."),
         new(
             "gui.update.state.refusednoversion",
-            "新しい版は確かめられなかったため使いません: {reason}。",
-            "A newer version could not be verified and will not be used: {reason}."),
+            "新しい版は入れません。理由: {reason}。いまの版はそのまま使えます。",
+            "A newer version will not be installed. Reason: {reason}. The version you have works as before."),
+        // A version that was switched to and put back (the block of this PC): said in the words of the note right after the rollback, whenever the page is opened later. One pair per reason blocked.json holds:
+        // it did not start (launch-failed), its files did not match (generation-mismatch), and any other (or unreadable) reason, which says only what is certain.
+        new(
+            "gui.update.state.blockedtag",
+            "{version} に入れ替えましたが起動できなかったため、自動で {running} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "PC Mieru switched to {version}, but it would not start, so it automatically went back to {running}. The version you have works as before. You can update again when a fixed version comes out."),
+        new(
+            "gui.update.state.blockedtagnoversion",
+            "新しい版に入れ替えましたが起動できなかったため、自動で {running} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "PC Mieru switched to a newer version, but it would not start, so it automatically went back to {running}. The version you have works as before. You can update again when a fixed version comes out."),
+        new(
+            "gui.update.state.blockedtagmismatch",
+            "{version} に入れ替えましたが、入れ替えたファイルが想定と合わなかったため、自動で {running} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "PC Mieru switched to {version}, but the installed files did not match what was expected, so it automatically went back to {running}. The version you have works as before. You can update again when a fixed version comes out."),
+        new(
+            "gui.update.state.blockedtagmismatchnoversion",
+            "新しい版に入れ替えましたが、入れ替えたファイルが想定と合わなかったため、自動で {running} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "PC Mieru switched to a newer version, but the installed files did not match what was expected, so it automatically went back to {running}. The version you have works as before. You can update again when a fixed version comes out."),
+        // Any other reason blocked.json may hold (or none readable): only what is certain, that the switch did not work and the earlier version was put back.
+        new(
+            "gui.update.state.blockedtagother",
+            "{version} への入れ替えがうまくいかなかったため、自動で {running} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "The switch to {version} did not work out, so PC Mieru automatically went back to {running}. The version you have works as before. You can update again when a fixed version comes out."),
+        new(
+            "gui.update.state.blockedtagothernoversion",
+            "新しい版への入れ替えがうまくいかなかったため、自動で {running} に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。",
+            "The switch to a newer version did not work out, so PC Mieru automatically went back to {running}. The version you have works as before. You can update again when a fixed version comes out."),
+        // A release whose files are not all uploaded yet is not a verdict on the release: it can be installed once they are.
+        new(
+            "gui.update.state.notready",
+            "版 {version} は、公開された更新のファイルがまだ揃っていないため、いまは入れません。揃ったら更新できます。いまの版はそのまま使えます。",
+            "Version {version} cannot be installed yet because the files of the update are not all there. It can be updated once they are. The version you have works as before."),
+        new(
+            "gui.update.state.notreadynoversion",
+            "新しい版は、公開された更新のファイルがまだ揃っていないため、いまは入れません。揃ったら更新できます。いまの版はそのまま使えます。",
+            "A newer version cannot be installed yet because the files of the update are not all there. It can be updated once they are. The version you have works as before."),
         new(
             "gui.update.state.candidate",
             "新しい版 {version} があります。更新内容と入手のしかたはブラウザーで開けます。",
@@ -199,7 +243,7 @@ internal static class UpdateStrings
             "Not started because another PC Mieru is open. Close it, then press Update again."),
         new(
             "gui.update.now.unknown",
-            "PCミエルのファイルを使っているアプリを確かめられなかったため、更新を始めませんでした。少し待ってから、もう一度「更新」を押してください。",
+            "PCミエルのファイルを使っているアプリを確認できなかったため、更新を始めませんでした。少し待ってから、もう一度「更新」を押してください。",
             "Not started because PC Mieru could not check which apps are using its files. Wait a moment and press Update again."),
         new(
             "gui.update.now.readonly",
@@ -242,7 +286,7 @@ internal static class UpdateStrings
             "Not started because no update check is chosen. Choose one under Update check in Settings, then press Update again."),
         new(
             "gui.update.helper.nocandidate",
-            "新しい版を確かめられなかったため、更新を始めませんでした。しばらくしてから、もう一度「更新」を押してください。",
+            "新しい版を確認できなかったため、更新を始めませんでした。しばらくしてから、もう一度「更新」を押してください。",
             "Not started because a new version could not be confirmed. Wait a while and press Update again."),
         new(
             "gui.update.helper.stagefailed",
@@ -256,7 +300,7 @@ internal static class UpdateStrings
         // --- the quiet notice on the status bar ---
         new("gui.update.notice", "新しい版 {version} があります。内容は設定の「更新」で開けます。", "Version {version} is available. Open its notes under Updates in Settings."),
 
-        // --- one reason per UpdateRefusal (except None). The first group (operational) goes after 「確認できませんでした:」, the second (a release's own rules) after 「確かめられなかったので使いません:」 ---
+        // --- one reason per UpdateRefusal (except None). The first group (operational) goes after 「確認できませんでした:」, the second (a release's own rules) after 「理由:」 ---
         new("gui.update.refusal.feedunreadable", "GitHub の答えを読み取れませんでした", "GitHub's answer could not be read"),
         new("gui.update.refusal.bodytoolarge", "GitHub から届いたデータが、想定より大きかったため受け取りを止めました", "The data from GitHub was larger than expected, so it was not accepted"),
         new("gui.update.refusal.redirecthostnotallowed", "GitHub が想定外の場所へ案内したため、止めました", "GitHub pointed to an unexpected address, so the request was stopped"),
@@ -275,8 +319,8 @@ internal static class UpdateStrings
         new("gui.update.refusal.draftrelease", "公開前の下書きの版です", "This version is only a draft"),
         new("gui.update.refusal.prereleaserelease", "試験的に公開された版です", "This version was published only as a trial version"),
         new("gui.update.refusal.tagnotstable", "版の名前が X.Y.Z の形ではありません", "The version name is not in the plain X.Y.Z form"),
-        new("gui.update.refusal.releasepagemismatch", "公開されたページが、PCミエルの公式のページと合いません", "The published page is not PC Mieru's official page for that version"),
-        new("gui.update.refusal.blockedtag", "この版は、このPCで以前うまく動かなかったので、もう勧めません", "This version did not work on this PC before, so it is not offered again"),
+        new("gui.update.refusal.releasepagemismatch", "公開されたページが、PCミエルの公式のページと同じだと確認できません", "The published page cannot be confirmed to be PC Mieru's official page for that version"),
+        new("gui.update.refusal.blockedtag", "以前この版に入れ替えたとき、うまくいかず、自動で元の版に戻したことがあるためです", "PC Mieru switched to this version before, it did not work out, and PC Mieru went back to the earlier version automatically"),
         new("gui.update.refusal.assetmissing", "公開された更新に必要なファイルがありません", "A required file is missing from the update"),
         new("gui.update.refusal.assetduplicate", "同じ名前のファイルが、公開された更新に 2 つ以上あります", "The update has the same file more than once"),
         new("gui.update.refusal.assetnotready", "公開された更新のファイルが、まだ揃っていません", "The files of the update are not all there yet"),
@@ -289,12 +333,12 @@ internal static class UpdateStrings
         new("gui.update.refusal.manifestversionmismatch", "ファイルの目録（マニフェスト）の版が、公開された版と違います", "The file list (manifest) is for another version than the one published"),
         new("gui.update.refusal.ziphashmismatch", "ダウンロードした更新のファイルが、照合用の一覧にあるものと違います", "The downloaded update file is not the one the checking list names"),
         new("gui.update.refusal.bundleinvalid", "ダウンロードした更新の中身が、ファイルの目録（マニフェスト）と合いません", "The contents of the downloaded update do not match the file list (manifest)"),
-        new("gui.update.refusal.signatureinvalid", "更新に含まれるプログラムの署名が壊れているため、入れません", "A program in the update has a broken signature, so it is not installed"),
+        new("gui.update.refusal.signatureinvalid", "更新に含まれるプログラムの署名が壊れています", "A program in the update has a broken signature"),
     ];
 }
 
 /// <summary>What the status line of the settings page says and in which tone. A pure function of what the controller knows, so a test needs no window.</summary>
-internal readonly record struct UpdateLine(string Text, CellTone Tone, bool VersionRefused = false);
+internal readonly record struct UpdateLine(string Text, CellTone Tone, bool VersionRefused = false, bool NotYet = false);
 
 /// <summary>The words of the update check that are built from data (a mode, a refusal, a placement, a time).</summary>
 internal static class UpdateText
@@ -414,7 +458,7 @@ internal static class UpdateText
 
         if (last is { Kind: UpdateCheckKind.Refused })
         {
-            return Refused(last.Refusal, last.RefusedVersion, EarlierCandidate(status, running));
+            return Refused(last.Refusal, last.RefusedVersion, EarlierCandidate(status, running), running, status.BlockedReason);
         }
 
         var button = view is { ButtonAvailable: true };
@@ -425,7 +469,7 @@ internal static class UpdateText
 
         if (status.LastRefusal is not UpdateRefusal.None and not UpdateRefusal.AnotherCheckRunning)
         {
-            return Refused(status.LastRefusal, status.RefusedVersion, EarlierCandidate(status, running));
+            return Refused(status.LastRefusal, status.RefusedVersion, EarlierCandidate(status, running), running, status.BlockedReason);
         }
 
         if (status.CandidateVersion is { } stored && stored > running)
@@ -480,7 +524,7 @@ internal static class UpdateText
     /// Order: the mode (Ask, Off: nothing is checked, same words as 今すぐ確認), a choice that could not be saved, a run in progress (applying, downloading, checking the download, a check), nothing on offer
     /// (a release that was refused, a check that found nothing, no usable answer yet), an install that cannot be swapped, and last a candidate that is there but the button is still not on offer.
     /// </summary>
-    public static string ApplyReason(bool enabled, UpdateMode mode, bool allowed, bool checking, UpdateCheck? last, UpdateStatus status, UpdateView view, bool hasOffer, bool cannotSwap, bool versionRefused, DateTimeOffset? now = null)
+    public static string ApplyReason(bool enabled, UpdateMode mode, bool allowed, bool checking, UpdateCheck? last, UpdateStatus status, UpdateView view, bool hasOffer, bool cannotSwap, bool versionRefused, DateTimeOffset? now = null, bool notYet = false)
     {
         if (enabled)
         {
@@ -518,7 +562,7 @@ internal static class UpdateText
         {
             if (versionRefused)
             {
-                return Strings.Get("gui.update.reason.apply.refused");
+                return Strings.Get(notYet ? "gui.update.reason.apply.notyet" : "gui.update.reason.apply.refused");
             }
 
             // During a wait GitHub asked for, pressing 今すぐ確認 is not the way out, so the line says until when nothing can be checked (the same words as under that button).
@@ -538,20 +582,37 @@ internal static class UpdateText
 
     /// <summary>
     /// Why 「更新内容をブラウザーで開く」 is off; empty when it is on. A check that judged a release and refused it (<see cref="UpdateLine.VersionRefused"/>) says so (the version was found, but it
-    /// could not be verified, so its notes are not offered); otherwise there is no newer version to open the notes of.
+    /// will not be installed, so its notes are not offered); otherwise there is no newer version to open the notes of.
     /// </summary>
-    public static string NotesReason(bool hasCandidate, bool versionRefused = false) =>
-        hasCandidate ? string.Empty : Strings.Get(versionRefused ? "gui.update.reason.refused" : "gui.update.reason.nocandidate");
+    public static string NotesReason(bool hasCandidate, bool versionRefused = false, bool notYet = false) =>
+        hasCandidate ? string.Empty : Strings.Get(versionRefused ? (notYet ? "gui.update.reason.notyet" : "gui.update.reason.refused") : "gui.update.reason.nocandidate");
 
     /// <summary>The newer version that an earlier check found and the state file still holds (what the candidate row and the notice show); null when there is none.</summary>
     private static AppVersion? EarlierCandidate(UpdateStatus status, AppVersion running) =>
         status.CandidateVersion is { } stored && stored > running ? stored : null;
 
-    private static UpdateLine Refused(UpdateRefusal reason, AppVersion? version, AppVersion? earlier)
+    private static UpdateLine Refused(UpdateRefusal reason, AppVersion? version, AppVersion? earlier, AppVersion running, string? blockedReason)
     {
         if (reason == UpdateRefusal.AnotherCheckRunning)
         {
             return new UpdateLine(Strings.Get("gui.update.state.otherrunning"), CellTone.Dim);
+        }
+
+        if (reason == UpdateRefusal.BlockedTag)
+        {
+            var told = version is { } blocked
+                ? Strings.Format(BlockedKey(blockedReason, withVersion: true), Fmt.Dict(("version", blocked.ToString()), ("running", running.ToString())))
+                : Strings.Format(BlockedKey(blockedReason, withVersion: false), Fmt.Dict(("running", running.ToString())));
+            return new UpdateLine(told, CellTone.Warning, VersionRefused: true);
+        }
+
+        // Files that are not all uploaded yet say nothing against the release itself: it can be installed once they are.
+        if (reason == UpdateRefusal.AssetNotReady)
+        {
+            var wait = version is { } pending
+                ? Strings.Format("gui.update.state.notready", Fmt.Dict(("version", pending.ToString())))
+                : Strings.Get("gui.update.state.notreadynoversion");
+            return new UpdateLine(wait, CellTone.Warning, VersionRefused: true, NotYet: true);
         }
 
         var because = Fmt.Dict(("reason", RefusalText(reason)));
@@ -568,6 +629,17 @@ internal static class UpdateText
             ? new UpdateLine(Strings.Format("gui.update.state.failedcandidate", Fmt.Dict(("version", found.ToString()))), CellTone.Warning)
             : new UpdateLine(Strings.Format("gui.update.state.failed", because), CellTone.Warning);
     }
+
+    /// <summary>The sentence for a version that was switched to and put back, by the tag blocked.json holds for it (null or unknown: only what is certain).</summary>
+    internal static string BlockedKey(string? blockedReason, bool withVersion) => (blockedReason, withVersion) switch
+    {
+        (TxTag.LaunchFailed, true) => "gui.update.state.blockedtag",
+        (TxTag.LaunchFailed, false) => "gui.update.state.blockedtagnoversion",
+        (TxTag.GenerationMismatch, true) => "gui.update.state.blockedtagmismatch",
+        (TxTag.GenerationMismatch, false) => "gui.update.state.blockedtagmismatchnoversion",
+        (_, true) => "gui.update.state.blockedtagother",
+        (_, false) => "gui.update.state.blockedtagothernoversion",
+    };
 
     private static UpdateLine Candidate(AppVersion version, bool button = false) =>
         new(Strings.Format(button ? "gui.update.state.candidatebutton" : "gui.update.state.candidate", Fmt.Dict(("version", version.ToString()))), CellTone.Normal);

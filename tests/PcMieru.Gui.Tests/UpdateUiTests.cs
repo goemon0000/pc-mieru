@@ -262,6 +262,116 @@ public sealed class UpdateUiTests
     }
 
     [Fact]
+    public void A_version_that_was_put_back_is_said_by_the_reason_blocked_json_holds_with_both_versions_in_both_languages()
+    {
+        var blocked = new AppVersion(0, 8, 3);
+        var running = new AppVersion(0, 8, 2);
+        foreach (var (language, reason, expected) in new[]
+        {
+            (Language.Ja, "launch-failed", "0.8.3 に入れ替えましたが起動できなかったため、自動で 0.8.2 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。"),
+            (Language.En, "launch-failed", "PC Mieru switched to 0.8.3, but it would not start, so it automatically went back to 0.8.2. The version you have works as before. You can update again when a fixed version comes out."),
+            (Language.Ja, "generation-mismatch", "0.8.3 に入れ替えましたが、入れ替えたファイルが想定と合わなかったため、自動で 0.8.2 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。"),
+            (Language.En, "generation-mismatch", "PC Mieru switched to 0.8.3, but the installed files did not match what was expected, so it automatically went back to 0.8.2. The version you have works as before. You can update again when a fixed version comes out."),
+            (Language.Ja, "something-else", "0.8.3 への入れ替えがうまくいかなかったため、自動で 0.8.2 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。"),
+            (Language.En, "something-else", "The switch to 0.8.3 did not work out, so PC Mieru automatically went back to 0.8.2. The version you have works as before. You can update again when a fixed version comes out."),
+            (Language.Ja, "", "0.8.3 への入れ替えがうまくいかなかったため、自動で 0.8.2 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。"),
+        })
+        {
+            using var locale = Harness.Locale(language);
+            var status = UpdateStatus.Empty with { LastRefusal = UpdateRefusal.BlockedTag, RefusedVersion = blocked, BlockedReason = reason.Length == 0 ? null : reason };
+            var fromThisRun = Describe(UpdateMode.Notify, last: UpdateCheck.Refuse(UpdateRefusal.BlockedTag, "blocked", fetched: true, blocked), status: status, running: running);
+            var fromState = Describe(UpdateMode.Notify, status: status, running: running);
+            Assert.Equal(expected, fromThisRun.Text);
+            Assert.Equal(expected, fromState.Text);
+            Assert.True(fromThisRun.VersionRefused);
+            // "could not start" is said only for a build that did not start.
+            Assert.Equal(reason == "launch-failed", expected.Contains("起動できなかった", StringComparison.Ordinal) || expected.Contains("would not start", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(Language.Ja, "launch-failed", "新しい版に入れ替えましたが起動できなかったため、自動で 0.8.2 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。")]
+    [InlineData(Language.Ja, "generation-mismatch", "新しい版に入れ替えましたが、入れ替えたファイルが想定と合わなかったため、自動で 0.8.2 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。")]
+    [InlineData(Language.Ja, null, "新しい版への入れ替えがうまくいかなかったため、自動で 0.8.2 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。")]
+    [InlineData(Language.En, "launch-failed", "PC Mieru switched to a newer version, but it would not start, so it automatically went back to 0.8.2. The version you have works as before. You can update again when a fixed version comes out.")]
+    [InlineData(Language.En, "generation-mismatch", "PC Mieru switched to a newer version, but the installed files did not match what was expected, so it automatically went back to 0.8.2. The version you have works as before. You can update again when a fixed version comes out.")]
+    [InlineData(Language.En, null, "The switch to a newer version did not work out, so PC Mieru automatically went back to 0.8.2. The version you have works as before. You can update again when a fixed version comes out.")]
+    public void A_version_that_was_put_back_without_a_known_version_is_said_by_its_reason_too(Language language, string? reason, string expected)
+    {
+        using var locale = Harness.Locale(language);
+        var status = UpdateStatus.Empty with { LastRefusal = UpdateRefusal.BlockedTag, BlockedReason = reason };
+        Assert.Equal(expected, Describe(UpdateMode.Notify, status: status, running: new AppVersion(0, 8, 2)).Text);
+    }
+
+    [Theory]
+    [InlineData(Language.Ja, "版 0.8.3 は、公開された更新のファイルがまだ揃っていないため、いまは入れません。揃ったら更新できます。いまの版はそのまま使えます。", "新しい版は、公開された更新のファイルがまだ揃っていないため、いまは入れません。揃ったら更新できます。いまの版はそのまま使えます。")]
+    [InlineData(Language.En, "Version 0.8.3 cannot be installed yet because the files of the update are not all there. It can be updated once they are. The version you have works as before.", "A newer version cannot be installed yet because the files of the update are not all there. It can be updated once they are. The version you have works as before.")]
+    public void Files_that_are_not_all_uploaded_yet_are_said_as_not_now_and_not_as_never(Language language, string withVersion, string withoutVersion)
+    {
+        using var locale = Harness.Locale(language);
+        var found = Describe(UpdateMode.Notify, last: UpdateCheck.Refuse(UpdateRefusal.AssetNotReady, "x", fetched: true, new AppVersion(0, 8, 3)));
+        var unknown = Describe(UpdateMode.Notify, last: UpdateCheck.Refuse(UpdateRefusal.AssetNotReady, "x", fetched: true));
+        Assert.Equal(withVersion, found.Text);
+        Assert.Equal(withoutVersion, unknown.Text);
+        Assert.True(found.VersionRefused);
+        Assert.True(found.NotYet);
+        Assert.True(unknown.NotYet);
+    }
+
+    [Theory]
+    [InlineData(Language.Ja, "この版はまだ入れられないため、更新内容は開けません", "新しい版はまだ入れられません。ファイルが揃ったら更新できます", "この版は入れられないため、更新内容は開けません", "新しい版は入れられないため、更新できません")]
+    [InlineData(Language.En, "This version cannot be installed yet, so its notes cannot be opened.", "The new version cannot be installed yet. You can update once its files are all there", "This version will not be installed, so its notes cannot be opened.", "The new version will not be installed, so there is nothing to update to")]
+    public void The_reasons_under_the_buttons_say_not_yet_for_files_that_are_not_all_there_and_not_never(Language language, string notesNotYet, string applyNotYet, string notesRefused, string applyRefused)
+    {
+        using var locale = Harness.Locale(language);
+        var view = new UpdateView();
+        Assert.Equal(notesNotYet, UpdateText.NotesReason(false, versionRefused: true, notYet: true));
+        Assert.Equal(notesRefused, UpdateText.NotesReason(false, versionRefused: true));
+        Assert.Equal(applyNotYet, UpdateText.ApplyReason(false, UpdateMode.Notify, true, false, null, UpdateStatus.Empty, view, false, false, versionRefused: true, notYet: true));
+        Assert.Equal(applyRefused, UpdateText.ApplyReason(false, UpdateMode.Notify, true, false, null, UpdateStatus.Empty, view, false, false, versionRefused: true));
+    }
+
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    public void Every_reason_a_check_can_refuse_for_is_said_in_plain_words_that_say_what_happens_next(Language language)
+    {
+        using var locale = Harness.Locale(language);
+        var ja = language == Language.Ja;
+        var banned = new[] { "確かめられなかった", "もう勧め", "verified", "offered again", "tag", "hash", "digest" };
+        var version = new AppVersion(0, 5, 0);
+        foreach (var reason in Enum.GetValues<UpdateRefusal>().Where(r => r is not (UpdateRefusal.None or UpdateRefusal.AnotherCheckRunning)))
+        {
+            var judged = UpdateRefusals.JudgedARelease(reason);
+            var line = Describe(UpdateMode.Notify, last: UpdateCheck.Refuse(reason, "detail", fetched: true, judged ? version : null));
+            var text = line.Text;
+            Assert.False(string.IsNullOrWhiteSpace(text), reason.ToString());
+            Assert.All(banned, word => Assert.DoesNotContain(word, text, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain("{", text, StringComparison.Ordinal);
+            var rest = ja ? "いまの版はそのまま使えます。" : "works as before.";
+            var next = ja ? "また更新できます。" : "update again";
+            if (reason == UpdateRefusal.BlockedTag)
+            {
+                Assert.Contains(next, text, StringComparison.Ordinal);
+            }
+            else if (reason == UpdateRefusal.AssetNotReady)
+            {
+                Assert.Contains(rest, text, StringComparison.Ordinal);
+                Assert.Contains(ja ? "いまは入れません" : "cannot be installed yet", text, StringComparison.Ordinal);
+            }
+            else if (judged)
+            {
+                Assert.Contains(rest, text, StringComparison.Ordinal);
+                Assert.Contains(ja ? "理由: " : "Reason: ", text, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.StartsWith(ja ? "確認できませんでした: " : "The check did not finish: ", text, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
     public void A_release_that_broke_its_own_rules_is_said_with_its_version_and_reason_from_this_run_and_from_state_json()
     {
         using var _ = Harness.Locale();
@@ -271,7 +381,7 @@ public sealed class UpdateUiTests
         var fromThisRun = Describe(UpdateMode.Notify, last: UpdateCheck.Refuse(UpdateRefusal.AssetMissing, "SHA256.txt", fetched: true, version));
         Assert.Equal(expected, fromThisRun.Text);
         Assert.Equal(CellTone.Warning, fromThisRun.Tone);
-        Assert.Equal("Version 0.5.0 could not be verified and will not be used: A required file is missing from the update.", fromThisRun.Text);
+        Assert.Equal("Version 0.5.0 will not be installed. Reason: A required file is missing from the update. The version you have works as before.", fromThisRun.Text);
         Assert.DoesNotContain("release", fromThisRun.Text, StringComparison.OrdinalIgnoreCase);
 
         var fromState = Describe(UpdateMode.Notify, status: UpdateStatus.Empty with { LastRefusal = UpdateRefusal.AssetMissing, RefusedVersion = version });
@@ -919,25 +1029,25 @@ public sealed class UpdateUiTests
         Finish(rig.Controller.Pending);
 
         Assert.Equal(
-            "Version 0.5.0 could not be verified and will not be used: A required file is missing from the update.",
+            "Version 0.5.0 will not be installed. Reason: A required file is missing from the update. The version you have works as before.",
             page.UpdateStatusText);
         Assert.Equal(CellTone.Warning, page.UpdateStatusTone);
         Assert.False(page.UpdateNotesButton.Enabled);
-        // The line under the notes button says what happened to THIS version, not that there is none (a version was found; it could not be verified).
-        Assert.Equal("This version could not be verified, so its notes cannot be opened.", page.UpdateNotesReasonText);
+        // The line under the notes button says what happened to THIS version, not that there is none (a version was found; it will not be installed).
+        Assert.Equal("This version will not be installed, so its notes cannot be opened.", page.UpdateNotesReasonText);
         Assert.Equal("none", page.UpdateCandidateText);
         Assert.Equal("Available version", page.UpdateCandidateLabelText);
 
         Strings.Current = Language.Ja;
         page.ApplyLanguage();
 
-        Assert.Equal("版 0.5.0 は確かめられなかったため使いません: 公開された更新に必要なファイルがありません。", page.UpdateStatusText);
+        Assert.Equal("版 0.5.0 は入れません。理由: 公開された更新に必要なファイルがありません。いまの版はそのまま使えます。", page.UpdateStatusText);
         Assert.Equal("利用できる新しい版", page.UpdateCandidateLabelText);
         Assert.Equal(new[] { "自動", "知らせるだけ（おすすめ）", "切る", "あとで選ぶ（確認しません）" }, page.UpdateModeBox.Items.Cast<string>().ToArray());
         Assert.Equal(1, page.UpdateModeBox.SelectedIndex);
         Assert.Equal("今すぐ確認", page.UpdateCheckNowButton.Text);
         Assert.Equal("更新内容をブラウザーで開く", page.UpdateNotesButton.Text);
-        Assert.Equal("この版は確かめられなかったため開けません", page.UpdateNotesReasonText);
+        Assert.Equal("この版は入れられないため、更新内容は開けません", page.UpdateNotesReasonText);
     }
 
     [Fact]
@@ -1542,7 +1652,7 @@ public sealed class UpdateUiTests
 
     [Theory]
     [InlineData("committed", "none", "Updated to 1.2.4.", "1.2.4 に更新しました。")]
-    [InlineData("rolledBack", "launchFailed", "1.2.4 could not be confirmed to start, so PC Mieru went back to 1.2.3. 1.2.4 will not be installed automatically again. You can keep using PC Mieru as it is.", "1.2.4 の起動を確認できなかったため、PCミエルを 1.2.3 に戻しました。1.2.4 は今後、自動では入れません。このままお使いいただけます。")]
+    [InlineData("rolledBack", "launchFailed", "PC Mieru switched to 1.2.4, but it would not start, so it automatically went back to 1.2.3. The version you have works as before. You can update again when a fixed version comes out.", "1.2.4 に入れ替えましたが起動できなかったため、自動で 1.2.3 に戻しました。いまの版はそのまま使えます。直した版が出たら、また更新できます。")]
     [InlineData("rolledBack", "swapIoFailure", "1.2.4 could not be installed, so PC Mieru went back to 1.2.3. It will try again later. You can keep using PC Mieru as it is.", "1.2.4 に更新できなかったため、PCミエルを 1.2.3 に戻しました。あとでもう一度試します。このままお使いいただけます。")]
     public void The_note_about_the_last_update_is_on_the_page_once_and_follows_the_language(string outcome, string reason, string english, string japanese)
     {

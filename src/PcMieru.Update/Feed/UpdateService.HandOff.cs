@@ -32,6 +32,12 @@ public sealed partial class UpdateService
         _options.BlockedTags.Contains(version.Tag, StringComparer.Ordinal)
         || (_options.InstallFolder is { } install && BlockedTags.Read(new TxPaths(install).Blocked).Any(tag => tag.Version == version.ToString()));
 
+    /// <summary>The tag blocked.json holds for this version (the last one written), or null when the file has none (the version is on the list of the options only) or cannot be read.</summary>
+    private string? BlockedReasonOf(AppVersion version) =>
+        _options.InstallFolder is { } install
+            ? BlockedTags.Read(new TxPaths(install).Blocked).LastOrDefault(tag => tag.Version == version.ToString())?.Reason
+            : null;
+
     private static UpdateAttempt? FindAttempt(UpdateState state, string build, string hash) =>
         state.HandOffAttempts?.Find(attempt => attempt.BuildId == build && attempt.ManifestSha256 == hash);
 

@@ -718,6 +718,9 @@ public sealed class TxSwapTests
 
         Assert.Equal((TxOutcome.RolledBack, TxReason.LaunchFailed), (result.Outcome, result.Reason));
         Assert.Equal(3, launcher.Calls);
+        // The detail says that each attempt threw and which type, never the message (it may carry a path).
+        Assert.Contains("did not start in 3 attempts (1: threw InvalidOperationException; 2: threw InvalidOperationException; 3: threw InvalidOperationException)", result.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("the launch seam is broken", result.Detail, StringComparison.Ordinal);
         rig.AssertTree(Generation.Old, "the launch seam failed three times");
     }
 

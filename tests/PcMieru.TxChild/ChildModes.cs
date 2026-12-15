@@ -76,6 +76,10 @@ internal static class ChildModes
         {
             case "die":
                 return 9;
+            case "closepipe":
+                entry.Dispose(); // the program lets go of the pipe and stays alive: the runner sees a closed pipe and a program that has not ended
+                Thread.Sleep(Timeout.Infinite);
+                return 0;
             case "nodrawn":
                 Thread.Sleep(Timeout.Infinite);
                 return 0;

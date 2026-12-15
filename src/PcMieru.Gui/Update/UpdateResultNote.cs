@@ -49,8 +49,14 @@ internal sealed record UpdateResultNote(string Key, string Stamp, string Message
                 return null;
             }
 
-            var blocked = BlockedTags.Read(paths.Blocked).Any(tag => tag.Version == to.Version && tag.BuildId == to.Build);
-            return new UpdateResultNote(key, stamp, blocked ? "blocked" : "retry", to.Version, from.Version);
+            var tag = BlockedTags.Read(paths.Blocked).LastOrDefault(t => t.Version == to.Version && t.BuildId == to.Build);
+            var message = tag is null ? "retry" : tag.Reason switch
+            {
+                TxTag.LaunchFailed => "blocked",
+                TxTag.GenerationMismatch => "blockedmismatch",
+                _ => "blockedother",
+            };
+            return new UpdateResultNote(key, stamp, message, to.Version, from.Version);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
