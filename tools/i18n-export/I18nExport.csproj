@@ -10,7 +10,7 @@
     <AssemblyName>i18n-export</AssemblyName>
   </PropertyGroup>
 
-  <!-- Every project that has a StringEntry table must be here and its AssemblyName in SourceCatalog.AssemblyNames (a test compares both with src). PcMieru.Party, Helper, Swap, NetMeter, SensorHost have none. -->
+  <!-- Every project that has a StringEntry table must be here and its AssemblyName in SourceCatalog.AssemblyNames (a test compares both with src). PcMieru.Party (and Party.Core), Helper, Swap, NetMeter, SensorHost have none. -->
   <ItemGroup>
     <ProjectReference Include="..\..\src\PcMieru.Core\PcMieru.Core.csproj" />
     <ProjectReference Include="..\..\src\PcMieru.Checks\PcMieru.Checks.csproj" />

@@ -6,10 +6,10 @@ PCミエルの画面・コマンド・レポートの文を、ドイツ語・ス
 ## 1. 作業の流れ
 
 ```
-tools/i18n-export export <tag> [--todo] --out todo.json   # 訳す文を JSON で受け取る
-（翻訳）                                                    # 下の「返す形」で返す
-tools/i18n-export import <tag> translated.json             # i18n/<tag>.json へ書く
-tools/i18n-export validate <tag> --strict --complete       # 検査（0 で終わるまで直す）
+dotnet run --project tools/i18n-export -- export <tag> [--todo] --out todo.json   # 訳す文を JSON で受け取る
+（翻訳）                                                                   # 下の「返す形」で返す
+dotnet run --project tools/i18n-export -- import <tag> translated.json             # i18n/<tag>.json へ書く
+dotnet run --project tools/i18n-export -- validate <tag> --strict --complete       # 検査（0 で終わるまで直す）
 ```
 
 `<tag>` は `de` `es` `fr` `ko` `pt-BR` `ru` `zh-Hans` `zh-Hant`。`ja` と `en` は C# の中に書いてあるので訳しません。
@@ -41,7 +41,8 @@ tools/i18n-export validate <tag> --strict --complete       # 検査（0 で終�
 
 1. **`{...}` はそのまま**: `{name}` `{count}` `{n}` `{value}` `{0}` `{1}` など、波括弧とその中の綴りを 1 字も変えません。**足さない・落とさない・名前を訳さない**（`{count}` を `{件数}` や `{ count }` にしない）。語順は自由に変えてよく、`{0}` と `{1}` の順番が入れ替わってもかまいません。英語表に無い `{...}` を足すと検査（`placeholders`）で落ちます。
 2. **構文・名前**: `pcmi <command> [options]`、`--elevate` `--dry-run` `--yes` などのオプション名、ファイル名（`PCMieru.Helper.exe` `SHA256.txt` ...）、イベントログの提供元名（`disk` `ntfs` `stornvme` `volmgr` `WHEA` `Kernel-Power`）、`[Possible]` `[Fact]`、`_PKG`。詳しくは GLOSSARY.md の「書き換えてはいけないもの」。
-3. **`|` と改行の数**: ファイル選択の絞り込み（`JSON (*.json)|*.json|All files (*.*)|*.*`）は `|` で区切った組です。`|` を増やしたり減らしたりしません（表示名だけ訳し、`*.json` の側は変えません）。`\n` で 2 行にした文は 2 行のままにします。数が合わないと `structure` の警告が出ます。
+3. **`|` と改行の数**: ファイル選択の絞り込み（`JSON (*.json)|*.json|All files (*.*)|*.*`）は `|` で区切った組です。`|` を増やしたり減らしたりしません（表示名だけ訳し、`*.json` の側は変えません）。絞り込みの `*.json` のような部分（奇数番目の片）は 1 字も変えられません。`|` の数が英語と合わないと `structure` のエラーで取り込めません。`\n` で 2 行にした文は 2 行のままにします（改行の数が違うと `structure` の警告）。波括弧は `{name}` の形に対になっている必要があり、`{count} Elemente {` のように片側だけ残ると `structure` のエラーです。
+   タブ・復帰（CR）などの制御文字と、文字の向きを変える不可視の記号（U+200E/200F、U+202A〜202E、U+2066〜2069）は、英語に無ければ `control` のエラーです。改行は `\n` だけを使います。
 4. **製品名・略語**: `PC Mieru`、`Parts Life`、MCP、SMBIOS、WHEA、GPU、VRAM など。GLOSSARY.md の 1 を見てください。
 
 ## 3. 複数形（CLDR）
@@ -110,10 +111,10 @@ These are the rules for translating the screens, commands and reports of PC Mier
 ## 1. Workflow
 
 ```
-tools/i18n-export export <tag> [--todo] --out todo.json   # the strings to translate, as JSON
-(translate)                                                # return them in the shape below
-tools/i18n-export import <tag> translated.json             # writes i18n/<tag>.json
-tools/i18n-export validate <tag> --strict --complete       # check; fix until it exits with 0
+dotnet run --project tools/i18n-export -- export <tag> [--todo] --out todo.json   # the strings to translate, as JSON
+(translate)                                                                # return them in the shape below
+dotnet run --project tools/i18n-export -- import <tag> translated.json             # writes i18n/<tag>.json
+dotnet run --project tools/i18n-export -- validate <tag> --strict --complete       # check; fix until it exits with 0
 ```
 
 `<tag>` is one of `de` `es` `fr` `ko` `pt-BR` `ru` `zh-Hans` `zh-Hant`. `ja` and `en` are written in C# and are not translated.
@@ -145,7 +146,8 @@ Either of these is accepted; `key` and `t` are enough.
 
 1. **Everything in `{...}`**: `{name}`, `{count}`, `{n}`, `{value}`, `{0}`, `{1}` ... Do not touch the braces or the name, and **never add or drop one**, never translate the name (not `{件数}`, not `{ count }`). The word order may change freely, and `{0}` / `{1}` may swap places. A `{...}` that the English does not have fails the check (`placeholders`).
 2. **Syntax and names**: `pcmi <command> [options]`, option names (`--elevate`, `--dry-run`, `--yes` ...), file names (`PCMieru.Helper.exe`, `SHA256.txt` ...), event-log provider names (`disk`, `ntfs`, `stornvme`, `volmgr`, `WHEA`, `Kernel-Power`), `[Possible]` and `[Fact]`, `_PKG`. See "Never edit" in GLOSSARY.md.
-3. **The number of `|` and of line breaks**: a file filter (`JSON (*.json)|*.json|All files (*.*)|*.*`) is made of pairs separated by `|`. Do not add or remove a `|`; translate only the display part and leave the `*.json` part. A text with two lines (`\n`) keeps two lines. A different count gives a `structure` warning.
+3. **The number of `|` and of line breaks**: a file filter (`JSON (*.json)|*.json|All files (*.*)|*.*`) is made of pairs separated by `|`. Do not add or remove a `|`; translate only the display part and leave the `*.json` part. The pattern parts such as `*.json` (the odd-numbered parts) may not change at all. A `|` count that differs from the English is a `structure` error and the entry is refused. A text with two lines (`\n`) keeps two lines (a different line-break count is a `structure` warning). Braces must pair up as `{name}`; a leftover one, as in `{count} Elemente {`, is a `structure` error.
+   Control characters (tab, carriage return ...) and invisible direction marks (U+200E/200F, U+202A-202E, U+2066-2069) that the English does not have are a `control` error. Use `\n` alone for a line break.
 4. **Product names and acronyms**: `PC Mieru`, `Parts Life`, MCP, SMBIOS, WHEA, GPU, VRAM ... See GLOSSARY.md, section 1.
 
 ## 3. Plural forms (CLDR)

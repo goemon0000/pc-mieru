@@ -21,7 +21,8 @@ public static class I18nCli
               One refused entry stops everything (nothing written) unless --partial.
           validate [<tag>|all] [--strict] [--complete] [--dir <i18n folder>]
               Checks the file(s): JSON, placeholders, {count} of plural forms, empty text (errors); orphan keys, stale entries
-              (warnings; errors with --strict), length over +100%, English copies, a lost "|" or line break (warnings). --complete: a missing entry is an error.
+              (warnings; errors with --strict), length over +100%, English copies, a lost line break (warnings). Errors also: a lost "|" where the English has one,
+              a changed file-filter pattern, unpaired braces, control characters and invisible direction marks. --complete: a missing entry is an error.
 
         <tag> is one of: de es fr ko pt-BR ru zh-Hans zh-Hant. The i18n folder is found from the current folder
         (src/PcMieru.Core/Localization/i18n) unless --dir is given.
@@ -80,7 +81,7 @@ public static class I18nCli
                 _ => Fail(error, $"unknown command '{positional[0]}'."),
             };
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
             return Fail(error, e.Message);
         }
@@ -112,7 +113,13 @@ public static class I18nCli
         var json = Exporter.Export(catalog, language, file, flags.Contains("--todo"));
         if (options.TryGetValue("--out", out var target))
         {
-            File.WriteAllBytes(target, new System.Text.UTF8Encoding(false).GetBytes(json));
+            // The export is a work order, the file in the folder is the result: writing the one over the other would throw the translations away.
+            if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(PathOf(directory, language)), StringComparison.OrdinalIgnoreCase))
+            {
+                return Fail(error, $"--out points at {PathOf(directory, language)}, the translation file itself; give another file name.");
+            }
+
+            TranslationFile.WriteAtomic(target, json);
         }
         else
         {
@@ -144,6 +151,11 @@ public static class I18nCli
             return Fail(error, $"{positional[2]} does not exist.");
         }
 
+        if (new FileInfo(positional[2]).Length > MaxInputBytes)
+        {
+            return Fail(error, $"{positional[2]} is larger than {MaxInputBytes / (1024 * 1024)} MB; the app would not read a translation file that big either.");
+        }
+
         if (!Importer.TryParse(File.ReadAllText(positional[2], System.Text.Encoding.UTF8), out var incoming, out message))
         {
             return Fail(error, message);
@@ -156,7 +168,7 @@ public static class I18nCli
         if (result.Content is null)
         {
             output.WriteLine($"{tag}: nothing written ({result.Rejected} refused).");
-            return 1;
+            return result.Rejected > 0 ? 1 : 0;
         }
 
         if (!flags.Contains("--dry-run"))
@@ -171,6 +183,9 @@ public static class I18nCli
         output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{tag}: {result.Accepted} written, {result.Rejected} refused{(flags.Contains("--dry-run") ? " (dry run: file not changed)" : string.Empty)}."));
         return result.Rejected > 0 ? 1 : 0;
     }
+
+    /// <summary>The same cap the app puts on one translation file (TranslationOverlay), so an import that is larger could never be shown.</summary>
+    public const int MaxInputBytes = 16 * 1024 * 1024;
 
     private static int RunValidate(List<string> positional, Dictionary<string, string> options, HashSet<string> flags, SourceCatalog catalog, TextWriter output, TextWriter error)
     {

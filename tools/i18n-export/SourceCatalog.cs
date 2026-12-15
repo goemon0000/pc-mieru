@@ -34,7 +34,7 @@ public sealed class SourceCatalog
     /// The assemblies that hold string tables, by the AssemblyName of their projects (the command line is "pcmi", the window is "PCMieru"). The tool references each of them; one that is not
     /// found is skipped, and a test compares this list with the projects of src, so a table in an assembly missing here is caught by the build, not by a translator.
     /// </summary>
-    public static readonly IReadOnlyList<string> AssemblyNames = ["PcMieru.Core", "PcMieru.Checks", "pcmi", "PCMieru", "PcMieru.Update", "PcMieru.Party.Core"];
+    public static readonly IReadOnlyList<string> AssemblyNames = ["PcMieru.Core", "PcMieru.Checks", "pcmi", "PCMieru", "PcMieru.Update"];
 
     private readonly SortedDictionary<string, StringEntry> _byKey = new(StringComparer.Ordinal);
     private readonly SortedSet<string> _groups = new(StringComparer.Ordinal);
@@ -77,12 +77,32 @@ public sealed class SourceCatalog
             }
         }
 
+        // The rules the runtime relies on (a form that may stand for more than the number 1 must show the count, a placeholder name is the whole text between the braces), kept true by the table itself.
+        foreach (var entry in _byKey.Values)
+        {
+            if (PluralRules.OfFormKey(entry.Key) is not null && !Strings.Placeholders(entry.En).Contains("count"))
+            {
+                problems.Add($"'{entry.Key}' is a plural form but its English has no {{count}}: no translation of it could tell which number it describes.");
+            }
+
+            foreach (var (column, text) in new[] { ("English", entry.En), ("Japanese", entry.Ja) })
+            {
+                foreach (var name in Strings.Placeholders(text))
+                {
+                    if (name.Contains(':'))
+                    {
+                        problems.Add($"'{entry.Key}' ({column}) has the placeholder '{{{name}}}': a placeholder name is everything between the braces, so a format part after ':' is never applied.");
+                    }
+                }
+            }
+        }
+
         Problems = problems;
     }
 
     public IReadOnlyList<StringEntry> Entries => _byKey.Values.ToArray();
 
-    /// <summary>Faults of the English table itself (a plural group with no "other" form); empty when it is fine.</summary>
+    /// <summary>Faults of the English table itself (a plural group with no "other" form, a form whose English has no {count}, a placeholder name with a colon); empty when it is fine.</summary>
     public IReadOnlyList<string> Problems { get; }
 
     /// <summary>The bases of the plural groups (<c>files</c> for <c>files#one</c> and <c>files#other</c>), sorted.</summary>

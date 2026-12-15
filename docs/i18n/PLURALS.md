@@ -41,6 +41,9 @@ ru の例: 1 → `#one`、2 → `#few`、5 → `#many`、11 → `#many`、21 →
 - 複数形のキーは `key#one` `key#few` `key#many` `key#other` です。`#other` は必ず要ります（足りない形が落ちる先だからです）。
 - `{count}` を落としてよいのは「ちょうど 1 を意味する形」だけ、つまり de と es の `#one` です（「1 個のファイル」を「ファイル 1 個」ではなく「1 つのファイル」と書ける）。
   fr・pt-BR の one は 0 も含み、ru の one は 21 や 101 も含むので、`{count}` を残してください。ru の few と many も同じです。
+- 英語表では、複数形の群のすべての形の英語が `{count}` を持つ決まりです（持たない形があると `SourceCatalog.Problems` が報告します）。
+  万一、英語の `#one` が「One file」のように `{count}` を持たず、同じ群の `#other` が持つとしても、ru・fr・pt-BR の `#one` は `{count}` を書かなければならず（ru の「{count} файл」は通り、「Один файл」は `count` のエラー）、省けるのは de と es の `#one` だけです。
+  訳に書けるプレースホルダは、その形の英語のものと、同じ群の `#other` の英語のものまでです。
 - 0.8.0 の英語表には `#` つきのキーがまだ無く、`{count}` を使う文は 31 本ありますが、すべて素のキーです。素のキーの `{count}` は、どの言語でも落とせません。
   英語表に `#` つきのキーが増えた時点で、export が形ごとの行を出します。
 
@@ -55,4 +58,5 @@ This table is the same as `PluralPlan` in `tools/i18n-export` and `PluralRules` 
 
 - A plural key is `key#one`, `key#few`, `key#many`, `key#other`. `#other` is always needed: it is where a missing form falls back to.
 - `{count}` may be left out only in a form that means exactly one: `#one` in de and es. In fr and pt-BR "one" includes 0, in ru it includes 21 and 101, so keep `{count}` there (and in every ru few and many).
+- In the English table every form of a plural group has `{count}` in its English (`SourceCatalog.Problems` reports a form that does not). Should an English `#one` such as "One file" lack `{count}` while the group's `#other` has it, a ru, fr or pt-BR `#one` still has to write `{count}` (ru "{count} файл" passes, "Один файл" is a `count` error); only the `#one` of de and es may leave it out. A translation may use the placeholders of its own form's English and those of the group's `#other` English, no others.
 - The 0.8.0 English table has no `#` keys yet. The 31 strings that use `{count}` are plain keys, and a plain key may never lose its `{count}`. The export emits one row per form once the English table gains `#` keys.

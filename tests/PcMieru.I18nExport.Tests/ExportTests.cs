@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using PcMieru.Core;
 
@@ -117,18 +118,42 @@ public class ExportTests
     }
 
     [Fact]
-    public void Every_exported_hash_is_the_hash_of_the_english_shown_beside_it()
+    public void Every_exported_hash_is_the_sha256_of_the_english_the_table_holds_for_that_key()
     {
+        // The expectation is worked out here, from the raw entries and with System.Security.Cryptography, not with the tool's or the app's own lookup: the form's own English, else the "#other" one, else the plain key.
         var real = SourceCatalog.Discover();
+        var table = real.Entries.ToDictionary(e => e.Key, e => e.En, StringComparer.Ordinal);
         using var dir = new TempDir();
         var output = new StringWriter();
         Assert.Equal(0, I18nCli.Run(["export", "de", "--dir", dir.Path], output, new StringWriter(), real));
         using var json = Fixture.Parse(output.ToString());
+        var seen = 0;
         foreach (var entry in json.RootElement.GetProperty("entries").EnumerateArray())
         {
-            Assert.Equal(TranslationOverlay.SourceHash(entry.GetProperty("en").GetString()!), entry.GetProperty("src").GetString());
-            Assert.Equal(Strings.Placeholders(entry.GetProperty("en").GetString()!),
-                entry.GetProperty("placeholders").EnumerateArray().Select(p => p.GetString()!).ToArray());
+            var key = entry.GetProperty("key").GetString()!;
+            var hash = key.LastIndexOf('#');
+            var group = hash < 0 ? key : key[..hash];
+            var english = table.TryGetValue(key, out var own) ? own
+                : table.TryGetValue(group + "#other", out var other) ? other
+                : table[group];
+            var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(english)))[..16].ToLowerInvariant();
+            Assert.Equal(expected, entry.GetProperty("src").GetString());
+            Assert.Equal(english, entry.GetProperty("en").GetString());
+            Assert.Equal(Strings.Placeholders(english), entry.GetProperty("placeholders").EnumerateArray().Select(p => p.GetString()!).ToArray());
+            seen++;
         }
+
+        Assert.True(seen > 2000);
+    }
+
+    [Fact]
+    public void A_plural_form_without_its_own_english_is_hashed_against_the_other_form_with_an_independent_expectation()
+    {
+        // zz.i18ntool.files#few has no English of its own: its hash is that of "{count} files" (the #other text), written out here as a literal digest computed with Python hashlib.
+        using var dir = new TempDir();
+        using var json = Fixture.Parse(Fixture.Run("export", "ru", "--dir", dir.Path).Out);
+        Assert.Equal("{count} files", Fixture.EntryOf(json, Fixture.Files + "#few").GetProperty("en").GetString());
+        Assert.Equal("63352fdc2cd6bbbf", Fixture.EntryOf(json, Fixture.Files + "#few").GetProperty("src").GetString());
+        Assert.Equal("0358ab760b8ddcd6", Fixture.EntryOf(json, Fixture.Files + "#one").GetProperty("src").GetString());
     }
 }

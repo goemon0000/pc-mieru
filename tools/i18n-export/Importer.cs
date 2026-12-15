@@ -124,6 +124,12 @@ public static class Importer
             return new ImportResult(findings, 0, incoming.Count, null);
         }
 
+        if (current.Exists && current.Lang is not null && !string.Equals(current.Lang, tag, StringComparison.Ordinal))
+        {
+            findings.Add(new Finding(Severity.Error, "lang", string.Empty, $"{tag}.json says _lang is '{current.Lang}': it is the file of another language, so the app ignores it whole and writing into it would hide the mistake. Fix or remove it first."));
+            return new ImportResult(findings, 0, incoming.Count, null);
+        }
+
         var accepted = 0;
         var rejected = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -169,12 +175,19 @@ public static class Importer
             return new ImportResult(findings, 0, rejected, null);
         }
 
+        if (accepted == 0)
+        {
+            // --partial with every item refused (or nothing to import): there is nothing to record, and an untouched file stays byte for byte as it was (a missing one is not created empty).
+            return new ImportResult(findings, 0, rejected, null);
+        }
+
         foreach (var pair in changes)
         {
             merged[pair.Key] = pair.Value;
         }
 
-        var text = TranslationFile.Render(tag, current.SrcVersion ?? srcVersion, merged);
+        // What the caller names wins over what the file says: --src-version is the version the English was taken from, and silently keeping the old one would make the option do nothing.
+        var text = TranslationFile.Render(tag, srcVersion ?? current.SrcVersion, merged);
         return new ImportResult(findings, accepted, rejected, text);
     }
 }

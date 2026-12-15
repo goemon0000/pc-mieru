@@ -20,6 +20,8 @@
 | Windows、Microsoft、GitHub、NVIDIA、AMD、Intel | 他社の製品名・社名。そのまま |
 | DisplayPort、HDMI、USB、Bluetooth、Wi-Fi、Thunderbolt | 規格の名前。そのまま |
 
+オーナー確認待ち: 製品名の扱い（`PC Mieru` を音訳しないこと、`Parts Life` を日本語以外で原語のままにすること）は作者の案で、オーナーの確認がまだです。確認が取れるまでこの表のとおりに訳し、変わったらこの表を直します。
+
 ### 略語・専門用語
 
 次の語は、日本語表でもそのまま書かれています。どの言語でも訳さず、略語を展開もしません。
@@ -33,7 +35,7 @@
 | BIOS、UEFI、TPM、Secure Boot | `Secure Boot` は日本語では「セキュアブート」（`cli.field.secureBoot`）のように各言語の通例の表記を使ってよい。迷ったら原語 |
 | NVMe、SATA、ATA、PCI、PCIe、SMART、HDCP | 規格名 |
 | PID、ZIP、JSON、CSV、SHA256、SSID、MAC、IP、DNS | 技術用語 |
-| UAC | 管理者の確認の画面の名前。英語表は「administrator approval」と書き、UAC とは書かない。UAC という語を訳に書き足さない（各言語の Windows が使う「管理者の確認」にあたる語を使う） |
+| UAC | Windows の管理者の確認の画面の名前。英語表の多くの文は「administrator approval」と書き UAC とは書かないが、`gui.admin.hint.net` と `gui.settings.admin.always.tip` は「(UAC)」と書いている。英語表に「UAC」と書いてある文では、その位置に `UAC` をそのまま残す（訳さない・展開しない）。書いていない文には `UAC` を足さず、各言語の Windows が使う「管理者の確認」にあたる語を使う |
 | Helper | 管理者の権限で動く補助プログラム。文中では `PCMieru.Helper.exe` を指すときだけ原語。一般名詞として使う箇所は訳してよい |
 
 ### 書き換えてはいけないもの
@@ -116,6 +118,8 @@ Write these exactly as they are (same case). Inside a sentence only the surround
 - pcmi: the command-line executable. Unchanged.
 - Windows, Microsoft, GitHub, NVIDIA, AMD, Intel, DisplayPort, HDMI, USB, Bluetooth, Wi-Fi, Thunderbolt: other companies' and standards' names. Unchanged.
 
+Awaiting the owner's confirmation: how the product names are handled (`PC Mieru` is not transliterated, `Parts Life` stays in the original outside Japanese) is the author's proposal and the owner has not confirmed it yet. Translate as this sheet says until then; if it changes, this sheet changes.
+
 ### Acronyms and technical terms
 
 MCP (Model Context Protocol), SMBIOS, WHEA, GPU, CPU, RAM, VRAM, BIOS, UEFI, TPM, NVMe, SATA, ATA, PCI, PCIe, SMART, HDCP, PID, ZIP, JSON, CSV, SHA256, SSID, MAC, IP, DNS stay as written, and are not expanded. The Japanese table writes them as they are. Where a language has a common established form for a heading (for example "Secure Boot"), it may use that; when in doubt keep the original.
@@ -143,7 +147,7 @@ The table in section 2 above is the same list: the English word is the one the E
 - Terminate / End process: use "end", not a forceful word like "kill".
 - Cancel / Close / Stop: the Japanese table separates "dismiss a dialog" (キャンセル) from "stop a running job" (中止); keep that split where the language has two words.
 - OK as a button stays OK. `core.status.ok` is a status ("obtained"), not a button.
-- administrator approval = the Windows confirmation (UAC) screen; do not invent a new term.
+- administrator approval = the Windows confirmation (UAC) screen; do not invent a new term. UAC itself: where the English text writes "(UAC)" (`gui.admin.hint.net`, `gui.settings.admin.always.tip`) keep `UAC` as it is, neither translated nor expanded; where the English does not write it, do not add it.
 - Sustained = the median of the readings near the end of the load (持続値); one word throughout.
 
 ## 3. When in doubt

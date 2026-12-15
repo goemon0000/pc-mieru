@@ -137,15 +137,18 @@ public class ValidateTests
     }
 
     [Fact]
-    public void A_lost_pipe_or_line_break_is_a_warning()
+    public void A_lost_pipe_is_an_error_and_a_lost_line_break_a_warning()
     {
         const string nl = "\n";
         var english = "Files|*.txt" + nl + "Second line";
         var own = new SourceCatalog([new StringEntry("zz.i18ntool.struct", "ファイル|*.txt" + nl + "二行目", english)]);
         var hash = TranslationOverlay.SourceHash(english);
         Assert.Empty(EntryCheck.Evaluate(own, Language.De, "zz.i18ntool.struct", "Dateien|*.txt" + nl + "Zweite Zeile", hash, strict: false));
-        Assert.Contains(EntryCheck.Evaluate(own, Language.De, "zz.i18ntool.struct", "Dateien *.txt" + nl + "Zweite Zeile", hash, strict: false), f => f.Code == "structure");
-        Assert.Contains(EntryCheck.Evaluate(own, Language.De, "zz.i18ntool.struct", "Dateien|*.txt Zweite Zeile", hash, strict: false), f => f.Code == "structure");
+
+        var lostPipe = Assert.Single(EntryCheck.Evaluate(own, Language.De, "zz.i18ntool.struct", "Dateien *.txt" + nl + "Zweite Zeile", hash, strict: false));
+        Assert.Equal((Severity.Error, "structure"), (lostPipe.Severity, lostPipe.Code));
+        var lostBreak = Assert.Single(EntryCheck.Evaluate(own, Language.De, "zz.i18ntool.struct", "Dateien|*.txt Zweite Zeile", hash, strict: false));
+        Assert.Equal((Severity.Warning, "structure"), (lostBreak.Severity, lostBreak.Code));
     }
 
     [Fact]

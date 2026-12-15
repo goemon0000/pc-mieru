@@ -14,7 +14,7 @@ namespace PcMieru.Core;
 /// </code>
 /// <c>t</c> is the translation; <c>src</c> is <see cref="SourceHash"/> of the English text it was made from. A translation is used only while the English still hashes to <c>src</c>, so when a
 /// developer rewords the English the old translation drops out (the screen shows English) instead of showing a text that says something else. <c>key#one</c>-style entries are the plural forms
-/// (<see cref="PluralRules"/>); their <c>src</c> hashes the English of the same key if it has its own variant, else of the plain key.
+/// (<see cref="PluralRules"/>); their <c>src</c> hashes the English of that form if it has its own, else of <c>key#other</c>, else of the plain key (<see cref="Strings.EnglishOfForm"/>).
 /// Reading is lazy (a language is read the first time it is asked for) and cannot throw: a missing file, broken JSON, a file made for another language or a damaged entry is dropped, the
 /// caller gets English, and the reason is kept in <see cref="Diagnostics"/>. The shipped files are embedded resources named <c>PcMieru.Core.i18n.&lt;tag&gt;.json</c>.
 /// </summary>
@@ -27,7 +27,8 @@ public sealed class TranslationOverlay
 
     private readonly Func<Language, Stream?> _open;
     private readonly ConcurrentDictionary<Language, Lazy<Dictionary<string, Entry>>> _files = new();
-    private readonly ConcurrentDictionary<(Language, string), (string English, string? Result)> _resolved = new();
+    // The key includes whether the caller asked for a plural form: a plain key and a form are judged by different rules (a form may leave a placeholder out), so the answer for one is not the answer for the other.
+    private readonly ConcurrentDictionary<(Language, string, bool), (string English, string? Result)> _resolved = new();
     private readonly List<string> _diagnostics = [];
     private readonly HashSet<string> _diagnosticSet = new(StringComparer.Ordinal);
 
@@ -91,12 +92,13 @@ public sealed class TranslationOverlay
             return false;
         }
 
-        // Cached per (language, key): a registered English text never changes, so the hash is not recomputed on every Get. A caller that asks again with another English text gets a fresh answer.
-        var cached = _resolved.GetOrAdd((language, key), _ => (english, Resolve(language, key, entry, english, isVariant)));
+        // Cached per (language, key, isVariant): a registered English text never changes, so the hash is not recomputed on every Get. A caller that asks again with another English text gets a fresh answer.
+        var slot = (language, key, isVariant);
+        var cached = _resolved.GetOrAdd(slot, _ => (english, Resolve(language, key, entry, english, isVariant)));
         if (!string.Equals(cached.English, english, StringComparison.Ordinal))
         {
             cached = (english, Resolve(language, key, entry, english, isVariant));
-            _resolved[(language, key)] = cached;
+            _resolved[slot] = cached;
         }
 
         text = cached.Result ?? string.Empty;
@@ -132,7 +134,18 @@ public sealed class TranslationOverlay
             return TranslationProblem.Stale;
         }
 
-        var wanted = Strings.Placeholders(english);
+        var wanted = new HashSet<string>(Strings.Placeholders(english), StringComparer.Ordinal);
+        if (isVariant && PluralRules.OfFormKey(key) is not null)
+        {
+            // A form of a group that counts is judged against the whole group: if the group's "other" English has {count}, every form may carry it and every form that stands for more than the
+            // number 1 must (the English of the one form may say "one file" while the Russian one, which is also used for 21, has to say "{count} файл").
+            var other = Strings.EnglishOfForm(key[..key.LastIndexOf('#')], key[..key.LastIndexOf('#')] + "#other");
+            if (other is not null)
+            {
+                wanted.UnionWith(Strings.Placeholders(other));
+            }
+        }
+
         var found = Strings.Placeholders(text);
         var same = isVariant ? found.All(wanted.Contains) : wanted.Count == found.Count && wanted.All(found.Contains);
         if (same && isVariant && wanted.Contains("count") && !found.Contains("count")
