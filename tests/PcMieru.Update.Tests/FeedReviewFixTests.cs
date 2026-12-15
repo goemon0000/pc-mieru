@@ -95,6 +95,25 @@ public sealed class FeedReviewFixTests : IDisposable
         Assert.Equal(new AppVersion(0, 5, 0), _rig.Service().ReadStatus().CandidateVersion);
     }
 
+    [Theory]
+    [InlineData("launch-failed")]
+    [InlineData("generation-mismatch")]
+    public async Task A_candidate_that_blocked_json_names_is_reported_as_blocked_with_the_reason_the_file_holds(string reason)
+    {
+        await A_candidate_is_on_file();
+        var install = Path.Combine(_rig.Temp, "install");
+        var paths = new PcMieru.Update.Transaction.TxPaths(install);
+        Directory.CreateDirectory(Path.GetDirectoryName(paths.Blocked)!);
+        File.WriteAllText(paths.Blocked, "{ \"format\": \"pcm-blocked/1\", \"tags\": [ { \"version\": \"0.5.0\", \"buildId\": \"00000000-0000-0000-0000-000000000001\", \"reason\": \"" + reason + "\", \"utc\": \"2026-11-25T01:02:03Z\" } ] }");
+        _rig.InstallFolder = install;
+
+        var status = _rig.Service().ReadStatus();
+
+        Assert.Equal(UpdateRefusal.BlockedTag, status.LastRefusal);
+        Assert.Equal(new AppVersion(0, 5, 0), status.RefusedVersion);
+        Assert.Equal(reason, status.BlockedReason);
+    }
+
     [Fact]
     public async Task A_failure_with_no_earlier_candidate_leaves_none()
     {

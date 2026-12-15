@@ -152,8 +152,14 @@ public sealed partial class UpdateService : IUpdateService
     public UpdateStatus ReadStatus()
     {
         var status = _store.Read().ToStatus(_options.StateFolder);
-        return status.CandidateVersion is { } candidate && IsBlocked(candidate)
-            ? status with { CandidateVersion = null, CandidatePageUrl = null, Staged = null, LastRefusal = UpdateRefusal.BlockedTag, RefusedVersion = candidate }
+        if (status.CandidateVersion is { } candidate && IsBlocked(candidate))
+        {
+            status = status with { CandidateVersion = null, CandidatePageUrl = null, Staged = null, LastRefusal = UpdateRefusal.BlockedTag, RefusedVersion = candidate };
+        }
+
+        // The page words a blocked version by why it was blocked (it did not start, or the installed set did not match), which only blocked.json knows.
+        return status.LastRefusal == UpdateRefusal.BlockedTag && status.RefusedVersion is { } blocked
+            ? status with { BlockedReason = BlockedReasonOf(blocked) }
             : status;
     }
 

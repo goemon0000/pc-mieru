@@ -102,8 +102,17 @@ jobs:
           $folder = Get-ChildItem -Path $out -Directory | Select-Object -First 1
           if ($null -eq $folder -or -not (Test-Path (Join-Path $folder.FullName 'PCMieru.exe'))) { throw 'the zip has no PCMieru.exe in its folder' }
           $env:PCM_VERIFY_FOLDER = $folder.FullName
-          dotnet test tests/PcMieru.Gui.Tests -c Release --nologo --filter "FullyQualifiedName~VerifyUpdateEntryTests" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
+          $results = Join-Path $env:RUNNER_TEMP 'shipped-zip-results'
+          if (Test-Path $results) { Remove-Item -Recurse -Force $results }
+          dotnet test tests/PcMieru.Gui.Tests -c Release --nologo --filter "FullyQualifiedName~VerifyUpdateEntryTests" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger "trx;LogFileName=shipped-zip.trx" --results-directory $results
           if ($LASTEXITCODE -ne 0) { throw "starting the shipped zip failed with exit code $LASTEXITCODE" }
+          # A filter that matches nothing exits 0 too: the tests must really have run (three: the refused handles, the start, the negative control) and none may have failed.
+          $trx = Join-Path $results 'shipped-zip.trx'
+          if (-not (Test-Path $trx)) { throw 'the test run left no shipped-zip.trx' }
+          [xml]$report = Get-Content -Raw -Path $trx
+          $counters = $report.TestRun.ResultSummary.Counters
+          Write-Host "shipped zip tests: executed $($counters.executed), passed $($counters.passed), failed $($counters.failed)"
+          if ([int]$counters.executed -lt 3 -or [int]$counters.failed -ne 0) { throw "starting the shipped zip ran $($counters.executed) tests (at least 3 are expected) with $($counters.failed) failed" }
 
       # publish.ps1 removes the BundleCheck it built, so it is built again here, once, to read both zips.
       - name: Same entry names from both PowerShells

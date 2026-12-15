@@ -137,7 +137,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
             var leftToDraw = drawnBy - total.Elapsed;
             if (leftToDraw <= TimeSpan.Zero)
             {
-                return Failed(child.HasExited ? $"it ended (code {child.ExitCode}) before it drew its window" : "it did not draw its window in time", total);
+                return Failed(child.HasExited ? $"{Ended(child)} before it drew its window" : "it did not draw its window in time", total);
             }
 
             if (channel.TryReceive(leftToDraw < slice ? leftToDraw : slice, out var line))
@@ -152,7 +152,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
             if (child.HasExited || channel.IsClosed)
             {
-                return Failed($"it ended (code {child.ExitCode}) before it drew its window", total);
+                return Failed($"{Ended(child)} before it drew its window", total);
             }
         }
 
@@ -176,12 +176,12 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
             if (!channel.Send(VerifyProtocol.Ping(n), pongBy))
             {
-                return Failed($"ping {n} could not be sent" + (child.HasExited ? $" (it ended with code {child.ExitCode})" : string.Empty), total);
+                return Failed($"ping {n} could not be sent" + (child.HasExited ? $" ({Ended(child)})" : string.Empty), total);
             }
 
             if (!AnsweredInTime(child, channel, n, sent, pongBy))
             {
-                return Failed(child.HasExited ? $"it ended (code {child.ExitCode}) while it was being checked" : $"ping {n} was not answered within {pongBy.TotalSeconds:0.#} s", total);
+                return Failed(child.HasExited || channel.IsClosed ? $"{Ended(child)} while it was being checked" : $"ping {n} was not answered within {pongBy.TotalSeconds:0.#} s", total);
             }
 
             var rest = _timings.PingInterval - sent.Elapsed;
@@ -193,7 +193,7 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
 
             if ((rest > TimeSpan.Zero && child.WaitForExit(rest)) || child.HasExited)
             {
-                return Failed($"it ended (code {child.ExitCode}) while it was being checked", total); // it ended while it was supposed to be alive
+                return Failed($"{Ended(child)} while it was being checked", total); // it ended while it was supposed to be alive
             }
         }
 
@@ -210,8 +210,17 @@ public sealed class ProductionLaunchVerifier(GateEntry gate, VerifyTimings? timi
             return LaunchVerdict.Ok;
         }
 
-        return Failed(child.HasExited ? $"it ended with code {child.ExitCode} (not {VerifyExit.Done}) after done" : "it did not end after done", total);
+        return Failed(child.HasExited ? $"it ended with code {Code(child.ExitCode)} (not {Code(VerifyExit.Done)}) after done" : "it did not end after done", total);
     }
+
+    /// <summary>"it ended (code 0xC0000005)" for a program that has exited, "the pipe closed while it was still running" when the pipe is gone and the program is not (never a code then: 259 is only "still active").</summary>
+    private static string Ended(LaunchNative.Child child) =>
+        child.HasExited || child.WaitForExit(TimeSpan.FromSeconds(2)) // the pipe closes a moment before the process counts as ended: give that moment, so a program that just ended is not called running
+            ? $"it ended (code {Code(child.ExitCode)})"
+            : "the pipe closed while it was still running";
+
+    /// <summary>An exit code as a person looks it up: a status such as a crash (0xC0000005, 0x80000003: the high bit set) in hexadecimal, any other number as it is.</summary>
+    internal static string Code(int code) => unchecked((uint)code) >= 0x80000000u ? $"0x{unchecked((uint)code):X8}" : code.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static bool AnsweredInTime(LaunchNative.Child child, PipeChannel channel, int n, Stopwatch sent, TimeSpan deadline)
     {

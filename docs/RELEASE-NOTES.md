@@ -16,10 +16,10 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 **変えたこと**
 
-- 起動の確認が失敗したとき、3 回それぞれの理由（例:「画面を描く前に終わった（コード N）」「呼びかけに 2 秒以内に答えなかった」）を記録します。更新の結果の記録に、`1: …; 2: …; 3: …` の形で残ります。
+- 起動の確認が失敗したとき、3 回それぞれの理由（例:「画面を描く前に終わった（コード N）」「呼びかけに 2 秒以内に答えなかった」「通信路が閉じたが、まだ動いていた」）を記録します。コードは、異常終了の値（0xC0000005 など）なら 16 進で書きます。起動の呼び出し自体が例外で失敗したときも、その種類を記録します。更新の結果の記録に、`1: …; 2: …; 3: …` の形で残ります。
 - 起動の確認を繰り返すとき、2 回目の前に 5 秒、3 回目の前に 10 秒待ちます（ウイルス対策ソフトなどが、入れ替えたばかりのファイルを調べている間に、立て続けに失敗するのを避けるためです）。
 - 配布する zip を、更新と同じやり方で実際に起動する確認を、CI とリリースの手順に足しました。zip を展開し、画面を描き、呼びかけに答え、終わるまでを見ます。起動できない zip があれば、リリースがそこで止まります。足りないファイルがある複製は通らないこと（対照）も、同じ試験で確かめます。これまでの試験は、ビルドした場所のものを起動していて、配布する zip そのものは起動していませんでした。
-- 更新の状態の文を、言葉を選び直して分かりやすくしました。戻した・使わない印を付けた・入れ替えを始めなかった、などの理由ごとに、日本語と英語の試験があります。「確かめられなかった」は「確認できなかった」に改めました。
+- 更新の状態の文を、言葉を選び直して分かりやすくしました。戻した・使わない印を付けた・入れ替えを始めなかった、などの理由ごとに、日本語と英語の試験があります。戻した理由も区別して書きます（起動できなかった場合と、入れ替えたファイルが想定と合わなかった場合では、文が違います。ほかの理由のときは、「うまくいかなかったため戻した」とだけ書きます）。更新のファイルがまだ揃っていない場合は、「入れません」ではなく「いまは入れません」と書きます。「確かめられなかった」は「確認できなかった」に改めました。
 
 **確かめていないこと・限界**
 
@@ -39,10 +39,10 @@ Includes the changes of 0.8.3. **No new language ships in this version** (Japane
 
 **What changed**
 
-- When the launch check fails, the reason for each of the three attempts is recorded (for example "it ended (code N) before it drew its window" or "it did not answer within 2 s"). The record of the update result keeps them as `1: …; 2: …; 3: …`.
+- When the launch check fails, the reason for each of the three attempts is recorded (for example "it ended (code N) before it drew its window", "it did not answer within 2 s" or "the pipe closed while it was still running"). The record of the update result keeps them as `1: …; 2: …; 3: …`. A code that is a crash status is written in hexadecimal (such as 0xC0000005), and when the launch call itself throws, the type of the exception is recorded.
 - When the launch check is repeated, it waits 5 s before the second attempt and 10 s before the third (so that a virus scanner or similar that is still looking at freshly swapped files does not make all attempts fail in a row).
 - CI and the release now start the shipped zip the way an update starts the new version: unzip, draw the window, answer the pings, end. A zip that cannot start stops the release there. The same test checks that a copy lacking a file does not pass (a negative control). Until now the tests started the build output, not the shipped zip itself.
-- The update status texts are reworded in plainer words. Each reason (rolled back, marked as not to be used, swap not started, and so on) has a Japanese and an English test. "could not be verified" is now "could not be confirmed" in the same sense in both languages.
+- The update status texts are reworded in plainer words. Each reason (rolled back, marked as not to be used, swap not started, and so on) has a Japanese and an English test. The reason for a rollback is told apart too: a version that did not start and a version whose installed files did not match what was expected have different sentences, and any other reason says only that the switch did not work. Files of an update that are not all published yet say "cannot be installed yet", not "will not be installed". "could not be verified" is now "could not be confirmed" in the same sense in both languages.
 
 **What was not checked, and limits**
 

@@ -66,13 +66,18 @@ public sealed class VerifyUpdateEntryTests
         Assert.Contains("it ended (code ", why, StringComparison.Ordinal);
     }
 
+
     private static (LaunchVerdict Verdict, string? Why) VerifyCopyOfBuild(Action<string>? damage)
     {
         using var folder = new UpdateTestFolder();
         var paths = folder.Paths;
-        foreach (var file in Directory.EnumerateFiles(BuildFolder))
+
+        // The whole folder, subfolders included (the satellite assemblies such as ja\ and the runtime's own folders): a copy that drops them is not the folder that was shipped.
+        foreach (var file in Directory.EnumerateFiles(BuildFolder, "*", SearchOption.AllDirectories))
         {
-            File.Copy(file, Path.Combine(paths.Install, Path.GetFileName(file)));
+            var target = Path.Combine(paths.Install, Path.GetRelativePath(BuildFolder, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
         }
 
         damage?.Invoke(paths.Install);
@@ -87,9 +92,13 @@ public sealed class VerifyUpdateEntryTests
         var bytes = journal.ToUtf8Bytes();
         Assert.True(TxJournal.TryParse(bytes, out _, out var error), error);
         File.WriteAllBytes(paths.Journal, bytes);
-        var verifier = new ProductionLaunchVerifier(gate, new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(12) });
+
+        // A shipped folder that was just unzipped is started for the first time on this PC (the first-start scan of the antivirus is the very thing under test), so it gets the product's own budgets.
+        // The build output, and a copy that must fail (it ends at once, so no budget is reached), keep short ones.
+        var shipped = damage is null && Environment.GetEnvironmentVariable("PCM_VERIFY_FOLDER") is { Length: > 0 };
+        var verifier = new ProductionLaunchVerifier(gate, shipped ? new VerifyTimings() : new VerifyTimings { DrawnBudget = TimeSpan.FromSeconds(12) });
         var verdict = verifier.LaunchAndVerify(new LaunchRequest(paths.Install, Tx, 1, 3, after.Version, after.BuildId,
-            TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(20)));
+            TimeSpan.FromSeconds(1), shipped ? TxLimits.LaunchTotal : TimeSpan.FromSeconds(20)));
         Assert.Equal(bytes, File.ReadAllBytes(paths.Journal));
         return (verdict, verifier.LastFailure);
     }

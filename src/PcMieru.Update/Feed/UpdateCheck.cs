@@ -249,7 +249,7 @@ public sealed class UpdateCheck
     };
 }
 
-/// <summary>What the state file says, for a page that shows it. Reading it asks nobody.</summary>
+/// <summary>What the state file says, for a page that shows it. Reading it asks nobody. <c>BlockedReason</c> is the tag (<see cref="PcMieru.Update.Transaction.TxTag"/>) blocked.json holds for <c>RefusedVersion</c> when the refusal is BlockedTag; null when it is not known.</summary>
 public sealed record UpdateStatus(
     DateTimeOffset? LastCheckUtc,
     DateTimeOffset? BackoffUntilUtc,
@@ -260,7 +260,8 @@ public sealed record UpdateStatus(
     StagedUpdate? Staged = null,
     string? ShownResultTx = null,
     CancelledStage? UserCancelled = null,
-    UserUpdateRefusal? LastUserUpdateRefusal = null)
+    UserUpdateRefusal? LastUserUpdateRefusal = null,
+    string? BlockedReason = null)
 {
     public static UpdateStatus Empty { get; } = new(null, null, null, null, UpdateRefusal.None);
 }

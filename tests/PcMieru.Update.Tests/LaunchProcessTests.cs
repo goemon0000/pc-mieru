@@ -56,10 +56,18 @@ internal static class ManagedChild
         foreach (var name in RunnerFiles)
         {
             var source = Path.Combine(SwapFolder(), name);
-            if (File.Exists(source))
+            if (!File.Exists(source))
             {
-                File.Copy(source, Path.Combine(update, name), overwrite: true); // a NativeAOT test build (PCM_SWAP_FOLDER) has no managed files beside it
+                // Only a NativeAOT test build (PCM_SWAP_FOLDER) has no managed files beside it; the ordinary test build must have all of them, or a missing file would pass silently.
+                if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PCM_SWAP_FOLDER")))
+                {
+                    throw new FileNotFoundException("The test build of the swapper is missing a file the runner needs: " + name, source);
+                }
+
+                continue;
             }
+
+            File.Copy(source, Path.Combine(update, name), overwrite: true);
         }
     }
 
@@ -94,6 +102,16 @@ internal static class ManagedChild
 /// </summary>
 public sealed class LaunchProcessTests
 {
+    // 259 is what Windows answers for a program that has not ended: it must never be said as an exit code, and a crash status is said in the form it is looked up by.
+    [Theory]
+    [InlineData(0, "0")]
+    [InlineData(1, "1")]
+    [InlineData(259, "259")]
+    [InlineData(unchecked((int)0xC0000005), "0xC0000005")]
+    [InlineData(unchecked((int)0xE0434352), "0xE0434352")]
+    public void Exit_codes_are_said_in_decimal_unless_they_are_a_status(int code, string expected) =>
+        Assert.Equal(expected, ProductionLaunchVerifier.Code(code));
+
     // Only the ping phase is shortened. The attempt's own Total stays the product's (TxLimits.LaunchTotal, 120 s): no mode below can reach it, so what ends a failing attempt is a short deadline and never that time.
     private sealed class ShorterCheck(ILaunchVerifier inner) : ILaunchVerifier, ILaunchDiagnostics
     {

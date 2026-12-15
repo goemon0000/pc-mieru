@@ -174,6 +174,7 @@ internal sealed partial class TxEngine
 
             _io.Reach(TxSteps.Launch, TxEdge.Before, j.To.BuildId);
             LaunchVerdict verdict;
+            var threw = false;
             try
             {
                 verdict = launcher.LaunchAndVerify(new LaunchRequest(_paths.Install, j.Tx, j.LaunchAttempts, TxLimits.MaxLaunchAttempts, j.To.Version, j.To.BuildId, TxLimits.LaunchUiCheck, TxLimits.LaunchTotal));
@@ -181,6 +182,8 @@ internal sealed partial class TxEngine
             catch (Exception ex) when (ex is not PowerCutException)
             {
                 verdict = LaunchVerdict.Failed; // the launch seam failing is a failed launch, whatever it threw
+                threw = true;
+                reasons.Add($"{j.LaunchAttempts}: threw {ex.GetType().Name}"); // the type only: a message may carry a path
             }
 
             _io.Reach(TxSteps.Launch, TxEdge.After, j.To.BuildId);
@@ -191,7 +194,7 @@ internal sealed partial class TxEngine
                 return Commit(j);
             }
 
-            if ((launcher as ILaunchDiagnostics)?.LastFailure is { Length: > 0 } why)
+            if (!threw && (launcher as ILaunchDiagnostics)?.LastFailure is { Length: > 0 } why)
             {
                 reasons.Add($"{j.LaunchAttempts}: {why}");
             }

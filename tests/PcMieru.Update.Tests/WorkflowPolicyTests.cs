@@ -48,6 +48,11 @@ public partial class WorkflowPolicyTests
 
     private static string CodeOf(string step) => string.Join("\n", Lines(step).Where(l => !l.TrimStart().StartsWith('#')));
 
+    // The step that starts the shipped zip runs one test class on its own (PCM_VERIFY_FOLDER), in the job that publishes, which does not build the solution: it is not one of the steps the policy is about.
+    private static bool IsShippedZipStep(string step) => CodeOf(step).Contains("PCM_VERIFY_FOLDER", StringComparison.Ordinal);
+
+    private static string[] TestSteps(string yaml) => Steps(yaml).Where(s => !IsShippedZipStep(s) && CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
+
     private static string[] PublishSteps(string yaml) => Steps(yaml).Where(s => CodeOf(s).Contains("publish.ps1", StringComparison.Ordinal)).ToArray();
 
     // ----------------------------------------------------------------------------------------------------------------------------- ci.yml
@@ -93,7 +98,7 @@ public partial class WorkflowPolicyTests
     {
         // 2026-11-22: the Update tests used the whole 20 minutes of the job and the log said nothing about where. A hung test is now stopped after the blame time and named.
         var yaml = Read(".github", "workflows", "ci.yml");
-        var tests = Steps(yaml).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
+        var tests = TestSteps(yaml);
         Assert.Equal(2, tests.Length); // the rest, then the WARP tests alone (Ci_and_release_run_the_warp_tests_after_the_rest_in_a_step_of_their_own)
 
         // The hang timeout of every step must come before the job's own limit, or it can never be the one that speaks.
@@ -120,7 +125,7 @@ public partial class WorkflowPolicyTests
         // 2026-11-30: the timing tests now run on a hand-moved clock or on signals, so they are back with the rest and their step is gone (No_test_asserts_on_the_wall_clock_in_a_step_of_its_own).
         foreach (var name in new[] { "ci.yml", "release.yml" })
         {
-            var tests = Steps(Read(".github", "workflows", name)).Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
+            var tests = TestSteps(Read(".github", "workflows", name));
             Assert.True(tests.Length == 2, $"{name}: expected the test step and the WARP step, found {tests.Length} dotnet test steps");
 
             // RealMachine stays out of the first (nothing of the rest is taken away), the others run only their own category, on the same solution, in this order.
@@ -159,7 +164,7 @@ public partial class WorkflowPolicyTests
         {
             var steps = Steps(Read(".github", "workflows", name));
             var builds = steps.Where(s => CodeOf(s).Contains("dotnet build PcMieru.slnx -c Release", StringComparison.Ordinal)).ToArray();
-            var tests = steps.Where(s => CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
+            var tests = steps.Where(s => !IsShippedZipStep(s) && CodeOf(s).Contains("dotnet test", StringComparison.Ordinal)).ToArray();
             Assert.True(builds.Length == 1, $"{name}: expected one solution build step, found {builds.Length}");
             Assert.True(tests.Length > 0, $"{name}: no test step");
 
@@ -168,6 +173,21 @@ public partial class WorkflowPolicyTests
                 Assert.Matches(@"\s--no-build\s", CodeOf(test));
                 Assert.True(steps.IndexOf(builds[0]) < steps.IndexOf(test), $"{name}: a test step comes before the build step");
             });
+        }
+    }
+
+    [Fact]
+    public void Ci_and_release_count_the_tests_the_shipped_zip_really_ran()
+    {
+        // A filter that matches nothing exits 0: the step reads the trx and fails below three executed tests or on any failed one.
+        foreach (var name in new[] { "ci.yml", "release.yml" })
+        {
+            var steps = Steps(Read(".github", "workflows", name)).Where(IsShippedZipStep).ToArray();
+            Assert.Single(steps);
+            var code = CodeOf(steps[0]);
+            Assert.Contains("--logger \"trx;LogFileName=shipped-zip.trx\"", code, StringComparison.Ordinal);
+            Assert.Matches(@"executed\s+-lt\s+3", code);
+            Assert.Matches(@"failed\s+-ne\s+0", code);
         }
     }
 
