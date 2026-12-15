@@ -159,7 +159,7 @@ internal sealed partial class SettingsPage
         // appears, disappears or changes places. Each column is as wide as its button (or 220 px, for the line under it) and keeps that width in every state, so nothing next to it moves
         // when a line appears or changes (see SizeUpdateButtonColumns).
         var order = 0;
-        foreach (var (button, reason) in new[] { (_updateApply, _updateApplyReason), (_updateCheckNow, _updateCheckNowReason), (_updateNotes, _updateNotesReason) })
+        foreach (var (button, reason) in new[] { (_updateCheckNow, _updateCheckNowReason), (_updateApply, _updateApplyReason), (_updateNotes, _updateNotesReason) })
         {
             // A button with its reason under it: the reason is in the same column, so a person sees which button it belongs to.
             var column = new TableLayoutPanel
