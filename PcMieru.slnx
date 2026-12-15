@@ -20,6 +20,7 @@
     <Project Path="tests/PcMieru.Update.Tests/PcMieru.Update.Tests.csproj" />
     <Project Path="tests/PcMieru.Cli.Tests/PcMieru.Cli.Tests.csproj" />
     <Project Path="tests/PcMieru.Gui.Tests/PcMieru.Gui.Tests.csproj" />
+    <Project Path="tests/PcMieru.I18nExport.Tests/PcMieru.I18nExport.Tests.csproj" />
     <Project Path="tests/PcMieru.Gate.Tests/PcMieru.Gate.Tests.csproj" />
     <Project Path="tests/PcMieru.PartyStub/PcMieru.PartyStub.csproj" />
     <Project Path="tests/PcMieru.TxChild/PcMieru.TxChild.csproj" />
@@ -27,5 +28,6 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/BundleCheck/BundleCheck.csproj" />
+    <Project Path="tools/i18n-export/I18nExport.csproj" />
   </Folder>
 </Solution>

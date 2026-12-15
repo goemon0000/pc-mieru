@@ -206,7 +206,7 @@ public static class Strings
     /// The English a translation of <paramref name="candidate"/> is made from and hashed against: the form's own English if it has one, else the English of <c>key#other</c> (a key whose English
     /// is written only as forms has no plain text), else the English of the plain key. Null when the key has no English at all.
     /// </summary>
-    private static string? EnglishOfForm(string key, string candidate) =>
+    public static string? EnglishOfForm(string key, string candidate) =>
         Table.TryGetValue(candidate, out var own) ? own.En
         : Table.TryGetValue(key + "#other", out var other) ? other.En
         : Table.TryGetValue(key, out var plain) ? plain.En

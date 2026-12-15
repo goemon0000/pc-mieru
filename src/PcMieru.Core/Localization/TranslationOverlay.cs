@@ -14,7 +14,7 @@ namespace PcMieru.Core;
 /// </code>
 /// <c>t</c> is the translation; <c>src</c> is <see cref="SourceHash"/> of the English text it was made from. A translation is used only while the English still hashes to <c>src</c>, so when a
 /// developer rewords the English the old translation drops out (the screen shows English) instead of showing a text that says something else. <c>key#one</c>-style entries are the plural forms
-/// (<see cref="PluralRules"/>); their <c>src</c> hashes the English of the same key if it has its own variant, else of the plain key.
+/// (<see cref="PluralRules"/>); their <c>src</c> hashes the English of that form if it has its own, else of <c>key#other</c>, else of the plain key (<see cref="Strings.EnglishOfForm"/>).
 /// Reading is lazy (a language is read the first time it is asked for) and cannot throw: a missing file, broken JSON, a file made for another language or a damaged entry is dropped, the
 /// caller gets English, and the reason is kept in <see cref="Diagnostics"/>. The shipped files are embedded resources named <c>PcMieru.Core.i18n.&lt;tag&gt;.json</c>.
 /// </summary>
@@ -27,7 +27,8 @@ public sealed class TranslationOverlay
 
     private readonly Func<Language, Stream?> _open;
     private readonly ConcurrentDictionary<Language, Lazy<Dictionary<string, Entry>>> _files = new();
-    private readonly ConcurrentDictionary<(Language, string), (string English, string? Result)> _resolved = new();
+    // The key includes whether the caller asked for a plural form: a plain key and a form are judged by different rules (a form may leave a placeholder out), so the answer for one is not the answer for the other.
+    private readonly ConcurrentDictionary<(Language, string, bool), (string English, string? Result)> _resolved = new();
     private readonly List<string> _diagnostics = [];
     private readonly HashSet<string> _diagnosticSet = new(StringComparer.Ordinal);
 
@@ -91,12 +92,13 @@ public sealed class TranslationOverlay
             return false;
         }
 
-        // Cached per (language, key): a registered English text never changes, so the hash is not recomputed on every Get. A caller that asks again with another English text gets a fresh answer.
-        var cached = _resolved.GetOrAdd((language, key), _ => (english, Resolve(language, key, entry, english, isVariant)));
+        // Cached per (language, key, isVariant): a registered English text never changes, so the hash is not recomputed on every Get. A caller that asks again with another English text gets a fresh answer.
+        var slot = (language, key, isVariant);
+        var cached = _resolved.GetOrAdd(slot, _ => (english, Resolve(language, key, entry, english, isVariant)));
         if (!string.Equals(cached.English, english, StringComparison.Ordinal))
         {
             cached = (english, Resolve(language, key, entry, english, isVariant));
-            _resolved[(language, key)] = cached;
+            _resolved[slot] = cached;
         }
 
         text = cached.Result ?? string.Empty;
@@ -105,29 +107,54 @@ public sealed class TranslationOverlay
 
     private string? Resolve(Language language, string key, Entry entry, string english, bool isVariant)
     {
-        if (!string.Equals(entry.Source, SourceHash(english), StringComparison.Ordinal))
+        switch (Check(language, key, english, entry.Text, entry.Source, isVariant))
         {
-            Note($"{Tag(language)}: '{key}' was translated from an older English text; English is shown until it is translated again.");
-            return null;
+            case TranslationProblem.Stale:
+                Note($"{Tag(language)}: '{key}' was translated from an older English text; English is shown until it is translated again.");
+                return null;
+            case TranslationProblem.CountLeftOut:
+                Note($"{Tag(language)}: '{key}' leaves out {{count}} but this form is also used for other numbers; English is shown.");
+                return null;
+            case TranslationProblem.PlaceholdersDiffer:
+                Note($"{Tag(language)}: '{key}' does not use the same placeholders as the English; English is shown.");
+                return null;
+            default:
+                return entry.Text;
+        }
+    }
+
+    /// <summary>
+    /// The one judgement of "may this translation be shown": the runtime (<see cref="TryGet"/>) and the translation tooling (tools/i18n-export validate and import) both call it, so they cannot disagree.
+    /// <paramref name="source"/> is the <c>src</c> the file records for <paramref name="text"/>; <paramref name="english"/> is the English it must still hash to.
+    /// </summary>
+    public static TranslationProblem Check(Language language, string key, string english, string text, string source, bool isVariant)
+    {
+        if (!string.Equals(source, SourceHash(english), StringComparison.Ordinal))
+        {
+            return TranslationProblem.Stale;
         }
 
-        var wanted = Strings.Placeholders(english);
-        var found = Strings.Placeholders(entry.Text);
+        var wanted = new HashSet<string>(Strings.Placeholders(english), StringComparer.Ordinal);
+        if (isVariant && PluralRules.OfFormKey(key) is not null)
+        {
+            // A form of a group that counts is judged against the whole group: if the group's "other" English has {count}, every form may carry it and every form that stands for more than the
+            // number 1 must (the English of the one form may say "one file" while the Russian one, which is also used for 21, has to say "{count} файл").
+            var other = Strings.EnglishOfForm(key[..key.LastIndexOf('#')], key[..key.LastIndexOf('#')] + "#other");
+            if (other is not null)
+            {
+                wanted.UnionWith(Strings.Placeholders(other));
+            }
+        }
+
+        var found = Strings.Placeholders(text);
         var same = isVariant ? found.All(wanted.Contains) : wanted.Count == found.Count && wanted.All(found.Contains);
         if (same && isVariant && wanted.Contains("count") && !found.Contains("count")
             && !PluralRules.IsExactlyOne(language, PluralRules.OfFormKey(key) ?? PluralCategory.Other))
         {
-            Note($"{Tag(language)}: '{key}' leaves out {{count}} but this form is also used for other numbers; English is shown.");
-            return null;
+            return TranslationProblem.CountLeftOut;
         }
 
-        if (!same)
-        {
-            Note($"{Tag(language)}: '{key}' does not use the same placeholders as the English; English is shown.");
-            return null;
-        }
-
-        return entry.Text;
+        return same ? TranslationProblem.None : TranslationProblem.PlaceholdersDiffer;
     }
 
     private Dictionary<string, Entry> Entries(Language language) => _files.GetOrAdd(language, l => new Lazy<Dictionary<string, Entry>>(() => Load(l))).Value;
@@ -240,4 +267,20 @@ public sealed class TranslationOverlay
             }
         }
     }
+}
+
+/// <summary>Why a translation may not be shown (<see cref="TranslationOverlay.Check"/>).</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(PcMieru.Wire.CamelCaseEnumConverter<TranslationProblem>))]
+public enum TranslationProblem
+{
+    None = 0,
+
+    /// <summary>The English changed since the translation was made (its <c>src</c> no longer hashes the English).</summary>
+    Stale = 1,
+
+    /// <summary>It lost a placeholder the English has, or (a plural form) added one the English does not have.</summary>
+    PlaceholdersDiffer = 2,
+
+    /// <summary>A plural form for more than the number 1 leaves out {count}.</summary>
+    CountLeftOut = 3,
 }
