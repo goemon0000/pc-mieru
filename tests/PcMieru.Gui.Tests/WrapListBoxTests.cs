@@ -16,7 +16,7 @@ public sealed class WrapListBoxTests
     private static WrapItem Observation(string link) => new("[Possible]", Body, false, "One logical CPU is working much harder than the rest", link, () => { });
 
     /// <summary>A list in a window that is shown, <paramref name="width"/> pixels wide and as tall as the window of the smallest size has room for the box.</summary>
-    private static void InWindow(int width, Action<Form, WrapListBox> body, int dpi = 100, int height = 280)
+    private static void InWindow(int width, Action<Form, WrapListBox> body, int dpi = 100, int height = 280, Action<WrapListBox>? beforeShow = null)
     {
         PseudoLocaleLayoutTests.OnFreshThread(() => Ui.Run(_ =>
         {
@@ -26,6 +26,7 @@ public sealed class WrapListBoxTests
             var box = new WrapListBox { Dock = DockStyle.Fill, Name = "rows" };
             box.ApplyTheme(new Palette(Color.WhiteSmoke, Color.White, Color.Black, Color.DimGray, Color.RoyalBlue, Color.Gainsboro, Color.LightBlue, Color.Black, Color.Gray, Color.Green, Color.Orange, Color.Red, Color.Gainsboro));
             form.Controls.Add(box);
+            beforeShow?.Invoke(box);
             form.Show();
             Assert.True(Ui.PumpUntil(() => form.IsHandleCreated && form.Visible && box.IsHandleCreated));
             if (dpi != 100)
@@ -143,6 +144,24 @@ public sealed class WrapListBoxTests
             Assert.Equal(box.ContentHeight(), Enumerable.Range(0, box.Items.Count).Sum(i => box.GetItemRectangle(i).Height));
             Assert.All(QpsRig.Paint(form).Problems.Where(p => p.Owner.Contains("WrapListBox")), p => Assert.Equal(DrawnMiss.EllipsisCut, p.Miss));
         }, dpi, TallWindow);
+    }
+
+    private const int LbGetCount = 0x018B;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    [Fact]
+    public void Rows_put_in_before_the_box_has_a_handle_are_in_the_native_list_once_and_fit_the_final_width()
+    {
+        var rows = Enumerable.Range(0, 14).Select(_ => new WrapItem(string.Empty, string.Join(" ", Enumerable.Repeat("wordy", 12)), false)).ToList();
+        InWindow(300, (form, box) =>
+        {
+            Ui.Settle(() => box.ClientSize + "|" + box.GetItemRectangle(0));
+            Assert.True(box.ClientSize.Width < box.Width, "a scroll bar is needed for this test (client " + box.ClientSize.Width + ", box " + box.Width + ")");
+            Assert.Equal(box.Items.Count, (int)SendMessage(box.Handle, LbGetCount, IntPtr.Zero, IntPtr.Zero));
+            Assert.Equal(box.ContentHeight() / box.Items.Count, box.GetItemRectangle(0).Height);
+        }, beforeShow: box => box.SetItems(rows));
     }
 
     [Fact]

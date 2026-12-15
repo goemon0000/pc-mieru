@@ -120,6 +120,23 @@ internal sealed class WrapListBox : ListBox, IThemed
         Remeasure();
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        // The rows that were put in before there was a handle are added one by one now, and a scroll bar can come in the middle of that:
+        // the list is not measured again while it is being filled (that would add the rows twice); it is, once, when it is full.
+        _busy = true;
+        try
+        {
+            base.OnHandleCreated(e);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        Remeasure();
+    }
+
     protected override void OnMeasureItem(MeasureItemEventArgs e)
     {
         base.OnMeasureItem(e);
@@ -134,7 +151,7 @@ internal sealed class WrapListBox : ListBox, IThemed
     protected override void OnDrawItem(DrawItemEventArgs e)
     {
         var palette = _palette;
-        if (e.Index < 0 || palette is null)
+        if (e.Index < 0 || e.Index >= Items.Count || palette is null)
         {
             return;
         }
