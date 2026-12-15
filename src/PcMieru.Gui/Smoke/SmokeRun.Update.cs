@@ -460,6 +460,8 @@ internal static partial class SmokeRun
                     Check($"update: the note about the last update is exactly the words of {state} in this language ({look})", page.UpdateResultText == expectedResult(), page.UpdateResultText + " / " + expectedResult());
                 }
 
+                var structure = UpdateButtonRules.StructureProblems(page, state);
+                Check($"update-buttons: the row holds 今すぐ確認, 更新, 更新内容 in that order, each with its own line, {state} ({look})", structure.Count == 0, string.Join("; ", structure));
                 var buttons = UpdateButtonRules.Look(page);
                 var wrong = UpdateButtonRules.Problems(buttons);
                 Check($"update-buttons: the three buttons are all there, in order, on one line, and 更新 says why exactly when it is grey, {state} ({look})", wrong.Count == 0, string.Join("; ", wrong) + " / " + buttons.ApplyReason + (wrong.Count == 0 ? string.Empty : $" / {buttons.Check} {buttons.Apply} {buttons.Notes}"));

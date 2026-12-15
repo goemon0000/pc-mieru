@@ -189,6 +189,35 @@ public sealed class UpdateButtonsFixedTests
         return rig;
     }
 
+    [Theory]
+    [InlineData(Language.Ja, 1100)]
+    [InlineData(Language.En, 1100)]
+    [InlineData(Language.Ja, 640)]
+    [InlineData(Language.En, 640)]
+    public void The_smoke_rules_hold_for_the_page_as_built_in_a_wide_and_a_narrow_window_and_a_swap_of_the_buttons_is_caught(Language language, int width)
+    {
+        Ui.Run(_ =>
+        {
+            using var rig = Hosted(language, out var form);
+            using (form)
+            {
+                form.ClientSize = new Size(width, 1000);
+                form.PerformLayout();
+                rig.Page.PerformLayout();
+                Ui.Settle(() => UpdateButtonRules.Look(rig.Page).ToString());
+                Assert.Empty(UpdateButtonRules.StructureProblems(rig.Page, "ask"));
+                Assert.Empty(UpdateButtonRules.Problems(UpdateButtonRules.Look(rig.Page)));
+
+                // 更新 and 今すぐ確認 swapped in the row: the structure check names it, without measuring anything.
+                var row = rig.Page.UpdateButtonRow!;
+                row.Controls.SetChildIndex(row.Controls[1], 0);
+                row.PerformLayout();
+                Assert.NotEmpty(UpdateButtonRules.StructureProblems(rig.Page, "ask"));
+                Assert.NotEmpty(UpdateButtonRules.Problems(UpdateButtonRules.Look(rig.Page)));
+            }
+        });
+    }
+
     /// <summary>The order Tab visits the controls in: a container's children by TabIndex, depth first.</summary>
     private static IEnumerable<Control> TabOrder(Control root) =>
         root.Controls.Cast<Control>().OrderBy(static c => c.TabIndex).SelectMany(c => new[] { c }.Concat(TabOrder(c)));
