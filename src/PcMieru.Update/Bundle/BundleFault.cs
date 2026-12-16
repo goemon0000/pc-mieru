@@ -159,6 +159,22 @@ public enum BundleFault
 
     /// <summary>The gate file is in the bundle and the manifests agree about it, but its bytes are not the text fixed in the client (<c>GateFile.Sha256Hex</c>, DESIGN-B 4).</summary>
     GateFileChanged,
+
+    // --- the delta descriptor (DeltaDescriptor, BundleChecker.CheckSubset; added after the rules above, so no value of those moves) ---
+    /// <summary>A key the delta descriptor does not know (it is read strictly, unlike a bundle manifest: nothing older reads it).</summary>
+    DeltaUnknownKey,
+
+    /// <summary>The delta descriptor's files are not in ordinal order of the path.</summary>
+    DeltaNotSorted,
+
+    /// <summary>The delta descriptor's bases are not one or two entries of a plain version and a build id, each older than the release and no version twice.</summary>
+    DeltaBadBases,
+
+    /// <summary>The delta descriptor's file list breaks a rule of its own: it is empty, it lacks PCMieru.bundle.json, it lists the gate file, or it lists every file of the release.</summary>
+    DeltaBadFiles,
+
+    /// <summary>A delta descriptor that is well formed but is not the descriptor of this release (version, build id, manifest hash, or a file the outer manifest does not list).</summary>
+    DeltaReleaseMismatch,
 }
 
 /// <summary>The answer of a pure check (a name, a manifest): ok, or the rule that held and a short text.</summary>

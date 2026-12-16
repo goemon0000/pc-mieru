@@ -29,4 +29,16 @@ public static class BundleFormat
 
     /// <summary>"SHA256.txt": the hashes of the zip and of the outer manifest.</summary>
     public const string HashListName = "SHA256.txt";
+
+    /// <summary>The "format" value of a delta descriptor (the app.json next to a delta zip; it is never a bundle manifest, see <see cref="DeltaDescriptor"/>).</summary>
+    public const string DeltaFormat = "pcm-delta/1";
+
+    /// <summary>The folder of the publish output that holds the delta assets, so that they stay apart from the three files of a release.</summary>
+    public const string DeltaFolderName = "delta";
+
+    /// <summary>"PCMieru-X.Y.Z-win-x64.app.zip": the zip that holds only the files a release changes (same root folder as the full zip).</summary>
+    public static string DeltaZipName(string version) => RootFolder(version) + ".app.zip";
+
+    /// <summary>"PCMieru-X.Y.Z-win-x64.app.json": the descriptor of the delta zip.</summary>
+    public static string DeltaDescriptorName(string version) => RootFolder(version) + ".app.json";
 }
