@@ -231,4 +231,31 @@ public class ValidateTests
         var exit = I18nCli.Run(["validate", "all"], output, error, real);
         Assert.True(exit == 0, output + error.ToString());
     }
+
+    [Theory]
+    [InlineData("zh-Hans")]
+    [InlineData("zh-Hant")]
+    [InlineData("ko")]
+    [InlineData("es")]
+    [InlineData("pt-BR")]
+    [InlineData("de")]
+    [InlineData("fr")]
+    [InlineData("ru")]
+    public void A_shipped_file_is_an_empty_skeleton_or_complete(string tag)
+    {
+        // Strict: a stale entry or a key the English table does not have is an error. Not "complete": the skeleton of a language that is still being drafted must pass.
+        var real = SourceCatalog.Discover();
+        var folder = I18nCli.Locate();
+        Assert.NotNull(folder);
+        Assert.True(LanguageTags.TryParse(tag, out var language));
+        var report = Validator.Validate(real, language, TranslationFile.Read(Path.Combine(folder, tag + ".json")), strict: true, complete: false);
+        Assert.True(report.FileExists);
+        Assert.True(report.Errors == 0, string.Join(Environment.NewLine, report.Findings.Where(f => f.Severity == Severity.Error).Take(10)));
+        if (report.Entries > 0)
+        {
+            // A draft is a whole draft: every slot translated and nothing else in the file, so its entry count is the source key count of the language.
+            Assert.Equal(report.Total, report.Entries);
+            Assert.Equal(report.Total, report.Translated);
+        }
+    }
 }

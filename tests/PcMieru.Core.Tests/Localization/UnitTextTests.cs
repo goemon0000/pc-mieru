@@ -36,7 +36,19 @@ public class UnitTextTests
         Assert.Equal("yyyy/MM/dd HH:mm:ss", UnitText.DateTimePattern(Language.Ja));
         Assert.Equal("yyyy-MM-dd HH:mm:ss", UnitText.DateTimePattern(Language.En));
         Assert.Equal("yyyy-MM-dd HH:mm:ss", UnitText.DateTimePattern(Language.Qps));
-        Assert.Equal("yyyy-MM-dd HH:mm:ss", UnitText.DateTimePattern(Language.De));
+
+        // A language without a usable text shows the English pattern; one with a text shows its own (the shipped German file may be a skeleton or a draft, so the shipped answer is only checked to be a pattern).
+        using (Strings.UseOverlay(new TranslationOverlay(_ => null)))
+        {
+            Assert.Equal("yyyy-MM-dd HH:mm:ss", UnitText.DateTimePattern(Language.De));
+        }
+
+        using (Strings.UseOverlay(German("core.fmt.dateTime", "dd.MM.yyyy HH:mm:ss")))
+        {
+            Assert.Equal("dd.MM.yyyy HH:mm:ss", UnitText.DateTimePattern(Language.De));
+        }
+
+        Assert.Equal("02.01.2000 03:04:05".Length, new DateTime(2000, 1, 2, 3, 4, 5, DateTimeKind.Utc).ToString(UnitText.DateTimePattern(Language.De), CultureInfo.InvariantCulture).Length);
     }
 
     [Fact]
