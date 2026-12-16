@@ -33,13 +33,13 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         $root = 'PCMieru-0.5.0-win-x64'
 
         # 1. the descriptor text, for 0, 1 and 2 bases and for no files
-        $one = [pscustomobject]@{ Version = '0.4.0'; BuildId = 'b4' }
-        $two = [pscustomobject]@{ Version = '0.3.0'; BuildId = 'b3' }
-        $unsorted = @('zeta.dll', 'Alpha.dll', 'ja/x.dll', 'PCMieru.bundle.json', 'a.dll')
-        Write-Utf8File (Join-Path $dir 'desc-0.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @() $unsorted)
-        Write-Utf8File (Join-Path $dir 'desc-1.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @($one) $unsorted)
-        Write-Utf8File (Join-Path $dir 'desc-2.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @($one, $two) $unsorted)
-        Write-Utf8File (Join-Path $dir 'desc-nofiles.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @($one) @())
+        $one = [pscustomobject]@{ Version = '0.4.0'; BuildId = '44444444-4444-4444-8444-444444444444' }
+        $two = [pscustomobject]@{ Version = '0.3.0'; BuildId = '33333333-3333-4333-8333-333333333333' }
+        $unsorted = @('zeta.dll', 'Alpha.dll', 'ja/x.resources.dll', 'PCMieru.bundle.json', 'a.dll')
+        Write-Utf8File (Join-Path $dir 'desc-0.json') (New-DeltaDescriptorText '0.5.0' '55555555-5555-4555-8555-555555555555' ('a' * 64) @() $unsorted)
+        Write-Utf8File (Join-Path $dir 'desc-1.json') (New-DeltaDescriptorText '0.5.0' '55555555-5555-4555-8555-555555555555' ('a' * 64) @($one) $unsorted)
+        Write-Utf8File (Join-Path $dir 'desc-2.json') (New-DeltaDescriptorText '0.5.0' '55555555-5555-4555-8555-555555555555' ('a' * 64) @($one, $two) $unsorted)
+        Write-Utf8File (Join-Path $dir 'desc-nofiles.json') (New-DeltaDescriptorText '0.5.0' '55555555-5555-4555-8555-555555555555' ('a' * 64) @($one) @())
         Write-Output 'RESULT descriptors written'
 
         # 2. a base manifest as the C# writer made it, and the delta set against it
@@ -55,7 +55,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         for ($i = 0; $i -lt 292; $i++) {
             $bytes = New-Object byte[] 2048
             (New-Object System.Random($i)).NextBytes($bytes)
-            [IO.File]::WriteAllBytes((Join-Path $rel ('f{0:d3}.bin' -f $i)), $bytes)
+            [IO.File]::WriteAllBytes((Join-Path $rel ('f{0:d3}.dll' -f $i)), $bytes)
         }
         [IO.File]::WriteAllBytes((Join-Path $rel 'PCMieru.bundle.json'), [Text.Encoding]::ASCII.GetBytes('{ "inner": 1 }'))
         $entries = Get-FolderEntries $rel
@@ -68,7 +68,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
             $map = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
             foreach ($e in $entries) {
                 $sha = $e.Sha256
-                if ($e.Path -match '^f(\d+)\.bin$' -and [int]$Matches[1] -lt $Differ) { $sha = ('0' * 64) }
+                if ($e.Path -match '^f(\d+)\.dll$' -and [int]$Matches[1] -lt $Differ) { $sha = ('0' * 64) }
                 $map[$e.Path] = $sha
             }
             return [pscustomobject]@{ Version = $Ver; BuildId = $Bid; Files = $map }
@@ -76,18 +76,18 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
 
         function Invoke-Case([string]$Case, $Bases) {
             $out = Join-Path $dir ('delta-' + $Case)
-            $r = New-DeltaAssets $entries $Bases $out $root 'PCMieru.bundle.json' '0.5.0' 'bid-5' ('b' * 64) ('c' * 64) ($root + '.zip') ($root + '.manifest.json') $fullBytes
+            $r = New-DeltaAssets $entries $Bases $out $root 'PCMieru.bundle.json' '0.5.0' '55555555-5555-4555-8555-555555555555' ('b' * 64) ('c' * 64) ($root + '.zip') ($root + '.manifest.json') $fullBytes
             Write-Output ('RESULT ' + $Case + ' built=' + $r.Built + ' fallback=' + $r.Fallback + ' bases=' + @($r.Bases).Count + ' names=' + @($r.Names).Count + ' bytes=' + $r.Bytes + ' dir=' + (Test-Path -LiteralPath $out) + ' line=' + $r.Line)
         }
 
-        Invoke-Case 'both-small' @((New-Base '0.4.0' 'b4' 21), (New-Base '0.3.0' 'b3' 30))
-        Invoke-Case 'fallback' @((New-Base '0.4.0' 'b4' 21), (New-Base '0.3.0' 'b3' 285))
-        Invoke-Case 'both-huge' @((New-Base '0.4.0' 'b4' 285), (New-Base '0.3.0' 'b3' 285))
-        Invoke-Case 'single-huge' @((New-Base '0.4.0' 'b4' 285))
-        Invoke-Case 'single-small' @((New-Base '0.4.0' 'b4' 21))
-        Invoke-Case 'all-differ' @((New-Base '0.4.0' 'b4' 292))
+        Invoke-Case 'both-small' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 21), (New-Base '0.3.0' '33333333-3333-4333-8333-333333333333' 30))
+        Invoke-Case 'fallback' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 21), (New-Base '0.3.0' '33333333-3333-4333-8333-333333333333' 285))
+        Invoke-Case 'both-huge' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 285), (New-Base '0.3.0' '33333333-3333-4333-8333-333333333333' 285))
+        Invoke-Case 'single-huge' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 285))
+        Invoke-Case 'single-small' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 21))
+        Invoke-Case 'all-differ' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 292))
         Invoke-Case 'no-base' @()
-        Invoke-Case 'older-is-the-small-one' @((New-Base '0.4.0' 'b4' 285), (New-Base '0.3.0' 'b3' 21))
+        Invoke-Case 'older-is-the-small-one' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 285), (New-Base '0.3.0' '33333333-3333-4333-8333-333333333333' 21))
         """;
 
     /// <summary>Runs the scenarios once; the files they write stay until the class is done.</summary>
@@ -185,11 +185,11 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         }
     }
 
-    private static readonly string[] Unsorted = ["zeta.dll", "Alpha.dll", "ja/x.dll", "PCMieru.bundle.json", "a.dll"];
+    private static readonly string[] Unsorted = ["zeta.dll", "Alpha.dll", "ja/x.resources.dll", "PCMieru.bundle.json", "a.dll"];
 
-    private static readonly DeltaBase One = new("0.4.0", "b4");
+    private static readonly DeltaBase One = new("0.4.0", "44444444-4444-4444-8444-444444444444");
 
-    private static readonly DeltaBase Two = new("0.3.0", "b3");
+    private static readonly DeltaBase Two = new("0.3.0", "33333333-3333-4333-8333-333333333333");
 
     // ------------------------------------------------------------------------------------------------------------------- the descriptor text
 
@@ -202,7 +202,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
     {
         _ = _run.Case("descriptors");
         DeltaBase[] used = bases switch { 0 => [], 1 or -1 => [One], _ => [One, Two] };
-        var expected = new DeltaDescriptor("0.5.0", "bid-5", new string('a', 64), used, bases == -1 ? [] : Unsorted).ToUtf8Bytes();
+        var expected = new DeltaDescriptor("0.5.0", "55555555-5555-4555-8555-555555555555", new string('a', 64), used, bases == -1 ? [] : Unsorted).ToUtf8Bytes();
         var actual = File.ReadAllBytes(Path.Combine(_run.Dir, file));
         Assert.Equal(expected, actual);
         Assert.False(actual.AsSpan().Contains((byte)'\r'));
@@ -250,7 +250,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         Assert.Equal("31", _run.Field("both-small", "names")); // the 30 files that differ against either base, and the inner manifest
         Assert.StartsWith("delta: yes (31 files", _run.Field("both-small", "line"), StringComparison.Ordinal);
         var descriptor = ReadDescriptor("both-small");
-        Assert.Equal(new[] { new DeltaBase("0.4.0", "b4"), new DeltaBase("0.3.0", "b3") }, descriptor.Bases);
+        Assert.Equal(new[] { new DeltaBase("0.4.0", "44444444-4444-4444-8444-444444444444"), new DeltaBase("0.3.0", "33333333-3333-4333-8333-333333333333") }, descriptor.Bases);
     }
 
     [Fact]
@@ -263,7 +263,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         Assert.StartsWith("delta: bases N-1 only (union ", _run.Field("fallback", "line"), StringComparison.Ordinal);
         Assert.EndsWith(" > 50 % of full)", _run.Field("fallback", "line"), StringComparison.Ordinal);
         var descriptor = ReadDescriptor("fallback");
-        Assert.Equal(new[] { new DeltaBase("0.4.0", "b4") }, descriptor.Bases);
+        Assert.Equal(new[] { new DeltaBase("0.4.0", "44444444-4444-4444-8444-444444444444") }, descriptor.Bases);
         Assert.Equal(22, descriptor.Files.Count);
 
         // The size is what is judged: the delta that is kept is under half of the full zip, and the union was over it (the line carries the union's size).
@@ -327,7 +327,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
     {
         Assert.Equal("True", _run.Field(name, "built"));
         var folder = Path.Combine(_run.Dir, "delta-" + name);
-        Assert.Equal(new[] { "SHA256.txt", Root + ".app.json", Root + ".app.zip" }, Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { Root + ".app.json", Root + ".app.zip", "SHA256.txt" }, Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
 
         var descriptor = ReadDescriptor(name);
         using (var zip = ZipFile.OpenRead(Path.Combine(folder, Root + ".app.zip")))
