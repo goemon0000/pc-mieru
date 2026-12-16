@@ -1040,9 +1040,14 @@ if ($DeltaMode -ne 'off') {
         } catch {
             $deltaFailed = $true
             $deltaReason = ($_.Exception.Message -replace '\s+', ' ')
-            if (Test-Path -LiteralPath $deltaDir) { Remove-Item -LiteralPath $deltaDir -Recurse -Force }
             Write-Utf8File $deltaStatus ('delta=no' + [string][char]10 + "mode=$DeltaMode" + [string][char]10 + "reason=delta failed: $deltaReason" + [string][char]10)
             Write-Warning "delta failed ($DeltaMode), the release is made without it: $deltaReason"
+            # A folder that cannot be removed (a scanner holds a file) must not turn a tolerated failure into a red publish step: the status above already says delta=no.
+            try {
+                if (Test-Path -LiteralPath $deltaDir) { Remove-Item -LiteralPath $deltaDir -Recurse -Force }
+            } catch {
+                Write-Warning "the delta folder could not be removed: $($_.Exception.Message)"
+            }
         }
     }
 }

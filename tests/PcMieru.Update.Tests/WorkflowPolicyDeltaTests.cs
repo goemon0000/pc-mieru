@@ -394,6 +394,27 @@ public partial class WorkflowPolicyTests
 
     // ------------------------------------------------------------------------------------------------------------------------- ci.yml
 
+    // A real-data GUI smoke does not pass on a headless runner: every publish that verifies must also say -SmokeFakes (75c36c4). The third publish of ci.yml lacked it once.
+    [Theory]
+    [InlineData("ci.yml")]
+    [InlineData("release.yml")]
+    public void Every_publish_call_that_verifies_also_asks_for_the_smoke_with_fakes(string file)
+    {
+        var yaml = Read(".github", "workflows", file);
+        var calls = 0;
+        foreach (var step in Steps(yaml))
+        {
+            foreach (var line in CodeOf(step).Split('\n').Where(l => l.Contains("tools/publish.ps1", StringComparison.Ordinal)))
+            {
+                calls++;
+                Assert.True(line.Contains("-SmokeFakes", StringComparison.Ordinal), $"{file}: the step '{StepName(step)}' calls publish.ps1 without -SmokeFakes: {line.Trim()}");
+                Assert.True(line.Contains("-Verify", StringComparison.Ordinal), $"{file}: the step '{StepName(step)}' calls publish.ps1 without -Verify: {line.Trim()}");
+            }
+        }
+
+        Assert.True(calls >= 1, $"{file} has no publish call");
+    }
+
     [Fact]
     public void Ci_third_publish_makes_a_delta_in_gate_mode_names_the_programs_of_the_update_and_every_delta_step_gates()
     {

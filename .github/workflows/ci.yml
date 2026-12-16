@@ -145,7 +145,7 @@ jobs:
         id: deltapublish
         shell: pwsh
         timeout-minutes: 15
-        run: ./tools/publish.ps1 -Version 0.0.1 -Output "$env:RUNNER_TEMP/dist-delta" -DeltaBase "$env:RUNNER_TEMP/dist-pwsh/PCMieru-0.0.0-win-x64.manifest.json" -DeltaMode gate -Verify
+        run: ./tools/publish.ps1 -Version 0.0.1 -Output "$env:RUNNER_TEMP/dist-delta" -DeltaBase "$env:RUNNER_TEMP/dist-pwsh/PCMieru-0.0.0-win-x64.manifest.json" -DeltaMode gate -Verify -SmokeFakes
 
       # The delta must exist (delta=yes), name the programs the update runs, and be a real subset that costs at most half of the full zip.
       - name: The delta exists and names the programs the update runs

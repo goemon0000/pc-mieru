@@ -413,6 +413,61 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         }
     }
 
+    // ------------------------------------------------------------------------------------------------------------------- gate mode: a base that cannot be read is an error
+
+    [Fact]
+    public void In_gate_mode_a_base_manifest_that_cannot_be_read_ends_the_script_with_an_error_and_leaves_no_delta_status_and_the_work_folder_behind()
+    {
+        var dir = Scratch.NewFolder("pub-delta-gate");
+        try
+        {
+            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var text = new StringBuilder();
+            foreach (var name in new[] { "Write-Step", "Write-Utf8File", "Read-DeltaBase", "Invoke-DeltaSection" })
+            {
+                var start = Array.FindIndex(lines, l => l.StartsWith("function " + name + "(", StringComparison.Ordinal) || l.StartsWith("function " + name + " ", StringComparison.Ordinal));
+                Assert.True(start >= 0, "function " + name + " is not in publish.ps1");
+                var stop = lines[start].TrimEnd().EndsWith('}') ? start : Array.FindIndex(lines, start, l => l == "}");
+                Assert.True(stop >= start, "the end of function " + name);
+                text.Append(string.Join("\n", lines[start..(stop + 1)])).Append('\n');
+            }
+
+            var section = Array.FindIndex(lines, l => l == "$deltaFailed = $false");
+            Assert.True(section >= 0, "the delta section is not in publish.ps1");
+            var tail = lines[section..].Where(l => l.Length > 0).ToArray();
+
+            File.WriteAllText(Path.Combine(dir, "broken.manifest.json"), "this is { not json", new UTF8Encoding(false));
+            var script = Path.Combine(dir, "section.ps1");
+            var body = """
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Stop'
+                $dir = (Get-Item -LiteralPath $args[0]).FullName
+                $DeltaMode = 'gate'
+                $DeltaBase = @((Join-Path $dir 'broken.manifest.json'))
+                $work = Join-Path $dir 'work'
+                New-Item -ItemType Directory -Force -Path $work | Out-Null
+                $deltaDir = Join-Path $dir 'delta'
+                $deltaStatus = Join-Path $dir 'delta-status.txt'
+                [IO.File]::WriteAllText($deltaStatus, 'delta=yes' + [string][char]10)
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var after = "Write-Output 'RESULT reached-the-end'";
+            File.WriteAllText(script, (text + body + "\n" + string.Join("\n", tail) + "\n" + after).Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false));
+
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\" \"{dir}\"");
+            var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(120));
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.DoesNotContain("RESULT reached-the-end", result.Output, StringComparison.Ordinal);
+
+            // The old status was removed at the start of the section and no new one was written: a red run never leaves "delta=yes" or a tolerated "delta=no" behind.
+            Assert.False(File.Exists(Path.Combine(dir, "delta-status.txt")));
+            Assert.True(Directory.Exists(Path.Combine(dir, "work"))); // left behind on purpose: the folder is what is looked at
+        }
+        finally
+        {
+            Scratch.Delete(dir);
+        }
+    }
+
     private DeltaDescriptor ReadDescriptor(string name)
     {
         var bytes = File.ReadAllBytes(Path.Combine(_run.Dir, "delta-" + name, Root + ".app.json"));
