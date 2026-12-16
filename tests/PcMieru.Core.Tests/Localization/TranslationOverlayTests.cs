@@ -737,7 +737,10 @@ public class TranslationOverlayTests
             Assert.False(Strings.IsProvided(language), language.ToString());
             Assert.False(Strings.CanSelect(language), language.ToString());
             Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(culture)));
-            Assert.NotNull(Strings.CheckSelectable(LanguageTags.ToTag(language), allowPseudo: true, out _));
+            var refusal = Strings.CheckSelectable(LanguageTags.ToTag(language), allowPseudo: true, out _);
+            Assert.NotNull(refusal);
+            Assert.Contains("is not available yet", refusal, StringComparison.Ordinal);
+            Assert.Contains("'" + LanguageTags.ToTag(language) + "'", refusal, StringComparison.Ordinal);
         }
 
         Assert.Equal(Language.Ja, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo("ja-JP")));

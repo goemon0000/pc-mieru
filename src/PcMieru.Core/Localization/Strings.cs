@@ -65,7 +65,7 @@ public static class Strings
 
     /// <summary>
     /// Makes <see cref="Get(string, Language)"/> and the plural lookups read <paramref name="overlay"/> instead of the embedded files until the result is disposed, for the calling flow of
-    /// execution only. A test uses it to show a language that has its text (the shipped files are still empty stubs) without writing a file or touching what other tests see.
+    /// execution only. A test uses it to show a language with the text a test chooses (whatever the shipped file holds: a draft, or a skeleton for a language still being drafted) without writing a file or touching what other tests see.
     /// </summary>
     internal static IDisposable UseOverlay(TranslationOverlay overlay)
     {
