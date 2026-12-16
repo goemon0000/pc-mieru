@@ -124,7 +124,7 @@ public static class Importer
             return new ImportResult(findings, 0, incoming.Count, null);
         }
 
-        if (current.Exists && current.Lang is not null && !string.Equals(current.Lang, tag, StringComparison.Ordinal))
+        if (current.Exists && current.Lang is not null && !TranslationFile.NamesLanguage(current.Lang, language))
         {
             findings.Add(new Finding(Severity.Error, "lang", string.Empty, $"{tag}.json says _lang is '{current.Lang}': it is the file of another language, so the app ignores it whole and writing into it would hide the mistake. Fix or remove it first."));
             return new ImportResult(findings, 0, incoming.Count, null);

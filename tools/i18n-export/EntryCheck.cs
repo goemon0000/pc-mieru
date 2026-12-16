@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PcMieru.Core;
 
 namespace PcMieru.I18nExport;
@@ -101,6 +102,13 @@ public static class EntryCheck
             return findings;
         }
 
+        // "--lang ja|en" lists the values the option really takes; a translation that writes "--lang de|fr" would tell the user to type something the program refuses.
+        if (ProtectedLiterals(english).FirstOrDefault(literal => !text.Contains(literal, StringComparison.Ordinal)) is { } lost)
+        {
+            findings.Add(new Finding(Severity.Error, "literal", key, $"the command line text '{lost}' must stay exactly as in the English (an option and the values it takes are not translated)."));
+            return findings;
+        }
+
         if (IsFileFilter(english) && FilterProblem(english, text) is { } filter)
         {
             findings.Add(new Finding(Severity.Error, "structure", key, filter));
@@ -119,6 +127,15 @@ public static class EntryCheck
 
         return findings;
     }
+
+    private static readonly Regex OptionChoices = new(@"--[A-Za-z][A-Za-z0-9-]*[ =][A-Za-z0-9_-]+(?:\|[A-Za-z0-9_-]+)+", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The pieces of an English text that a translation must carry unchanged: an option together with the list of values it takes ("--lang ja|en"). Recognised by shape (a "--name" followed by
+    /// words joined with '|'), so one added later is covered without a list of keys.
+    /// </summary>
+    public static IReadOnlyList<string> ProtectedLiterals(string english) =>
+        OptionChoices.Matches(english).Select(m => m.Value).Distinct(StringComparer.Ordinal).ToArray();
 
     /// <summary>The text is the English, apart from case and surrounding spaces, and the English is a real word or sentence (not an acronym or a symbol: "GPU", "{n}%").</summary>
     public static bool IsEnglishCopy(string english, string text)
@@ -206,9 +223,9 @@ public static class EntryCheck
     }
 
     /// <summary>
-    /// The characters of <paramref name="text"/> a translation must not bring in, as "U+000D, U+200F", or "" when there are none: the C0 control characters other than the line break (a carriage return,
-    /// a tab or a NUL does not belong in a label) and the invisible direction marks and embeddings (U+200E/200F, U+202A-202E, U+2066-2069: they reorder what is shown and make two equal-looking texts differ),
-    /// except those the English itself has.
+    /// The characters of <paramref name="text"/> a translation must not bring in, as "U+000D, U+200F", or "" when there are none (<see cref="IsHidden"/>): the control characters other than the line break (a carriage return,
+    /// a tab or a NUL does not belong in a label), DEL and the C1 controls, and the invisible marks (direction marks and embeddings, U+061C, U+2028/2029, U+FEFF: they reorder what is shown, split a line or make two
+    /// equal-looking texts differ), except those the English itself has.
     /// </summary>
     public static string HiddenCharacters(string text, string english)
     {
@@ -224,8 +241,14 @@ public static class EntryCheck
         return string.Join(", ", bad.Select(c => "U+" + c.ToString("X4", System.Globalization.CultureInfo.InvariantCulture)));
     }
 
-    private static bool IsHidden(char c) =>
-        (c < 0x20 && c != 0x0A) || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+    /// <summary>
+    /// True for a character a translation must not bring in: the C0 controls except the line break, DEL and the C1 controls (U+007F-009F), the Arabic letter mark U+061C, the line and paragraph
+    /// separators U+2028/2029, the byte order mark / zero width no-break space U+FEFF, and the direction marks and embeddings (U+200E/200F, U+202A-202E, U+2066-2069).
+    /// Deliberately NOT hidden: the zero width joiner and non-joiner (U+200D, U+200C: Persian, Indic and emoji text needs them), the no-break space U+00A0, the ideographic space U+3000 and the soft hyphen U+00AD.
+    /// </summary>
+    public static bool IsHidden(char c) =>
+        (c < 0x20 && c != 0x0A) || (c >= 0x7F && c <= 0x9F) || c == 0x061C || c == 0x200E || c == 0x200F || c == 0x2028 || c == 0x2029
+        || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c == 0xFEFF;
 
     private static int Count(string text, char c) => text.Count(ch => ch == c);
 
