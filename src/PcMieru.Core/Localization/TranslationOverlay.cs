@@ -14,7 +14,9 @@ namespace PcMieru.Core;
 /// </code>
 /// <c>t</c> is the translation; <c>src</c> is <see cref="SourceHash"/> of the English text it was made from. A translation is used only while the English still hashes to <c>src</c>, so when a
 /// developer rewords the English the old translation drops out (the screen shows English) instead of showing a text that says something else. <c>key#one</c>-style entries are the plural forms
-/// (<see cref="PluralRules"/>); their <c>src</c> hashes the English of that form if it has its own, else of <c>key#other</c>, else of the plain key (<see cref="Strings.EnglishOfForm"/>).
+/// (<see cref="PluralRules"/>); their <c>src</c> hashes the English that <see cref="Strings.EnglishOfForm"/> gives, in this order: (1) the English of the form's own key (<c>key#few</c>), else (2) the English of
+/// <c>key#other</c>, else (3) the English of the bare key (<c>key</c>). The plural lookup of the app (<see cref="Strings.GetPlural(string, decimal, Language?)"/>) and the translation tooling (tools/i18n-export:
+/// the strings an export hands to a translator, the hash it records, and what validate and import compare against) all call that one function, so the hash a translator is given is the hash the app checks.
 /// Reading is lazy (a language is read the first time it is asked for) and cannot throw: a missing file, broken JSON, a file made for another language or a damaged entry is dropped, the
 /// caller gets English, and the reason is kept in <see cref="Diagnostics"/>. The shipped files are embedded resources named <c>PcMieru.Core.i18n.&lt;tag&gt;.json</c>.
 /// </summary>
@@ -83,6 +85,7 @@ public sealed class TranslationOverlay
     /// The translation of a key, or false when the caller should show English: no file, no entry, an entry whose <c>src</c> is not the hash of <paramref name="english"/> (stale), or a
     /// translation that lost or invented a placeholder. A plural variant (<paramref name="isVariant"/>, a <c>#</c> key) may leave a placeholder out, never add one; it may leave {count} out ("one process") only
     /// where its form means the number 1 alone (<see cref="PluralRules.IsExactlyOne"/>), otherwise the text would be shown for numbers it does not describe.
+    /// <paramref name="english"/> is the English of <see cref="Strings.EnglishOfForm"/> (own form, else <c>#other</c>, else the bare key). The answer is remembered per (language, key, isVariant): a plain ask and a plural ask of the same key are judged by different rules and never share an answer.
     /// </summary>
     public bool TryGet(Language language, string key, string english, bool isVariant, out string text)
     {

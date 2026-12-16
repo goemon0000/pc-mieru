@@ -34,7 +34,7 @@ public static class Validator
             findings.Add(new Finding(isError ? Severity.Error : Severity.Warning, "json", string.Empty, message));
         }
 
-        if (file.Lang is not null && !string.Equals(file.Lang, tag, StringComparison.Ordinal))
+        if (file.Lang is not null && !TranslationFile.NamesLanguage(file.Lang, language))
         {
             findings.Add(new Finding(Severity.Error, "lang", string.Empty, $"_lang is '{file.Lang}' but this is the file of '{tag}': the app ignores the whole file."));
         }

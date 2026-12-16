@@ -16,10 +16,15 @@ public class TranslationOverlayFormsTests
     private const string Cache = "core.i18ntest.cache";
     private const string CacheEnglish = "{count} files in {folder}";
 
+    // A group whose "other" form alone has {folder}: only a plural ask may borrow the group's placeholders, a plain ask of the key "...#one" never does.
+    private const string Borrow = "core.i18ntest.borrowgroup";
+
     static TranslationOverlayFormsTests()
     {
         Strings.Register(
         [
+            new StringEntry(Borrow + "#one", "{count} 個", "{count} file"),
+            new StringEntry(Borrow + "#other", "{folder} に {count} 個", "{count} files in {folder}"),
             new StringEntry(Group + "#one", "ファイル 1 個", "One file"),
             new StringEntry(Group + "#other", "{count} 個のファイル", "{count} files"),
             new StringEntry(Cache + "#one", "{folder} に {count} 個", CacheEnglish),
@@ -109,5 +114,22 @@ public class TranslationOverlayFormsTests
         // and again, now from the cache
         Assert.Equal("{count} Dateien", Strings.GetPlural(Cache, 1m, Language.De, overlay));
         Assert.Equal(CacheEnglish, Strings.Get(Cache + "#one", Language.De, overlay));
+    }
+
+    [Fact]
+    public void The_placeholders_of_the_other_form_are_borrowed_by_a_plural_ask_only_never_by_a_plain_ask()
+    {
+        // "{count} Datei" is exactly the English of "#one". As a form it is fine (and "{count} Datei in {folder}" too: the group's {folder} may be used); as a plain key it has to match its own English, and
+        // "{count} Datei in {folder}" adds a placeholder the plain English does not have. Without the isVariant condition the plain ask would be judged against {count}+{folder} and the first would be refused.
+        var own = "{count} file";
+        Assert.Equal(TranslationProblem.None, TranslationOverlay.Check(Language.De, Borrow + "#one", own, "{count} Datei", H(own), isVariant: false));
+        Assert.Equal(TranslationProblem.PlaceholdersDiffer, TranslationOverlay.Check(Language.De, Borrow + "#one", own, "{count} Datei in {folder}", H(own), isVariant: false));
+        Assert.Equal(TranslationProblem.None, TranslationOverlay.Check(Language.De, Borrow + "#one", own, "{count} Datei", H(own), isVariant: true));
+        Assert.Equal(TranslationProblem.None, TranslationOverlay.Check(Language.De, Borrow + "#one", own, "{count} Datei in {folder}", H(own), isVariant: true));
+
+        var overlay = Over(Language.De, Doc("de", (Borrow + "#one", "{count} Datei", H(own))));
+        Assert.Equal("{count} Datei", Strings.Get(Borrow + "#one", Language.De, overlay));
+        Assert.Equal("{count} Datei", Strings.GetPlural(Borrow, 1m, Language.De, overlay));
+        Assert.Empty(overlay.Diagnostics);
     }
 }
