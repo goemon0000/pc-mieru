@@ -1,5 +1,7 @@
 # 翻訳者（AI）への指示（日本語）
 
+**この手引きで作った訳は AI の訳で、誤りを含むことがあります。母語の話者による確認はしていません。** 訳は埋め込まれていますが、有効にするのは 0.9.0（未公開）の最後の作業です（`docs/review/RELEASE-0.9.0-CHECKLIST.md`）。
+
 PCミエルの画面・コマンド・レポートの文を、ドイツ語・スペイン語・フランス語・韓国語・ポルトガル語（ブラジル）・ロシア語・中国語（簡体字・繁体字）へ訳すときの決まりです。
 英語は後半（English）に同じ内容があります。語の扱いは [GLOSSARY.md](GLOSSARY.md)、複数形の形は [PLURALS.md](PLURALS.md) を見てください。
 
@@ -108,6 +110,8 @@ dotnet run --project tools/i18n-export -- validate <tag> --strict --complete    
 ---
 
 # Instructions for the AI translator (English)
+
+**Translations made with this guide are AI translations and may contain mistakes. They have not been checked by native speakers.** They are embedded, but switching them on is the last step of 0.9.0 (not released; see `docs/review/RELEASE-0.9.0-CHECKLIST.md`).
 
 These are the rules for translating the screens, commands and reports of PC Mieru into German, Spanish, French, Korean, Portuguese (Brazil), Russian and Chinese (Simplified and Traditional). The Japanese part above says the same. For words see [GLOSSARY.md](GLOSSARY.md), for plural forms see [PLURALS.md](PLURALS.md).
 
