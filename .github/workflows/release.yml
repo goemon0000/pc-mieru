@@ -4,6 +4,16 @@ name: Release
 # and SHA256.txt (the hashes of those two) and attaches all three to a GitHub release.
 # A manual run builds the same files from the chosen ref and keeps them as a workflow artifact only.
 # publish.ps1 -Verify judges the zip with the real bundle validator (tools/BundleCheck) before anything is attached.
+#
+# The delta (pcm-delta/1, WP5): next to the full zip, publish.ps1 can build an app.zip (only the files that differ from the
+# two previous releases) and an app.json that names them. PCM_DELTA says what is done with it:
+#   off     nothing: the run is what it was before the delta existed (3 assets).
+#   report  the delta is built and proved; a failure of any of it is a warning and the release is the one of "off"; the delta
+#           is kept in a workflow artifact (PCMieru-<version>-delta) and NOT attached to the release page (3 assets). Slice 1's default.
+#   attach  as report, and the delta is attached (5 assets) only when it was built AND proved AND the composed folder started.
+#   gate    as attach, and a failure of the delta or of its proof turns the tag run red.
+# The mode comes from the dispatch input "delta", else the repository variable PCM_DELTA, else the default written in the mode step.
+# The existing publish step is never continue-on-error; every other delta step is, in report and attach (tolerant).
 on:
   push:
     tags: ['v*']
@@ -13,6 +23,12 @@ on:
         description: 'Version for a dry run, for example 0.1.0'
         required: true
         default: '0.0.0'
+      delta:
+        description: 'Delta mode for this run (empty: the repository variable PCM_DELTA, else the default of the mode step)'
+        required: false
+        type: choice
+        default: ''
+        options: ['', off, report, attach, gate]
 
 permissions:
   contents: write
@@ -20,7 +36,9 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 40
+    # 40 minutes of the build, the tests and the publish, plus the limits of the delta steps below (2 + 5 + 10 + 15 + 15 + 3 + 3 + 2 = 55):
+    # a step reaches its own limit before the job reaches this one, because the limit of a job is the one failure continue-on-error cannot absorb.
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +57,31 @@ jobs:
           "value=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "version $v"
 
+      # The input, the variable and the default come in through env, never by ${{ }} inside the script: a value is data here, not code.
+      # Anything but the four words is an error, so a misspelt variable stops the run before anything is built. This step is never tolerant.
+      - name: Delta mode
+        id: mode
+        shell: pwsh
+        timeout-minutes: 2
+        env:
+          DELTA_VARS: ${{ vars.PCM_DELTA }}
+          DELTA_INPUT: ${{ inputs.delta }}
+          DELTA_YAML_DEFAULT: report
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fromInput = "$env:DELTA_INPUT".Trim()
+          $fromVariable = "$env:DELTA_VARS".Trim()
+          if ($fromInput -ne '') { $mode = $fromInput; $source = 'input' }
+          elseif ($fromVariable -ne '') { $mode = $fromVariable; $source = 'variable' }
+          else { $mode = "$env:DELTA_YAML_DEFAULT".Trim(); $source = 'default' }
+          if ($mode -cnotin 'off', 'report', 'attach', 'gate') { throw "the delta mode must be off, report, attach or gate; the $source says '$mode'" }
+          $tolerant = if ($mode -ceq 'report' -or $mode -ceq 'attach') { 'true' } else { 'false' }
+          "mode=$mode" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tolerant=$tolerant" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "source=$source" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "mode=$mode source=$source tolerant=$tolerant"
+          "Delta mode: $mode (source: $source)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Build
         run: dotnet build PcMieru.slnx -c Release --nologo
 
@@ -53,9 +96,107 @@ jobs:
       - name: Test (WARP, alone)
         run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category=Warp"
 
+      # publish.ps1 removes the BundleCheck it built, so it is built once more here for the steps that read the bases and prove the delta.
+      - name: Build the bundle validator for the delta
+        id: bundlecheck
+        if: steps.mode.outputs.mode != 'off'
+        shell: pwsh
+        timeout-minutes: 5
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = Join-Path $env:RUNNER_TEMP 'bundlecheck'
+          dotnet build tools/BundleCheck/BundleCheck.csproj -c Release -o $tool --nologo
+          if ($LASTEXITCODE -ne 0) { throw "building the bundle validator failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path -LiteralPath (Join-Path $tool 'BundleCheck.exe'))) { throw 'the bundle validator was built but BundleCheck.exe is not there' }
+
+      # The two releases just below this version (by version number, never by date), downloaded, judged by "BundleCheck base" (the client's own reader with an empty floor: a base only
+      # supplies bytes whose hash must equal the NEW manifest, it is never installed), compared with the digests GitHub holds, and expanded.
+      # No earlier release: delta none (a warning in report and attach). An old base the reader of today refuses (a raised format, gate file or limit) is a failure here, never a silent skip.
+      - name: Fetch the delta bases
+        id: bases
+        if: steps.mode.outputs.mode != 'off'
+        shell: pwsh
+        timeout-minutes: 10
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELTA_MODE: ${{ steps.mode.outputs.mode }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $check = Join-Path $env:RUNNER_TEMP 'bundlecheck/BundleCheck.exe'
+          if (-not (Test-Path -LiteralPath $check)) { throw 'the bundle validator was not built' }
+          $root = Join-Path $env:RUNNER_TEMP 'delta-bases'
+          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $current = [version]$env:VERSION
+          $listing = gh release list --limit 200 --exclude-drafts --exclude-pre-releases --json tagName | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "gh release list failed with exit code $LASTEXITCODE" }
+          $earlier = @($listing | ConvertFrom-Json | ForEach-Object { [string]$_.tagName } |
+            Where-Object { $_ -cmatch '^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$' } |
+            ForEach-Object { [pscustomobject]@{ Tag = $_; Version = [version]$_.Substring(1) } } |
+            Where-Object { $_.Version -lt $current } |
+            Sort-Object -Property Version -Descending |
+            Select-Object -First 2)
+          $manifests = @()
+          $versions = @()
+          $summary = @('### Delta bases')
+          if ($earlier.Count -eq 0) {
+            $summary += 'No release below this version: there is no base, so no delta (the first release has none).'
+            if ($env:DELTA_MODE -ne 'gate') { Write-Host '::warning::there is no earlier release, so the delta is not built' }
+          }
+          foreach ($candidate in $earlier) {
+            $v = $candidate.Version.ToString()
+            $dir = Join-Path $root "dl-$v"
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $zipName = "PCMieru-$v-win-x64.zip"
+            $manifestName = "PCMieru-$v-win-x64.manifest.json"
+            $names = @($zipName, $manifestName, 'SHA256.txt')
+            gh release download $candidate.Tag --dir $dir --pattern $zipName --pattern $manifestName --pattern 'SHA256.txt'
+            if ($LASTEXITCODE -ne 0) { throw "gh release download of $($candidate.Tag) failed with exit code $LASTEXITCODE" }
+            foreach ($n in $names) { if (-not (Test-Path -LiteralPath (Join-Path $dir $n))) { throw "the release $($candidate.Tag) has no asset $n" } }
+            $verdict = & $check base (Join-Path $dir $zipName) (Join-Path $dir $manifestName) $v --sha256 (Join-Path $dir 'SHA256.txt') 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "BundleCheck refused the base $v (exit code $LASTEXITCODE): $verdict" }
+            Write-Host "base $v : $($verdict.Trim())"
+            $api = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$($candidate.Tag)" | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "gh api for $($candidate.Tag) failed with exit code $LASTEXITCODE" }
+            $assets = @(($api | ConvertFrom-Json).assets)
+            foreach ($n in $names) {
+              $held = @($assets | Where-Object { $_.name -ceq $n })
+              if ($held.Count -ne 1) { throw "the release $($candidate.Tag) lists $($held.Count) assets named $n" }
+              $local = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $dir $n) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ([string]::IsNullOrEmpty([string]$held[0].digest)) {
+                if ($env:DELTA_MODE -eq 'gate') { throw "GitHub holds no digest of $n in $($candidate.Tag)" }
+                Write-Host "::warning::GitHub holds no digest of $n in $($candidate.Tag), so it was not compared"
+              } elseif ($held[0].digest -cne $local) {
+                throw "the digest GitHub holds of $n in $($candidate.Tag) is $($held[0].digest), the download is $local"
+              }
+            }
+            Expand-Archive -LiteralPath (Join-Path $dir $zipName) -DestinationPath (Join-Path $root "base-$v")
+            if (-not (Test-Path -LiteralPath (Join-Path $root "base-$v/PCMieru-$v-win-x64/PCMieru.bundle.json"))) { throw "the base $v has no PCMieru.bundle.json in its folder" }
+            $manifests += (Join-Path $dir $manifestName)
+            $versions += $v
+            $summary += "- $v ($($candidate.Tag)): zip, manifest and SHA256.txt read by BundleCheck base and compared with GitHub's digests"
+          }
+          "manifests=$($manifests -join ';')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "versions=$($versions -join ',')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      # Exactly one publish step, never continue-on-error: a real build failure stays red. The delta is made inside publish.ps1, which carries its own tolerance (report and attach).
+      # In "off" nothing is added to the call: the script runs as it did before the delta existed.
       - name: Publish and run the folder
         shell: pwsh
-        run: ./tools/publish.ps1 -Version '${{ steps.version.outputs.value }}' -Verify -SmokeFakes
+        env:
+          DELTA_MODE: ${{ steps.mode.outputs.mode }}
+          DELTA_BASES: ${{ steps.bases.outputs.manifests }}
+        run: |
+          $delta = @{}
+          if ($env:DELTA_MODE -ne 'off') {
+            $delta['DeltaMode'] = $env:DELTA_MODE
+            if ($env:DELTA_BASES) { $delta['DeltaBase'] = [string[]]($env:DELTA_BASES -split ';') }
+          }
+          ./tools/publish.ps1 -Version '${{ steps.version.outputs.value }}' -Verify -SmokeFakes @delta
 
       # The shipped zip, unzipped into a fresh folder, is started the way an update starts the new version (PCMieru.exe --verify-update with the inherited gate and pipe: it must draw its window,
       # answer the pings and end on "done"). 0.8.3 was rolled back on a person's PC after three failed launches, and no test had ever started the zip itself: the tests started the build output. The
@@ -83,6 +224,132 @@ jobs:
           Write-Host "shipped zip tests: executed $($counters.executed), passed $($counters.passed), failed $($counters.failed)"
           if ([int]$counters.executed -lt 3 -or [int]$counters.failed -ne 0) { throw "starting the shipped zip ran $($counters.executed) tests (at least 3 are expected) with $($counters.failed) failed" }
 
+      # The proof of the delta, for every base the descriptor names. Skipped (outcome skipped) when publish.ps1 made no delta (dist/delta is absent).
+      # 1. BundleCheck compose (the client's DeltaCompose) builds the folder from the base and the delta. 2. Without any client code, the composed folder is compared with the full zip
+      # expanded by Expand-Archive: the same paths (ordinal) and the same SHA-256 for every file. 3. Two negative controls on a copy of the base: a changed byte and a missing file in a
+      # file the delta does not carry must both be refused (the library names both NotApplicable: the base is not what the installed record says); a control that passes is an error.
+      - name: Prove the delta
+        id: proof
+        if: steps.mode.outputs.mode != 'off' && hashFiles('dist/delta/SHA256.txt') != ''
+        shell: pwsh
+        timeout-minutes: 15
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $check = Join-Path $env:RUNNER_TEMP 'bundlecheck/BundleCheck.exe'
+          if (-not (Test-Path -LiteralPath $check)) { throw 'the bundle validator was not built' }
+          $dist = (Resolve-Path -LiteralPath 'dist').Path
+          $name = "PCMieru-$($env:VERSION)-win-x64"
+          $outer = Join-Path $dist "$name.manifest.json"
+          $appZip = Join-Path $dist "delta/$name.app.zip"
+          $appJson = Join-Path $dist "delta/$name.app.json"
+          $list = Join-Path $dist 'delta/SHA256.txt'
+          $descriptor = Get-Content -Raw -LiteralPath $appJson | ConvertFrom-Json
+          $bases = @($descriptor.bases | ForEach-Object { [string]$_.version })
+          if ($bases.Count -lt 1 -or $bases.Count -gt 2) { throw "the descriptor names $($bases.Count) bases" }
+          $changed = @($descriptor.files | ForEach-Object { [string]$_ })
+
+          function Get-Tree([string]$Root) {
+            $top = (Get-Item -LiteralPath $Root).FullName.TrimEnd('\')
+            $tree = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+            foreach ($file in Get-ChildItem -LiteralPath $top -Recurse -File -Force) {
+              $tree[$file.FullName.Substring($top.Length + 1).Replace('\', '/')] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            }
+            return , $tree
+          }
+
+          function Assert-SameTree($Expected, $Actual, [string]$What) {
+            $onlyExpected = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Expected.Keys), [StringComparer]::Ordinal)
+            $onlyExpected.ExceptWith([string[]]@($Actual.Keys))
+            $onlyActual = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Actual.Keys), [StringComparer]::Ordinal)
+            $onlyActual.ExceptWith([string[]]@($Expected.Keys))
+            if ($onlyExpected.Count -gt 0 -or $onlyActual.Count -gt 0) {
+              throw "$What : the paths differ (only in the full zip: $(@($onlyExpected | Select-Object -First 5) -join ', '); only in the composed folder: $(@($onlyActual | Select-Object -First 5) -join ', '))"
+            }
+            foreach ($path in $Expected.Keys) { if ($Expected[$path] -cne $Actual[$path]) { throw "$What : $path differs from the full zip" } }
+            Write-Host "$What : $($Expected.Count) files compared, the same paths and the same SHA-256"
+          }
+
+          function Invoke-Compose([string]$Base, [string]$Out) {
+            $saved = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $text = & $check compose --base $Base --delta $appZip --descriptor $appJson --manifest $outer --sha256 $list --out $Out 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $saved
+            return [pscustomobject]@{ Code = $code; Text = $text.Trim() }
+          }
+
+          $fullRoot = Join-Path $env:RUNNER_TEMP 'proof-full'
+          if (Test-Path -LiteralPath $fullRoot) { Remove-Item -LiteralPath $fullRoot -Recurse -Force }
+          Expand-Archive -LiteralPath (Join-Path $dist "$name.zip") -DestinationPath $fullRoot
+          $expected = Get-Tree (Join-Path $fullRoot $name)
+          if ($expected.Count -lt 250) { throw "the full zip has only $($expected.Count) files (at least 250 are expected)" }
+
+          foreach ($v in $bases) {
+            $baseFolder = Join-Path $env:RUNNER_TEMP "delta-bases/base-$v/PCMieru-$v-win-x64"
+            $composed = Join-Path $env:RUNNER_TEMP "composed-$v"
+            if (Test-Path -LiteralPath $composed) { Remove-Item -LiteralPath $composed -Recurse -Force }
+            $made = Invoke-Compose $baseFolder $composed
+            if ($made.Code -ne 0) { throw "compose against the base $v failed with exit code $($made.Code): $($made.Text)" }
+            Write-Host "compose against $v : $($made.Text)"
+            Assert-SameTree $expected (Get-Tree $composed) "composed from $v"
+
+            # Negative controls, on a copy of the base, in a file the delta does not carry (the largest one).
+            $victim = @($expected.Keys | Where-Object { $changed -cnotcontains $_ -and $_ -cne 'PCMieru.bundle.json' } |
+              Sort-Object { (Get-Item -LiteralPath (Join-Path $baseFolder $_)).Length } -Descending | Select-Object -First 1)
+            if ($victim.Count -ne 1) { throw 'every file of the full zip is in the delta: there is nothing to run the negative controls on' }
+            $control = Join-Path $env:RUNNER_TEMP "control-$v"
+            if (Test-Path -LiteralPath $control) { Remove-Item -LiteralPath $control -Recurse -Force }
+            Copy-Item -LiteralPath $baseFolder -Destination $control -Recurse
+            $victimPath = Join-Path $control $victim[0]
+            $bytes = [IO.File]::ReadAllBytes($victimPath)
+            $bytes[0] = [byte]($bytes[0] -bxor 0xFF)
+            [IO.File]::WriteAllBytes($victimPath, $bytes)
+            $flipped = Invoke-Compose $control (Join-Path $env:RUNNER_TEMP "control-out-$v-flip")
+            if ($flipped.Code -eq 0) { throw "negative control: a changed byte in $($victim[0]) of the base $v was not refused" }
+            if ($flipped.Text -notmatch 'FAIL (HashMismatch|NotApplicable):') { throw "negative control: a changed byte in $($victim[0]) was refused for another reason: $($flipped.Text)" }
+            Write-Host "negative control (changed byte in $($victim[0])): $($flipped.Text)"
+            Remove-Item -LiteralPath $victimPath -Force
+            $missing = Invoke-Compose $control (Join-Path $env:RUNNER_TEMP "control-out-$v-missing")
+            if ($missing.Code -eq 0) { throw "negative control: a missing $($victim[0]) in the base $v was not refused" }
+            if ($missing.Text -notmatch 'FAIL NotApplicable:') { throw "negative control: a missing $($victim[0]) was refused for another reason: $($missing.Text)" }
+            Write-Host "negative control (missing $($victim[0])): $($missing.Text)"
+            Remove-Item -LiteralPath $control -Recurse -Force
+          }
+
+          Write-Host "proof passed for the bases $($bases -join ', ')"
+
+      # The composed folder (from the newest base) is started the way an update starts the new version, exactly as the shipped zip is above. Its name begins "Start the composed folder",
+      # so that the shipped-zip rules of the policy test never take it for the shipped-zip step.
+      - name: Start the composed folder as an update does
+        id: composed
+        if: steps.mode.outputs.mode != 'off' && steps.proof.outcome == 'success'
+        shell: pwsh
+        timeout-minutes: 15
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $descriptor = Get-Content -Raw -LiteralPath (Join-Path 'dist' "delta/PCMieru-$($env:VERSION)-win-x64.app.json") | ConvertFrom-Json
+          $first = [string]$descriptor.bases[0].version
+          $folder = Join-Path $env:RUNNER_TEMP "composed-$first"
+          if (-not (Test-Path (Join-Path $folder 'PCMieru.exe'))) { throw "the composed folder of the base $first has no PCMieru.exe" }
+          $env:PCM_VERIFY_FOLDER = $folder
+          $results = Join-Path $env:RUNNER_TEMP 'composed-zip-results'
+          if (Test-Path $results) { Remove-Item -Recurse -Force $results }
+          dotnet test tests/PcMieru.Gui.Tests -c Release --nologo --filter "FullyQualifiedName~VerifyUpdateEntryTests" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger "trx;LogFileName=composed-zip.trx" --results-directory $results
+          if ($LASTEXITCODE -ne 0) { throw "starting the composed folder failed with exit code $LASTEXITCODE" }
+          # A filter that matches nothing exits 0 too: the tests must really have run (three: the refused handles, the start, the negative control) and none may have failed.
+          $trx = Join-Path $results 'composed-zip.trx'
+          if (-not (Test-Path $trx)) { throw 'the test run left no composed-zip.trx' }
+          [xml]$report = Get-Content -Raw -Path $trx
+          $counters = $report.TestRun.ResultSummary.Counters
+          Write-Host "composed folder tests: executed $($counters.executed), passed $($counters.passed), failed $($counters.failed)"
+          if ([int]$counters.executed -lt 3 -or [int]$counters.failed -ne 0) { throw "starting the composed folder ran $($counters.executed) tests (at least 3 are expected) with $($counters.failed) failed" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: PCMieru-${{ steps.version.outputs.value }}-win-x64
@@ -92,8 +359,69 @@ jobs:
             dist/SHA256.txt
           if-no-files-found: error
 
-      - name: Attach to the release
+      # In report mode this is the only place the delta is kept; the release page keeps its three assets.
+      - name: Keep the delta as an artifact
+        id: deltaartifact
+        if: steps.mode.outputs.mode != 'off' && hashFiles('dist/delta/SHA256.txt') != ''
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 3
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        with:
+          name: PCMieru-${{ steps.version.outputs.value }}-delta
+          path: dist/delta/**
+          if-no-files-found: ignore
+
+      # A re-run of a tag run finds the release of the first run: a delta attached then must not stay on the page when this run ends without one.
+      # On a first run the release does not exist yet and there is nothing to do. Only gate makes a failure here red.
+      - name: Remove stale delta assets
+        id: stale
         if: github.ref_type == 'tag'
+        shell: pwsh
+        timeout-minutes: 3
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELTA_MODE: ${{ steps.mode.outputs.mode }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stale = @("PCMieru-$($env:VERSION)-win-x64.app.zip", "PCMieru-$($env:VERSION)-win-x64.app.json")
+          try {
+            $view = gh release view $env:GITHUB_REF_NAME --json assets 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+              if ($view -match 'release not found|HTTP 404') { Write-Host 'there is no release yet: nothing to remove'; return }
+              throw "gh release view failed with exit code $($LASTEXITCODE): $view"
+            }
+            $held = @(($view | ConvertFrom-Json).assets | ForEach-Object { [string]$_.name })
+            foreach ($asset in $stale) {
+              if ($held -ccontains $asset) {
+                gh release delete-asset $env:GITHUB_REF_NAME $asset --yes
+                if ($LASTEXITCODE -ne 0) { throw "gh release delete-asset $asset failed with exit code $LASTEXITCODE" }
+                Write-Host "removed the stale asset $asset"
+              }
+            }
+          } catch {
+            if ($env:DELTA_MODE -eq 'gate') { throw }
+            Write-Host "::warning::the stale delta assets could not be checked: $($_.Exception.Message)"
+          }
+
+      # Decided from the OUTCOME of the steps, never from their conclusion: a failed step with continue-on-error has the conclusion success and the outcome failure.
+      # The two conditions are exact complements: a tag run attaches either the five files or the three, never both and never neither.
+      - name: Attach to the release (with the delta)
+        if: github.ref_type == 'tag' && (steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.proof.outcome == 'success' && steps.composed.outcome == 'success'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/PCMieru-${{ steps.version.outputs.value }}-win-x64.zip
+            dist/PCMieru-${{ steps.version.outputs.value }}-win-x64.manifest.json
+            dist/delta/SHA256.txt
+            dist/delta/PCMieru-${{ steps.version.outputs.value }}-win-x64.app.zip
+            dist/delta/PCMieru-${{ steps.version.outputs.value }}-win-x64.app.json
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+
+      - name: Attach to the release
+        if: github.ref_type == 'tag' && !((steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.proof.outcome == 'success' && steps.composed.outcome == 'success')
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -102,3 +430,42 @@ jobs:
             dist/SHA256.txt
           fail_on_unmatched_files: true
           generate_release_notes: true
+
+      # What happened to the delta, in the step summary and as warnings: slice 1 and 2 are judged by this.
+      - name: Delta summary
+        id: summary
+        if: always()
+        shell: pwsh
+        timeout-minutes: 2
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        env:
+          DELTA_MODE: ${{ steps.mode.outputs.mode }}
+          DELTA_SOURCE: ${{ steps.mode.outputs.source }}
+          BUNDLECHECK_OUTCOME: ${{ steps.bundlecheck.outcome }}
+          BASES_OUTCOME: ${{ steps.bases.outcome }}
+          BASES_VERSIONS: ${{ steps.bases.outputs.versions }}
+          PROOF_OUTCOME: ${{ steps.proof.outcome }}
+          COMPOSED_OUTCOME: ${{ steps.composed.outcome }}
+          STALE_OUTCOME: ${{ steps.stale.outcome }}
+        run: |
+          $lines = @('### Delta summary', "mode: $($env:DELTA_MODE) (source: $($env:DELTA_SOURCE))")
+          if ($env:DELTA_MODE -eq 'off') {
+            $lines += 'delta: off (nothing was built)'
+          } else {
+            $status = Join-Path 'dist' 'delta-status.txt'
+            $delta = if (Test-Path -LiteralPath $status) { (Get-Content -LiteralPath $status) -join '; ' } else { 'no delta-status.txt (publish did not run or failed)' }
+            $proof = switch ($env:PROOF_OUTCOME) { 'success' { 'passed' } 'failure' { 'failed' } default { 'skipped' } }
+            $composedStart = switch ($env:COMPOSED_OUTCOME) { 'success' { 'passed' } 'failure' { 'failed' } default { 'skipped' } }
+            $attached = ($env:DELTA_MODE -in 'attach', 'gate') -and $env:PROOF_OUTCOME -eq 'success' -and $env:COMPOSED_OUTCOME -eq 'success'
+            $lines += "bases: $($env:BASES_VERSIONS)"
+            $lines += "delta: $delta"
+            $lines += "proof: $proof"
+            $lines += "composed folder started: $composedStart"
+            $lines += "step outcomes: bundlecheck $($env:BUNDLECHECK_OUTCOME), bases $($env:BASES_OUTCOME), proof $($env:PROOF_OUTCOME), composed $($env:COMPOSED_OUTCOME), stale $($env:STALE_OUTCOME)"
+            $lines += "attached to the release page: $(if ($attached -and $env:GITHUB_REF_TYPE -eq 'tag') { 'five assets' } else { 'three assets' })"
+            foreach ($pair in @(@('bundlecheck', $env:BUNDLECHECK_OUTCOME), @('bases', $env:BASES_OUTCOME), @('proof', $env:PROOF_OUTCOME), @('composed', $env:COMPOSED_OUTCOME), @('stale', $env:STALE_OUTCOME))) {
+              if ($pair[1] -eq 'failure') { Write-Host "::warning::the delta step '$($pair[0])' failed (mode $($env:DELTA_MODE)); the release is made without the delta"  }
+            }
+          }
+          $lines | ForEach-Object { Write-Host $_ }
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

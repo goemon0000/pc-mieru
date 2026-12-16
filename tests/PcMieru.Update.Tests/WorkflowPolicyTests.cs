@@ -72,13 +72,18 @@ public partial class WorkflowPolicyTests
     [Fact]
     public void Ci_publishes_twice_once_in_pwsh_and_once_in_windows_powershell_5_1_each_into_its_own_folder_against_the_full_floor()
     {
-        var steps = PublishSteps(Read(".github", "workflows", "ci.yml"));
-        Assert.Equal(2, steps.Length);
-
-        var pwsh = steps.Single(s => s.Contains("shell: pwsh", StringComparison.Ordinal));
-        var legacy = steps.Single(s => s.Contains("shell: powershell", StringComparison.Ordinal));
+        // Three publishes since WP5: the two of every PR (this test) and the third one that makes a delta (Ci_third_publish_makes_a_delta_...).
+        var all = PublishSteps(Read(".github", "workflows", "ci.yml"));
+        Assert.Equal(3, all.Length);
+        var pwsh = all.Single(s => StepName(s) == "Publish, zip and validate (pwsh)");
+        var legacy = all.Single(s => StepName(s) == "Publish, zip and validate (Windows PowerShell 5.1)");
+        Assert.Contains("shell: pwsh", pwsh, StringComparison.Ordinal);
+        Assert.Contains("shell: powershell", legacy, StringComparison.Ordinal);
         Assert.NotEqual(pwsh, legacy);
+        Assert.DoesNotContain("-Delta", CodeOf(pwsh) + CodeOf(legacy), StringComparison.Ordinal); // the two stay what they were: no delta, byte-for-byte
 
+        // All three: verified, the full floor, an output folder of their own.
+        var steps = all;
         foreach (var step in steps)
         {
             var code = CodeOf(step);
@@ -90,7 +95,7 @@ public partial class WorkflowPolicyTests
         // Two different output folders, or the second publish would only clean up after the first and the lists would be of one zip twice.
         var outputs = steps.Select(s => OutputOf(CodeOf(s))).ToArray();
         Assert.All(outputs, o => Assert.False(string.IsNullOrWhiteSpace(o), "a publish step has no -Output"));
-        Assert.NotEqual(outputs[0], outputs[1], StringComparer.Ordinal);
+        Assert.Equal(outputs.Length, outputs.Distinct(StringComparer.Ordinal).Count());
     }
 
     [Fact]
@@ -182,7 +187,8 @@ public partial class WorkflowPolicyTests
         // A filter that matches nothing exits 0: the step reads the trx and fails below three executed tests or on any failed one.
         foreach (var name in new[] { "ci.yml", "release.yml" })
         {
-            var steps = Steps(Read(".github", "workflows", name)).Where(IsShippedZipStep).ToArray();
+            // The step that starts the shipped zip (by name: the composed folder of the delta is started by a step of its own, with its own pins).
+            var steps = Steps(Read(".github", "workflows", name)).Where(s => IsShippedZipStep(s) && StepName(s) == "Start the shipped zip as an update does").ToArray();
             Assert.Single(steps);
             var code = CodeOf(steps[0]);
             Assert.Contains("--logger \"trx;LogFileName=shipped-zip.trx\"", code, StringComparison.Ordinal);
@@ -219,7 +225,7 @@ public partial class WorkflowPolicyTests
         // After the two publishes, not before: the lists are of zips that exist.
         var steps = Steps(yaml);
         var last = steps.IndexOf(compare[0]);
-        foreach (var publish in PublishSteps(yaml))
+        foreach (var publish in PublishSteps(yaml).Where(p => StepName(p).StartsWith("Publish, zip and validate", StringComparison.Ordinal)))
         {
             Assert.True(steps.IndexOf(publish) < last, "the comparison runs before a publish");
         }
