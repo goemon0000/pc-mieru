@@ -2110,7 +2110,7 @@
     "gui.update.helper.waiting": { "t": "En attente de la fermeture de PC Mieru en mode administrateur…", "src": "1f97e670d6f43dd1" },
     "gui.update.lastcheck": { "t": "Dernière vérification", "src": "c982b23dfadd0a00" },
     "gui.update.lastcheck.never": { "t": "Pas encore vérifié", "src": "881d23f6ba57497b" },
-    "gui.update.mode.ask": { "t": "Choisir plus tard (aucune vérification)", "src": "cf1d4c4aa5b46bc4" },
+    "gui.update.mode.ask": { "t": "Choisir plus tard (sans recherche)", "src": "cf1d4c4aa5b46bc4" },
     "gui.update.mode.automatic": { "t": "Automatique", "src": "d461a493a3753877" },
     "gui.update.mode.label": { "t": "Recherche de mises à jour", "src": "eb3ab750e977cb82" },
     "gui.update.mode.notify": { "t": "Notification uniquement (recommandé)", "src": "4c41df40d3fae7de" },
