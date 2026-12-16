@@ -74,9 +74,9 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
             return [pscustomobject]@{ Version = $Ver; BuildId = $Bid; Files = $map }
         }
 
-        function Invoke-Case([string]$Case, $Bases) {
+        function Invoke-Case([string]$Case, $Bases, [long]$Full = $fullBytes) {
             $out = Join-Path $dir ('delta-' + $Case)
-            $r = New-DeltaAssets $entries $Bases $out $root 'PCMieru.bundle.json' '0.5.0' '55555555-5555-4555-8555-555555555555' ('b' * 64) ('c' * 64) ($root + '.zip') ($root + '.manifest.json') $fullBytes
+            $r = New-DeltaAssets $entries $Bases $out $root 'PCMieru.bundle.json' '0.5.0' '55555555-5555-4555-8555-555555555555' ('b' * 64) ('c' * 64) ($root + '.zip') ($root + '.manifest.json') $Full
             Write-Output ('RESULT ' + $Case + ' built=' + $r.Built + ' fallback=' + $r.Fallback + ' bases=' + @($r.Bases).Count + ' names=' + @($r.Names).Count + ' bytes=' + $r.Bytes + ' dir=' + (Test-Path -LiteralPath $out) + ' line=' + $r.Line)
         }
 
@@ -88,6 +88,15 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         Invoke-Case 'all-differ' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 292))
         Invoke-Case 'no-base' @()
         Invoke-Case 'older-is-the-small-one' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 285), (New-Base '0.3.0' '33333333-3333-4333-8333-333333333333' 21))
+        # The union with an older base that shares nothing is every file: N-1 alone is made, and the line must not claim that a union of some size was over half.
+        Invoke-Case 'older-shares-nothing' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 21), (New-Base '0.3.0' '33333333-3333-4333-8333-333333333333' 292))
+
+        # 4. exactly half: the rule is "more than 50 %" (-gt), so an app.zip of exactly half of the full zip is kept and one byte more of it is not.
+        $probe = New-DeltaAssets $entries @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 21)) (Join-Path $dir 'delta-probe') $root 'PCMieru.bundle.json' '0.5.0' '55555555-5555-4555-8555-555555555555' ('b' * 64) ('c' * 64) ($root + '.zip') ($root + '.manifest.json') $fullBytes
+        $half = [long]$probe.Bytes
+        Write-Output ('RESULT probe built=' + $probe.Built + ' bytes=' + $half)
+        Invoke-Case 'edge-exact' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 21)) (2 * $half)
+        Invoke-Case 'edge-over' @((New-Base '0.4.0' '44444444-4444-4444-8444-444444444444' 21)) (2 * $half - 1)
         """;
 
     /// <summary>Runs the scenarios once; the files they write stay until the class is done.</summary>
@@ -298,6 +307,37 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
     }
 
     [Fact]
+    public void A_fallback_after_a_union_of_every_file_does_not_name_a_size_of_the_union()
+    {
+        Assert.Equal("True", _run.Field("older-shares-nothing", "built"));
+        Assert.Equal("True", _run.Field("older-shares-nothing", "fallback"));
+        Assert.Equal("1", _run.Field("older-shares-nothing", "bases"));
+        Assert.Equal("22", _run.Field("older-shares-nothing", "names"));
+        var line = _run.Field("older-shares-nothing", "line");
+        Assert.Equal("delta: bases N-1 only (the union with the older bases is every file)", line);
+        Assert.DoesNotContain("> 50 %", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_app_zip_of_exactly_half_of_the_full_zip_is_kept_and_one_byte_more_than_half_is_not()
+    {
+        // The probe is the same delta as the edge cases (one base, 21 files and the inner manifest); only the size of the full zip given to the rule differs.
+        Assert.Equal("True", _run.Field("probe", "built"));
+        var half = long.Parse(_run.Field("probe", "bytes"), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(half > 0);
+
+        // exactly 50 %: app.zip * 100 = full * 50, and "-gt" lets it through ("-ge" would refuse it)
+        Assert.Equal("True", _run.Field("edge-exact", "built"));
+        Assert.Equal(half.ToString(System.Globalization.CultureInfo.InvariantCulture), _run.Field("edge-exact", "bytes"));
+        Assert.StartsWith("delta: yes (", _run.Field("edge-exact", "line"), StringComparison.Ordinal);
+
+        // the full zip one byte smaller: the same app.zip is now just over half
+        Assert.Equal("False", _run.Field("edge-over", "built"));
+        Assert.Equal("False", _run.Field("edge-over", "dir"));
+        Assert.EndsWith(" > 50 % of full)", _run.Field("edge-over", "line"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void One_small_base_makes_a_delta_without_a_fallback()
     {
         Assert.Equal("True", _run.Field("single-small", "built"));
@@ -368,7 +408,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
             }
 
             // The delta section of the script as it is (from its first statement to the removal of $work), run with the variables the script would have in report mode.
-            var section = Array.FindIndex(lines, l => l == "$deltaFailed = $false");
+            var section = Array.FindIndex(lines, l => l == "if ($DeltaMode -ne 'off') {");
             Assert.True(section >= 0, "the delta section is not in publish.ps1");
             var tail = lines[section..].Where(l => l.Length > 0).ToArray();
             Assert.StartsWith("Remove-Item -LiteralPath $work", tail[^1], StringComparison.Ordinal);
@@ -432,7 +472,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
                 text.Append(string.Join("\n", lines[start..(stop + 1)])).Append('\n');
             }
 
-            var section = Array.FindIndex(lines, l => l == "$deltaFailed = $false");
+            var section = Array.FindIndex(lines, l => l == "if ($DeltaMode -ne 'off') {");
             Assert.True(section >= 0, "the delta section is not in publish.ps1");
             var tail = lines[section..].Where(l => l.Length > 0).ToArray();
 
@@ -466,6 +506,115 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         {
             Scratch.Delete(dir);
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------- a normal run, and a BundleCheck that hangs
+
+    [Fact]
+    public void In_report_mode_a_run_without_a_base_writes_its_own_status_and_nothing_of_the_status_of_an_earlier_run_is_left()
+    {
+        var dir = Scratch.NewFolder("pub-delta-normal");
+        try
+        {
+            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var text = FunctionsOf(lines, "Write-Step", "Write-Utf8File", "Read-DeltaBase", "Get-DeltaEntries", "New-DeltaAssets", "Invoke-DeltaSection");
+            var section = Array.FindIndex(lines, l => l == "if ($DeltaMode -ne 'off') {");
+            Assert.True(section >= 0, "the delta section is not in publish.ps1");
+            var tail = lines[section..].Where(l => l.Length > 0).ToArray();
+            var body = """
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Stop'
+                $dir = (Get-Item -LiteralPath $args[0]).FullName
+                $DeltaMode = 'report'
+                $DeltaBase = @()
+                $work = Join-Path $dir 'work'
+                New-Item -ItemType Directory -Force -Path $work | Out-Null
+                $deltaDir = Join-Path $dir 'delta'
+                New-Item -ItemType Directory -Force -Path $deltaDir | Out-Null
+                $deltaStatus = Join-Path $dir 'delta-status.txt'
+                [IO.File]::WriteAllText($deltaStatus, 'delta=yes' + [string][char]10 + 'stale=1' + [string][char]10)
+                $zip = Join-Path $dir 'full.zip'
+                [IO.File]::WriteAllBytes($zip, (New-Object byte[] 100))
+                $outerManifest = Join-Path $dir 'full.manifest.json'
+                $zipEntries = @()
+                $name = 'PCMieru-0.5.0-win-x64'
+                $InnerManifestName = 'PCMieru.bundle.json'
+                $Version = '0.5.0'
+                $buildId = '55555555-5555-4555-8555-555555555555'
+                $manifestHash = 'b' * 64
+                $zipHash = 'c' * 64
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var script = Path.Combine(dir, "section.ps1");
+            File.WriteAllText(script, text + body + "\n" + string.Join("\n", tail) + "\n", new UTF8Encoding(false));
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\" \"{dir}\"");
+            var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(120));
+            Assert.True(result.ExitCode == 0, "the section failed: " + result.Output);
+
+            var status = Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(dir, "delta-status.txt")));
+            Assert.Equal("delta=no\nmode=report\nreason=delta: none (no base release)\n", status);
+            Assert.False(Directory.Exists(Path.Combine(dir, "delta")));
+            Assert.False(Directory.Exists(Path.Combine(dir, "work")));
+        }
+        finally
+        {
+            Scratch.Delete(dir);
+        }
+    }
+
+    [Fact]
+    public void A_bundlecheck_that_does_not_end_in_time_is_killed_and_the_call_throws_and_an_exit_code_comes_back_as_it_is()
+    {
+        var dir = Scratch.NewFolder("pub-delta-limit");
+        try
+        {
+            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var text = FunctionsOf(lines, "ConvertTo-ArgumentText", "Invoke-BundleCheckProcess");
+
+            // cmd.exe stands in for BundleCheck.exe: an exit code, the quoting of an argument and a program that runs for 8 seconds against a limit of 2 seconds.
+            var body = """
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Stop'
+                $bundleCheck = Join-Path $env:SystemRoot 'System32\cmd.exe'
+                Write-Output ('RESULT exit=' + (Invoke-BundleCheckProcess @('/c', 'exit 3')))
+                Write-Output ('RESULT quoted=' + (ConvertTo-ArgumentText 'C:\a b\c d\'))
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    Invoke-BundleCheckProcess @('/c', 'ping -n 8 127.0.0.1 >nul') 2 | Out-Null
+                    Write-Output 'RESULT hang=returned'
+                } catch {
+                    Write-Output ('RESULT hang=threw seconds-under-30=' + ($watch.Elapsed.TotalSeconds -lt 30) + ' said=' + $_.Exception.Message)
+                }
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var script = Path.Combine(dir, "limit.ps1");
+            File.WriteAllText(script, text + body + "\n", new UTF8Encoding(false));
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\"");
+            var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(120));
+            Assert.True(result.ExitCode == 0, "the script failed: " + result.Output);
+            Assert.Contains("RESULT exit=3", result.Output, StringComparison.Ordinal);
+            Assert.Contains("RESULT quoted=\"C:\\a b\\c d\\\\\"", result.Output, StringComparison.Ordinal); // the trailing backslash is doubled before the closing quote
+            Assert.Contains("RESULT hang=threw seconds-under-30=True said=BundleCheck did not end within 2 seconds", result.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("RESULT hang=returned", result.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Scratch.Delete(dir);
+        }
+    }
+
+    // The functions of publish.ps1 by name, as they are (a one-line function ends on its own line, the others at the next closing brace in column 0), joined with line feeds.
+    private static string FunctionsOf(string[] lines, params string[] names)
+    {
+        var text = new StringBuilder();
+        foreach (var name in names)
+        {
+            var start = Array.FindIndex(lines, l => l.StartsWith("function " + name + "(", StringComparison.Ordinal) || l.StartsWith("function " + name + " ", StringComparison.Ordinal));
+            Assert.True(start >= 0, "function " + name + " is not in publish.ps1");
+            var stop = lines[start].TrimEnd().EndsWith('}') ? start : Array.FindIndex(lines, start, l => l == "}");
+            Assert.True(stop >= start, "the end of function " + name);
+            text.Append(string.Join("\n", lines[start..(stop + 1)])).Append('\n');
+        }
+
+        return text.ToString();
     }
 
     private DeltaDescriptor ReadDescriptor(string name)

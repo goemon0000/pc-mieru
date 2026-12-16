@@ -548,18 +548,53 @@ function New-BundleZip([string]$ZipPath, [string]$RootName, $Entries) {
 
 # Runs tools/BundleCheck (built into $bundleCheck by the -Verify step) and stops the script when it refuses. Its own line
 # ("OK: N files, M bytes" or "FAIL <Fault>: <detail>") is printed by the tool.
-function Invoke-BundleCheck([string[]]$CheckArgs) {
+# -Limited (the delta section only) runs it under Invoke-BundleCheckProcess: it ends in a throw after 10 minutes instead of hanging.
+function Invoke-BundleCheck([string[]]$CheckArgs, [switch]$Limited) {
     $withFloor = @($CheckArgs) + @('--floor', $floorName)
     Write-Host ('BundleCheck ' + ($withFloor -join ' '))
-    & $bundleCheck @withFloor
-    if ($LASTEXITCODE -ne 0) { throw "BundleCheck refused the bundle (exit code $LASTEXITCODE): $($CheckArgs[0])" }
+    if ($Limited) {
+        $code = Invoke-BundleCheckProcess $withFloor
+    } else {
+        & $bundleCheck @withFloor
+        $code = $LASTEXITCODE
+    }
+    if ($code -ne 0) { throw "BundleCheck refused the bundle (exit code $code): $($CheckArgs[0])" }
+}
+
+# One argument as it must stand on a command line (the rules of CommandLineToArgvW): Windows PowerShell 5.1 runs on .NET Framework, whose ProcessStartInfo has no ArgumentList.
+function ConvertTo-ArgumentText([string]$Text) {
+    if ($Text.Length -gt 0 -and $Text -notmatch '[\s"]') { return $Text }
+    $escaped = $Text -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+# Runs BundleCheck with a limit and returns its exit code; its output goes to the console as it does when it is called with & (nothing is redirected). A BundleCheck that is
+# still running after the limit is killed and the call throws: a hang in the delta must end here, where report and attach tolerate it, and not at the limit of the job (100
+# minutes in release.yml), which no continue-on-error can absorb.
+function Invoke-BundleCheckProcess([string[]]$CheckArgs, [int]$TimeoutSeconds = 600) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $bundleCheck
+    $info.Arguments = (@($CheckArgs | ForEach-Object { ConvertTo-ArgumentText $_ }) -join ' ')
+    $info.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::Start($info)
+    try {
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $process.Kill() } catch { Write-Warning "BundleCheck could not be stopped: $($_.Exception.Message)" }
+            throw "BundleCheck did not end within $TimeoutSeconds seconds and was stopped: $($CheckArgs[0])"
+        }
+        return $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
 }
 
 # The delta's own subcommands (delta, compose, base) take no floor: BundleCheck has none for them, and Invoke-BundleCheck above is the only place that names one.
+# Always under the limit of Invoke-BundleCheckProcess (a hang must not run into the limit of the job).
 function Invoke-BundleCheckTool([string[]]$CheckArgs) {
     Write-Host ('BundleCheck ' + ($CheckArgs -join ' '))
-    & $bundleCheck @CheckArgs
-    if ($LASTEXITCODE -ne 0) { throw "BundleCheck refused the delta (exit code $LASTEXITCODE): $($CheckArgs[0])" }
+    $code = Invoke-BundleCheckProcess $CheckArgs
+    if ($code -ne 0) { throw "BundleCheck refused the delta (exit code $code): $($CheckArgs[0])" }
 }
 
 # ---- the delta (pcm-delta/1, WP5 design 2.2): an extra asset that carries only the files that changed ---------------------------
@@ -658,6 +693,7 @@ function New-DeltaAssets($Entries, $DeltaBases, [string]$DeltaDir, [string]$Root
     if ($all.Count -gt 1) { $attempts.Add([pscustomobject]@{ Bases = @($all[0]) }) }
 
     $unionBytes = [long]0
+    $unionTried = $false
     $why = 'every file differs from the base'
     # Not @($Entries).Count: Windows PowerShell 5.1 (build 26100) throws 'Argument types do not match' for @() of a List[object] (Get-FolderEntries returns one).
     $fullCount = 0
@@ -669,7 +705,7 @@ function New-DeltaAssets($Entries, $DeltaBases, [string]$DeltaDir, [string]$Root
         New-Item -ItemType Directory -Force -Path $DeltaDir | Out-Null
         New-BundleZip $appZip $RootName $set
         $len = [long](Get-Item -LiteralPath $appZip).Length
-        if ($a -eq 0) { $unionBytes = $len }
+        if ($a -eq 0) { $unionBytes = $len; $unionTried = $true }
         if ($len * 100 -gt $FullZipBytes * 50) {
             $why = ('{0} > 50 % of full' -f $len)
             Remove-Item -LiteralPath $appZip -Force
@@ -690,8 +726,11 @@ function New-DeltaAssets($Entries, $DeltaBases, [string]$DeltaDir, [string]$Root
         $result.Names = $names
         $result.Bytes = $len
         $result.Fallback = ($a -eq 1)
-        if ($result.Fallback) {
+        if ($result.Fallback -and $unionTried) {
             $result.Line = ('delta: bases N-1 only (union {0} > 50 % of full)' -f $unionBytes)
+        } elseif ($result.Fallback) {
+            # The union was every file (a base that shares nothing with the release): it was not tried as a delta at all, so it has no size to name.
+            $result.Line = 'delta: bases N-1 only (the union with the older bases is every file)'
         } else {
             $result.Line = ('delta: yes ({0} files, {1} bytes, {2} base(s))' -f $names.Count, $len, $use.Count)
         }
@@ -714,7 +753,7 @@ function Invoke-DeltaSection {
         # The delta is judged by the code the client will use (the descriptor parser, the subset validator), and its hash list by the relaxed --sha256 rule.
         Write-Step 'Validate the delta'
         Invoke-BundleCheckTool @('delta', $built.AppZip, $built.AppJson, $outerManifest, $Version)
-        Invoke-BundleCheck @('zip', $zip, $outerManifest, $Version, '--sha256', $built.HashList, '--delta-zip', $built.AppZip, '--delta-json', $built.AppJson)
+        Invoke-BundleCheck @('zip', $zip, $outerManifest, $Version, '--sha256', $built.HashList, '--delta-zip', $built.AppZip, '--delta-json', $built.AppJson) -Limited
         $versions = @($built.Bases | ForEach-Object { $_.Version }) -join ','
         $lines = @('delta=yes', "mode=$DeltaMode", "bases=$versions", ('files=' + @($built.Names).Count), ('bytes=' + $built.Bytes), ('fallback=' + $(if ($built.Fallback) { 'yes' } else { 'no' })), ('note=' + $built.Line))
     } else {
@@ -1029,7 +1068,6 @@ if (-not $SkipZip) {
 # BundleCheck built into it), must run after it whenever the section returns. In report and attach a failure of the delta removes delta\, writes delta-status.txt and
 # falls through to it; the release is then what it was without a delta. In gate a failure is an error (a threshold "none" is not a failure) that ends the script
 # where it is: $work is left behind then, by design (the run is red, and the folder is what is looked at). In off the section is skipped.
-$deltaFailed = $false
 if ($DeltaMode -ne 'off') {
     if (Test-Path -LiteralPath $deltaStatus) { Remove-Item -LiteralPath $deltaStatus -Force }
     if ($DeltaMode -eq 'gate') {
@@ -1038,7 +1076,6 @@ if ($DeltaMode -ne 'off') {
         try {
             Invoke-DeltaSection
         } catch {
-            $deltaFailed = $true
             $deltaReason = ($_.Exception.Message -replace '\s+', ' ')
             Write-Utf8File $deltaStatus ('delta=no' + [string][char]10 + "mode=$DeltaMode" + [string][char]10 + "reason=delta failed: $deltaReason" + [string][char]10)
             Write-Warning "delta failed ($DeltaMode), the release is made without it: $deltaReason"

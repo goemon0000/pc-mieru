@@ -141,6 +141,10 @@ jobs:
 
       # Version 0.0.1 is a real change: every file the build stamps with the version differs from the 0.0.0 zip, so the delta carries the programs the swap and the update path run
       # (PCMieru.Swap.exe, PCMieru.exe, PCMieru.Update.dll). The base is the outer manifest of the zip pwsh made above. gate: a failure of the delta is an error here.
+      # timeout-minutes: 15 is a bound taken from the two publishes above, not a measurement of this step. Actions history of this workflow (gh run view, publish job, 2026-12-15 and
+      # 2026-12-16, both green): "Publish, zip and validate (pwsh)" took 2 min 33 s and 3 min 2 s, the Windows PowerShell 5.1 one 1 min 50 s and 2 min 17 s. This step does the same
+      # work (a build, -Verify, -SmokeFakes) plus the delta (the validator build, the app.zip, its checks); its own time is UNMEASURED: it has not run on the main workflow yet. 15 minutes is
+      # about five times the slower of the two, which a hang cannot be mistaken for; once this step has run, replace this with the time it took.
       - name: Publish with a delta (0.0.1 against 0.0.0)
         id: deltapublish
         shell: pwsh

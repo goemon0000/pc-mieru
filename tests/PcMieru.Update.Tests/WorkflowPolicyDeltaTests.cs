@@ -39,7 +39,8 @@ public partial class WorkflowPolicyTests
         var lines = Lines(step);
         var at = Array.FindIndex(lines, l => l == "        run: |");
         Assert.True(at >= 0, $"the step '{StepName(step)}' has no run block");
-        return string.Join("\n", lines.Skip(at + 1).TakeWhile(l => l.Length == 0 || l.StartsWith("          ", StringComparison.Ordinal)));
+        // Without the comment lines: a word in a comment ("throw", a flag) must never stand for the code that is meant to hold it.
+        return string.Join("\n", lines.Skip(at + 1).TakeWhile(l => l.Length == 0 || l.StartsWith("          ", StringComparison.Ordinal)).Where(l => !l.TrimStart().StartsWith('#')));
     }
 
     private static string StepById(string yaml, string id)
@@ -78,7 +79,7 @@ public partial class WorkflowPolicyTests
         return lines.Skip(at + 1).TakeWhile(l => l.StartsWith("            ", StringComparison.Ordinal)).Select(l => l.Trim()).ToArray();
     }
 
-    private static string[] AttachSteps(string yaml) => Steps(yaml).Where(s => s.Contains("uses: softprops/action-gh-release@v2", StringComparison.Ordinal)).ToArray();
+    private static string[] AttachSteps(string yaml) => Steps(yaml).Where(s => CodeOf(s).Contains("uses: softprops/action-gh-release@v2", StringComparison.Ordinal)).ToArray();
 
     // ------------------------------------------------------------------------------------------------------------------------- release.yml: the mode
 
@@ -208,7 +209,7 @@ public partial class WorkflowPolicyTests
         Assert.DoesNotContain("delta", CodeOf(plain), StringComparison.Ordinal);
 
         // The main artifact keeps its three globs; the delta goes to an artifact of its own, which may be empty.
-        var main = Steps(yaml).Single(s => s.Contains("uses: actions/upload-artifact@v4", StringComparison.Ordinal) && string.IsNullOrEmpty(StepId(s)));
+        var main = Steps(yaml).Single(s => CodeOf(s).Contains("uses: actions/upload-artifact@v4", StringComparison.Ordinal) && string.IsNullOrEmpty(StepId(s)));
         Assert.Equal(["dist/PCMieru-*.zip", "dist/PCMieru-*.manifest.json", "dist/SHA256.txt"], Lines(main).SkipWhile(l => l != "          path: |").Skip(1).TakeWhile(l => l.StartsWith("            ", StringComparison.Ordinal)).Select(l => l.Trim()).ToArray());
         Assert.Contains("if-no-files-found: error", CodeOf(main), StringComparison.Ordinal);
         var delta = StepById(yaml, "deltaartifact");
@@ -471,9 +472,39 @@ public partial class WorkflowPolicyTests
         Assert.Contains(code, l => l.Trim() == "if ($DeltaMode -ne 'off' -and -not $Verify) { throw '-DeltaMode requires -Verify' }");
         Assert.Matches(@"\[ValidateSet\('off',\s*'report',\s*'attach',\s*'gate'\)\]\[string\]\$DeltaMode = 'off'", script); // off is what a call without the switch does
         Assert.DoesNotContain("this-build", string.Join("\n", code), StringComparison.Ordinal);
-        Assert.DoesNotContain("PartialFloor", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("PartialFloor", string.Join("\n", code), StringComparison.Ordinal);
 
         // The delta subcommands are called through a function of their own: Invoke-BundleCheck always appends --floor full and is the only place that names a floor.
-        Assert.Contains("function Invoke-BundleCheckTool", script, StringComparison.Ordinal);
+        Assert.Contains(code, l => l.StartsWith("function Invoke-BundleCheckTool", StringComparison.Ordinal));
+    }
+
+    // A hang of BundleCheck in the delta must end in a throw of the script (report and attach tolerate that), not at the limit of the job: the delta calls go through a process with a limit.
+    [Fact]
+    public void Publish_runs_every_bundlecheck_call_of_the_delta_under_a_limit_that_kills_the_process_and_throws()
+    {
+        var code = Lines(Read("tools", "publish.ps1")).Where(l => !l.TrimStart().StartsWith('#') && l.Trim().Length > 0).ToArray();
+
+        string[] FunctionCode(string name)
+        {
+            var start = Array.FindIndex(code, l => l.StartsWith("function " + name + "(", StringComparison.Ordinal) || l.StartsWith("function " + name + " ", StringComparison.Ordinal));
+            Assert.True(start >= 0, $"function {name} is not in publish.ps1");
+            return code.Skip(start + 1).TakeWhile(l => l != "}").ToArray();
+        }
+
+        var process = string.Join("\n", FunctionCode("Invoke-BundleCheckProcess"));
+        Assert.Contains("$process.WaitForExit(", process, StringComparison.Ordinal);
+        Assert.Contains("$process.Kill()", process, StringComparison.Ordinal);
+        Assert.Contains("throw \"BundleCheck did not end within", process, StringComparison.Ordinal);
+        Assert.DoesNotContain("RedirectStandard", process, StringComparison.Ordinal); // nothing is read from a pipe: the output goes to the console as before, and no pipe can fill and hang the child
+
+        // The delta's own subcommands never call the tool directly, and the call of Invoke-BundleCheck inside the delta section is the limited one.
+        var tool = string.Join("\n", FunctionCode("Invoke-BundleCheckTool"));
+        Assert.Contains("Invoke-BundleCheckProcess", tool, StringComparison.Ordinal);
+        Assert.DoesNotContain("& $bundleCheck", tool, StringComparison.Ordinal);
+        var section = FunctionCode("Invoke-DeltaSection");
+        var calls = section.Where(l => l.Contains("Invoke-BundleCheck ", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(calls);
+        Assert.All(calls, l => Assert.EndsWith(" -Limited", l, StringComparison.Ordinal));
+        Assert.DoesNotContain("$deltaFailed", string.Join("\n", code), StringComparison.Ordinal); // written and never read: it was removed
     }
 }

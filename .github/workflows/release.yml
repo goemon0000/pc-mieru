@@ -187,6 +187,8 @@ jobs:
           $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       # Exactly one publish step, never continue-on-error: a real build failure stays red. The delta is made inside publish.ps1, which carries its own tolerance (report and attach).
+      # A BundleCheck call of the delta that hangs is killed after 10 minutes and thrown by publish.ps1 (Invoke-BundleCheckProcess), so it is tolerated like any other failure of the delta
+      # and never waits for the 100 minutes of the job (a job limit is the one failure continue-on-error cannot absorb). Other steps of the delta (the zip of the app, the hashing) are not limited.
       # In "off" nothing is added to the call: the script runs as it did before the delta existed.
       - name: Publish and run the folder
         shell: pwsh
