@@ -2,7 +2,69 @@
 
 新しい版が上です。この表は 0.6.1 から書いています。それより前の版は GitHub の Releases ページを見てください。版の番号はタグ（`vX.Y.Z`）で決まります。このファイルは番号を決めません。
 
+「（草案・未公開）」と付いた節は、まだ公開していない版の下書きです。公開した版ではありません。
+
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
+
+A section marked "(draft, not released)" is a draft of a version that has not been published.
+
+## 0.9.0（草案・未公開）
+
+**この節は草案です。0.9.0 はまだ公開していません。公開の日は決まっていません。** 公開するときに、実際の内容に合わせて書き直します。手順は [docs/review/RELEASE-0.9.0-CHECKLIST.md](review/RELEASE-0.9.0-CHECKLIST.md) にあります。
+
+0.8.4 の変更を含みます（予定）。この版で、日本語と英語のほかに、8 つの言語の訳が入ります。
+
+**新しい言語（予定）**
+
+- 簡体字中国語（zh-Hans）、繁体字中国語（zh-Hant）、韓国語（ko）、スペイン語（es）、ポルトガル語（ブラジル、pt-BR）、ドイツ語（de）、フランス語（fr）、ロシア語（ru）が加わり、日本語・英語と合わせて 10 言語になります。
+- **訳は AI が作りました。誤りが含まれていることがあります。** その言語を母語とする人による確認はしていません。画面の文字が長くて切れる箇所が残っている場合もあります。
+- 言語は設定ページで選べます。コマンド（`pcmi`）は `--lang` で指定します。
+
+**言語の初期値と、すでに設定している人**
+
+- 言語をまだ選んでいないとき、初期値は OS の表示言語で決まります。対応は次のとおりです。`ja-*` は日本語、`ko-*` は韓国語、`es-*` はスペイン語、`de-*` はドイツ語、`fr-*` はフランス語、`ru-*` はロシア語、`pt-*` はすべてポルトガル語（ブラジル）、`zh-TW`・`zh-HK`・`zh-MO` と繁体字（`zh-Hant`）は繁体字中国語、`zh-CN`・`zh-SG` と簡体字（`zh-Hans`）は簡体字中国語です。それ以外の言語の OS は英語です。
+- **すでに言語を保存している人は、その言語のままです。** 0.8 系は、設定を保存するたびに `language=` を書いています。そのため、ドイツ語などの OS で 0.8 系を使い、一度でも設定を保存した人は、0.9.0 に更新しても英語のままです。OS の言語に変えるには、設定ページで言語を選んでください。設定を保存したことがない人は、初めて OS の言語が使われます。
+- `pcmi`（コマンドと MCP）は、画面の設定ファイルを読みません。`--lang` が無ければ OS の言語で決まるので、画面の言語と `pcmi` の言語が違うことがあります。
+
+**MCP の `language`（`get_windows_admin_guidance`）**
+
+- 公開時の動きは、公開前に決めて、ここに書きます（未決定の点は [docs/MCP.md](MCP.md) の「0.9.0（草案・未公開）」と手順書の 1.1・1.2 にあります）。
+
+**確かめていないこと・限界**
+
+- 訳は AI が作ったもので、母語とする人による確認はしていません。
+- 実際のロケールで目で見る確認が、まだ残っています: 簡体字中国語の CPUID の表記、韓国語の「보통 초과」「보통 미만」、フランス語の「Mode efficacité」、スペイン語の長い表示（英語の 2 倍より長い物が 42 件）。
+- 擬似ロケール（`qps`）は開発用です。初期値になることも、選択肢に出ることもありません。
+- 自動の試験と画面写しでの確認が中心で、実際の PC の画面で全部の言語を見たわけではありません。
+
+### English
+
+**This section is a draft (not released).** 0.9.0 has not been published and has no release date. It will be rewritten from what is actually shipped. The steps are in [docs/review/RELEASE-0.9.0-CHECKLIST.md](review/RELEASE-0.9.0-CHECKLIST.md).
+
+Includes the changes of 0.8.4 (planned). Besides Japanese and English, this version adds eight translations.
+
+**New languages (planned)**
+
+- Simplified Chinese (zh-Hans), Traditional Chinese (zh-Hant), Korean (ko), Spanish (es), Portuguese (Brazil, pt-BR), German (de), French (fr) and Russian (ru) join Japanese and English, ten languages in all.
+- **The translations were made by AI and may contain mistakes.** They have not been checked by native speakers. Some text may still be cut off where it is longer than the space it was given.
+- The language is chosen on the Settings page. The `pcmi` command takes `--lang`.
+
+**The default language, and people who have already set one**
+
+- When no language has been chosen, the default follows the display language of Windows: `ja-*` Japanese, `ko-*` Korean, `es-*` Spanish, `de-*` German, `fr-*` French, `ru-*` Russian, every `pt-*` Portuguese (Brazil), `zh-TW`, `zh-HK`, `zh-MO` and Traditional (`zh-Hant`) Traditional Chinese, `zh-CN`, `zh-SG` and Simplified (`zh-Hans`) Simplified Chinese. Any other language of Windows gets English.
+- **A saved language is kept.** 0.8.x writes `language=` every time the settings are saved. So a person on a German Windows who used 0.8.x and saved the settings even once stays on English after updating to 0.9.0. Choose the language on the Settings page to change it. A person who never saved the settings gets the language of Windows for the first time.
+- `pcmi` (the command and MCP) does not read the settings file of the app. Without `--lang` it follows the language of Windows, so the app and `pcmi` can show different languages.
+
+**MCP `language` (`get_windows_admin_guidance`)**
+
+- How it behaves at release is to be decided before release and written here (the open points are under "0.9.0 (draft, not released)" in [docs/MCP.md](MCP.md) and in 1.1 and 1.2 of the checklist).
+
+**What was not checked, and limits**
+
+- The translations are made by AI and have not been checked by native speakers.
+- Checks in the real locales are still open: the CPUID wording in Simplified Chinese, "보통 초과" and "보통 미만" in Korean, "Mode efficacité" in French, and long labels in Spanish (42 labels longer than twice the English).
+- The pseudo-locale (`qps`) is for development. It is never the default and never appears in the choices.
+- What was checked is mainly automated tests and screenshots; not every language was looked at on a real PC screen.
 
 ## 0.8.4
 
