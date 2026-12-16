@@ -39,8 +39,8 @@ public sealed class UiFitReportTests
         {
             Assert.True(result.Screens >= 15, $"{result.Tag}: only {result.Screens} screens were walked");
             // The count is what the pages show on THIS machine (rows of the process, service and drive tables), so it moves: 2026-12-17 on one machine, same sha, en drew 970 in a run with other tests
-            // before it and 1000 alone, and every other language 967-973. 500 is about half of that: it still fails a walk that draws almost nothing (42 screens, about 12 texts each).
-            Assert.True(result.Drawn > 500, $"{result.Tag}: the walk drew only {result.Drawn} texts");
+            // before it and 1000 alone, and every other language 967-973. 900 sits just under that observed minimum (967): a real drop of more than a few percent in what the walk draws now fails, while the machine-to-machine spread passes.
+            Assert.True(result.Drawn > 900, $"{result.Tag}: the walk drew only {result.Drawn} texts");
             if (result.Language is not (Language.En or Language.Ja))
             {
                 // The language was really shown (a shipped file that fell back to English as a whole would make the walk a second English one).
