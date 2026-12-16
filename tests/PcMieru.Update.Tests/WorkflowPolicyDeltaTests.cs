@@ -12,10 +12,10 @@ public partial class WorkflowPolicyTests
 
     private const string TagPrefix = "github.ref_type == 'tag' && ";
 
-    private const string DeltaAttachInner = "(steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.proof.outcome == 'success' && steps.composed.outcome == 'success'";
+    private const string DeltaAttachInner = "(steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.deltastatus.outputs.delta == 'yes' && steps.proof.outcome == 'success' && steps.composed.outcome == 'success'";
 
     // The ids of the delta steps of release.yml besides the mode step: each one has a limit of its own and is tolerant in report and attach.
-    private static readonly string[] ReleaseDeltaIds = ["bundlecheck", "bases", "proof", "composed", "deltaartifact", "stale", "summary"];
+    private static readonly string[] ReleaseDeltaIds = ["bundlecheck", "bases", "deltastatus", "proof", "composed", "deltaartifact", "stale", "summary"];
 
     // The steps of ci.yml that belong to the third publish: no tolerance there, every one gates.
     private static readonly string[] CiDeltaIds = ["deltapublish", "deltaasserts", "proof", "composed"];
@@ -316,7 +316,9 @@ public partial class WorkflowPolicyTests
         var proof = StepById(yaml, "proof");
         var composed = StepById(yaml, "composed");
 
-        Assert.Equal("steps.mode.outputs.mode != 'off' && hashFiles('dist/delta/SHA256.txt') != ''", StepKey(proof, "if")); // no delta folder: the step is skipped, not green
+        // No delta folder: the step is skipped, not green. A folder alone is not enough either: publish.ps1 must have said delta=yes (a delta whose check could not end leaves files behind).
+        Assert.Equal("steps.mode.outputs.mode != 'off' && steps.deltastatus.outputs.delta == 'yes' && hashFiles('dist/delta/SHA256.txt') != ''", StepKey(proof, "if"));
+        Assert.Equal(StepKey(proof, "if"), StepKey(StepById(yaml, "deltaartifact"), "if"));
         Assert.Equal("steps.mode.outputs.mode != 'off' && steps.proof.outcome == 'success'", StepKey(composed, "if"));
         Assert.StartsWith("Start the composed folder", StepName(composed), StringComparison.Ordinal);
         Assert.Contains("PCM_VERIFY_FOLDER", CodeOf(composed), StringComparison.Ordinal);
@@ -349,8 +351,9 @@ public partial class WorkflowPolicyTests
 
         // A limit of a job is the one failure continue-on-error cannot absorb: a step must reach its own limit before the job reaches its.
         var job = JobLimit(yaml, "  release:");
-        // 40 of the build, the tests and the publish, 5 of the delta work inside the publish step (design 2.3), and the limits of the steps.
-        Assert.True(job >= 40 + 5 + total, $"the job limit ({job}) is below 40 + 5 + the limits of the delta steps ({total})");
+        // 40 of the build, the tests and the publish, 5 of the delta work inside the publish step (design 2.3), 10 of one BundleCheck call of the delta that hangs until publish.ps1 kills it
+        // (the first such call ends the delta section, so there is never a second one), and the limits of the steps.
+        Assert.True(job >= 40 + 5 + 10 + total, $"the job limit ({job}) is below 40 + 5 + 10 + the limits of the delta steps ({total})");
 
         // Only the delta steps are tolerant: the existing steps (build, tests, the one publish, the shipped zip) stay as they were.
         var tolerant = Steps(yaml).Where(s => CodeOf(s).Contains("continue-on-error", StringComparison.Ordinal)).Select(StepId).Order(StringComparer.Ordinal).ToArray();
@@ -506,5 +509,71 @@ public partial class WorkflowPolicyTests
         Assert.NotEmpty(calls);
         Assert.All(calls, l => Assert.EndsWith(" -Limited", l, StringComparison.Ordinal));
         Assert.DoesNotContain("$deltaFailed", string.Join("\n", code), StringComparison.Ordinal); // written and never read: it was removed
+
+        // M-1: Kill only asks for the end. The call waits for the process to be gone (its handle on delta\app.zip is what a later Remove-Item of delta\ trips on), and what it throws says what
+        // really happened (m-3): stopped, not stoppable, or - when the process ended by itself at the moment of the limit - no throw at all, its exit code.
+        var killAt = process.IndexOf("$process.Kill()", StringComparison.Ordinal);
+        var waitAt = process.IndexOf("$process.WaitForExit(30000)", killAt, StringComparison.Ordinal);
+        Assert.True(waitAt > killAt, "the process is not waited for after the Kill");
+        Assert.Contains("$process.HasExited", process, StringComparison.Ordinal);
+        Assert.Contains("return $process.ExitCode", process[waitAt..], StringComparison.Ordinal);
+        Assert.Contains("and was stopped:", process, StringComparison.Ordinal);
+        Assert.Contains("and could not be stopped:", process, StringComparison.Ordinal);
+    }
+
+    // M-1 (b) and m-1: a delta that failed in report or attach must neither stay in the reach of release.yml nor turn the step red through a native exit code left behind.
+    [Fact]
+    public void Publish_takes_a_failed_delta_out_of_the_reach_of_the_release_and_leaves_no_native_exit_code_behind()
+    {
+        var code = Lines(Read("tools", "publish.ps1")).Where(l => !l.TrimStart().StartsWith('#') && l.Trim().Length > 0).ToArray();
+        var at = Array.FindIndex(code, l => l.Contains("$deltaReason = ", StringComparison.Ordinal));
+        var end = Array.FindIndex(code, l => l.StartsWith("Remove-Item -LiteralPath $work", StringComparison.Ordinal));
+        Assert.True(at >= 0 && end > at, "the catch of the delta section is not where it is expected");
+        var tail = code[at..end];
+        var text = string.Join("\n", tail);
+
+        // The folder, then its hash list on its own, then the folder moved aside: in that order.
+        var folder = Array.FindIndex(tail, l => l.Contains("Remove-Item -LiteralPath $deltaDir -Recurse -Force", StringComparison.Ordinal));
+        var list = Array.FindIndex(tail, l => l.Contains("Remove-Item -LiteralPath $deltaHashList -Force", StringComparison.Ordinal));
+        var aside = Array.FindIndex(tail, l => l.Contains("Rename-Item -LiteralPath $deltaDir -NewName ('delta.failed-' + [guid]::NewGuid().ToString('N'))", StringComparison.Ordinal));
+        Assert.True(folder >= 0 && list > folder && aside > list, "the removal of the folder, of SHA256.txt and the move aside are not in that order");
+        Assert.Contains("$deltaHashList = Join-Path $deltaDir 'SHA256.txt'", text, StringComparison.Ordinal);
+
+        // The last statement of the catch, after every cleanup: the exit code of a native command that failed on the way (and that the mode tolerates) is cleared.
+        // (then three closing braces: the catch, the else of the mode and the if of the section)
+        Assert.Equal("$global:LASTEXITCODE = 0", tail[^4].Trim());
+        Assert.All(tail[^3..], l => Assert.Equal("}", l.Trim()));
+    }
+
+    // M-1 (c) and (d): release.yml trusts the first line of delta-status.txt, not the presence of a folder.
+    [Fact]
+    public void Release_reads_the_delta_status_before_it_proves_or_attaches_and_the_summary_calls_a_contradiction_an_error()
+    {
+        var yaml = Read(".github", "workflows", "release.yml");
+        var status = StepById(yaml, "deltastatus");
+        var body = RunBody(status);
+        Assert.Equal("steps.mode.outputs.mode != 'off'", StepKey(status, "if"));
+        Assert.Contains("-TotalCount 1", body, StringComparison.Ordinal);
+        Assert.Contains("$first[0] -ceq 'delta=yes'", body, StringComparison.Ordinal); // exactly, case-sensitive
+        Assert.Contains("\"delta=$delta\"", body, StringComparison.Ordinal);
+        Assert.StartsWith("$delta = 'no'", body.TrimStart(), StringComparison.Ordinal); // no file, no line, no error: no
+
+        var publish = IndexOfStep(yaml, PublishSteps(yaml).Single());
+        var at = IndexOfStep(yaml, status);
+        Assert.True(publish < at && at < IndexOfStep(yaml, StepById(yaml, "proof")), "the status is read after the publish and before the proof");
+
+        // Every step that decides by hashFiles also asks for the status; the attach pair asks too (they are complements, see the test of the attach).
+        foreach (var step in Steps(yaml).Where(s => CodeOf(s).Contains("hashFiles(", StringComparison.Ordinal) && StepKey(s, "if").Contains("hashFiles(", StringComparison.Ordinal)))
+        {
+            Assert.Contains("steps.deltastatus.outputs.delta == 'yes'", StepKey(step, "if"), StringComparison.Ordinal);
+        }
+
+        var summary = StepById(yaml, "summary");
+        var summaryCode = CodeOf(summary);
+        Assert.Contains("DELTASTATUS_OUTPUT: ${{ steps.deltastatus.outputs.delta }}", summaryCode, StringComparison.Ordinal);
+        var errorLine = RunBody(summary).Split('\n').Single(l => l.Contains("::error::", StringComparison.Ordinal));
+        Assert.Contains("$env:DELTASTATUS_OUTPUT -ne 'yes'", errorLine, StringComparison.Ordinal);
+        Assert.Contains("dist", errorLine, StringComparison.Ordinal);
+        Assert.Contains("'delta'", errorLine, StringComparison.Ordinal);
     }
 }

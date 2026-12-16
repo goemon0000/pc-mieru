@@ -592,8 +592,127 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
             Assert.True(result.ExitCode == 0, "the script failed: " + result.Output);
             Assert.Contains("RESULT exit=3", result.Output, StringComparison.Ordinal);
             Assert.Contains("RESULT quoted=\"C:\\a b\\c d\\\\\"", result.Output, StringComparison.Ordinal); // the trailing backslash is doubled before the closing quote
-            Assert.Contains("RESULT hang=threw seconds-under-30=True said=BundleCheck did not end within 2 seconds", result.Output, StringComparison.Ordinal);
+            // m-3: the text says what happened (the process was stopped, and the call waited for it to be gone: M-1), not the older "did not end".
+            Assert.Contains("RESULT hang=threw seconds-under-30=True said=BundleCheck did not end within 2 seconds and was stopped: /c", result.Output, StringComparison.Ordinal);
             Assert.DoesNotContain("RESULT hang=returned", result.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("could not be stopped", result.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Scratch.Delete(dir);
+        }
+    }
+
+    // m-2: ConvertTo-ArgumentText must give back, through a real child process, exactly the values it was given (the rules of CommandLineToArgvW), not the text a regular expression of ours
+    // happens to produce. powershell.exe prints each of its $args on a line of its own.
+    [Fact]
+    public void An_argument_made_by_ConvertTo_ArgumentText_comes_back_unchanged_from_a_child_process()
+    {
+        var dir = Scratch.NewFolder("pub-delta-args");
+        try
+        {
+            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var text = FunctionsOf(lines, "ConvertTo-ArgumentText");
+            var child = Path.Combine(dir, "child.ps1");
+            File.WriteAllText(child, "foreach ($a in $args) { [Console]::Out.WriteLine('ARG[' + $a + ']') }\r\n", new UTF8Encoding(false));
+
+            var body = """
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Stop'
+                $child = Join-Path $args[0] 'child.ps1'
+                $values = @(
+                    'plain',
+                    'C:\dir\',
+                    'two words',
+                    'say "hi" now',
+                    'C:\a b\c d\',
+                    'ends with a backslash\',
+                    'two trailing\\',
+                    'a quote then a backslash \" x',
+                    'a"',
+                    '"',
+                    'back\\"slash',
+                    'a "quoted part" and C:\x y\"z"')
+                $info = New-Object System.Diagnostics.ProcessStartInfo
+                $info.FileName = 'powershell.exe'
+                $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $child + '" ' + (($values | ForEach-Object { ConvertTo-ArgumentText $_ }) -join ' ')
+                $info.UseShellExecute = $false
+                $info.RedirectStandardOutput = $true
+                $process = [System.Diagnostics.Process]::Start($info)
+                $out = $process.StandardOutput.ReadToEnd()
+                [void]$process.WaitForExit(60000)
+                $got = @($out -split '\r?\n' | Where-Object { $_.StartsWith('ARG[') })
+                Write-Output ('RESULT count=' + $got.Count + ' of ' + $values.Count)
+                for ($i = 0; $i -lt $values.Count; $i++) {
+                    $want = 'ARG[' + $values[$i] + ']'
+                    $same = ($got.Count -gt $i) -and ($got[$i] -ceq $want)
+                    Write-Output ('RESULT arg' + $i + '=' + $same + ' want=' + $want + ' got=' + $(if ($got.Count -gt $i) { $got[$i] } else { '(none)' }))
+                }
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var script = Path.Combine(dir, "args.ps1");
+            File.WriteAllText(script, text + body + "\n", new UTF8Encoding(false));
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\" \"{dir}\"");
+            var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(180));
+            Assert.True(result.ExitCode == 0, "the script failed: " + result.Output);
+            Assert.Contains("RESULT count=12 of 12", result.Output, StringComparison.Ordinal);
+            for (var i = 0; i < 12; i++)
+            {
+                Assert.Contains($"RESULT arg{i}=True ", result.Output, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Scratch.Delete(dir);
+        }
+    }
+
+    // M-1 (b) and m-1, run: a delta whose folder cannot be removed (a handle held on app.zip, as a BundleCheck that was killed too early leaves it) must not keep delta\SHA256.txt in the reach of
+    // release.yml, must not turn the tolerated failure red, and a native exit code left behind by an earlier command must not survive the catch.
+    [Fact]
+    public void In_report_mode_a_delta_folder_that_cannot_be_removed_loses_its_hash_list_and_the_exit_code_is_cleared()
+    {
+        var dir = Scratch.NewFolder("pub-delta-locked");
+        try
+        {
+            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var text = FunctionsOf(lines, "Write-Step", "Write-Utf8File", "Read-DeltaBase", "Invoke-DeltaSection");
+            var section = Array.FindIndex(lines, l => l == "if ($DeltaMode -ne 'off') {");
+            Assert.True(section >= 0, "the delta section is not in publish.ps1");
+            var tail = lines[section..].Where(l => l.Length > 0).ToArray();
+
+            File.WriteAllText(Path.Combine(dir, "broken.manifest.json"), "this is { not json", new UTF8Encoding(false));
+            var body = """
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Stop'
+                $dir = (Get-Item -LiteralPath $args[0]).FullName
+                $DeltaMode = 'report'
+                $DeltaBase = @((Join-Path $dir 'broken.manifest.json'))
+                $work = Join-Path $dir 'work'
+                New-Item -ItemType Directory -Force -Path $work | Out-Null
+                $deltaDir = Join-Path $dir 'delta'
+                $deltaStatus = Join-Path $dir 'delta-status.txt'
+                New-Item -ItemType Directory -Force -Path $deltaDir | Out-Null
+                [IO.File]::WriteAllText((Join-Path $deltaDir 'SHA256.txt'), 'x')
+                [IO.File]::WriteAllText((Join-Path $deltaDir 'app.zip'), 'x')
+                $hold = [IO.File]::Open((Join-Path $deltaDir 'app.zip'), 'Open', 'Read', 'None')
+                & "$env:SystemRoot\System32\cmd.exe" /c exit 7
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var after = """
+                $hold.Dispose()
+                Write-Output ('RESULT lastexit=' + $LASTEXITCODE)
+                Write-Output ('RESULT hashlist-reachable=' + (Test-Path -LiteralPath (Join-Path $deltaDir 'SHA256.txt')))
+                Write-Output ('RESULT work-removed=' + (-not (Test-Path -LiteralPath $work)))
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var script = Path.Combine(dir, "section.ps1");
+            File.WriteAllText(script, (text + body + "\n" + string.Join("\n", tail) + "\n" + after).Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false));
+
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\" \"{dir}\"");
+            var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(120));
+            Assert.True(result.ExitCode == 0, "the section failed in report mode: " + result.Output);
+            Assert.Contains("RESULT lastexit=0", result.Output, StringComparison.Ordinal);
+            Assert.Contains("RESULT hashlist-reachable=False", result.Output, StringComparison.Ordinal);
+            Assert.Contains("RESULT work-removed=True", result.Output, StringComparison.Ordinal);
+            Assert.StartsWith("delta=no\nmode=report\nreason=delta failed: ", Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(dir, "delta-status.txt"))), StringComparison.Ordinal);
         }
         finally
         {

@@ -935,6 +935,26 @@ public class DeltaZipTests
         Assert.Contains("System.Runtime.dll", result.Detail);
     }
 
+    [Fact]
+    public void A_file_that_comes_out_shorter_than_the_manifest_says_on_the_second_reading_is_a_length_mismatch_and_not_a_hash_one()
+    {
+        // The same TOCTOU as above, with the zip cut short instead of changed: the judging pass reads the whole zip, the writing pass finds System.Runtime.dll ending after 100 of
+        // its 3000 bytes. The length check comes before the hash check, so the refusal must be LengthMismatch and must say how many bytes were read.
+        var bundle = new TestBundle();
+        var zip = TestBundle.WriteStored(Entries(bundle));
+        var at = zip.AsSpan().IndexOf(Encoding.ASCII.GetBytes(new string('r', 3000)));
+        Assert.True(at > 0);
+
+        using var stream = new ShortenedAfterStream(new MemoryStream(zip));
+        var sink = new Sink { OnCreate = name => stream.CutAt = name == "System.Runtime.dll" ? at + 100 : null };
+        var result = BundleZip.ExtractSubset(stream, bundle.Version, bundle.Outer(), Wanted, Limits.Default, sink.Create);
+        Assert.False(result.Ok);
+        Assert.Equal(BundleFault.LengthMismatch, result.Fault);
+        Assert.Contains("System.Runtime.dll", result.Detail, StringComparison.Ordinal);
+        Assert.Contains("100 bytes were read", result.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("ja/PcMieru.Core.resources.dll", sink.Created); // it stopped at the first file that was wrong
+    }
+
     // ------------------------------------------------------------------------------------------------------------------------- misuse
 
     [Fact]

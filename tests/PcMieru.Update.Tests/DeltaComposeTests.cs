@@ -461,6 +461,43 @@ public class DeltaComposeTests
     }
 
     [Fact]
+    public void A_source_that_is_not_the_recorded_file_says_which_of_the_three_things_is_wrong_the_length_one_way_or_the_other_or_only_the_hash()
+    {
+        // The length check and the hash check both end in NotApplicable, so the reason alone cannot tell them apart (a length check that is gone would still be refused by the hash).
+        // The detail is what says which one answered: a shorter or empty source is "N bytes, it should be M", a longer one is "longer than", and only a source of the right length is "hash differs".
+        using var mini = new Mini();
+        var good = Pattern(100_000, 6);
+        var item = Mini.Item("a.dll", good);
+
+        Put(mini.Installed, "a.dll", good[..^1]);
+        var shorter = mini.Copy([item]);
+        Assert.Equal(DeltaReason.NotApplicable, shorter.Reason);
+        Assert.Contains("'a.dll' is 99999 bytes, it should be 100000", shorter.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("hash", shorter.Detail, StringComparison.Ordinal);
+
+        File.Delete(Path.Combine(mini.Stage, "a.dll"));
+        Put(mini.Installed, "a.dll", []);
+        var empty = mini.Copy([item]);
+        Assert.Equal(DeltaReason.NotApplicable, empty.Reason);
+        Assert.Contains("'a.dll' is 0 bytes, it should be 100000", empty.Detail, StringComparison.Ordinal);
+
+        File.Delete(Path.Combine(mini.Stage, "a.dll"));
+        Put(mini.Installed, "a.dll", [.. good, 0]);
+        var longer = mini.Copy([item]);
+        Assert.Equal(DeltaReason.NotApplicable, longer.Reason);
+        Assert.Contains("'a.dll' is longer than the 100000 bytes it should be", longer.Detail, StringComparison.Ordinal);
+
+        File.Delete(Path.Combine(mini.Stage, "a.dll"));
+        var flipped = (byte[])good.Clone();
+        flipped[50_000] ^= 1;
+        Put(mini.Installed, "a.dll", flipped);
+        var same = mini.Copy([item]);
+        Assert.Equal(DeltaReason.NotApplicable, same.Reason);
+        Assert.Contains("its hash differs", same.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("bytes, it should be", same.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_bytes_that_are_hashed_are_the_bytes_that_are_written_not_the_bytes_of_a_look_before_the_copy()
     {
         // S6, the TOCTOU: the file on disk is exactly the recorded one (a hash of the file BEFORE the copy would pass), but the stream the copy reads answers with other bytes.

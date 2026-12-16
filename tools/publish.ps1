@@ -570,7 +570,7 @@ function ConvertTo-ArgumentText([string]$Text) {
 }
 
 # Runs BundleCheck with a limit and returns its exit code; its output goes to the console as it does when it is called with & (nothing is redirected). A BundleCheck that is
-# still running after the limit is killed and the call throws: a hang in the delta must end here, where report and attach tolerate it, and not at the limit of the job (100
+# still running after the limit is killed and the call throws: a hang in the delta must end here, where report and attach tolerate it, and not at the limit of the job (111
 # minutes in release.yml), which no continue-on-error can absorb.
 function Invoke-BundleCheckProcess([string[]]$CheckArgs, [int]$TimeoutSeconds = 600) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
@@ -580,8 +580,14 @@ function Invoke-BundleCheckProcess([string[]]$CheckArgs, [int]$TimeoutSeconds = 
     $process = [System.Diagnostics.Process]::Start($info)
     try {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $process.Kill() } catch { Write-Warning "BundleCheck could not be stopped: $($_.Exception.Message)" }
-            throw "BundleCheck did not end within $TimeoutSeconds seconds and was stopped: $($CheckArgs[0])"
+            $killed = $false
+            try { $process.Kill(); $killed = $true } catch { if (-not $process.HasExited) { Write-Warning "BundleCheck could not be stopped: $($_.Exception.Message)" } }
+            # Kill only asks for the end: until the process is really gone it still holds its handles (the app.zip of delta\, which the cleanup after the throw must be able to remove).
+            $ended = $process.WaitForExit(30000)
+            # It ended by itself at the very moment of the limit (the Kill had nothing to stop): that is a result like any other.
+            if ($ended -and -not $killed) { return $process.ExitCode }
+            if ($ended) { throw "BundleCheck did not end within $TimeoutSeconds seconds and was stopped: $($CheckArgs[0])" }
+            throw "BundleCheck did not end within $TimeoutSeconds seconds and could not be stopped: $($CheckArgs[0])"
         }
         return $process.ExitCode
     } finally {
@@ -1084,7 +1090,24 @@ if ($DeltaMode -ne 'off') {
                 if (Test-Path -LiteralPath $deltaDir) { Remove-Item -LiteralPath $deltaDir -Recurse -Force }
             } catch {
                 Write-Warning "the delta folder could not be removed: $($_.Exception.Message)"
+                # What is left of delta\ must not reach the release: release.yml proves and attaches by dist\delta\SHA256.txt (and reads delta-status.txt, which says delta=no). Take that file away;
+                # if it cannot go either, move the whole folder aside under a name no step looks at.
+                $deltaHashList = Join-Path $deltaDir 'SHA256.txt'
+                try {
+                    if (Test-Path -LiteralPath $deltaHashList) { Remove-Item -LiteralPath $deltaHashList -Force }
+                } catch {
+                    Write-Warning "the delta hash list could not be removed: $($_.Exception.Message)"
+                }
+                if (Test-Path -LiteralPath $deltaHashList) {
+                    try {
+                        Rename-Item -LiteralPath $deltaDir -NewName ('delta.failed-' + [guid]::NewGuid().ToString('N')) -ErrorAction Stop
+                    } catch {
+                        Write-Warning "the delta folder could not be moved aside: $($_.Exception.Message)"
+                    }
+                }
             }
+            # A tolerated failure must not leave a non-zero native exit code behind: pwsh ends a step with the last $LASTEXITCODE, and the run would turn red for a failure the mode accepts.
+            $global:LASTEXITCODE = 0
         }
     }
 }

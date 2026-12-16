@@ -38,9 +38,10 @@ jobs:
   release:
     runs-on: windows-latest
     # 40 minutes of the build, the tests and the publish, plus about 5 minutes of delta work inside the publish step (local file work only),
-    # plus the limits of the delta steps below (2 + 5 + 10 + 15 + 15 + 3 + 3 + 2 = 55): 40 + 5 + 55 = 100.
+    # plus one BundleCheck call of the delta that hangs until it is killed (10 minutes: publish.ps1 stops at the first one, the second is never started),
+    # plus the limits of the delta steps below (mode 2 + bundlecheck 5 + bases 10 + status 1 + proof 15 + composed 15 + artifact 3 + stale 3 + summary 2 = 56): 40 + 5 + 10 + 56 = 111.
     # A step reaches its own limit before the job reaches this one, because the limit of a job is the one failure continue-on-error cannot absorb.
-    timeout-minutes: 100
+    timeout-minutes: 111
     steps:
       - uses: actions/checkout@v4
 
@@ -188,7 +189,7 @@ jobs:
 
       # Exactly one publish step, never continue-on-error: a real build failure stays red. The delta is made inside publish.ps1, which carries its own tolerance (report and attach).
       # A BundleCheck call of the delta that hangs is killed after 10 minutes and thrown by publish.ps1 (Invoke-BundleCheckProcess), so it is tolerated like any other failure of the delta
-      # and never waits for the 100 minutes of the job (a job limit is the one failure continue-on-error cannot absorb). Other steps of the delta (the zip of the app, the hashing) are not limited.
+      # and never waits for the limit of the job, 111 minutes (a job limit is the one failure continue-on-error cannot absorb). Other steps of the delta (the zip of the app, the hashing) are not limited.
       # In "off" nothing is added to the call: the script runs as it did before the delta existed.
       - name: Publish and run the folder
         shell: pwsh
@@ -202,6 +203,25 @@ jobs:
             if ($env:DELTA_BASES) { $delta['DeltaBase'] = [string[]]($env:DELTA_BASES -split ';') }
           }
           ./tools/publish.ps1 -Version '${{ steps.version.outputs.value }}' -Verify -SmokeFakes @delta
+
+      # Whether the delta was made AND finished: the first line of dist/delta-status.txt is exactly "delta=yes". A folder dist/delta proves nothing by itself: a delta whose check hung, or whose folder
+      # could not be cleaned away after a failure, leaves files behind (the status then says delta=no). The proof, the delta artifact and the attach below trust this output as well as the files.
+      # A missing file, any other first line or any error is "no".
+      - name: Read the delta status
+        id: deltastatus
+        if: steps.mode.outputs.mode != 'off'
+        shell: pwsh
+        timeout-minutes: 1
+        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        run: |
+          $delta = 'no'
+          $status = Join-Path 'dist' 'delta-status.txt'
+          if (Test-Path -LiteralPath $status) {
+            $first = @(Get-Content -LiteralPath $status -TotalCount 1)
+            if ($first.Count -eq 1 -and $first[0] -ceq 'delta=yes') { $delta = 'yes' }
+          }
+          "delta=$delta" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "delta status: $delta"
 
       # The shipped zip, unzipped into a fresh folder, is started the way an update starts the new version (PCMieru.exe --verify-update with the inherited gate and pipe: it must draw its window,
       # answer the pings and end on "done"). 0.8.3 was rolled back on a person's PC after three failed launches, and no test had ever started the zip itself: the tests started the build output. The
@@ -235,7 +255,7 @@ jobs:
       # file the delta does not carry must both be refused (the library names both NotApplicable: the base is not what the installed record says); a control that passes is an error.
       - name: Prove the delta
         id: proof
-        if: steps.mode.outputs.mode != 'off' && hashFiles('dist/delta/SHA256.txt') != ''
+        if: steps.mode.outputs.mode != 'off' && steps.deltastatus.outputs.delta == 'yes' && hashFiles('dist/delta/SHA256.txt') != ''
         shell: pwsh
         timeout-minutes: 15
         continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
@@ -368,7 +388,7 @@ jobs:
       # In report mode this is the only place the delta is kept; the release page keeps its three assets.
       - name: Keep the delta as an artifact
         id: deltaartifact
-        if: steps.mode.outputs.mode != 'off' && hashFiles('dist/delta/SHA256.txt') != ''
+        if: steps.mode.outputs.mode != 'off' && steps.deltastatus.outputs.delta == 'yes' && hashFiles('dist/delta/SHA256.txt') != ''
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
         continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
@@ -414,7 +434,7 @@ jobs:
       # Decided from the OUTCOME of the steps, never from their conclusion: a failed step with continue-on-error has the conclusion success and the outcome failure.
       # The two conditions are exact complements: a tag run attaches either the five files or the three, never both and never neither.
       - name: Attach to the release (with the delta)
-        if: github.ref_type == 'tag' && (steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.proof.outcome == 'success' && steps.composed.outcome == 'success'
+        if: github.ref_type == 'tag' && (steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.deltastatus.outputs.delta == 'yes' && steps.proof.outcome == 'success' && steps.composed.outcome == 'success'
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -427,7 +447,7 @@ jobs:
           generate_release_notes: true
 
       - name: Attach to the release
-        if: github.ref_type == 'tag' && !((steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.proof.outcome == 'success' && steps.composed.outcome == 'success')
+        if: github.ref_type == 'tag' && !((steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.deltastatus.outputs.delta == 'yes' && steps.proof.outcome == 'success' && steps.composed.outcome == 'success')
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -450,6 +470,7 @@ jobs:
           BUNDLECHECK_OUTCOME: ${{ steps.bundlecheck.outcome }}
           BASES_OUTCOME: ${{ steps.bases.outcome }}
           BASES_VERSIONS: ${{ steps.bases.outputs.versions }}
+          DELTASTATUS_OUTPUT: ${{ steps.deltastatus.outputs.delta }}
           PROOF_OUTCOME: ${{ steps.proof.outcome }}
           COMPOSED_OUTCOME: ${{ steps.composed.outcome }}
           STALE_OUTCOME: ${{ steps.stale.outcome }}
@@ -469,6 +490,7 @@ jobs:
             $lines += "composed folder started: $composedStart"
             $lines += "step outcomes: bundlecheck $($env:BUNDLECHECK_OUTCOME), bases $($env:BASES_OUTCOME), proof $($env:PROOF_OUTCOME), composed $($env:COMPOSED_OUTCOME), stale $($env:STALE_OUTCOME)"
             $lines += "attached to the release page: $(if ($attached -and $env:GITHUB_REF_TYPE -eq 'tag') { 'five assets' } else { 'three assets' })"
+            if ($env:DELTASTATUS_OUTPUT -ne 'yes' -and @(Get-ChildItem -LiteralPath (Join-Path 'dist' 'delta') -File -ErrorAction SilentlyContinue).Count -gt 0) { Write-Host '::error::delta-status says delta=no (or is missing) but dist/delta holds delta assets: they must not be released' }
             foreach ($pair in @(@('bundlecheck', $env:BUNDLECHECK_OUTCOME), @('bases', $env:BASES_OUTCOME), @('proof', $env:PROOF_OUTCOME), @('composed', $env:COMPOSED_OUTCOME), @('stale', $env:STALE_OUTCOME))) {
               if ($pair[1] -eq 'failure') { Write-Host "::warning::the delta step '$($pair[0])' failed (mode $($env:DELTA_MODE)); the release is made without the delta"  }
             }

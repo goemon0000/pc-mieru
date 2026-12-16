@@ -30,6 +30,54 @@ internal sealed class NonSeekableStream(Stream inner) : Stream
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
+/// <summary>
+/// A seekable stream that serves the bytes of another one until a test sets <see cref="CutAt"/>; from then on it ends at that position, as a file that was cut short
+/// between two readings would (the zip is judged in full, then read again to be written: this is the only way to make the second reading shorter than the first).
+/// <see cref="Stream.Length"/> is not changed, so only the reading sees the cut.
+/// </summary>
+internal sealed class ShortenedAfterStream(Stream inner) : Stream
+{
+    /// <summary>The position (in the inner stream) the reading ends at, or null for no cut.</summary>
+    public long? CutAt { get; set; }
+
+    public override bool CanRead => inner.CanRead;
+
+    public override bool CanSeek => inner.CanSeek;
+
+    public override bool CanWrite => false;
+
+    public override long Length => inner.Length;
+
+    public override long Position
+    {
+        get => inner.Position;
+        set => inner.Position = value;
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override int Read(Span<byte> buffer)
+    {
+        var room = buffer.Length;
+        if (CutAt is { } cut)
+        {
+            room = (int)Math.Clamp(cut - inner.Position, 0, buffer.Length);
+        }
+
+        return room == 0 ? 0 : inner.Read(buffer[..room]);
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+}
+
 /// <summary>A stream with no end: it fills every read with the given byte and counts how many bytes were taken. It stands for a decompressor that lies about its length.</summary>
 internal sealed class EndlessStream(byte fill = 0) : Stream
 {
