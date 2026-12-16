@@ -171,6 +171,8 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
             return key == "line" || key == "delta" ? rest : rest.Split(' ')[0];
         }
 
+        public static string RepoRootPath() => RepoRoot();
+
         private static string RepoRoot()
         {
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -344,6 +346,88 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         Assert.Equal(new string('b', 64) + "  " + Root + ".manifest.json", lines[1]);
         Assert.Equal(Hash(Root + ".app.zip") + "  " + Root + ".app.zip", lines[2]);
         Assert.Equal(Hash(Root + ".app.json") + "  " + Root + ".app.json", lines[3]);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------- report mode: a base that cannot be read
+
+    [Fact]
+    public void In_report_mode_a_base_manifest_that_cannot_be_read_is_delta_no_in_the_status_file_and_the_script_goes_on_to_remove_its_work_folder()
+    {
+        var dir = Scratch.NewFolder("pub-delta-broken");
+        try
+        {
+            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("
+", "
+", StringComparison.Ordinal).Split('
+');
+            var text = new StringBuilder();
+            foreach (var name in new[] { "Write-Step", "Write-Utf8File", "Read-DeltaBase", "Invoke-DeltaSection" })
+            {
+                var start = Array.FindIndex(lines, l => l.StartsWith("function " + name + "(", StringComparison.Ordinal) || l.StartsWith("function " + name + " ", StringComparison.Ordinal));
+                Assert.True(start >= 0, "function " + name + " is not in publish.ps1");
+                var stop = lines[start].TrimEnd().EndsWith('}') ? start : Array.FindIndex(lines, start, l => l == "}");
+                Assert.True(stop >= start, "the end of function " + name);
+                text.Append(string.Join("
+", lines[start..(stop + 1)])).Append("
+");
+            }
+
+            // The delta section of the script as it is (from its first statement to the removal of $work), run with the variables the script would have in report mode.
+            var section = Array.FindIndex(lines, l => l == "$deltaFailed = $false");
+            Assert.True(section >= 0, "the delta section is not in publish.ps1");
+            var tail = lines[section..].Where(l => l.Length > 0).ToArray();
+            Assert.StartsWith("Remove-Item -LiteralPath $work", tail[^1], StringComparison.Ordinal);
+
+            var broken = Path.Combine(dir, "broken.manifest.json");
+            File.WriteAllText(broken, "this is { not json", new UTF8Encoding(false));
+            var script = Path.Combine(dir, "section.ps1");
+            var body = """
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Stop'
+                $dir = (Get-Item -LiteralPath $args[0]).FullName
+                $DeltaMode = 'report'
+                $DeltaBase = @((Join-Path $dir 'broken.manifest.json'))
+                $work = Join-Path $dir 'work'
+                New-Item -ItemType Directory -Force -Path $work | Out-Null
+                $deltaDir = Join-Path $dir 'delta'
+                $deltaStatus = Join-Path $dir 'delta-status.txt'
+                [IO.File]::WriteAllText($deltaStatus, 'delta=yes' + [string][char]10)
+                """.Replace("
+", "
+", StringComparison.Ordinal);
+            var after = """
+                Write-Output ('RESULT work-removed=' + (-not (Test-Path -LiteralPath $work)))
+                Write-Output ('RESULT status-ok=' + (Test-Path -LiteralPath $deltaStatus))
+                """.Replace("
+", "
+", StringComparison.Ordinal);
+            File.WriteAllText(script, (text + body + "
+" + string.Join("
+", tail) + "
+" + after).Replace("
+", "
+", StringComparison.Ordinal), new UTF8Encoding(false));
+
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\" \"{dir}\"");
+            var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(120));
+            Assert.True(result.ExitCode == 0, "the section failed in report mode: " + result.Output);
+            Assert.Contains("RESULT work-removed=True", result.Output, StringComparison.Ordinal);
+            Assert.Contains("RESULT status-ok=True", result.Output, StringComparison.Ordinal);
+
+            // The old status (delta=yes) was replaced, not kept: the file says the delta was not made, in which mode and why, and ends on one line feed.
+            var status = Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(dir, "delta-status.txt")));
+            Assert.StartsWith("delta=no
+mode=report
+reason=delta failed: ", status, StringComparison.Ordinal);
+            Assert.EndsWith("
+", status, StringComparison.Ordinal);
+            Assert.DoesNotContain("", status, StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Path.Combine(dir, "delta")));
+        }
+        finally
+        {
+            Scratch.Delete(dir);
+        }
     }
 
     private DeltaDescriptor ReadDescriptor(string name)

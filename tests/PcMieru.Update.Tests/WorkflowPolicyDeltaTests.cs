@@ -96,6 +96,9 @@ public partial class WorkflowPolicyTests
         Assert.Contains("DELTA_INPUT: ${{ inputs.delta }}", code, StringComparison.Ordinal);
         Assert.Contains("DELTA_YAML_DEFAULT: report", code, StringComparison.Ordinal); // the default of slice 1
 
+        // The word "variable" (the default of the dispatch choice, which cannot be empty) is no choice: it reads the variable, like an empty input.
+        Assert.Contains("$fromInput -ne '' -and $fromInput -cne 'variable'", body, StringComparison.Ordinal);
+
         // Input first, then the variable, then the default.
         var fromInput = body.IndexOf("$env:DELTA_INPUT", StringComparison.Ordinal);
         var fromVariable = body.IndexOf("$env:DELTA_VARS", StringComparison.Ordinal);
@@ -126,7 +129,7 @@ public partial class WorkflowPolicyTests
     }
 
     [Fact]
-    public void Release_dispatch_has_a_delta_choice_with_an_empty_default_so_a_dispatch_reads_the_variable()
+    public void Release_dispatch_has_a_delta_choice_whose_default_word_variable_makes_a_dispatch_read_the_variable()
     {
         var yaml = Read(".github", "workflows", "release.yml");
         var lines = Lines(yaml);
@@ -134,8 +137,9 @@ public partial class WorkflowPolicyTests
         Assert.True(at >= 0, "the workflow_dispatch input 'delta' is missing");
         var block = lines.Skip(at + 1).TakeWhile(l => l.StartsWith("        ", StringComparison.Ordinal)).Select(l => l.Trim()).ToArray();
         Assert.Contains("type: choice", block);
-        Assert.Contains("default: ''", block); // empty: a dispatch run reads PCM_DELTA unless it is told otherwise
-        Assert.Contains("options: ['', off, report, attach, gate]", block);
+        Assert.Contains("default: 'variable'", block); // GitHub does not allow an empty choice: the word stands for it, and a dispatch run reads PCM_DELTA unless it is told otherwise
+        Assert.Contains("options: ['variable', 'off', 'report', 'attach', 'gate']", block); // 'off' is quoted: unquoted it is a boolean in YAML 1.1
+        Assert.DoesNotContain(block, l => l.Contains("''", StringComparison.Ordinal) && l.StartsWith("options", StringComparison.Ordinal));
         Assert.DoesNotContain(block, l => l.StartsWith("required: true", StringComparison.Ordinal));
 
         // The input that was there stays as it was.
@@ -234,8 +238,10 @@ public partial class WorkflowPolicyTests
             Assert.True(at < IndexOfStep(yaml, attach), "the stale assets are removed after an attach step");
         }
 
-        // A failure there is red only in gate (the step is tolerant in report and attach, and the script itself only rethrows in gate).
+        // A failure there is red only in gate (the step is tolerant in every other mode, off included: it runs in off, and off must never turn a tag red; the script itself only rethrows in gate).
+        Assert.Equal("${{ steps.mode.outputs.mode != 'gate' }}", StepKey(stale, "continue-on-error"));
         Assert.Contains("$env:DELTA_MODE -eq 'gate'", code, StringComparison.Ordinal);
+        Assert.Contains("the mode, stale-asset and summary steps still run", Read(".github", "workflows", "release.yml"), StringComparison.Ordinal); // the header says what off still runs
     }
 
     // ------------------------------------------------------------------------------------------------------------------------- release.yml: bases, proof, composed start
@@ -293,8 +299,10 @@ public partial class WorkflowPolicyTests
 
         // Two negative controls on a copy of the base: a changed byte and a missing file, in a file the delta does not carry. A control that passes is a throw.
         Assert.Contains("-bxor 0xFF", code, StringComparison.Ordinal);
-        Assert.Contains("HashMismatch", code, StringComparison.Ordinal);
-        Assert.Contains("NotApplicable", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("HashMismatch", code, StringComparison.Ordinal); // the library names a changed byte of a base file NotApplicable (DeltaCompose), never HashMismatch
+        Assert.Contains("-notmatch 'FAIL NotApplicable:'", code, StringComparison.Ordinal); // both controls must be refused with exactly this
+        Assert.Contains("$flipped.Text.Contains((Split-Path -Leaf $victim[0]))", code, StringComparison.Ordinal); // the detail names the victim file
+        Assert.Contains("-notmatch 'its hash differs'", code, StringComparison.Ordinal);
         Assert.Matches(@"if \(\$flipped\.Code -eq 0\) \{ throw ", code);
         Assert.Matches(@"if \(\$missing\.Code -eq 0\) \{ throw ", code);
         Assert.Contains("Remove-Item -LiteralPath $victimPath -Force", code, StringComparison.Ordinal);
@@ -334,12 +342,14 @@ public partial class WorkflowPolicyTests
         {
             var step = StepById(yaml, id);
             total += StepLimit(step);
-            Assert.Equal(TolerantExpression, StepKey(step, "continue-on-error")); // tolerant in report and attach, a failure in gate
+            // tolerant in report and attach, a failure in gate; the stale step also runs in off and is tolerant there too (it is red only in gate)
+            Assert.Equal(id == "stale" ? "${{ steps.mode.outputs.mode != 'gate' }}" : TolerantExpression, StepKey(step, "continue-on-error"));
         }
 
         // A limit of a job is the one failure continue-on-error cannot absorb: a step must reach its own limit before the job reaches its.
         var job = JobLimit(yaml, "  release:");
-        Assert.True(job >= 40 + total, $"the job limit ({job}) is below 40 + the limits of the delta steps ({total})");
+        // 40 of the build, the tests and the publish, 5 of the delta work inside the publish step (design 2.3), and the limits of the steps.
+        Assert.True(job >= 40 + 5 + total, $"the job limit ({job}) is below 40 + 5 + the limits of the delta steps ({total})");
 
         // Only the delta steps are tolerant: the existing steps (build, tests, the one publish, the shipped zip) stay as they were.
         var tolerant = Steps(yaml).Where(s => CodeOf(s).Contains("continue-on-error", StringComparison.Ordinal)).Select(StepId).Order(StringComparer.Ordinal).ToArray();
@@ -434,11 +444,11 @@ public partial class WorkflowPolicyTests
         var script = Read("tools", "publish.ps1");
         var code = Lines(script).Where(l => !l.TrimStart().StartsWith('#') && l.Trim().Length > 0).ToArray();
 
-        Assert.Contains(code, l => l.Contains("foreach ($path in @($work, $folder, $zip, $outerManifest, $hashList, $deltaDir))", StringComparison.Ordinal)); // an old delta\ cannot survive into the next run
+        Assert.Contains(code, l => l.Contains("foreach ($path in @($work, $folder, $zip, $outerManifest, $hashList, $deltaDir, $deltaStatus))", StringComparison.Ordinal)); // an old delta\ cannot survive into the next run
         Assert.DoesNotContain(code, l => Regex.IsMatch(l, @"^\s*exit\b")); // an exit in the delta section would skip the removal of $work, and the BundleCheck built into it
         Assert.Equal("Remove-Item -LiteralPath $work -Recurse -Force", code[^1].Trim());
         Assert.Contains(code, l => l.Trim() == "if ($DeltaMode -ne 'off' -and -not $Verify) { throw '-DeltaMode requires -Verify' }");
-        Assert.Contains("[ValidateSet('off','report','attach','gate')][string]$DeltaMode = 'off'", script, StringComparison.Ordinal); // off is what a call without the switch does
+        Assert.Matches(@"\[ValidateSet\('off',\s*'report',\s*'attach',\s*'gate'\)\]\[string\]\$DeltaMode = 'off'", script); // off is what a call without the switch does
         Assert.DoesNotContain("this-build", string.Join("\n", code), StringComparison.Ordinal);
         Assert.DoesNotContain("PartialFloor", script, StringComparison.Ordinal);
 

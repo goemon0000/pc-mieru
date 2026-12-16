@@ -867,7 +867,7 @@ if (($updateConstants -join ';') -split '[;,\s]+' -contains 'PCM_FORCE_ELEVATED'
 }
 
 Write-Step "Clean $Output"
-foreach ($path in @($work, $folder, $zip, $outerManifest, $hashList, $deltaDir)) {
+foreach ($path in @($work, $folder, $zip, $outerManifest, $hashList, $deltaDir, $deltaStatus)) {
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
 New-Item -ItemType Directory -Force -Path $work, $folder | Out-Null
@@ -1026,8 +1026,9 @@ if (-not $SkipZip) {
 
 # ---- the delta (WP5 5d) --------------------------------------------------------------------------------------------------------------
 # After the whole two-line path above has been built and validated. There is NO exit in this section, on purpose: the line below, which removes $work (and the
-# BundleCheck built into it), must run whatever happens here. In report and attach a failure of the delta removes delta\, writes delta-status.txt and falls through
-# to it; the release is then what it was without a delta. In gate a failure is an error (a threshold "none" is not a failure). In off the section is skipped.
+# BundleCheck built into it), must run after it whenever the section returns. In report and attach a failure of the delta removes delta\, writes delta-status.txt and
+# falls through to it; the release is then what it was without a delta. In gate a failure is an error (a threshold "none" is not a failure) that ends the script
+# where it is: $work is left behind then, by design (the run is red, and the folder is what is looked at). In off the section is skipped.
 $deltaFailed = $false
 if ($DeltaMode -ne 'off') {
     if (Test-Path -LiteralPath $deltaStatus) { Remove-Item -LiteralPath $deltaStatus -Force }

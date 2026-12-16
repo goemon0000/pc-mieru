@@ -73,10 +73,10 @@ jobs:
   #
   # WP5 (pcm-delta/1): a third publish, of version 0.0.1 against the 0.0.0 zip of pwsh, in gate mode, must make a delta; the delta is proved (the client's DeltaCompose and, without any
   # client code, a comparison with the full zip) and the composed folder is started the way an update starts it. Every PR runs this, with no network and no way to tolerate a failure.
-  # The job's limit is 45 plus the limits of the four delta steps below (15 + 1 + 5 + 4 = 25): a step reaches its own limit before the job reaches this one.
+  # The job's limit is 45 plus the limits of the four delta steps below (15 + 1 + 5 + 7 = 28: the composed start builds the GUI test project, which the third publish may have left out of date, so it has no --no-build and its hang limit is 5 minutes inside a step limit of 7): a step reaches its own limit before the job reaches this one.
   publish:
     runs-on: windows-latest
-    timeout-minutes: 70
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -253,7 +253,8 @@ jobs:
             [IO.File]::WriteAllBytes($victimPath, $bytes)
             $flipped = Invoke-Compose $control (Join-Path $env:RUNNER_TEMP "control-out-$v-flip")
             if ($flipped.Code -eq 0) { throw "negative control: a changed byte in $($victim[0]) of the base $v was not refused" }
-            if ($flipped.Text -notmatch 'FAIL (HashMismatch|NotApplicable):') { throw "negative control: a changed byte in $($victim[0]) was refused for another reason: $($flipped.Text)" }
+            # The library names a changed byte of a base file NotApplicable (the base is not what the installed record says), and its detail names the file and says its hash differs.
+            if ($flipped.Text -notmatch 'FAIL NotApplicable:' -or -not $flipped.Text.Contains((Split-Path -Leaf $victim[0])) -or $flipped.Text -notmatch 'its hash differs') { throw "negative control: a changed byte in $($victim[0]) was refused for another reason: $($flipped.Text)" }
             Write-Host "negative control (changed byte in $($victim[0])): $($flipped.Text)"
             Remove-Item -LiteralPath $victimPath -Force
             $missing = Invoke-Compose $control (Join-Path $env:RUNNER_TEMP "control-out-$v-missing")
@@ -269,7 +270,7 @@ jobs:
       - name: Start the composed folder as an update does
         id: composed
         shell: pwsh
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: |
           $ErrorActionPreference = 'Stop'
           $folder = Join-Path $env:RUNNER_TEMP 'composed-0.0.0'
@@ -277,7 +278,7 @@ jobs:
           $env:PCM_VERIFY_FOLDER = $folder
           $results = Join-Path $env:RUNNER_TEMP 'composed-zip-results'
           if (Test-Path $results) { Remove-Item -Recurse -Force $results }
-          dotnet test tests/PcMieru.Gui.Tests -c Release --nologo --filter "FullyQualifiedName~VerifyUpdateEntryTests" --blame-hang-timeout 3m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger "trx;LogFileName=composed-zip.trx" --results-directory $results
+          dotnet test tests/PcMieru.Gui.Tests -c Release --nologo --filter "FullyQualifiedName~VerifyUpdateEntryTests" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger "trx;LogFileName=composed-zip.trx" --results-directory $results
           if ($LASTEXITCODE -ne 0) { throw "starting the composed folder failed with exit code $LASTEXITCODE" }
           # A filter that matches nothing exits 0 too: the tests must really have run (three: the refused handles, the start, the negative control) and none may have failed.
           $trx = Join-Path $results 'composed-zip.trx'

@@ -7,12 +7,13 @@ name: Release
 #
 # The delta (pcm-delta/1, WP5): next to the full zip, publish.ps1 can build an app.zip (only the files that differ from the
 # two previous releases) and an app.json that names them. PCM_DELTA says what is done with it:
-#   off     nothing: the run is what it was before the delta existed (3 assets).
+#   off     nothing of the delta is built or proved and the publish call is the one of before the delta existed (3 assets); the mode, stale-asset and summary steps still run (they only read and report,
+#           and a failure of the stale step is never red in off).
 #   report  the delta is built and proved; a failure of any of it is a warning and the release is the one of "off"; the delta
 #           is kept in a workflow artifact (PCMieru-<version>-delta) and NOT attached to the release page (3 assets). Slice 1's default.
 #   attach  as report, and the delta is attached (5 assets) only when it was built AND proved AND the composed folder started.
 #   gate    as attach, and a failure of the delta or of its proof turns the tag run red.
-# The mode comes from the dispatch input "delta", else the repository variable PCM_DELTA, else the default written in the mode step.
+# The mode comes from the dispatch input "delta" (the word "variable", the default of the input, means: read the repository variable), else the repository variable PCM_DELTA, else the default written in the mode step.
 # The existing publish step is never continue-on-error; every other delta step is, in report and attach (tolerant).
 on:
   push:
@@ -24,11 +25,11 @@ on:
         required: true
         default: '0.0.0'
       delta:
-        description: 'Delta mode for this run (empty: the repository variable PCM_DELTA, else the default of the mode step)'
+        description: 'Delta mode for this run (variable: the repository variable PCM_DELTA, else the default of the mode step)'
         required: false
         type: choice
-        default: ''
-        options: ['', off, report, attach, gate]
+        default: 'variable'
+        options: ['variable', 'off', 'report', 'attach', 'gate']
 
 permissions:
   contents: write
@@ -36,9 +37,10 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    # 40 minutes of the build, the tests and the publish, plus the limits of the delta steps below (2 + 5 + 10 + 15 + 15 + 3 + 3 + 2 = 55):
-    # a step reaches its own limit before the job reaches this one, because the limit of a job is the one failure continue-on-error cannot absorb.
-    timeout-minutes: 95
+    # 40 minutes of the build, the tests and the publish, plus about 5 minutes of delta work inside the publish step (local file work only),
+    # plus the limits of the delta steps below (2 + 5 + 10 + 15 + 15 + 3 + 3 + 2 = 55): 40 + 5 + 55 = 100.
+    # A step reaches its own limit before the job reaches this one, because the limit of a job is the one failure continue-on-error cannot absorb.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -58,7 +60,8 @@ jobs:
           Write-Host "version $v"
 
       # The input, the variable and the default come in through env, never by ${{ }} inside the script: a value is data here, not code.
-      # Anything but the four words is an error, so a misspelt variable stops the run before anything is built. This step is never tolerant.
+      # The input word "variable" (and an empty input, which a push has) means: no choice was made, read the variable. Anything but the four words is an error, so a misspelt variable stops the
+      # run before anything is built. This step is never tolerant.
       - name: Delta mode
         id: mode
         shell: pwsh
@@ -71,7 +74,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $fromInput = "$env:DELTA_INPUT".Trim()
           $fromVariable = "$env:DELTA_VARS".Trim()
-          if ($fromInput -ne '') { $mode = $fromInput; $source = 'input' }
+          if ($fromInput -ne '' -and $fromInput -cne 'variable') { $mode = $fromInput; $source = 'input' }
           elseif ($fromVariable -ne '') { $mode = $fromVariable; $source = 'variable' }
           else { $mode = "$env:DELTA_YAML_DEFAULT".Trim(); $source = 'default' }
           if ($mode -cnotin 'off', 'report', 'attach', 'gate') { throw "the delta mode must be off, report, attach or gate; the $source says '$mode'" }
@@ -309,7 +312,8 @@ jobs:
             [IO.File]::WriteAllBytes($victimPath, $bytes)
             $flipped = Invoke-Compose $control (Join-Path $env:RUNNER_TEMP "control-out-$v-flip")
             if ($flipped.Code -eq 0) { throw "negative control: a changed byte in $($victim[0]) of the base $v was not refused" }
-            if ($flipped.Text -notmatch 'FAIL (HashMismatch|NotApplicable):') { throw "negative control: a changed byte in $($victim[0]) was refused for another reason: $($flipped.Text)" }
+            # The library names a changed byte of a base file NotApplicable (the base is not what the installed record says), and its detail names the file and says its hash differs.
+            if ($flipped.Text -notmatch 'FAIL NotApplicable:' -or -not $flipped.Text.Contains((Split-Path -Leaf $victim[0])) -or $flipped.Text -notmatch 'its hash differs') { throw "negative control: a changed byte in $($victim[0]) was refused for another reason: $($flipped.Text)" }
             Write-Host "negative control (changed byte in $($victim[0])): $($flipped.Text)"
             Remove-Item -LiteralPath $victimPath -Force
             $missing = Invoke-Compose $control (Join-Path $env:RUNNER_TEMP "control-out-$v-missing")
@@ -372,13 +376,13 @@ jobs:
           if-no-files-found: ignore
 
       # A re-run of a tag run finds the release of the first run: a delta attached then must not stay on the page when this run ends without one.
-      # On a first run the release does not exist yet and there is nothing to do. Only gate makes a failure here red.
+      # On a first run the release does not exist yet and there is nothing to do. Only gate makes a failure here red (this step runs in off too, and off must never turn a tag red).
       - name: Remove stale delta assets
         id: stale
         if: github.ref_type == 'tag'
         shell: pwsh
         timeout-minutes: 3
-        continue-on-error: ${{ steps.mode.outputs.tolerant == 'true' }}
+        continue-on-error: ${{ steps.mode.outputs.mode != 'gate' }}
         env:
           GH_TOKEN: ${{ github.token }}
           DELTA_MODE: ${{ steps.mode.outputs.mode }}
