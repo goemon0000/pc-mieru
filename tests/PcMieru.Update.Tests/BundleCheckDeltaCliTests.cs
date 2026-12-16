@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using PcMieru.BundleCheck;
 using PcMieru.Update.Bundle;
+using PcMieru.Update.Feed;
 
 namespace PcMieru.Update.Tests;
 
