@@ -1,0 +1,357 @@
+using System.IO.Compression;
+using System.Text;
+using PcMieru.TestSupport;
+using PcMieru.Update.Bundle;
+using PcMieru.Update.Feed;
+
+namespace PcMieru.Update.Tests;
+
+/// <summary>
+/// The delta functions of tools/publish.ps1 (WP5 design 2.2), taken out of the script as they are and run by Windows PowerShell 5.1 on made files, once for the whole class. The script is text that the build runs
+/// only at a release, so a function that is not what it says (a descriptor that differs from the C# writer by a byte, a fallback that is not made, a hash list in the wrong order) would show only there.
+/// </summary>
+public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTests.Run>
+{
+    private readonly Run _run;
+
+    public PublishDeltaScriptTests(Run run) => _run = run;
+
+    private static readonly string[] Functions =
+    [
+        "Get-Sha256", "Write-Utf8File", "Get-FolderEntries", "ConvertTo-JsonText", "Get-SortedEntries", "New-BundleZip",
+        "Read-DeltaBase", "Get-DeltaEntries", "New-DeltaDescriptorText", "New-HashListText", "New-DeltaAssets",
+    ];
+
+    private const string Root = "PCMieru-0.5.0-win-x64";
+
+    // The scenarios. Files f000..f291 are 2 KB of seeded random bytes (they do not compress, so the size of an app.zip follows the share of the files in it), and a base "differs" in the files below its index.
+    private const string Scenarios = """
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        # The long spelling of the folder: Get-FolderEntries cuts the paths by the length of the folder as given, and a temp folder may be given in its 8.3 spelling.
+        $dir = (Get-Item -LiteralPath $args[0]).FullName
+        $root = 'PCMieru-0.5.0-win-x64'
+
+        # 1. the descriptor text, for 0, 1 and 2 bases and for no files
+        $one = [pscustomobject]@{ Version = '0.4.0'; BuildId = 'b4' }
+        $two = [pscustomobject]@{ Version = '0.3.0'; BuildId = 'b3' }
+        $unsorted = @('zeta.dll', 'Alpha.dll', 'ja/x.dll', 'PCMieru.bundle.json', 'a.dll')
+        Write-Utf8File (Join-Path $dir 'desc-0.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @() $unsorted)
+        Write-Utf8File (Join-Path $dir 'desc-1.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @($one) $unsorted)
+        Write-Utf8File (Join-Path $dir 'desc-2.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @($one, $two) $unsorted)
+        Write-Utf8File (Join-Path $dir 'desc-nofiles.json') (New-DeltaDescriptorText '0.5.0' 'bid-5' ('a' * 64) @($one) @())
+        Write-Output 'RESULT descriptors written'
+
+        # 2. a base manifest as the C# writer made it, and the delta set against it
+        $b = Read-DeltaBase (Join-Path $dir 'base.manifest.json')
+        $names = @(Get-DeltaEntries (Get-FolderEntries (Join-Path $dir 'rel2')) @($b) 'PCMieru.bundle.json' | ForEach-Object { $_.Path })
+        [string[]]$sorted = $names
+        [Array]::Sort($sorted, [StringComparer]::Ordinal)
+        Write-Output ('RESULT readbase version=' + $b.Version + ' build=' + $b.BuildId + ' files=' + $b.Files.Count + ' delta=' + ($sorted -join ','))
+
+        # 3. the thresholds
+        $rel = Join-Path $dir 'release'
+        New-Item -ItemType Directory -Force -Path $rel | Out-Null
+        for ($i = 0; $i -lt 292; $i++) {
+            $bytes = New-Object byte[] 2048
+            (New-Object System.Random($i)).NextBytes($bytes)
+            [IO.File]::WriteAllBytes((Join-Path $rel ('f{0:d3}.bin' -f $i)), $bytes)
+        }
+        [IO.File]::WriteAllBytes((Join-Path $rel 'PCMieru.bundle.json'), [Text.Encoding]::ASCII.GetBytes('{ "inner": 1 }'))
+        $entries = Get-FolderEntries $rel
+        $fullZip = Join-Path $dir ($root + '.zip')
+        New-BundleZip $fullZip $root $entries
+        $fullBytes = [long](Get-Item -LiteralPath $fullZip).Length
+        Write-Output ('RESULT full entries=' + $entries.Count +' bytes=' + $fullBytes)
+
+        function New-Base([string]$Ver, [string]$Bid, [int]$Differ) {
+            $map = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+            foreach ($e in $entries) {
+                $sha = $e.Sha256
+                if ($e.Path -match '^f(\d+)\.bin$' -and [int]$Matches[1] -lt $Differ) { $sha = ('0' * 64) }
+                $map[$e.Path] = $sha
+            }
+            return [pscustomobject]@{ Version = $Ver; BuildId = $Bid; Files = $map }
+        }
+
+        function Invoke-Case([string]$Case, $Bases) {
+            $out = Join-Path $dir ('delta-' + $Case)
+            $r = New-DeltaAssets $entries $Bases $out $root 'PCMieru.bundle.json' '0.5.0' 'bid-5' ('b' * 64) ('c' * 64) ($root + '.zip') ($root + '.manifest.json') $fullBytes
+            Write-Output ('RESULT ' + $Case + ' built=' + $r.Built + ' fallback=' + $r.Fallback + ' bases=' + @($r.Bases).Count + ' names=' + @($r.Names).Count + ' bytes=' + $r.Bytes + ' dir=' + (Test-Path -LiteralPath $out) + ' line=' + $r.Line)
+        }
+
+        Invoke-Case 'both-small' @((New-Base '0.4.0' 'b4' 21), (New-Base '0.3.0' 'b3' 30))
+        Invoke-Case 'fallback' @((New-Base '0.4.0' 'b4' 21), (New-Base '0.3.0' 'b3' 285))
+        Invoke-Case 'both-huge' @((New-Base '0.4.0' 'b4' 285), (New-Base '0.3.0' 'b3' 285))
+        Invoke-Case 'single-huge' @((New-Base '0.4.0' 'b4' 285))
+        Invoke-Case 'single-small' @((New-Base '0.4.0' 'b4' 21))
+        Invoke-Case 'all-differ' @((New-Base '0.4.0' 'b4' 292))
+        Invoke-Case 'no-base' @()
+        Invoke-Case 'older-is-the-small-one' @((New-Base '0.4.0' 'b4' 285), (New-Base '0.3.0' 'b3' 21))
+        """;
+
+    /// <summary>Runs the scenarios once; the files they write stay until the class is done.</summary>
+    public sealed class Run : IDisposable
+    {
+        public Run()
+        {
+            Dir = Scratch.NewFolder("pub-delta");
+            var lines = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "publish.ps1")).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var functions = new StringBuilder();
+            foreach (var name in Functions)
+            {
+                var start = Array.FindIndex(lines, l => l.StartsWith("function " + name + "(", StringComparison.Ordinal) || l.StartsWith("function " + name + " ", StringComparison.Ordinal));
+                Assert.True(start >= 0, "function " + name + " is not in publish.ps1");
+                // A one-line function ends on its own line; the others end at the next line that is a closing brace in column 0.
+                var stop = lines[start].TrimEnd().EndsWith('}') ? start : Array.FindIndex(lines, start, l => l == "}");
+                Assert.True(stop >= start, "the end of function " + name);
+                functions.Append(string.Join("\r\n", lines[start..(stop + 1)])).Append("\r\n");
+            }
+
+            // The base manifest and the release folder of the readbase case, made by the C# writers.
+            var release = new TestBundle("0.5.0");
+            var older = new TestBundle("0.4.0") { BuildId = "11111111-2222-4333-8444-555555555555" };
+            foreach (var (name, data) in release.Files)
+            {
+                older.Files[name] = data;
+            }
+
+            older.Files["NOTICE.txt"] = Encoding.ASCII.GetBytes("old notice");
+            release.Files["OnlyInRelease.dll"] = Encoding.ASCII.GetBytes("new file");
+            File.WriteAllBytes(Path.Combine(Dir, "base.manifest.json"), older.Outer().ToUtf8Bytes());
+            var rel2 = Path.Combine(Dir, "rel2");
+            foreach (var (name, data) in release.Files)
+            {
+                var path = Path.Combine(rel2, name.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllBytes(path, data);
+            }
+
+            File.WriteAllBytes(Path.Combine(rel2, BundleFormat.InnerManifestName), release.InnerBytes());
+            ReadBaseVersion = older.Version;
+            ReadBaseBuildId = older.BuildId;
+            ReadBaseFiles = older.Outer().Files.Count;
+
+            var script = Path.Combine(Dir, "scenarios.ps1");
+            File.WriteAllText(script, functions + Scenarios.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal), new UTF8Encoding(false));
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\" \"{Dir}\"");
+            Output = BoundedProcess.Run(info, TimeSpan.FromSeconds(300)).Output;
+            Results = Output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Where(l => l.StartsWith("RESULT ", StringComparison.Ordinal)).ToList();
+        }
+
+        public string Dir { get; }
+
+        public string Output { get; }
+
+        public List<string> Results { get; }
+
+        public string ReadBaseVersion { get; }
+
+        public string ReadBaseBuildId { get; }
+
+        public int ReadBaseFiles { get; }
+
+        public void Dispose() => Scratch.Delete(Dir);
+
+        public string Case(string name)
+        {
+            var line = Results.SingleOrDefault(l => l.StartsWith("RESULT " + name + " ", StringComparison.Ordinal));
+            Assert.True(line is not null, "no result for '" + name + "'. The script said: " + Output);
+            return line;
+        }
+
+        public string Field(string name, string key)
+        {
+            var line = Case(name);
+            // The line is the last field, because it has spaces in it.
+            var text = line[("RESULT " + name + " ").Length..];
+            var at = text.IndexOf(key + "=", StringComparison.Ordinal);
+            Assert.True(at >= 0, key + " is not in: " + line);
+            var rest = text[(at + key.Length + 1)..];
+            return key == "line" || key == "delta" ? rest : rest.Split(' ')[0];
+        }
+
+        private static string RepoRoot()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PcMieru.slnx")))
+            {
+                dir = dir.Parent;
+            }
+
+            return dir?.FullName ?? throw new InvalidOperationException("PcMieru.slnx not found above " + AppContext.BaseDirectory);
+        }
+    }
+
+    private static readonly string[] Unsorted = ["zeta.dll", "Alpha.dll", "ja/x.dll", "PCMieru.bundle.json", "a.dll"];
+
+    private static readonly DeltaBase One = new("0.4.0", "b4");
+
+    private static readonly DeltaBase Two = new("0.3.0", "b3");
+
+    // ------------------------------------------------------------------------------------------------------------------- the descriptor text
+
+    [Theory]
+    [InlineData("desc-0.json", 0)]
+    [InlineData("desc-1.json", 1)]
+    [InlineData("desc-2.json", 2)]
+    [InlineData("desc-nofiles.json", -1)]
+    public void The_descriptor_text_of_publish_is_the_bytes_of_the_csharp_writer(string file, int bases)
+    {
+        _ = _run.Case("descriptors");
+        DeltaBase[] used = bases switch { 0 => [], 1 or -1 => [One], _ => [One, Two] };
+        var expected = new DeltaDescriptor("0.5.0", "bid-5", new string('a', 64), used, bases == -1 ? [] : Unsorted).ToUtf8Bytes();
+        var actual = File.ReadAllBytes(Path.Combine(_run.Dir, file));
+        Assert.Equal(expected, actual);
+        Assert.False(actual.AsSpan().Contains((byte)'\r'));
+        Assert.NotEqual(0xEF, actual[0]); // no byte order mark
+    }
+
+    [Fact]
+    public void The_descriptor_text_with_one_or_two_bases_is_one_the_strict_reader_takes()
+    {
+        _ = _run.Case("descriptors");
+        foreach (var (file, count) in new[] { ("desc-1.json", 1), ("desc-2.json", 2) })
+        {
+            Assert.True(DeltaDescriptor.TryParse(File.ReadAllBytes(Path.Combine(_run.Dir, file)), Limits.Default, out var parsed, out var verdict), verdict.Detail);
+            Assert.Equal(count, parsed.Bases.Count);
+            Assert.Equal(Unsorted.Order(StringComparer.Ordinal), parsed.Files);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------- reading a base, the delta set
+
+    [Fact]
+    public void A_base_manifest_written_by_the_csharp_writer_is_read_and_the_delta_set_is_what_differs_plus_the_inner_manifest()
+    {
+        Assert.Equal(_run.ReadBaseVersion, _run.Field("readbase", "version"));
+        Assert.Equal(_run.ReadBaseBuildId, _run.Field("readbase", "build"));
+        Assert.Equal(_run.ReadBaseFiles.ToString(System.Globalization.CultureInfo.InvariantCulture), _run.Field("readbase", "files"));
+        Assert.Equal("NOTICE.txt,OnlyInRelease.dll,PCMieru.bundle.json", _run.Field("readbase", "delta"));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------- the 50 % rule
+
+    [Fact]
+    public void The_fixture_is_a_release_of_many_files_that_do_not_compress()
+    {
+        Assert.Equal("293", _run.Field("full", "entries"));
+        Assert.True(long.Parse(_run.Field("full", "bytes"), System.Globalization.CultureInfo.InvariantCulture) > 500_000);
+    }
+
+    [Fact]
+    public void Two_small_changes_make_one_delta_against_both_bases()
+    {
+        Assert.Equal("True", _run.Field("both-small", "built"));
+        Assert.Equal("False", _run.Field("both-small", "fallback"));
+        Assert.Equal("2", _run.Field("both-small", "bases"));
+        Assert.Equal("31", _run.Field("both-small", "names")); // the 30 files that differ against either base, and the inner manifest
+        Assert.StartsWith("delta: yes (31 files", _run.Field("both-small", "line"), StringComparison.Ordinal);
+        var descriptor = ReadDescriptor("both-small");
+        Assert.Equal(new[] { new DeltaBase("0.4.0", "b4"), new DeltaBase("0.3.0", "b3") }, descriptor.Bases);
+    }
+
+    [Fact]
+    public void A_union_over_half_of_the_full_zip_falls_back_to_the_previous_release_only_and_says_so()
+    {
+        Assert.Equal("True", _run.Field("fallback", "built"));
+        Assert.Equal("True", _run.Field("fallback", "fallback"));
+        Assert.Equal("1", _run.Field("fallback", "bases"));
+        Assert.Equal("22", _run.Field("fallback", "names")); // 21 files and the inner manifest
+        Assert.StartsWith("delta: bases N-1 only (union ", _run.Field("fallback", "line"), StringComparison.Ordinal);
+        Assert.EndsWith(" > 50 % of full)", _run.Field("fallback", "line"), StringComparison.Ordinal);
+        var descriptor = ReadDescriptor("fallback");
+        Assert.Equal(new[] { new DeltaBase("0.4.0", "b4") }, descriptor.Bases);
+        Assert.Equal(22, descriptor.Files.Count);
+
+        // The size is what is judged: the delta that is kept is under half of the full zip, and the union was over it (the line carries the union's size).
+        var full = long.Parse(_run.Field("full", "bytes"), System.Globalization.CultureInfo.InvariantCulture);
+        var kept = long.Parse(_run.Field("fallback", "bytes"), System.Globalization.CultureInfo.InvariantCulture);
+        var union = long.Parse(System.Text.RegularExpressions.Regex.Match(_run.Field("fallback", "line"), @"union (\d+) ").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(kept * 100 <= full * 50, $"kept {kept} of {full}");
+        Assert.True(union * 100 > full * 50, $"union {union} of {full}");
+    }
+
+    [Fact]
+    public void The_first_base_given_is_the_one_the_fallback_keeps()
+    {
+        // The caller gives the newest first (N-1). With the small change against the older one and the big one against the newer, the union is too big and N-1 alone is too big: no delta.
+        Assert.Equal("False", _run.Field("older-is-the-small-one", "built"));
+        Assert.Equal("False", _run.Field("older-is-the-small-one", "dir"));
+    }
+
+    [Fact]
+    public void When_the_previous_release_alone_is_over_half_there_is_no_delta_and_no_folder_and_no_error()
+    {
+        foreach (var name in new[] { "both-huge", "single-huge" })
+        {
+            Assert.Equal("False", _run.Field(name, "built"));
+            Assert.Equal("False", _run.Field(name, "fallback"));
+            Assert.Equal("0", _run.Field(name, "bases"));
+            Assert.Equal("False", _run.Field(name, "dir"));
+            Assert.StartsWith("delta: none (", _run.Field(name, "line"), StringComparison.Ordinal);
+            Assert.EndsWith(" > 50 % of full)", _run.Field(name, "line"), StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Path.Combine(_run.Dir, "delta-" + name)));
+        }
+    }
+
+    [Fact]
+    public void One_small_base_makes_a_delta_without_a_fallback()
+    {
+        Assert.Equal("True", _run.Field("single-small", "built"));
+        Assert.Equal("False", _run.Field("single-small", "fallback"));
+        Assert.Equal("1", _run.Field("single-small", "bases"));
+        Assert.Equal("22", _run.Field("single-small", "names"));
+    }
+
+    [Fact]
+    public void A_base_that_differs_in_every_file_and_no_base_at_all_are_no_delta_and_no_error()
+    {
+        Assert.Equal("False", _run.Field("all-differ", "built"));
+        Assert.Equal("False", _run.Field("all-differ", "dir"));
+        Assert.Equal("delta: none (every file differs from the base)", _run.Field("all-differ", "line"));
+        Assert.Equal("False", _run.Field("no-base", "built"));
+        Assert.Equal("False", _run.Field("no-base", "dir"));
+        Assert.Equal("delta: none (no base release)", _run.Field("no-base", "line"));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------- the files of a built delta
+
+    [Theory]
+    [InlineData("both-small")]
+    [InlineData("fallback")]
+    [InlineData("single-small")]
+    public void A_built_delta_is_an_app_zip_of_the_descriptors_files_and_a_four_line_hash_list_in_the_fixed_order(string name)
+    {
+        Assert.Equal("True", _run.Field(name, "built"));
+        var folder = Path.Combine(_run.Dir, "delta-" + name);
+        Assert.Equal(new[] { "SHA256.txt", Root + ".app.json", Root + ".app.zip" }, Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+
+        var descriptor = ReadDescriptor(name);
+        using (var zip = ZipFile.OpenRead(Path.Combine(folder, Root + ".app.zip")))
+        {
+            Assert.Equal(descriptor.Files.Select(f => Root + "/" + f).Order(StringComparer.Ordinal), zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal));
+            Assert.DoesNotContain(zip.Entries, e => e.FullName.Contains('\\', StringComparison.Ordinal));
+        }
+
+        var bytes = File.ReadAllBytes(Path.Combine(folder, "SHA256.txt"));
+        Assert.False(bytes.AsSpan().Contains((byte)'\r'));
+        Assert.Equal((byte)'\n', bytes[^1]);
+        var lines = Encoding.ASCII.GetString(bytes).TrimEnd('\n').Split('\n');
+        Assert.Equal(4, lines.Length);
+        string Hash(string file) => Sha256List.HashFile(Path.Combine(folder, file));
+        Assert.Equal(new string('c', 64) + "  " + Root + ".zip", lines[0]);
+        Assert.Equal(new string('b', 64) + "  " + Root + ".manifest.json", lines[1]);
+        Assert.Equal(Hash(Root + ".app.zip") + "  " + Root + ".app.zip", lines[2]);
+        Assert.Equal(Hash(Root + ".app.json") + "  " + Root + ".app.json", lines[3]);
+    }
+
+    private DeltaDescriptor ReadDescriptor(string name)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(_run.Dir, "delta-" + name, Root + ".app.json"));
+        Assert.True(DeltaDescriptor.TryParse(bytes, Limits.Default, out var descriptor, out var verdict), verdict.Detail);
+        Assert.Equal(bytes, descriptor.ToUtf8Bytes()); // the writer of the script and the writer of the library agree on this very file
+        Assert.Contains(BundleFormat.InnerManifestName, descriptor.Files);
+        return descriptor;
+    }
+}

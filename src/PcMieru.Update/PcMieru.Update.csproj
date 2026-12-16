@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PcMieru.Update.Tests" />
+    <!-- tools/BundleCheck (a tool of the build, never shipped) runs DeltaCompose and BundleChecker.CheckSubset for the delta proof of the release (WP5 5d): the same code the client will use, not a copy. -->
+    <InternalsVisibleTo Include="BundleCheck" />
   </ItemGroup>
 
   <!--

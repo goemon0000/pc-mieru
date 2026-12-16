@@ -48,7 +48,12 @@ param(
     [int]$HelperMaxKB = 8192,
     [int]$NetMeterMaxKB = 8192,
     [int]$SwapMaxKB = 8192,
-    [switch]$SmokeFakesShots
+    [switch]$SmokeFakesShots,
+    # WP5 5d (pcm-delta/1): the outer manifests of the 1 or 2 previous releases (newest first), and what to do with the delta built against them.
+    # off: nothing (today's script, byte for byte). report | attach: the delta is built and checked, and any failure of it is written to delta-status.txt and ends in
+    # the same release as today's. gate: a failure is an error. Anything but off needs -Verify (the delta is checked by BundleCheck) and the zip.
+    [ValidateCount(0, 2)][string[]]$DeltaBase = @(),
+    [ValidateSet('off', 'report', 'attach', 'gate')][string]$DeltaMode = 'off'
 )
 
 Set-StrictMode -Version Latest
@@ -71,6 +76,8 @@ $Output = [IO.Path]::GetFullPath($Output)
 if ($Version -notmatch '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\z') { throw "Version must look like 1.2.3 (each part 0 to 999999), with no suffix and no leading zero (got '$Version')" }
 if ($Runtime -ne 'win-x64') { throw "pcm-bundle/1 is win-x64 only (got '$Runtime')" }
 if ($SmokeFakesShots -and (-not $Verify -or -not $SmokeFakes)) { throw '-SmokeFakesShots requires -Verify and -SmokeFakes' }
+if ($DeltaMode -ne 'off' -and -not $Verify) { throw '-DeltaMode requires -Verify' }
+if ($DeltaMode -ne 'off' -and $SkipZip) { throw '-DeltaMode cannot be used with -SkipZip (the delta is made from the zip entries)' }
 
 # The floor the validator is asked for, always spelled out (BundleCheck has no default): the full one, for CI and for a release.
 $floorName = 'full'
@@ -548,6 +555,174 @@ function Invoke-BundleCheck([string[]]$CheckArgs) {
     if ($LASTEXITCODE -ne 0) { throw "BundleCheck refused the bundle (exit code $LASTEXITCODE): $($CheckArgs[0])" }
 }
 
+# The delta's own subcommands (delta, compose, base) take no floor: BundleCheck has none for them, and Invoke-BundleCheck above is the only place that names one.
+function Invoke-BundleCheckTool([string[]]$CheckArgs) {
+    Write-Host ('BundleCheck ' + ($CheckArgs -join ' '))
+    & $bundleCheck @CheckArgs
+    if ($LASTEXITCODE -ne 0) { throw "BundleCheck refused the delta (exit code $LASTEXITCODE): $($CheckArgs[0])" }
+}
+
+# ---- the delta (pcm-delta/1, WP5 design 2.2): an extra asset that carries only the files that changed ---------------------------
+
+# A previous release's outer manifest as the delta needs it: its version, its build id and a path -> sha256 map (ordinal: a name that differs in case is another file).
+function Read-DeltaBase([string]$ManifestPath) {
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) { throw "the delta base manifest '$ManifestPath' does not exist" }
+    $text = [IO.File]::ReadAllText($ManifestPath, (New-Object System.Text.UTF8Encoding($false)))
+    $doc = ConvertFrom-Json -InputObject $text
+    $map = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    foreach ($f in @($doc.files)) { $map[[string]$f.path] = [string]$f.sha256 }
+    if ($map.Count -eq 0) { throw "the delta base manifest '$ManifestPath' lists no files" }
+    return [pscustomobject]@{ Version = [string]$doc.version; BuildId = [string]$doc.buildId; Files = $map }
+}
+
+# The entries of the new release that are NOT, with the same ordinal path and hash, in EVERY base (the union of the changes against any base), and the inner manifest
+# whatever it says (its build id is new at every publish).
+function Get-DeltaEntries($Entries, $DeltaBases, [string]$InnerName) {
+    $set = New-Object System.Collections.Generic.List[object]
+    foreach ($e in $Entries) {
+        $inEvery = $true
+        foreach ($b in @($DeltaBases)) {
+            if (-not $b.Files.ContainsKey($e.Path) -or $b.Files[$e.Path] -cne $e.Sha256) { $inEvery = $false; break }
+        }
+        if (-not $inEvery -or $e.Path -ceq $InnerName) { $set.Add($e) }
+    }
+    return ,$set
+}
+
+# The text of a pcm-delta/1 descriptor, byte for byte what DeltaDescriptor.ToUtf8Bytes makes (a test compares them): fixed key order, LF line ends, one line per base and
+# per file, the bases as given, the files in ordinal order, a final LF.
+function New-DeltaDescriptorText([string]$DescVersion, [string]$DescBuildId, [string]$ManifestSha, $DescBases, [string[]]$FileNames) {
+    $nl = [string][char]10
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('{' + $nl)
+    [void]$sb.Append('  "format": "pcm-delta/1",' + $nl)
+    [void]$sb.Append('  "version": ' + (ConvertTo-JsonText $DescVersion) + ',' + $nl)
+    [void]$sb.Append('  "buildId": ' + (ConvertTo-JsonText $DescBuildId) + ',' + $nl)
+    [void]$sb.Append('  "manifestSha256": ' + (ConvertTo-JsonText $ManifestSha) + ',' + $nl)
+    $baseList = @($DescBases)
+    if ($baseList.Count -eq 0) {
+        [void]$sb.Append('  "bases": [],' + $nl)
+    } else {
+        [void]$sb.Append('  "bases": [' + $nl)
+        for ($i = 0; $i -lt $baseList.Count; $i++) {
+            $comma = ''
+            if ($i + 1 -lt $baseList.Count) { $comma = ',' }
+            [void]$sb.Append('    { "version": ' + (ConvertTo-JsonText $baseList[$i].Version) + ', "buildId": ' + (ConvertTo-JsonText $baseList[$i].BuildId) + ' }' + $comma + $nl)
+        }
+        [void]$sb.Append('  ],' + $nl)
+    }
+    [string[]]$names = @($FileNames)
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+    if ($names.Count -eq 0) {
+        [void]$sb.Append('  "files": []' + $nl)
+    } else {
+        [void]$sb.Append('  "files": [' + $nl)
+        for ($i = 0; $i -lt $names.Count; $i++) {
+            $comma = ''
+            if ($i + 1 -lt $names.Count) { $comma = ',' }
+            [void]$sb.Append('    ' + (ConvertTo-JsonText $names[$i]) + $comma + $nl)
+        }
+        [void]$sb.Append('  ]' + $nl)
+    }
+    [void]$sb.Append('}' + $nl)
+    return $sb.ToString()
+}
+
+# SHA256.txt: one line per pair, "<hash>  <name>", LF (the same bytes under 5.1 and pwsh, and sha256sum -c reads it as it is).
+function New-HashListText($Pairs) {
+    $nl = [string][char]10
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($p in @($Pairs)) { [void]$sb.Append(('{0}  {1}' -f $p.Hash, $p.Name) + $nl) }
+    return $sb.ToString()
+}
+
+# Builds the delta assets into $DeltaDir (app.zip, app.json and the four-line SHA256.txt) against the bases, newest first, and judges the size:
+#   - the union of the changes against all the bases is tried first; if its app.zip is larger than 50 % of the full zip, the delta is made again against the FIRST base
+#     (N-1) only and the descriptor then lists that one base (WP5 design 2.2, C3: a runtime that moved once would otherwise cost two releases in a row);
+#   - if that is still above 50 %, or the set is every file, or there is no base, there is no delta: $DeltaDir is removed and the answer says why. That is never an error.
+# Returns Built, the bases used, the file names, the app.zip size, whether the fallback was used, a one-line text for the log and delta-status.txt, and the three paths.
+function New-DeltaAssets($Entries, $DeltaBases, [string]$DeltaDir, [string]$RootName, [string]$InnerName, [string]$DescVersion, [string]$DescBuildId, [string]$ManifestHash, [string]$ZipHash, [string]$ZipLeaf, [string]$ManifestLeaf, [long]$FullZipBytes) {
+    $all = @($DeltaBases)
+    $appZip = Join-Path $DeltaDir ($RootName + '.app.zip')
+    $appJson = Join-Path $DeltaDir ($RootName + '.app.json')
+    $hashFile = Join-Path $DeltaDir 'SHA256.txt'
+    $result = [pscustomobject]@{ Built = $false; Bases = @(); Names = @(); Bytes = [long]0; Fallback = $false; Line = ''; AppZip = $appZip; AppJson = $appJson; HashList = $hashFile }
+    if (Test-Path -LiteralPath $DeltaDir) { Remove-Item -LiteralPath $DeltaDir -Recurse -Force }
+    if ($all.Count -eq 0) {
+        $result.Line = 'delta: none (no base release)'
+        return $result
+    }
+
+    $attempts = New-Object System.Collections.Generic.List[object]
+    $attempts.Add([pscustomobject]@{ Bases = $all })
+    if ($all.Count -gt 1) { $attempts.Add([pscustomobject]@{ Bases = @($all[0]) }) }
+
+    $unionBytes = [long]0
+    $why = 'every file differs from the base'
+    # Not @($Entries).Count: Windows PowerShell 5.1 (build 26100) throws 'Argument types do not match' for @() of a List[object] (Get-FolderEntries returns one).
+    $fullCount = 0
+    foreach ($each in $Entries) { $fullCount++ }
+    for ($a = 0; $a -lt $attempts.Count; $a++) {
+        $use = @($attempts[$a].Bases)
+        $set = Get-DeltaEntries $Entries $use $InnerName
+        if ($set.Count -ge $fullCount) { continue }
+        New-Item -ItemType Directory -Force -Path $DeltaDir | Out-Null
+        New-BundleZip $appZip $RootName $set
+        $len = [long](Get-Item -LiteralPath $appZip).Length
+        if ($a -eq 0) { $unionBytes = $len }
+        if ($len * 100 -gt $FullZipBytes * 50) {
+            $why = ('{0} > 50 % of full' -f $len)
+            Remove-Item -LiteralPath $appZip -Force
+            continue
+        }
+
+        [string[]]$names = @($set | ForEach-Object { $_.Path })
+        Write-Utf8File $appJson (New-DeltaDescriptorText $DescVersion $DescBuildId $ManifestHash $use $names)
+        $pairs = @(
+            [pscustomobject]@{ Hash = $ZipHash; Name = $ZipLeaf },
+            [pscustomobject]@{ Hash = $ManifestHash; Name = $ManifestLeaf },
+            [pscustomobject]@{ Hash = (Get-Sha256 $appZip); Name = (Split-Path -Leaf $appZip) },
+            [pscustomobject]@{ Hash = (Get-Sha256 $appJson); Name = (Split-Path -Leaf $appJson) }
+        )
+        Write-Utf8File $hashFile (New-HashListText $pairs)
+        $result.Built = $true
+        $result.Bases = $use
+        $result.Names = $names
+        $result.Bytes = $len
+        $result.Fallback = ($a -eq 1)
+        if ($result.Fallback) {
+            $result.Line = ('delta: bases N-1 only (union {0} > 50 % of full)' -f $unionBytes)
+        } else {
+            $result.Line = ('delta: yes ({0} files, {1} bytes, {2} base(s))' -f $names.Count, $len, $use.Count)
+        }
+        return $result
+    }
+
+    if (Test-Path -LiteralPath $DeltaDir) { Remove-Item -LiteralPath $DeltaDir -Recurse -Force }
+    $result.Line = ('delta: none ({0})' -f $why)
+    return $result
+}
+
+# The whole delta section of the script (called once, after the zip and the two-line SHA256.txt have been made and validated). It reads the script's own variables.
+function Invoke-DeltaSection {
+    Write-Step "Delta ($DeltaMode)"
+    $baseInfos = New-Object System.Collections.Generic.List[object]
+    foreach ($path in @($DeltaBase)) { $baseInfos.Add((Read-DeltaBase $path)) }
+    $built = New-DeltaAssets $zipEntries $baseInfos.ToArray() $deltaDir $name $InnerManifestName $Version $buildId $manifestHash $zipHash (Split-Path -Leaf $zip) (Split-Path -Leaf $outerManifest) ([long](Get-Item -LiteralPath $zip).Length)
+    Write-Host $built.Line
+    if ($built.Built) {
+        # The delta is judged by the code the client will use (the descriptor parser, the subset validator), and its hash list by the relaxed --sha256 rule.
+        Write-Step 'Validate the delta'
+        Invoke-BundleCheckTool @('delta', $built.AppZip, $built.AppJson, $outerManifest, $Version)
+        Invoke-BundleCheck @('zip', $zip, $outerManifest, $Version, '--sha256', $built.HashList, '--delta-zip', $built.AppZip, '--delta-json', $built.AppJson)
+        $versions = @($built.Bases | ForEach-Object { $_.Version }) -join ','
+        $lines = @('delta=yes', "mode=$DeltaMode", "bases=$versions", ('files=' + @($built.Names).Count), ('bytes=' + $built.Bytes), ('fallback=' + $(if ($built.Fallback) { 'yes' } else { 'no' })), ('note=' + $built.Line))
+    } else {
+        $lines = @('delta=no', "mode=$DeltaMode", ('reason=' + $built.Line))
+    }
+    Write-Utf8File $deltaStatus ((($lines -join ([string][char]10))) + [string][char]10)
+}
+
 function Merge-Folders([string[]]$Sources, [string]$Destination, [string[]]$FirstWins, [string[]]$LastWins = @()) {
     $seen = @{}
     $conflicts = New-Object System.Collections.Generic.List[string]
@@ -680,6 +855,8 @@ $folder = Join-Path $Output $name
 $zip = Join-Path $Output ($name + '.zip')
 $outerManifest = Join-Path $Output ($name + '.manifest.json')
 $hashList = Join-Path $Output 'SHA256.txt'
+$deltaDir = Join-Path $Output 'delta'
+$deltaStatus = Join-Path $Output 'delta-status.txt'
 
 # Evaluate the update project's Release constants before publishing the apps that reference it. A referenced build can compile outside _IsPublishing.
 $updateProject = Join-Path $root 'src\PcMieru.Update\PcMieru.Update.csproj'
@@ -690,7 +867,7 @@ if (($updateConstants -join ';') -split '[;,\s]+' -contains 'PCM_FORCE_ELEVATED'
 }
 
 Write-Step "Clean $Output"
-foreach ($path in @($work, $folder, $zip, $outerManifest, $hashList)) {
+foreach ($path in @($work, $folder, $zip, $outerManifest, $hashList, $deltaDir)) {
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
 New-Item -ItemType Directory -Force -Path $work, $folder | Out-Null
@@ -844,6 +1021,28 @@ if (-not $SkipZip) {
         Write-Step 'Validate the folder against the outer manifest, then the zip'
         Invoke-BundleCheck @('folder', $folder, $Version, '--outer', $outerManifest)
         Invoke-BundleCheck @('zip', $zip, $outerManifest, $Version, '--sha256', $hashList)
+    }
+}
+
+# ---- the delta (WP5 5d) --------------------------------------------------------------------------------------------------------------
+# After the whole two-line path above has been built and validated. There is NO exit in this section, on purpose: the line below, which removes $work (and the
+# BundleCheck built into it), must run whatever happens here. In report and attach a failure of the delta removes delta\, writes delta-status.txt and falls through
+# to it; the release is then what it was without a delta. In gate a failure is an error (a threshold "none" is not a failure). In off the section is skipped.
+$deltaFailed = $false
+if ($DeltaMode -ne 'off') {
+    if (Test-Path -LiteralPath $deltaStatus) { Remove-Item -LiteralPath $deltaStatus -Force }
+    if ($DeltaMode -eq 'gate') {
+        Invoke-DeltaSection
+    } else {
+        try {
+            Invoke-DeltaSection
+        } catch {
+            $deltaFailed = $true
+            $deltaReason = ($_.Exception.Message -replace '\s+', ' ')
+            if (Test-Path -LiteralPath $deltaDir) { Remove-Item -LiteralPath $deltaDir -Recurse -Force }
+            Write-Utf8File $deltaStatus ('delta=no' + [string][char]10 + "mode=$DeltaMode" + [string][char]10 + "reason=delta failed: $deltaReason" + [string][char]10)
+            Write-Warning "delta failed ($DeltaMode), the release is made without it: $deltaReason"
+        }
     }
 }
 
