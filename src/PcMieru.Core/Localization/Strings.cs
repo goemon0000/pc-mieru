@@ -97,10 +97,16 @@ public static class Strings
     public static Language DefaultFromCulture() => DefaultFromCulture(CultureInfo.CurrentUICulture);
 
     /// <summary>The same for a given culture (tests, and callers that hold their own).</summary>
-    public static Language DefaultFromCulture(CultureInfo culture)
+    public static Language DefaultFromCulture(CultureInfo culture) => DefaultFromCulture(culture, ProvidedSet);
+
+    /// <summary>
+    /// The same against a given set of available languages: the language <see cref="LanguageTags.FromCultureName"/> makes of the culture when the set has it, otherwise En (the default before
+    /// any translation shipped). A language is never taken from a near neighbour (zh-TW without zh-Hant is En, not zh-Hans). Used for the default only, so a saved choice is never looked at here.
+    /// </summary>
+    internal static Language DefaultFromCulture(CultureInfo culture, IReadOnlyCollection<Language> available)
     {
         var language = LanguageTags.FromCultureName(culture.Name.Length > 0 ? culture.Name : culture.TwoLetterISOLanguageName);
-        return IsProvided(language) ? language : Language.En;
+        return available.Contains(language) ? language : Language.En;
     }
 
     /// <summary>
