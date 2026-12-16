@@ -19,15 +19,18 @@ public class DefaultLanguageTests
     [InlineData("de-CH", "de")]
     [InlineData("es-ES", "es")]
     [InlineData("es-MX", "es")]
+    [InlineData("es-419", "es")]
     [InlineData("fr-CA", "fr")]
     [InlineData("ko-KR", "ko")]
     [InlineData("ru-RU", "ru")]
     [InlineData("pt-BR", "pt-BR")]
     [InlineData("pt-PT", "pt-BR")]
+    [InlineData("zh", "zh-Hans")]
     [InlineData("zh-CN", "zh-Hans")]
     [InlineData("zh-SG", "zh-Hans")]
     [InlineData("zh-Hans-CN", "zh-Hans")]
     [InlineData("zh-TW", "zh-Hant")]
+    [InlineData("zh-Hant", "zh-Hant")]
     [InlineData("zh-HK", "zh-Hant")]
     [InlineData("zh-MO", "zh-Hant")]
     [InlineData("zh-Hant-TW", "zh-Hant")]
@@ -43,9 +46,15 @@ public class DefaultLanguageTests
     [InlineData("ar-SA")]
     [InlineData("hi-IN")]
     [InlineData("")]
+    [InlineData("qps-ploc")]
     public void A_language_nobody_ships_gets_english(string cultureName)
     {
-        Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(cultureName), Everything));
+        // the name alone says En, also for the pseudo locale (ICU may not know it as a CultureInfo, so it is only tested as a string)
+        Assert.Equal(Language.En, LanguageTags.FromCultureName(cultureName));
+        if (!cultureName.StartsWith("qps", StringComparison.Ordinal))
+        {
+            Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(cultureName), Everything));
+        }
     }
 
     [Theory]

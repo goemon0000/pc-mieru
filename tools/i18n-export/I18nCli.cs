@@ -166,11 +166,14 @@ public static class I18nCli
             return Fail(error, $"{positional[2]} is larger than {MaxInputBytes / (1024 * 1024)} MB; the app would not read a translation file that big either.");
         }
 
-        // strict: a byte sequence that is not UTF-8 would otherwise become U+FFFD and be imported as if the translator had written it
+        // strict: a byte sequence that is not UTF-8 would otherwise become U+FFFD and be imported as if the translator had written it. ReadAllText is not used: it would honour a UTF-16 or UTF-32
+        // byte order mark and decode that leniently; like the app, only a UTF-8 mark is skipped and everything else must be UTF-8.
         string text;
         try
         {
-            text = File.ReadAllText(positional[2], new System.Text.UTF8Encoding(false, true));
+            var bytes = File.ReadAllBytes(positional[2]);
+            var start = bytes.AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }) ? 3 : 0;
+            text = new System.Text.UTF8Encoding(false, true).GetString(bytes, start, bytes.Length - start);
         }
         catch (System.Text.DecoderFallbackException)
         {

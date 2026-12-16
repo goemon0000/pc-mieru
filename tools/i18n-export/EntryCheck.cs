@@ -259,7 +259,7 @@ public static class EntryCheck
 
         if (surrogates.Length > 0)
         {
-            parts.Add((others.Length > 0 ? "It" : "the translation") + " contains an unpaired UTF-16 surrogate (" + string.Join(", ", surrogates) + "): half of a character whose other half is missing, so the character is broken. Retype or paste the character again.");
+            parts.Add((others.Length > 0 ? "It also" : "the translation") + " contains an unpaired UTF-16 surrogate (" + string.Join(", ", surrogates) + "): half of a character whose other half is missing, so the character is broken. Retype or paste the character again.");
         }
 
         return string.Join(" ", parts);
