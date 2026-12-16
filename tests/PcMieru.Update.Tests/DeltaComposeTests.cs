@@ -870,16 +870,96 @@ public class DeltaComposeTests
     }
 
     [Fact]
-    public void A_refusal_of_the_subset_extraction_is_broken_and_a_pass_is_a_pass()
+    public void A_pass_of_the_subset_extraction_is_a_pass()
     {
-        Assert.True(DeltaCompose.FromExtraction(BundleResult.Pass(3, 10)).Ok);
-        foreach (var fault in new[] { BundleFault.HashMismatch, BundleFault.FileSetMismatch, BundleFault.Link, BundleFault.ReadFailed, BundleFault.DeltaReleaseMismatch, BundleFault.NotZip })
+        var step = DeltaCompose.FromExtraction(BundleResult.Pass(3, 10));
+        Assert.True(step.Ok);
+        Assert.Equal(DeltaReason.None, step.Reason);
+    }
+
+    /// <summary>
+    /// The decision for every fault the bundle code can raise (I9). Everything is Broken (the delta's bytes are bad) except ReadFailed: it is raised from an IOException or an UnauthorizedAccessException
+    /// while reading, which is the disk and not the delta, so it is Transient and never remembered. None is not a refusal. A new BundleFault value has no entry here, so the test below fails until someone decides.
+    /// </summary>
+    private static readonly Dictionary<BundleFault, DeltaReason> ExtractionDecision = new()
+    {
+        [BundleFault.ReadFailed] = DeltaReason.Transient,
+        [BundleFault.EmptyName] = DeltaReason.Broken,
+        [BundleFault.Backslash] = DeltaReason.Broken,
+        [BundleFault.LeadingSlash] = DeltaReason.Broken,
+        [BundleFault.DriveName] = DeltaReason.Broken,
+        [BundleFault.Colon] = DeltaReason.Broken,
+        [BundleFault.EmptySegment] = DeltaReason.Broken,
+        [BundleFault.DotSegment] = DeltaReason.Broken,
+        [BundleFault.ControlCharacter] = DeltaReason.Broken,
+        [BundleFault.TrailingDotOrSpace] = DeltaReason.Broken,
+        [BundleFault.DeviceName] = DeltaReason.Broken,
+        [BundleFault.NotAllowed] = DeltaReason.Broken,
+        [BundleFault.ManifestSyntax] = DeltaReason.Broken,
+        [BundleFault.ManifestBom] = DeltaReason.Broken,
+        [BundleFault.DuplicateKey] = DeltaReason.Broken,
+        [BundleFault.ManifestMissingField] = DeltaReason.Broken,
+        [BundleFault.UnknownFormat] = DeltaReason.Broken,
+        [BundleFault.UnknownRid] = DeltaReason.Broken,
+        [BundleFault.UnknownGateProtocol] = DeltaReason.Broken,
+        [BundleFault.BadVersion] = DeltaReason.Broken,
+        [BundleFault.BadBuildId] = DeltaReason.Broken,
+        [BundleFault.BadFileEntry] = DeltaReason.Broken,
+        [BundleFault.BadHash] = DeltaReason.Broken,
+        [BundleFault.NegativeSize] = DeltaReason.Broken,
+        [BundleFault.DuplicatePath] = DeltaReason.Broken,
+        [BundleFault.NotZip] = DeltaReason.Broken,
+        [BundleFault.Zip64] = DeltaReason.Broken,
+        [BundleFault.ZipTooLarge] = DeltaReason.Broken,
+        [BundleFault.TotalTooLarge] = DeltaReason.Broken,
+        [BundleFault.TooManyFiles] = DeltaReason.Broken,
+        [BundleFault.ManifestTooLarge] = DeltaReason.Broken,
+        [BundleFault.OutsideRoot] = DeltaReason.Broken,
+        [BundleFault.WrongRoot] = DeltaReason.Broken,
+        [BundleFault.DirectoryNotAllowed] = DeltaReason.Broken,
+        [BundleFault.EmptyDirectory] = DeltaReason.Broken,
+        [BundleFault.Link] = DeltaReason.Broken,
+        [BundleFault.Encrypted] = DeltaReason.Broken,
+        [BundleFault.UnsupportedMethod] = DeltaReason.Broken,
+        [BundleFault.DuplicateName] = DeltaReason.Broken,
+        [BundleFault.FileDirectoryCollision] = DeltaReason.Broken,
+        [BundleFault.ZipAmbiguous] = DeltaReason.Broken,
+        [BundleFault.FloorMissing] = DeltaReason.Broken,
+        [BundleFault.InnerManifestMissing] = DeltaReason.Broken,
+        [BundleFault.FileSetMismatch] = DeltaReason.Broken,
+        [BundleFault.VersionMismatch] = DeltaReason.Broken,
+        [BundleFault.OuterInnerMismatch] = DeltaReason.Broken,
+        [BundleFault.InnerFilesMismatch] = DeltaReason.Broken,
+        [BundleFault.LengthMismatch] = DeltaReason.Broken,
+        [BundleFault.HashMismatch] = DeltaReason.Broken,
+        [BundleFault.GateFileChanged] = DeltaReason.Broken,
+        [BundleFault.DeltaUnknownKey] = DeltaReason.Broken,
+        [BundleFault.DeltaNotSorted] = DeltaReason.Broken,
+        [BundleFault.DeltaBadBases] = DeltaReason.Broken,
+        [BundleFault.DeltaBadFiles] = DeltaReason.Broken,
+        [BundleFault.DeltaReleaseMismatch] = DeltaReason.Broken,
+    };
+
+    [Fact]
+    public void Every_bundle_fault_has_a_decided_classification_for_a_refused_extraction()
+    {
+        var all = Enum.GetValues<BundleFault>().Where(f => f != BundleFault.None).ToList();
+        Assert.Equal(all.OrderBy(f => f).ToList(), ExtractionDecision.Keys.OrderBy(f => f).ToList());
+        foreach (var fault in all)
         {
             var step = DeltaCompose.FromExtraction(BundleResult.Refuse(fault, "why"));
             Assert.False(step.Ok);
-            Assert.Equal(DeltaReason.Broken, step.Reason);
+            Assert.True(ExtractionDecision[fault] == step.Reason, $"{fault}: expected {ExtractionDecision[fault]}, got {step.Reason}");
             Assert.Contains(fault.ToString(), step.Detail);
         }
+    }
+
+    [Fact]
+    public void A_read_failure_in_the_subset_extraction_is_transient_and_not_broken()
+    {
+        var step = DeltaCompose.FromExtraction(BundleResult.Refuse(BundleFault.ReadFailed, "disk"));
+        Assert.Equal(DeltaReason.Transient, step.Reason);
+        Assert.NotEqual(DeltaReason.Broken, step.Reason);
     }
 
     [Fact]

@@ -292,9 +292,11 @@ internal static class DeltaCompose
         };
     }
 
-    /// <summary>A refusal of the subset extraction (a container, descriptor or subset fault, or an entry whose length or hash is not the outer manifest's) is a fault of the delta's bytes: <see cref="DeltaReason.Broken"/>.</summary>
+    /// <summary>A refusal of the subset extraction is a fault of the delta's bytes (<see cref="DeltaReason.Broken"/>: a container, descriptor or subset fault, or an entry whose length or hash is not the outer manifest's), except <see cref="BundleFault.ReadFailed"/>: the bundle code raises that from an IOException or UnauthorizedAccessException while reading, which is the file system and not the delta (I9: <see cref="DeltaReason.Transient"/>, not remembered).</summary>
     public static DeltaStep FromExtraction(BundleResult result) =>
-        result.Ok ? DeltaStep.Pass : DeltaStep.Fail(DeltaReason.Broken, $"{result.Fault}: {result.Detail}");
+        result.Ok ? DeltaStep.Pass
+        : result.Fault == BundleFault.ReadFailed ? DeltaStep.Fail(DeltaReason.Transient, $"{result.Fault}: {result.Detail}")
+        : DeltaStep.Fail(DeltaReason.Broken, $"{result.Fault}: {result.Detail}");
 
     private static string Root(string folder) => Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
