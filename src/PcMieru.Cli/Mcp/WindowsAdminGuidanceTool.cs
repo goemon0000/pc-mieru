@@ -74,6 +74,8 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
         return ct => Task.FromResult<JsonNode?>(Project(category, chosen == Language.Ja, ct));
     }
 
+    // The guidance text exists in ja and en only; other languages receive en. The schema enum and the check above follow Strings.ProvidedLanguages, so once more languages are switched on
+    // they are accepted here and answered in English: `japanese` is false for all of them. Nothing here is translated.
     private JsonObject Project(string category, bool japanese, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

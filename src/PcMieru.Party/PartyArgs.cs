@@ -1,6 +1,6 @@
 namespace PcMieru.Party;
 
-/// <summary>The language of the window of Parts Life. Only the two the product ships.</summary>
+/// <summary>The language of the window of Parts Life: the two its own text exists in (see <see cref="PartyArgs.ForLanguage"/> for the other languages).</summary>
 internal enum PartyLanguage
 {
     Ja,
@@ -8,7 +8,7 @@ internal enum PartyLanguage
 }
 
 /// <summary>What the command line of PCMieru.Party.exe asked for.</summary>
-/// <param name="Language">From <c>--lang ja|en</c>; null = follow the UI language of the OS.</param>
+/// <param name="Language">From <c>--lang</c> (any language <see cref="PcMieru.Core.Strings.CheckSelectable"/> lets through); null = follow the UI language of the OS.</param>
 /// <param name="Smoke">
 /// <c>--smoke</c>: unattended. Every message goes to stderr instead of a box nobody can click, the window closes by itself after a short while,
 /// "party smoke ok" is written to stdout and the exit code is 0.
@@ -46,11 +46,17 @@ internal enum PartyImportPreview
 }
 
 /// <summary>
-/// Command line of PCMieru.Party.exe. Parsed by hand like the one of PCMieru.exe (src/PcMieru.Gui/Program.cs): <c>--lang</c> takes ja or en, an argument nobody knows is refused,
+/// Command line of PCMieru.Party.exe. Parsed by hand like the one of PCMieru.exe (src/PcMieru.Gui/Program.cs): <c>--lang</c> takes what <see cref="PcMieru.Core.Strings.CheckSelectable"/> accepts (today ja or en), an argument nobody knows is refused,
 /// so a typo is never silently ignored. Pure string work: nothing here touches the file system, a window or a handle.
 /// </summary>
 internal static class PartyArgs
 {
+    /// <summary>
+    /// The window of Parts Life has its text in Japanese and English only (<see cref="PartyLanguage"/>): Japanese gets Japanese, every other language that <c>--lang</c> accepts gets English,
+    /// the same rule as the text of <c>get_windows_admin_guidance</c>. Whether a language may be named at all is decided by <see cref="PcMieru.Core.Strings.CheckSelectable"/>, not here.
+    /// </summary>
+    internal static PartyLanguage ForLanguage(PcMieru.Core.Language language) => language == PcMieru.Core.Language.Ja ? PartyLanguage.Ja : PartyLanguage.En;
+
     public static bool TryParse(string[] args, out PartyOptions options, out string problem)
     {
         PartyLanguage? language = null;
@@ -68,18 +74,15 @@ internal static class PartyArgs
             switch (args[i])
             {
                 case "--lang":
-                    language = (i + 1 < args.Length ? args[++i] : null)?.ToLowerInvariant() switch
+                    // The same check as the command lines of pcmi and PCMieru.exe (PcMieru.Core.Strings.CheckSelectable), so the same words are accepted and refused for the same reasons; the pseudo-locale is not
+                    // a language of this window (it has no table to pseudo-localize), so it is refused like an unknown word.
+                    if (PcMieru.Core.Strings.CheckSelectable(i + 1 < args.Length ? args[++i] : null, allowPseudo: false, out var chosen) is { } languageProblem)
                     {
-                        "ja" => PartyLanguage.Ja,
-                        "en" => PartyLanguage.En,
-                        _ => null,
-                    };
-                    if (language is null)
-                    {
-                        problem = "--lang must be ja or en";
+                        problem = "--lang " + languageProblem;
                         return false;
                     }
 
+                    language = ForLanguage(chosen);
                     break;
                 case "--smoke":
                     smoke = true;
