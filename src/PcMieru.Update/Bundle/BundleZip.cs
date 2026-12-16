@@ -115,6 +115,95 @@ public static class BundleZip
     }
 
     /// <summary>
+    /// The delta counterpart of <see cref="Extract"/> (WP5 design 3.2 step 5): <paramref name="zip"/> is the delta zip (<c>PCMieru-X.Y.Z-win-x64.app.zip</c>), the same
+    /// container as the full zip (the same root folder, the same per-entry rules, the same hand reader, so every T6 attack is refused here as it is there), and
+    /// <paramref name="wanted"/> is the file list of the descriptor. It judges the zip in full with <see cref="BundleChecker.CheckSubset"/> (the entries ARE the list;
+    /// the inner manifest is the outer manifest's; each entry has the outer manifest's length and hash; the floor is not asked, see there) and, only when that passes,
+    /// writes every entry through <paramref name="create"/>, counting and hashing the bytes that really come out, against the OUTER manifest, as <see cref="Extract"/> does.
+    /// <paramref name="create"/> is the caller's (the delta path's own: it normalises the target and refuses a path that leaves its folder); an error of the destination is
+    /// not caught here, a read error of the ZIP is <see cref="BundleFault.ReadFailed"/>. A few lines of Extract are repeated on purpose (its body is not touched).
+    /// </summary>
+    public static BundleResult ExtractSubset(
+        Stream zip,
+        string expectedVersion,
+        BundleManifest outer,
+        IReadOnlyCollection<string> wanted,
+        Limits limits,
+        Func<string, Stream> create)
+    {
+        ArgumentNullException.ThrowIfNull(outer);
+        ArgumentNullException.ThrowIfNull(wanted);
+        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(create);
+
+        var refusal = Prepare(zip, expectedVersion, limits, out var entries);
+        if (refusal is not null)
+        {
+            return refusal.Value;
+        }
+
+        var judged = BundleChecker.CheckSubset(entries, expectedVersion, outer, wanted, limits);
+        if (!judged.Ok)
+        {
+            return judged;
+        }
+
+        var expectedByPath = outer.Files.ToDictionary(f => f.Path, StringComparer.Ordinal);
+        long total = 0;
+        foreach (var entry in entries.OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            var expected = expectedByPath[entry.Name];
+            using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            long written = 0;
+
+            // The destination is opened before the source is read, so that an error of the destination is raised as itself, not as a read error.
+            using var destination = create(entry.Name);
+            try
+            {
+                using var source = entry.Open();
+                var chunk = new byte[80 * 1024];
+                while (true)
+                {
+                    var want = (int)Math.Min(chunk.Length, expected.Bytes - written + 1);
+                    var read = source.Read(chunk, 0, want);
+                    if (read <= 0)
+                    {
+                        break;
+                    }
+
+                    written += read;
+                    if (written > expected.Bytes)
+                    {
+                        return BundleResult.Refuse(BundleFault.LengthMismatch, $"'{entry.Name}': more than the {expected.Bytes} bytes of the manifest were read");
+                    }
+
+                    hash.AppendData(chunk, 0, read);
+                    destination.Write(chunk, 0, read);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ObjectDisposedException)
+            {
+                return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}");
+            }
+
+            if (written != expected.Bytes)
+            {
+                return BundleResult.Refuse(BundleFault.LengthMismatch, $"'{entry.Name}': {written} bytes were read, the manifest says {expected.Bytes}");
+            }
+
+            if (!string.Equals(Convert.ToHexStringLower(hash.GetHashAndReset()), expected.Sha256, StringComparison.Ordinal))
+            {
+                return BundleResult.Refuse(BundleFault.HashMismatch, $"'{entry.Name}': the SHA-256 is not the manifest's");
+            }
+
+            destination.Flush();
+            total += written;
+        }
+
+        return BundleResult.Pass(entries.Count, total);
+    }
+
+    /// <summary>
     /// The part of the judgement that comes before the file checks: the version asked for, the zip size, the central directory, every entry, the library's view.
     /// Returns the refusal, or null and the entries (the files of the bundle, each with a way to read its bytes).
     /// </summary>
