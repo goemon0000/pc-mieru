@@ -1305,7 +1305,7 @@
     "gui.hw.share.error": { "t": "모델 번호 목록을 생성할 수 없었습니다: {error}", "src": "a2d3b8ef8470a586" },
     "gui.hw.share.failed": { "t": "복사할 수 없었습니다(클립보드 사용 중).", "src": "a570faf53389f3d5" },
     "gui.hw.share.json": { "t": "복사되는 내용(모델 번호만)", "src": "c3afc8a2d420f3a4" },
-    "gui.hw.share.lead": { "t": "웹 사이트의 전력 및 호환성 도구에 붙여넣을 모델 번호 목록입니다. 아래 내용이 그대로 복사됩니다.", "src": "25a192f1ce318e59" },
+    "gui.hw.share.lead": { "t": "웹 사이트의 전력 및 호환성 도구에 붙여넣을 모델 번호만 담은 목록입니다. 아래 내용이 그대로 복사됩니다.", "src": "25a192f1ce318e59" },
     "gui.hw.share.note": { "t": "일련 번호, MAC 주소, PC 이름 등은 포함하지 않습니다.", "src": "e77f39d05db457e3" },
     "gui.hw.share.tip": { "t": "부품의 모델 번호만 목록으로 만듭니다. 내용을 확인한 후 복사할 수 있습니다. 일련 번호, MAC 주소, PC 이름 등은 포함하지 않습니다.", "src": "8142c93fd5661fe5" },
     "gui.hw.src": { "t": "출처: {source}", "src": "9f9d70c6e9c02550" },

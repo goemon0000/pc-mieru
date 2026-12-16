@@ -326,7 +326,7 @@
     "cli.help.hw": { "t": "Información de los componentes del PC (categoría opcional, --details incluye los datos detallados)", "src": "1f35e2952aa3f7da" },
     "cli.help.kill": { "t": "Finalizar un proceso (se rechazan los protegidos)", "src": "4a5a16fd14a3730c" },
     "cli.help.mcp": { "t": "Servidor MCP por stdio (solo lectura). --no-redact solo se admite al iniciar", "src": "473e633cecb622d0" },
-    "cli.help.parts": { "t": "Modelos (--share) o código de configuración (--code), sin números de serie, direcciones MAC ni nombre del PC", "src": "98bf129562d699a0" },
+    "cli.help.parts": { "t": "Solo modelos (--share) o código de configuración (--code), sin números de serie, direcciones MAC ni nombre del PC", "src": "98bf129562d699a0" },
     "cli.help.perf": { "t": "Valores actuales y observaciones de todo el PC", "src": "cf68ed51e96ce002" },
     "cli.help.priority": { "t": "Cambiar la prioridad (sin opción de tiempo real)", "src": "69a1b2747457b9d1" },
     "cli.help.proc": { "t": "Detalles de un proceso (ruta, firma y línea de comandos)", "src": "f781e9598ef1483e" },
