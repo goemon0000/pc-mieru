@@ -305,4 +305,36 @@ public class ValidateTests
         Assert.True(share < MaxUntranslatedShare,
             $"{tag}.json: {same.Count} of {report.Entries} entries ({share:P1}) are the English text; the limit is {MaxUntranslatedShare:P0}. For example: {string.Join(", ", same.Take(8))}");
     }
+
+    /// <summary>
+    /// Entries whose translation may have a different number of line feeds than the English, as "tag|key" with a reason. Empty: every shipped entry keeps the line structure of its English.
+    /// (The validator only warns on fewer line feeds and does not look at more; this test is the gate for both.)
+    /// </summary>
+    private static readonly HashSet<string> LineFeedCountMayDiffer = new(StringComparer.Ordinal);
+
+    private static int LineFeeds(string text) => text.Count(c => c == '\n');
+
+    [Theory]
+    [MemberData(nameof(ShippedTags))]
+    public void A_shipped_translation_has_as_many_line_feeds_as_its_english(string tag)
+    {
+        var (real, file, _) = ReadShipped(tag);
+        Assert.True(file.Entries.Any(), $"{tag}.json has no entries");
+        var differing = new List<string>();
+        foreach (var entry in file.Entries)
+        {
+            // EnglishOf gives the English of the same plural category (or of "other" where the English has no such form of its own).
+            if (entry.Damaged || entry.Text is null || real.EnglishOf(entry.Key) is not { } english || LineFeedCountMayDiffer.Contains(tag + "|" + entry.Key))
+            {
+                continue;
+            }
+
+            if (LineFeeds(entry.Text) != LineFeeds(english))
+            {
+                differing.Add($"{entry.Key} (english {LineFeeds(english)}, {tag} {LineFeeds(entry.Text)})");
+            }
+        }
+
+        Assert.True(differing.Count == 0, $"{tag}.json: {differing.Count} entries have a different number of line feeds than the English: {string.Join("; ", differing.Take(10))}");
+    }
 }

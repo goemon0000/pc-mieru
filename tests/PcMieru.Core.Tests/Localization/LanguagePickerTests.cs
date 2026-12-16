@@ -134,4 +134,24 @@ public class LanguagePickerTests
             Assert.Equal(Language.Qps, pseudo);
         }
     }
+
+    [Fact]
+    public void A_language_that_exists_but_is_not_in_the_set_in_force_is_refused_as_not_available_yet()
+    {
+        using (Strings.UseProvided([Language.Fr]))
+        {
+            Assert.Equal([Language.Fr], Strings.ProvidedLanguages);
+            Assert.Null(Strings.CheckSelectable("fr", allowPseudo: false, out _));
+            // Ja and De both exist; neither is in the set now, so both get the "not available yet" reason (which names what is provided), not "must be ...".
+            var ja = Strings.CheckSelectable("ja", allowPseudo: false, out var parsedJa);
+            var de = Strings.CheckSelectable("de", allowPseudo: true, out var parsedDe);
+            Assert.NotNull(ja);
+            Assert.NotNull(de);
+            Assert.Contains("is not available yet", ja, StringComparison.Ordinal);
+            Assert.Contains("is not available yet", de, StringComparison.Ordinal);
+            Assert.DoesNotContain("must be", de, StringComparison.Ordinal);
+            Assert.Equal(Language.Ja, parsedJa);
+            Assert.Equal(Language.De, parsedDe);
+        }
+    }
 }
