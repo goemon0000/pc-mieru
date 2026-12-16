@@ -63,6 +63,58 @@ public class SettingsLanguageBoxTests
         });
     }
 
+    [Fact]
+    public void Showing_a_language_the_list_does_not_offer_and_picking_its_entry_again_leave_gui_ini_byte_for_byte_as_it_was()
+    {
+        // The earlier test looks at memory; this one looks at the file, which is what "nothing is written back" is about. The settings are file backed, so a write would show.
+        var folder = Path.Combine(Path.GetTempPath(), "pcm-lang-box-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var path = Path.Combine(folder, "gui.ini");
+            File.WriteAllText(path, "language=qps-ploc\ninterval=1000\n");
+            var before = File.ReadAllBytes(path);
+
+            Ui.Run(_ =>
+            {
+                var locale = Harness.Locale(Language.Qps);
+                var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+                var pump = new SnapshotPump(services);
+                var theme = new ThemeService(ThemeMode.Light);
+                var settings = GuiSettings.Load(path);
+                Assert.Equal(Language.Qps, settings.Language);
+                var form = new MainForm(new GuiContext(services, pump, theme, settings));
+                using (new Cleanup(form, theme, pump, services, locale))
+                {
+                    form.Show();
+                    Assert.True(form.ShowPage("settings"));
+                    var page = Assert.IsType<SettingsPage>(form.CurrentPage);
+                    Assert.Equal("qps-ploc", page.LanguageBox.Text);
+
+                    // the page shown again, the box emptied and the extra entry chosen like a click (on the first version of the guard that sent index 2, a different language, to SetLanguage), the page refilled
+                    Assert.True(form.ShowPage("settings"));
+                    page.LanguageBox.SelectedIndex = -1;
+                    page.LanguageBox.SelectedIndex = 2;
+                    page.ApplyLanguage();
+
+                    Assert.Equal("qps-ploc", page.LanguageBox.Text);
+                    Assert.Equal(Language.Qps, Strings.Current);
+                    Assert.Equal(Language.Qps, settings.Language);
+                    Assert.Equal(before, File.ReadAllBytes(path));
+
+                    // control: a real choice does reach the file, so the comparison above could have failed
+                    page.LanguageBox.SelectedIndex = 1;
+                    Assert.NotEqual(before, File.ReadAllBytes(path));
+                    Assert.Contains("language=en", File.ReadAllText(path), StringComparison.OrdinalIgnoreCase);
+                }
+            });
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(Language.Ja, 0)]
     [InlineData(Language.En, 1)]

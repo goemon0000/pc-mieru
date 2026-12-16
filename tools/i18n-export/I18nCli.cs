@@ -113,7 +113,7 @@ public static class I18nCli
         var json = Exporter.Export(catalog, language, file, flags.Contains("--todo"));
         if (options.TryGetValue("--out", out var target))
         {
-            if (RefusalOfDeviceName(target) is { } device)
+            if (OutTarget.DeviceRefusal(target) is { } device)
             {
                 return Fail(error, device);
             }
@@ -124,7 +124,7 @@ public static class I18nCli
                 return Fail(error, $"--out points at {PathOf(directory, language)}, the translation file itself; give another file name.");
             }
 
-            if (RefusalOfOut(target, directory) is { } refusal)
+            if (OutTarget.Refusal(target, directory) is { } refusal)
             {
                 return Fail(error, refusal);
             }
@@ -137,75 +137,6 @@ public static class I18nCli
         }
 
         return 0;
-    }
-
-    /// <summary>The names Windows treats as devices, with or without an extension ("NUL", "con.json"): a write to them goes to the device (or fails) instead of making a file.</summary>
-    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    };
-
-    /// <summary>
-    /// Why <c>export --out</c> may not write to <paramref name="target"/>, or null. The export is a work order and must never land on a translation: not on the <c>&lt;tag&gt;.json</c> of ANY
-    /// language in the i18n folder (a file of another language would be replaced by the order and its translations lost), and not on any existing file that holds an <c>entries</c> object
-    /// (a translation file kept elsewhere, or an answer waiting to be imported; the work order itself has <c>entries</c> as a list, so running the export again over its own output is fine).
-    /// A reserved Windows device name ("NUL", "COM1") is no file at all.
-    /// </summary>
-    /// <summary>Looked at before the path is resolved: Path.GetFullPath turns "NUL" into the device path, which has no folder to compare.</summary>
-    private static string? RefusalOfDeviceName(string target)
-    {
-        if (OperatingSystem.IsWindows() && ReservedDeviceNames.Contains(Path.GetFileName(target.TrimEnd(' ')).Split('.')[0].TrimEnd(' ')))
-        {
-            return $"--out '{target}' is a reserved Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9), not a file; give a file name such as todo.json. "
-                + $"(--out '{target}' は Windows の予約済みの装置名で、ファイルではありません。todo.json のようなファイル名を指定してください。)";
-        }
-
-        return null;
-    }
-
-    private static string? RefusalOfOut(string target, string directory)
-    {
-        var full = Path.GetFullPath(target);
-        var name = Path.GetFileName(full);
-        var folder = Path.GetDirectoryName(full) ?? string.Empty;
-        var sameFolder = string.Equals(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
-        if (sameFolder && string.Equals(Path.GetExtension(name), ".json", StringComparison.OrdinalIgnoreCase) && LanguageTags.TryParse(Path.GetFileNameWithoutExtension(name), out _))
-        {
-            return $"--out points at {full}, the translation file of another language in the i18n folder; give a file name outside it. "
-                + $"(--out は i18n フォルダーの別の言語の翻訳ファイル {full} を指しています。フォルダーの外のファイル名を指定してください。)";
-        }
-
-        if (File.Exists(full) && HoldsEntriesObject(full))
-        {
-            return $"--out points at {full}, which already holds translations (an 'entries' object); the export would replace them. Give another file name. "
-                + $"(--out の {full} には翻訳（entries オブジェクト）が入っています。書き出すと失われるので、別のファイル名を指定してください。)";
-        }
-
-        return null;
-    }
-
-    private static bool HoldsEntriesObject(string path)
-    {
-        try
-        {
-            if (new FileInfo(path).Length > MaxInputBytes)
-            {
-                return false;
-            }
-
-            var bytes = File.ReadAllBytes(path);
-            var skip = bytes.AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }) ? 3 : 0;
-            using var document = System.Text.Json.JsonDocument.Parse(bytes.AsMemory(skip), new System.Text.Json.JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
-            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                && document.RootElement.TryGetProperty("entries", out var entries) && entries.ValueKind == System.Text.Json.JsonValueKind.Object;
-        }
-        catch (Exception e) when (e is System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
-        {
-            // Not JSON or not readable: nothing in it is a translation the export could destroy (and a file that cannot be opened cannot be written either, which the write reports).
-            return false;
-        }
     }
 
     private static int RunImport(List<string> positional, Dictionary<string, string> options, HashSet<string> flags, SourceCatalog catalog, TextWriter output, TextWriter error)
