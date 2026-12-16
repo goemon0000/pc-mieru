@@ -233,13 +233,7 @@ public class ValidateTests
     }
 
     /// <summary>Languages whose shipped file must be a COMPLETE draft: every slot of the source has a usable translation and nothing else is in the file.</summary>
-    private static readonly string[] MustBeComplete = ["de", "fr", "zh-Hans", "zh-Hant", "ko", "ru"];
-
-    /// <summary>
-    /// Languages whose draft is finished in its own branch and not merged here yet: until then the file may still be an empty skeleton, afterwards it has to be complete like the rest.
-    /// TODO: empty this list when area/i18n-090-es and area/i18n-090-pt-BR are merged (the checks below then require them to be complete).
-    /// </summary>
-    private static readonly string[] PendingMerge = ["es", "pt-BR"];
+    private static readonly string[] MustBeComplete = ["de", "fr", "zh-Hans", "zh-Hant", "ko", "ru", "es", "pt-BR"];
 
     /// <summary>A complete file whose text equals the English for this share of its entries or more is a copy of the English, not a translation (the real files are at 4 to 6 percent: units, names, "OK").</summary>
     private const double MaxUntranslatedShare = 0.15;
@@ -280,25 +274,20 @@ public class ValidateTests
         var folder = I18nCli.Locate();
         Assert.NotNull(folder);
         var onDisk = Directory.GetFiles(folder, "*.json").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal).ToArray();
-        var listed = MustBeComplete.Concat(PendingMerge).Order(StringComparer.Ordinal).ToArray();
+        var listed = MustBeComplete.Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(onDisk, listed);
         Assert.Equal(listed, AllTags.Order(StringComparer.Ordinal).ToArray());
     }
 
     [Theory]
     [MemberData(nameof(ShippedTags))]
-    public void A_shipped_file_is_complete_where_it_must_be_and_whole_or_empty_where_it_is_pending(string tag)
+    public void A_shipped_file_is_complete(string tag)
     {
         var (real, _, report) = ReadShipped(tag);
         Assert.True(LanguageTags.TryParse(tag, out var language));
         var sourceKeys = real.Slots(language).Count;
         Assert.True(sourceKeys > 0, "the source has no keys");
         Assert.Equal(sourceKeys, report.Total);
-
-        if (PendingMerge.Contains(tag) && report.Entries == 0)
-        {
-            return;
-        }
 
         // A draft is a whole draft: every slot translated and nothing else in the file, so its entry count is the source key count of the language.
         Assert.True(report.Entries == sourceKeys && report.Translated == sourceKeys,
@@ -310,12 +299,7 @@ public class ValidateTests
     public void A_complete_shipped_file_is_not_mostly_the_english_text(string tag)
     {
         var (real, file, report) = ReadShipped(tag);
-        if (report.Entries == 0)
-        {
-            Assert.Contains(tag, PendingMerge);
-            return;
-        }
-
+        Assert.True(report.Entries > 0, $"{tag}.json has no entries");
         var same = file.Entries.Where(e => !e.Damaged && e.Text is not null && string.Equals(e.Text, real.EnglishOf(e.Key), StringComparison.Ordinal)).Select(e => e.Key).ToList();
         var share = (double)same.Count / report.Entries;
         Assert.True(share < MaxUntranslatedShare,

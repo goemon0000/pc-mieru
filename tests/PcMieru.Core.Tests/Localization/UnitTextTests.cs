@@ -67,9 +67,6 @@ public class UnitTextTests
         [Language.PtBr] = "dd/MM/yyyy HH:mm:ss",
     };
 
-    // TODO: empty this when area/i18n-090-es and -pt-BR are merged: until then those two shipped files are skeletons and show the English pattern.
-    private static readonly Language[] PatternPendingMerge = [Language.Es, Language.PtBr];
-
     private static readonly string[] DateTokens = ["yyyy", "MM", "dd"];
     private static readonly string[] TimeTokens = ["HH", "mm", "ss"];
 
@@ -127,12 +124,11 @@ public class UnitTextTests
             }
         }
 
-        // The pins: the pattern of core.fmt.dateTime of each language. A language that is a skeleton until its branch is merged may still show the English one.
+        // The pins: the pattern of core.fmt.dateTime of each language.
         foreach (var (language, expected) in ExpectedDateTime)
         {
             var actual = PatternOf("core.fmt.dateTime", language);
-            var allowed = PatternPendingMerge.Contains(language) ? new[] { expected, "yyyy-MM-dd HH:mm:ss" } : [expected];
-            Assert.True(allowed.Contains(actual, StringComparer.Ordinal), $"{language}: '{actual}' is not the pinned '{expected}'");
+            Assert.True(string.Equals(actual, expected, StringComparison.Ordinal), $"{language}: '{actual}' is not the pinned '{expected}'");
         }
     }
 
