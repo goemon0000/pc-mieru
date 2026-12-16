@@ -356,10 +356,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
         var dir = Scratch.NewFolder("pub-delta-broken");
         try
         {
-            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("
-", "
-", StringComparison.Ordinal).Split('
-');
+            var lines = File.ReadAllText(Path.Combine(Run.RepoRootPath(), "tools", "publish.ps1")).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
             var text = new StringBuilder();
             foreach (var name in new[] { "Write-Step", "Write-Utf8File", "Read-DeltaBase", "Invoke-DeltaSection" })
             {
@@ -367,9 +364,7 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
                 Assert.True(start >= 0, "function " + name + " is not in publish.ps1");
                 var stop = lines[start].TrimEnd().EndsWith('}') ? start : Array.FindIndex(lines, start, l => l == "}");
                 Assert.True(stop >= start, "the end of function " + name);
-                text.Append(string.Join("
-", lines[start..(stop + 1)])).Append("
-");
+                text.Append(string.Join("\n", lines[start..(stop + 1)])).Append('\n');
             }
 
             // The delta section of the script as it is (from its first statement to the removal of $work), run with the variables the script would have in report mode.
@@ -392,21 +387,12 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
                 $deltaDir = Join-Path $dir 'delta'
                 $deltaStatus = Join-Path $dir 'delta-status.txt'
                 [IO.File]::WriteAllText($deltaStatus, 'delta=yes' + [string][char]10)
-                """.Replace("
-", "
-", StringComparison.Ordinal);
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
             var after = """
                 Write-Output ('RESULT work-removed=' + (-not (Test-Path -LiteralPath $work)))
                 Write-Output ('RESULT status-ok=' + (Test-Path -LiteralPath $deltaStatus))
-                """.Replace("
-", "
-", StringComparison.Ordinal);
-            File.WriteAllText(script, (text + body + "
-" + string.Join("
-", tail) + "
-" + after).Replace("
-", "
-", StringComparison.Ordinal), new UTF8Encoding(false));
+                """.Replace("\r\n", "\n", StringComparison.Ordinal);
+            File.WriteAllText(script, (text + body + "\n" + string.Join("\n", tail) + "\n" + after).Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false));
 
             var info = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\" \"{dir}\"");
             var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(120));
@@ -416,12 +402,9 @@ public sealed class PublishDeltaScriptTests : IClassFixture<PublishDeltaScriptTe
 
             // The old status (delta=yes) was replaced, not kept: the file says the delta was not made, in which mode and why, and ends on one line feed.
             var status = Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(dir, "delta-status.txt")));
-            Assert.StartsWith("delta=no
-mode=report
-reason=delta failed: ", status, StringComparison.Ordinal);
-            Assert.EndsWith("
-", status, StringComparison.Ordinal);
-            Assert.DoesNotContain("", status, StringComparison.Ordinal);
+            Assert.StartsWith("delta=no\nmode=report\nreason=delta failed: ", status, StringComparison.Ordinal);
+            Assert.EndsWith("\n", status, StringComparison.Ordinal);
+            Assert.DoesNotContain("\r", status, StringComparison.Ordinal);
             Assert.False(Directory.Exists(Path.Combine(dir, "delta")));
         }
         finally
