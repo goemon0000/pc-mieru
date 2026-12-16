@@ -1410,7 +1410,7 @@
     "gui.op.result": { "t": "{target}: {result}", "src": "fec9afa7d8aedc06" },
     "gui.op.result.detail": { "t": "{target}: {result}({message})", "src": "2f6a694e89e18e8e" },
     "gui.overview.card.cpu": { "t": "CPU", "src": "db9a4c7d4c195ebf" },
-    "gui.overview.card.disk": { "t": "디스크 활성 시간", "src": "24c36879cbe9f5bf" },
+    "gui.overview.card.disk": { "t": "디스크 활동", "src": "24c36879cbe9f5bf" },
     "gui.overview.card.gpu": { "t": "GPU", "src": "ea49523d744c40bc" },
     "gui.overview.card.memory": { "t": "메모리", "src": "c3963aedaac6c83c" },
     "gui.overview.card.network": { "t": "네트워크(송수신 합계)", "src": "e8b82271ff968f95" },
