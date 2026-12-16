@@ -166,7 +166,18 @@ public static class I18nCli
             return Fail(error, $"{positional[2]} is larger than {MaxInputBytes / (1024 * 1024)} MB; the app would not read a translation file that big either.");
         }
 
-        if (!Importer.TryParse(File.ReadAllText(positional[2], System.Text.Encoding.UTF8), out var incoming, out message))
+        // strict: a byte sequence that is not UTF-8 would otherwise become U+FFFD and be imported as if the translator had written it
+        string text;
+        try
+        {
+            text = File.ReadAllText(positional[2], new System.Text.UTF8Encoding(false, true));
+        }
+        catch (System.Text.DecoderFallbackException)
+        {
+            return Fail(error, $"{positional[2]} is not valid UTF-8 (save the file as UTF-8 and import it again).");
+        }
+
+        if (!Importer.TryParse(text, out var incoming, out message))
         {
             return Fail(error, message);
         }

@@ -366,6 +366,25 @@ public class ReviewRound2Tests
     }
 
     [Fact]
+    public void An_unpaired_surrogate_is_named_as_a_broken_character_not_as_an_invisible_one()
+    {
+        var lone = Assert.Single(Eval(Plain, "Hallo" + (char)0xD83D), f => f.Code == "control");
+        Assert.Contains("unpaired UTF-16 surrogate (U+D83D)", lone.Message, StringComparison.Ordinal);
+        Assert.Contains("broken", lone.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("invisible", lone.Message, StringComparison.Ordinal);
+
+        // next to a real invisible character, each is described as what it is
+        var both = Assert.Single(Eval(Plain, "Hallo" + Cp(0x200B) + (char)0xDC00), f => f.Code == "control");
+        Assert.Contains("U+200B", both.Message, StringComparison.Ordinal);
+        Assert.Contains("invisible", both.Message, StringComparison.Ordinal);
+        Assert.Contains("unpaired UTF-16 surrogate (U+DC00)", both.Message, StringComparison.Ordinal);
+
+        // a plain invisible character keeps its own wording
+        var zero = Assert.Single(Eval(Plain, "Hallo" + Cp(0x200B)), f => f.Code == "control");
+        Assert.DoesNotContain("surrogate", zero.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_hidden_character_after_an_emoji_is_still_found_and_the_emoji_itself_is_fine()
     {
         // surrogate pairs are one character each: a pair, a joined family, a flag, a variation selector and a joiner are all allowed
