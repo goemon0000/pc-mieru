@@ -679,7 +679,7 @@ internal sealed class UpdateController : IDisposable
         }
     }
 
-    private void OnStageProgress(CancellationTokenSource source, StageProgress report)
+    private void OnStageProgress(CancellationTokenSource source, StageProgress report, bool sawDelta)
     {
         if (_disposed || !ReferenceEquals(_checking, source))
         {
@@ -688,8 +688,9 @@ internal sealed class UpdateController : IDisposable
 
         var phase = report.Phase == StagePhase.Verifying ? UpdatePhase.Verifying : UpdatePhase.Downloading;
 
-        // A run that has reported the delta and then reports the full package has fallen back: the stage starts over from the full zip (WP5 3.4). A fallback stays said until the run ends.
-        _sawDelta |= report.Source == StageSource.Delta;
+        // A run that has reported the delta and then reports the full package has fallen back: the stage starts over from the full zip (WP5 3.4). A fallback stays said until the run ends. The reporter saw every
+        // report, also the ones it replaced before this thread was free, so a delta that was never delivered still counts (sawDelta).
+        _sawDelta |= sawDelta;
         var fellBack = _sawDelta && report.Source == StageSource.Full;
         var sentenceChanges = phase != _runPhase || report.Source != _source || fellBack != _fellBack;
         _runPhase = phase;
@@ -723,6 +724,7 @@ internal sealed class UpdateController : IDisposable
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
         private readonly object _gate = new();
         private StageProgress _latest;
+        private bool _sawDelta; // a delta report came in, whether or not it was the one delivered (the next report replaces it before this thread may have seen it)
         private int _queued;
         private bool _closed;
 
@@ -736,6 +738,7 @@ internal sealed class UpdateController : IDisposable
                 }
 
                 _latest = value;
+                _sawDelta |= value.Source == StageSource.Delta;
             }
 
             if (_context is null)
@@ -761,6 +764,7 @@ internal sealed class UpdateController : IDisposable
         private void Deliver()
         {
             StageProgress value;
+            bool sawDelta;
             lock (_gate)
             {
                 Interlocked.Exchange(ref _queued, 0);
@@ -770,9 +774,10 @@ internal sealed class UpdateController : IDisposable
                 }
 
                 value = _latest;
+                sawDelta = _sawDelta;
             }
 
-            owner.OnStageProgress(source, value);
+            owner.OnStageProgress(source, value, sawDelta);
         }
     }
 

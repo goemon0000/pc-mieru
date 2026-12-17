@@ -93,9 +93,9 @@ internal static class UpdateStrings
         // The row "last time the update was prepared" (UpdateText.LastStageText): shown only when the last stage was made from the delta, or from the full package although the delta path was on. One reason per name
         // in StageDiagnostics.SkipReasons (a test keeps them in step). The detail the code keeps of an internal problem is for the log and is never shown here.
         new("gui.update.laststage.label", "前回の準備", "Last download"),
-        new("gui.update.laststage.delta", "差分（{size} MB）", "changes only ({size} MB)"),
-        new("gui.update.laststage.full", "全体。差分を使わなかった理由: {reason}", "full package. Changes-only was not used: {reason}"),
-        new("gui.update.laststage.reason.none", "この版には差分が用意されていない", "this version has no changes-only update"),
+        new("gui.update.laststage.delta", "差分（{size} MB）", "changes-only update ({size} MB)"),
+        new("gui.update.laststage.full", "全体。差分を使わなかった理由: {reason}", "full package. The changes-only update was not used: {reason}"),
+        new("gui.update.laststage.reason.none", "この版では使える差分が見つからなかった", "no usable changes-only update was found for this version"),
         new("gui.update.laststage.reason.notapplicable", "入っているファイルが前の版と違う", "the installed files differ from the previous version"),
         new("gui.update.laststage.reason.broken", "差分のファイルが壊れていた", "the changes-only file was damaged"),
         new("gui.update.laststage.reason.transient", "差分の準備中にファイルや回線が使えなかった", "a file or the connection could not be used while preparing the changes-only update"),
@@ -206,12 +206,12 @@ internal static class UpdateStrings
             "Downloading only the files this update changes (about {size} MB)…"),
         new(
             "gui.update.state.deltacopying",
-            "変わっていないファイルを今の版から写して確かめています…",
-            "Copying and checking the unchanged files from the installed version…"),
+            "差分を確かめ、変わっていないファイルを今の版から写しています…",
+            "Checking the changes-only download and copying the unchanged files from the installed version…"),
         new(
             "gui.update.state.deltafallback",
             "差分の更新が使えなかったため、全体（約 {size} MB）をダウンロードしています。",
-            "The small update could not be used, so the full package (about {size} MB) is being downloaded."),
+            "The changes-only update could not be used, so the full package (about {size} MB) is being downloaded."),
         new(
             "gui.update.state.staged",
             "新しい版 {version} の準備ができました。「更新」を押すと、PCミエルを閉じて新しい版で開き直します。",
@@ -440,11 +440,7 @@ internal static class UpdateText
             case UpdatePhase.Downloading:
                 return new UpdateLine(Downloading(view!.Value), CellTone.Normal);
             case UpdatePhase.Verifying:
-                return new UpdateLine(
-                    view!.Value.Source == StageSource.Delta
-                        ? Strings.Get("gui.update.state.deltacopying")
-                        : Strings.Format("gui.update.state.verifying", Fmt.Dict(("version", VersionOf(view.Value)))),
-                    CellTone.Normal);
+                return new UpdateLine(Verifying(view!.Value), CellTone.Normal);
         }
 
         if (checking)
@@ -681,8 +677,17 @@ internal static class UpdateText
     /// <summary>"MB" as Explorer counts it: 1,048,576 bytes, one decimal, a point (never the machine's separator).</summary>
     public static string Megabytes(long bytes) => (Math.Max(0, bytes) / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
 
+    /// <summary>The size in the delta sentences: as <see cref="Megabytes"/>, but a size that is something yet would round to 0.0 says "&lt;0.1" (a small delta must not read as nothing).</summary>
+    internal static string DeltaSize(long bytes) => bytes > 0 && bytes < 104858 ? "<0.1" : Megabytes(bytes);
+
     /// <summary>The share done as a whole number between 0 and 100 (the size is always known once the first report came; 0 before).</summary>
     public static int Percent(long bytes, long total) => total <= 0 ? 0 : (int)Math.Clamp(bytes * 100 / total, 0, 100);
+
+    /// <summary>The check line: the delta's own (it checks the delta zip and copies the unchanged files) while the stage reports the delta, the plain one otherwise. The page and the helper window both use it.</summary>
+    internal static string Verifying(UpdateView view) =>
+        view.Source == StageSource.Delta
+            ? Strings.Get("gui.update.state.deltacopying")
+            : Strings.Format("gui.update.state.verifying", Fmt.Dict(("version", VersionOf(view))));
 
     /// <summary>
     /// The download line. Without a size yet, the plain "downloading" line. With one: the delta download names only what is downloaded (the size, no done/percent: the bar shows the progress), a download that
@@ -697,12 +702,12 @@ internal static class UpdateText
 
         if (view.Source == StageSource.Delta)
         {
-            return Strings.Format("gui.update.state.deltadownloading", Fmt.Dict(("size", Megabytes(view.Total))));
+            return Strings.Format("gui.update.state.deltadownloading", Fmt.Dict(("size", DeltaSize(view.Total))));
         }
 
         if (view.FellBack)
         {
-            return Strings.Format("gui.update.state.deltafallback", Fmt.Dict(("size", Megabytes(view.Total))));
+            return Strings.Format("gui.update.state.deltafallback", Fmt.Dict(("size", DeltaSize(view.Total))));
         }
 
         return Strings.Format(
@@ -719,7 +724,7 @@ internal static class UpdateText
     {
         if (status.LastStageSource == StageDiagnostics.Delta && status.LastStageDeltaBytes is > 0 and var bytes)
         {
-            return Strings.Format("gui.update.laststage.delta", Fmt.Dict(("size", Megabytes(bytes))));
+            return Strings.Format("gui.update.laststage.delta", Fmt.Dict(("size", DeltaSize(bytes))));
         }
 
         if (status.LastStageSource == StageDiagnostics.Full && status.LastDeltaSkip is { } skip && StageDiagnostics.SkipReasons.Contains(skip, StringComparer.Ordinal))

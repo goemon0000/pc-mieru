@@ -478,6 +478,8 @@ public sealed partial class UpdateService : IUpdateService
             StageRun? run = null;
             var viaDelta = false;
             long deltaBytes = 0;
+            string? skip = null; // why the delta was not used: kept here and written with LastStageSource only when this stage succeeds (a failed or cancelled stage leaves the last good record as it was)
+            string? skipDetail = null;
             try
             {
                 // The delta first, when the release has one, it is switched on and this release's delta is not remembered as bad. It is never a judge (I6): whatever it does not stage, the full zip below does,
@@ -486,13 +488,13 @@ public sealed partial class UpdateService : IUpdateService
                 {
                     if (release.Delta is not { } delta)
                     {
-                        state.LastDeltaSkip = nameof(DeltaReason.None);
-                        state.LastDeltaSkipDetail = null;
+                        skip = nameof(DeltaReason.None);
+                        skipDetail = null;
                     }
                     else if (state.DeltaBroken(release.Tag, delta.ZipSha256))
                     {
-                        state.LastDeltaSkip = nameof(DeltaReason.Broken);
-                        state.LastDeltaSkipDetail = null;
+                        skip = nameof(DeltaReason.Broken);
+                        skipDetail = null;
                     }
                     else
                     {
@@ -502,8 +504,8 @@ public sealed partial class UpdateService : IUpdateService
                             run = StageRun.Done(deltaStaged);
                             viaDelta = true;
                             deltaBytes = delta.ZipDeclaredBytes;
-                            state.LastDeltaSkip = null;
-                            state.LastDeltaSkipDetail = null;
+                            skip = null;
+                            skipDetail = null;
                         }
                         else if (attempt.Reason == DeltaReason.Cancelled || ct.IsCancellationRequested)
                         {
@@ -517,10 +519,10 @@ public sealed partial class UpdateService : IUpdateService
                         else
                         {
                             // Diagnostics, and the ONE thing that is remembered: a delta that is proven bad (I9). Not a StageRefused*: the release is not refused, its delta is not used.
-                            state.LastDeltaSkip = attempt.Reason.ToString();
+                            skip = attempt.Reason.ToString();
 
                             // An Internal failure is our own bug and the only record of it a user can send is here: what the stage said, cut short (diagnostics only, never read by a decision).
-                            state.LastDeltaSkipDetail = attempt.Reason == DeltaReason.Internal ? UpdateState.CutDetail(attempt.Detail) : null;
+                            skipDetail = attempt.Reason == DeltaReason.Internal ? UpdateState.CutDetail(attempt.Detail) : null;
                             if (attempt.Reason == DeltaReason.Broken)
                             {
                                 state.DeltaBrokenTag = release.Tag;
@@ -552,8 +554,18 @@ public sealed partial class UpdateService : IUpdateService
                 state.StageRefusedTag = state.StageRefusedReason = state.StageRefusedZipSha256 = null;
                 if (_options.DeltaEnabled)
                 {
+                    // The record of how THIS stage got its files, written together and only now that it has succeeded (a stage that failed, was cancelled or was told to wait leaves the last one as it was).
                     state.LastStageSource = viaDelta ? StageDiagnostics.Delta : StageDiagnostics.Full;
                     state.LastStageDeltaBytes = viaDelta ? deltaBytes : null;
+                    state.LastDeltaSkip = skip;
+                    state.LastDeltaSkipDetail = skipDetail;
+                }
+                else if (state.LastStageSource is not null || state.LastDeltaSkip is not null || state.LastStageDeltaBytes is not null)
+                {
+                    // The delta is off: a record left by an earlier stage with it on does not describe this one (a state that never had the delta on is not touched, byte for byte).
+                    state.LastStageSource = null;
+                    state.LastDeltaSkip = null;
+                    state.LastStageDeltaBytes = null;
                 }
 
                 if (!_store.TryWrite(state))

@@ -150,7 +150,7 @@ public sealed class UpdateStageControllerTests
                 Report(StagePhase.Verifying, 20 * Mb, 20 * Mb, StageSource.Delta),
             ]);
 
-        var copying = Words(language, "変わっていないファイルを今の版から写して確かめています…", "Copying and checking the unchanged files from the installed version…");
+        var copying = Words(language, "差分を確かめ、変わっていないファイルを今の版から写しています…", "Checking the changes-only download and copying the unchanged files from the installed version…");
         Assert.All(runs[0].Skip(1), s => Assert.Equal(copying, s.Line));
         Assert.Equal(1, runs[0][1].Layouts); // a change of phase is a layout
         Assert.All(runs[0].Skip(2), s => Assert.Equal((0, 1), (s.Layouts, s.Redraws)));
@@ -171,7 +171,7 @@ public sealed class UpdateStageControllerTests
                 Report(StagePhase.Verifying, 30 * Mb, 30 * Mb, StageSource.Full),
             ]);
 
-        var fallback = Words(language, "差分の更新が使えなかったため、全体（約 30.0 MB）をダウンロードしています。", "The small update could not be used, so the full package (about 30.0 MB) is being downloaded.");
+        var fallback = Words(language, "差分の更新が使えなかったため、全体（約 30.0 MB）をダウンロードしています。", "The changes-only update could not be used, so the full package (about 30.0 MB) is being downloaded.");
         Assert.Equal(fallback, runs[0][2].Line);
         Assert.Equal(fallback, runs[0][3].Line);
         Assert.Equal(1, runs[0][2].Layouts); // delta to full is a change of sentence even though the phase is the same as two reports ago
@@ -209,8 +209,77 @@ public sealed class UpdateStageControllerTests
             [Report(StagePhase.Downloading, 0, 4 * Mb, StageSource.Delta), Report(StagePhase.Downloading, 0, 30 * Mb, StageSource.Full)],
             [Report(StagePhase.Downloading, 5 * Mb, 10 * Mb)]);
 
-        Assert.StartsWith("The small update could not be used", runs[0][1].Line, StringComparison.Ordinal);
+        Assert.StartsWith("The changes-only update could not be used", runs[0][1].Line, StringComparison.Ordinal);
         Assert.Equal(Say("gui.update.state.downloading", ("version", version), ("done", "5.0"), ("total", "10.0"), ("percent", "50")), runs[1][0].Line);
+    }
+
+    [Fact]
+    public void A_fallback_straight_after_the_delta_is_said_even_when_the_delta_report_was_replaced_before_the_page_saw_it()
+    {
+        using var locale = Harness.Locale(Language.En);
+        string line = string.Empty;
+        var layouts = 0;
+        Ui.Run(ui =>
+        {
+            var (controller, fake, changes) = Make("auto");
+            fake.Answer = (_, _) => fake.Candidate();
+            IProgress<StageProgress>? sink = null;
+            TaskCompletionSource<UpdateStageResult>? gate = null;
+            fake.StageRun = (progress, _, _) =>
+            {
+                gate = new TaskCompletionSource<UpdateStageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref sink, progress);
+                return gate.Task;
+            };
+            var check = controller.CheckNowAsync();
+            Assert.True(ui.Until(() => Volatile.Read(ref sink) is not null));
+            var before = changes.Count;
+
+            // both reports come before the UI thread is free: it is handed the latest, the Full one
+            Volatile.Read(ref sink)!.Report(Report(StagePhase.Downloading, 0, 4 * Mb, StageSource.Delta));
+            Volatile.Read(ref sink)!.Report(Report(StagePhase.Downloading, 0, 30 * Mb, StageSource.Full));
+            ui.Pump();
+
+            line = UpdateText.Describe(UpdateMode.Automatic, true, true, null, UpdateStatus.Empty, UpdateKit.Running, DateTimeOffset.UtcNow, controller.ProgressView()).Text;
+            layouts = changes.Count - before;
+            gate!.SetResult(UpdateStageResult.NotAttempted("the test ends the stage"));
+            Assert.True(ui.Until(() => check.IsCompleted));
+        });
+
+        Assert.Equal("The changes-only update could not be used, so the full package (about 30.0 MB) is being downloaded.", line);
+        Assert.Equal(1, layouts);
+    }
+
+    [Fact]
+    public void A_change_of_the_source_alone_lays_the_section_out_again()
+    {
+        using var locale = Harness.Locale(Language.En);
+
+        // Delta to Full in the same phase (the fallback), and Full to Delta in the same phase: the sentence changed each time, the phase did not.
+        var (runs, _) = Walk(
+            [
+                Report(StagePhase.Downloading, 1 * Mb, 4 * Mb, StageSource.Delta),
+                Report(StagePhase.Downloading, 0, 30 * Mb, StageSource.Full),
+            ],
+            [
+                Report(StagePhase.Downloading, 1 * Mb, 4 * Mb, StageSource.Full),
+                Report(StagePhase.Downloading, 1 * Mb, 4 * Mb, StageSource.Delta),
+            ]);
+
+        Assert.Equal(1, runs[0][1].Layouts);
+        Assert.Equal(1, runs[1][1].Layouts);
+    }
+
+    [Theory]
+    [InlineData(1L, "Downloading only the files this update changes (about <0.1 MB)…")]
+    [InlineData(104857L, "Downloading only the files this update changes (about <0.1 MB)…")]
+    [InlineData(104858L, "Downloading only the files this update changes (about 0.1 MB)…")]
+    public void A_delta_too_small_to_show_in_tenths_of_a_megabyte_says_so_instead_of_zero(long total, string expected)
+    {
+        using var _ = Harness.Locale(Language.En);
+        var view = new UpdateView(UpdatePhase.Downloading, 0, total, UpdateKit.Running, Source: StageSource.Delta);
+
+        Assert.Equal(expected, UpdateText.Downloading(view));
     }
 
     [Fact]

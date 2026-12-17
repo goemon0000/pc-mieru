@@ -228,6 +228,112 @@ public sealed class StageDeltaStateTests : IDisposable
         Assert.Equal(r.DeltaZip.Length, r.State().LastStageDeltaBytes);
     }
 
+    [Theory]
+    [InlineData("HttpError")]
+    [InlineData("Cancelled")]
+    [InlineData("RateLimited")]
+    public async Task A_stage_that_does_not_succeed_leaves_the_last_record_of_how_a_stage_got_its_files_as_it_was(string ending)
+    {
+        // The last stage that WORKED was a full one because the release had no delta ("None"). This one meets a delta that cannot be used (Transient) and then its full zip fails, is cancelled or is told to wait:
+        // the reason of the delta of THIS stage is not the reason the page may show for the files that are on disk.
+        using var r = new DeltaRig();
+        var check = await r.Found();
+        var before = r.State();
+        before.LastStageSource = "full";
+        before.LastDeltaSkip = "None";
+        before.LastDeltaSkipDetail = null;
+        before.LastStageDeltaBytes = null;
+        Assert.True(r.Feed.Store.TryWrite(before));
+        r.Seams(open: _ => throw new IOException("the share went away"));
+        using var cts = new CancellationTokenSource();
+        switch (ending)
+        {
+            case "HttpError":
+                r.Gh.Status(r.FullZipUrl, System.Net.HttpStatusCode.InternalServerError);
+                break;
+            case "Cancelled":
+                r.Gh.OnRequest = seen =>
+                {
+                    if (seen.Url == r.FullZipUrl)
+                    {
+                        cts.Cancel();
+                    }
+                };
+                break;
+            default:
+                r.Gh.Status(r.FullZipUrl, System.Net.HttpStatusCode.TooManyRequests);
+                break;
+        }
+
+        var result = await r.Stage(check, ct: cts.Token);
+
+        Assert.NotEqual(UpdateStageKind.Staged, result.Kind);
+        var state = r.State();
+        Assert.Equal("None", state.LastDeltaSkip);
+        Assert.Equal("full", state.LastStageSource);
+        Assert.Null(state.LastDeltaSkipDetail);
+        Assert.Null(state.LastStageDeltaBytes);
+    }
+
+    [Fact]
+    public async Task A_stage_that_succeeds_writes_the_source_the_size_and_the_reason_together()
+    {
+        using var r = new DeltaRig();
+        var check = await r.Found();
+        var before = r.State();
+        before.LastStageSource = "full";
+        before.LastDeltaSkip = "None";
+        Assert.True(r.Feed.Store.TryWrite(before));
+        r.Seams(open: _ => throw new IOException("the share went away"));
+
+        var result = await r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        Assert.Equal("Transient", r.State().LastDeltaSkip); // the new stage's reason replaces the old one
+        Assert.Equal("full", r.State().LastStageSource);
+    }
+
+    [Fact]
+    public async Task With_the_switch_off_a_record_left_by_a_stage_with_it_on_is_cleared_when_a_stage_succeeds()
+    {
+        using var r = new DeltaRig();
+        r.Feed.DeltaEnabled = false;
+        var check = await r.Found();
+        var before = r.State();
+        before.LastStageSource = "delta";
+        before.LastStageDeltaBytes = 4096;
+        before.LastDeltaSkip = "Transient";
+        Assert.True(r.Feed.Store.TryWrite(before));
+
+        var result = await r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        var state = r.State();
+        Assert.Null(state.LastStageSource);
+        Assert.Null(state.LastStageDeltaBytes);
+        Assert.Null(state.LastDeltaSkip);
+        var text = File.ReadAllText(r.Feed.Store.StatePath);
+        Assert.DoesNotContain("LastStageSource", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("LastDeltaSkip", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("LastStageDeltaBytes", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_the_switch_off_and_nothing_ever_recorded_the_state_file_gets_none_of_the_new_fields()
+    {
+        using var r = new DeltaRig();
+        r.Feed.DeltaEnabled = false;
+        var check = await r.Found();
+
+        var result = await r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        var text = File.ReadAllText(r.Feed.Store.StatePath);
+        Assert.DoesNotContain("LastStage", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("LastDeltaSkip", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("DeltaBroken", text, StringComparison.Ordinal);
+    }
+
     // ---- 5h: what the update page may read of the stage diagnostics (UpdateState.ToStatus) ----
 
     [Fact]

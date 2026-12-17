@@ -351,6 +351,29 @@ public sealed class UpdateNowEntryTests
     }
 
     [Fact]
+    public async Task The_source_of_the_stage_and_a_fallback_reach_the_small_window_with_the_progress()
+    {
+        var rig = new Rig();
+        rig.Service.Status = UpdateStatus.Empty;
+        rig.Service.Check = new FakeUpdateService(UpdateKit.Running).Candidate();
+        rig.Service.StageAnswer = UpdateStageResult.Done(Stage, reused: false);
+        rig.Service.OnStage = progress =>
+        {
+            progress?.Report(new StageProgress(StagePhase.Downloading, 10, 100, StageSource.Delta));
+            progress?.Report(new StageProgress(StagePhase.Verifying, 0, 50, StageSource.Delta));
+            progress?.Report(new StageProgress(StagePhase.Downloading, 0, 300, StageSource.Full));
+            progress?.Report(new StageProgress(StagePhase.Verifying, 300, 300, StageSource.Full));
+        };
+
+        await rig.RunAsync();
+
+        Assert.Contains((UpdateNowStep.Downloading, StageSource.Delta, false), rig.View.Sources);
+        Assert.Contains((UpdateNowStep.Verifying, StageSource.Delta, false), rig.View.Sources);
+        Assert.Contains((UpdateNowStep.Downloading, StageSource.Full, true), rig.View.Sources); // the full zip after the delta is the fallback
+        Assert.Contains((UpdateNowStep.Verifying, StageSource.Full, true), rig.View.Sources);
+    }
+
+    [Fact]
     public async Task A_check_with_nothing_new_is_remembered_and_nothing_is_staged()
     {
         var rig = new Rig();
@@ -666,16 +689,19 @@ public sealed class UpdateNowEntryTests
 
         public List<(UpdateNowStep Step, long Bytes, long Total)> Reports { get; } = [];
 
+        public List<(UpdateNowStep Step, StageSource Source, bool FellBack)> Sources { get; } = [];
+
         public void PressCancel() => _cancel.Cancel();
 
         public void NoMoreCancel() => CancelOff = true;
 
-        public void Say(UpdateNowStep step, string? version = null, long bytes = 0, long total = 0)
+        public void Say(UpdateNowStep step, string? version = null, long bytes = 0, long total = 0, StageSource source = StageSource.Full, bool fellBack = false)
         {
             lock (Steps)
             {
                 Steps.Add(step);
                 Reports.Add((step, bytes, total));
+                Sources.Add((step, source, fellBack));
             }
         }
     }

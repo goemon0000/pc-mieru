@@ -114,16 +114,17 @@ internal sealed class UpdateNowForm : Form, IUpdateNowView
         OnUi(() => _cancel.Enabled = false);
     }
 
-    public void Say(UpdateNowStep step, string? version = null, long bytes = 0, long total = 0)
+    public void Say(UpdateNowStep step, string? version = null, long bytes = 0, long total = 0, StageSource source = StageSource.Full, bool fellBack = false)
     {
         var versionText = version ?? string.Empty;
+        var shown = AppVersion.TryParse(versionText, out var parsed) ? parsed : (AppVersion?)null;
         var text = step switch
         {
             UpdateNowStep.Waiting => Strings.Get("gui.update.helper.waiting"),
             UpdateNowStep.ParentOpen => Strings.Get("gui.update.helper.parentopen"),
             UpdateNowStep.Checking => Strings.Get("gui.update.state.checking"),
-            UpdateNowStep.Downloading => UpdateText.Downloading(new UpdateView(UpdatePhase.Downloading, bytes, total, AppVersion.TryParse(versionText, out var downloading) ? downloading : null)),
-            UpdateNowStep.Verifying => Strings.Format("gui.update.state.verifying", Fmt.Dict(("version", versionText))),
+            UpdateNowStep.Downloading => UpdateText.Downloading(new UpdateView(UpdatePhase.Downloading, bytes, total, shown, Source: source, FellBack: fellBack)),
+            UpdateNowStep.Verifying => UpdateText.Verifying(new UpdateView(UpdatePhase.Verifying, bytes, total, shown, Source: source, FellBack: fellBack)),
             _ => Strings.Format("gui.update.state.startupapply", Fmt.Dict(("version", versionText))),
         };
         OnUi(() =>

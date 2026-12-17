@@ -13,7 +13,7 @@ public sealed class UpdateStageDiagnosticsTests
     /// <summary>The sentence for each reason, as written out (ja, en): a swap of two reasons in the code fails here, not only a missing key.</summary>
     private static readonly Dictionary<string, (string Ja, string En)> Reasons = new()
     {
-        ["None"] = ("この版には差分が用意されていない", "this version has no changes-only update"),
+        ["None"] = ("この版では使える差分が見つからなかった", "no usable changes-only update was found for this version"),
         ["NotApplicable"] = ("入っているファイルが前の版と違う", "the installed files differ from the previous version"),
         ["Broken"] = ("差分のファイルが壊れていた", "the changes-only file was damaged"),
         ["Transient"] = ("差分の準備中にファイルや回線が使えなかった", "a file or the connection could not be used while preparing the changes-only update"),
@@ -54,7 +54,7 @@ public sealed class UpdateStageDiagnosticsTests
             Show(rig, Full(reason));
 
             var (ja, en) = Reasons[reason];
-            var expected = Words(language, "全体。差分を使わなかった理由: " + ja, "full package. Changes-only was not used: " + en);
+            var expected = Words(language, "全体。差分を使わなかった理由: " + ja, "full package. The changes-only update was not used: " + en);
             Assert.True(rig.Page.UpdatePreparedShown, reason);
             Assert.Equal(expected, rig.Page.UpdatePreparedText);
             Assert.Equal(Words(language, "前回の準備", "Last download"), rig.Page.UpdatePreparedLabelText);
@@ -73,7 +73,16 @@ public sealed class UpdateStageDiagnosticsTests
         Show(rig, Delta((long)(5.5 * Mb)));
 
         Assert.True(rig.Page.UpdatePreparedShown);
-        Assert.Equal(Words(language, "差分（5.5 MB）", "changes only (5.5 MB)"), rig.Page.UpdatePreparedText);
+        Assert.Equal(Words(language, "差分（5.5 MB）", "changes-only update (5.5 MB)"), rig.Page.UpdatePreparedText);
+    }
+
+    [Fact]
+    public void A_delta_smaller_than_a_tenth_of_a_megabyte_is_said_to_be_so()
+    {
+        using var _ = Harness.Locale(Language.En);
+
+        Assert.Equal("changes-only update (<0.1 MB)", UpdateText.LastStageText(Delta(50_000)));
+        Assert.Equal("changes-only update (0.1 MB)", UpdateText.LastStageText(Delta(104_858)));
     }
 
     public static TheoryData<string, UpdateStatus> NothingToSay() => new()
@@ -144,10 +153,10 @@ public sealed class UpdateStageDiagnosticsTests
 
     [Theory]
     [InlineData(true, StageSource.Delta, false, 4 * Mb, "Downloading only the files this update changes (about 4.0 MB)…")]
-    [InlineData(true, StageSource.Full, true, 30 * Mb, "The small update could not be used, so the full package (about 30.0 MB) is being downloaded.")]
+    [InlineData(true, StageSource.Full, true, 30 * Mb, "The changes-only update could not be used, so the full package (about 30.0 MB) is being downloaded.")]
     [InlineData(true, StageSource.Delta, true, 4 * Mb, "Downloading only the files this update changes (about 4.0 MB)…")] // the source of the report wins over an old fallback
-    [InlineData(false, StageSource.Delta, false, 4 * Mb, "Copying and checking the unchanged files from the installed version…")]
-    [InlineData(false, StageSource.Delta, true, 4 * Mb, "Copying and checking the unchanged files from the installed version…")]
+    [InlineData(false, StageSource.Delta, false, 4 * Mb, "Checking the changes-only download and copying the unchanged files from the installed version…")]
+    [InlineData(false, StageSource.Delta, true, 4 * Mb, "Checking the changes-only download and copying the unchanged files from the installed version…")]
     public void The_status_line_picks_the_sentence_by_the_source_and_the_fallback_of_the_view(bool downloading, StageSource source, bool fellBack, long total, string expected)
     {
         using var _ = Harness.Locale(Language.En);

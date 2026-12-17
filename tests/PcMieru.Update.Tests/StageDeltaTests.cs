@@ -234,7 +234,7 @@ public sealed class StageDeltaTests : IDisposable
         Assert.Equal(UpdateStageKind.Refused, result.Kind);
         Assert.Equal(UpdateRefusal.StageFailed, result.Reason);
         var state = _r.State();
-        Assert.Equal("NoSpace", state.LastDeltaSkip);
+        Assert.Null(state.LastDeltaSkip); // a stage that did not succeed leaves the record of the last one as it was (nothing was recorded before)
         Assert.Null(state.DeltaBrokenTag);
         Assert.Null(state.StageRefusedTag);
         Assert.Equal(1, _r.Requests(_r.JsonUrl));
@@ -255,7 +255,7 @@ public sealed class StageDeltaTests : IDisposable
         Assert.Equal(UpdateStageKind.Refused, result.Kind);
         Assert.Equal(UpdateRefusal.SignatureInvalid, result.Reason);
         var state = _r.State();
-        Assert.Equal("Internal", state.LastDeltaSkip);
+        Assert.Null(state.LastDeltaSkip); // as above: the reason of a stage that was refused is not the record of how files got on disk
         Assert.Null(state.DeltaBrokenTag);
         Assert.Equal(1, _r.Requests(_r.FullZipUrl));
         Assert.Single(_r.LogLines);
