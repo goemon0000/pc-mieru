@@ -86,6 +86,34 @@ public sealed class NetMeterRealMachineTests : IDisposable
         {
             _ = EtwProbe.Stop(_sessionName);
         }
+
+        // A meter that is still there now was not ended by anything above (it was started, but the test fell before its PID was seen). It is not killed here, since
+        // a process that is not ours must never be; its PID goes into the failure instead, so the next test's constructor ("a network meter is already running")
+        // is not the first place anyone hears of it.
+        _ = WaitFor(() => MeterPids().Count == 0, TimeSpan.FromSeconds(5)); // a meter that is on its way out is not a leftover
+        var left = MeterPids();
+        if (left.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"{MeterProcessName} is still running after this test (pid {string.Join(", ", left)}); the test left it behind before its pid was known, "
+                + "so it was not ended. End it by hand, or the next real-machine test fails in its constructor.");
+        }
+    }
+
+    private static List<int> MeterPids()
+    {
+        var processes = Process.GetProcessesByName(MeterProcessName);
+        try
+        {
+            return [.. processes.Select(p => p.Id)];
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                process.Dispose();
+            }
+        }
     }
 
     [Fact]
