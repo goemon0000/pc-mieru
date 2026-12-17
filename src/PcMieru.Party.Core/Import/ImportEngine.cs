@@ -379,7 +379,8 @@ public sealed class ImportEngine
 
     /// <summary>
     /// Opens the destination (never asks File.Exists first: "absent" is only FileNotFound / DirectoryNotFound) and reads it the way the app will
-    /// (<see cref="PartyState.FromJson(string)"/>). A save the app can read is Valid. Anything else that is there is Blocked and left as it is.
+    /// (<see cref="PartyState.FromJson(string)"/>). A save the app can read and write is Valid. Anything else that is there (also a save of a newer
+    /// version) is Blocked and left as it is.
     /// </summary>
     private DestinationCheck CheckDestination()
     {
@@ -405,7 +406,11 @@ public sealed class ImportEngine
 
         try
         {
-            PartyState.FromJson(text, out _);
+            var state = PartyState.FromJson(text, out _);
+            // A save of a newer version is not one this program may write again (it would write the old form over it). It is left as it is and,
+            // like a save that cannot be read, may be opened read-only. The same rule as PartyViewReader (party_future_format) and PartyState.Load.
+            if (state.SaveVersion > PartyState.CurrentVersion)
+                return new DestinationCheck(DestinationKind.Blocked, ImportReason.DestinationFuture, $"SaveVersion {state.SaveVersion} > {PartyState.CurrentVersion}");
             return new DestinationCheck(DestinationKind.Valid);
         }
         catch (Exception e) when (LenientJson.IsReadError(e))

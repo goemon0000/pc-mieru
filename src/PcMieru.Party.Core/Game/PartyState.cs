@@ -164,6 +164,7 @@ public sealed class PartyState
     /// <summary>
     /// 古い形の保存を今の形に揃える。**何度呼んでも同じ結果になる。**
     /// 新しい版で書かれた保存（SaveVersion が先の版）は、分かる所だけ使い、版の数は下げない。
+    /// （そうした保存は <see cref="Load(string, string?)"/> が保存を止めて開く＝書き戻さないので、以下は読んだ値の扱い。）
     /// 分からない欄は <see cref="Unknown"/> に残して書き戻し、知らない列挙の値は安全な値に読み、
     /// 形の変わった欄は既定値にする（<see cref="FromJson(string, out bool)"/>）。どれも例外にはしない。
     /// </summary>
@@ -365,9 +366,13 @@ public sealed class PartyState
             try
             {
                 state = FromJson(text, out bool repaired);
+                // 新しい版で書かれた保存は、読めても書き戻さない（今の形で上書きすると、新しい版にしか無い形が平らになる）。
+                // 読み取りの側（PartyViewReader の party_future_format）・初回起動の流れ（DestinationFuture）と同じ線。ファイルは触らない
+                if (state.SaveVersion > CurrentVersion) state.SaveBlocked = true;
                 // 直して読んだときは、直す前の本文を控えに写しておく（読めなかった欄を後から拾えるように）。
                 // 控えが作れなかったなら、次の保存が元の本文を消してしまうので保存を止める
-                if (repaired && from == path && !keepBadCopy(path, false)) state.SaveBlocked = true;
+                // （保存を止めた回は何も書かないので、控えも作らない）
+                if (repaired && from == path && !state.SaveBlocked && !keepBadCopy(path, false)) state.SaveBlocked = true;
             }
             catch (Exception e) when (LenientJson.IsReadError(e))
             {

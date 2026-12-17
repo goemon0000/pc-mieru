@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace PcMieru.Party.Game;
 
 /// <summary>
@@ -123,12 +125,13 @@ public sealed class PartySaveWriter
     public SaveResult Flush(TimeSpan timeout)
     {
         if (_blocked) return SaveResult.Refused;
-        var deadline = DateTime.UtcNow + timeout;
+        // 期限は単調な時計（Stopwatch）で数える。壁時計（DateTime.UtcNow）だと、待っている間に時計が跳ぶ（NTP・手で直す）と期限が伸び縮みする
+        long startedAt = Stopwatch.GetTimestamp();
         lock (_gate)
         {
             while (_running || _pending is not null)
             {
-                var left = deadline - DateTime.UtcNow;
+                var left = timeout - Stopwatch.GetElapsedTime(startedAt);
                 if (left <= TimeSpan.Zero) return new SaveResult(false, "timed out while writing");
                 Monitor.Wait(_gate, left);
             }
