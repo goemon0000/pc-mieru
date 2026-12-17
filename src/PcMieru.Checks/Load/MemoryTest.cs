@@ -357,8 +357,14 @@ internal static class MemoryTest
                 return (false, false); // the time is up: the normal end
             }
 
-            // Under half the floor (or no answer at all): the machine needs its memory, and the test pulls back.
-            if (session.ReadStatus() is not { } status || ToLong(status.AvailableBytes) < floor / 2)
+            // No answer at all: the run ends, but a reading that cannot be made is not a finding (as while the blocks are borrowed): no pressure.
+            if (session.ReadStatus() is not { } status)
+            {
+                return (true, false);
+            }
+
+            // Under half the floor: the machine needs its memory, and the test pulls back.
+            if (ToLong(status.AvailableBytes) < floor / 2)
             {
                 return (true, true);
             }

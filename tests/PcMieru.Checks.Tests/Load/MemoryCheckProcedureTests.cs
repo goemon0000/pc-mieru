@@ -442,7 +442,7 @@ public sealed class MemoryCheckProcedureTests
     }
 
     [Fact]
-    public async Task A_free_memory_that_cannot_be_read_during_the_run_still_stops_it_with_the_pressure_note()
+    public async Task A_free_memory_that_cannot_be_read_during_the_run_stops_it_without_the_pressure_note()
     {
         var (run, session) = await RunPlanned(static s => s.StatusUnreadable = static n => n == 8); // after the four blocks: the loop's third reading
 
@@ -450,7 +450,7 @@ public sealed class MemoryCheckProcedureTests
         Assert.Null(run.FailureCode);
         Assert.True(run.IsSaved);
         Assert.Empty(CheckResultValidator.Validate(run.Result));
-        Assert.Equal([CheckNotes.MemoryBorrowedRegionOnly, CheckNotes.MemoryPressure], run.Result.Notes);
+        Assert.Equal([CheckNotes.MemoryBorrowedRegionOnly], run.Result.Notes); // not being able to read is not a finding: no pressure note
         Assert.DoesNotContain(run.Result.Items, static i => i.Verdict == ItemVerdict.Ok);
         MemoryEvents.AssertJoinedThenFreed(session);
     }

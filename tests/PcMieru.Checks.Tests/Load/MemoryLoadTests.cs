@@ -381,7 +381,7 @@ public sealed class MemoryLoadTests
     }
 
     [Fact]
-    public void A_free_memory_that_cannot_be_read_during_the_run_is_taken_as_pressure()
+    public void A_free_memory_that_cannot_be_read_during_the_run_stops_it_but_is_not_pressure()
     {
         var s = FakeMemorySession.Planned(4);
         s.StatusUnreadable = static n => n == 8;
@@ -389,7 +389,7 @@ public sealed class MemoryLoadTests
         var r = Go(s);
 
         Assert.True(r.Stopped);
-        Assert.True(r.Pressure);
+        Assert.False(r.Pressure); // not being able to read is not a finding
         MemoryEvents.AssertJoinedThenFreed(s);
     }
 
