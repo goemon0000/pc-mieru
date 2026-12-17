@@ -79,6 +79,12 @@ public static class ImportReason
     /// <summary>The destination exists but is not a save that can be read (not JSON, not an object, ...). It is kept as it is.</summary>
     public const string DestinationBroken = "destination-broken";
 
+    /// <summary>
+    /// The destination is a save that parses, but its <c>SaveVersion</c> is newer than this program knows (<see cref="PcMieru.Party.Game.PartyState.CurrentVersion"/>).
+    /// Writing it again with this program would flatten what only the newer version understands. It is kept as it is (read-only is offered).
+    /// </summary>
+    public const string DestinationFuture = "destination-future";
+
     /// <summary>The destination exists but is larger than <see cref="StateImport.MaxOutputBytes"/>. It is kept as it is.</summary>
     public const string DestinationTooLarge = "destination-too-large";
 
