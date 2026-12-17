@@ -357,7 +357,8 @@ public sealed class SystemFaultTests
             return late.Task;
         });
 
-        var read = HardwareFacts.ReadAsync(hardware, clock, CancellationToken.None);
+        var calls = new HardwareCalls();
+        var read = HardwareFacts.ReadAsync(() => hardware, calls, clock, CancellationToken.None);
         await Settle(hardware);
         var facts = await RunOutTheClock(read, clock);
 
@@ -369,10 +370,13 @@ public sealed class SystemFaultTests
         Assert.True(facts.Storage.HasValue);
         Assert.True((await QueryTest.Done(stopSeen.Task)).IsCancellationRequested, "the provider was not asked to stop the call that ran out of time");
 
-        // The answer comes at last: it is not used, and nothing throws.
+        // The answer comes at last: it is not used, and nothing throws. The call is over once its answer has been taken in, and that is what is waited for.
+        Assert.True(calls.IsRunning(HardwareCategory.Memory));
         late.SetResult(Hw.Machine());
+        Assert.True(QueryTest.Eventually(() => !calls.IsRunning(HardwareCategory.Memory)), "the late call did not end");
         Assert.False(facts.Memory.HasValue);
         Assert.Equal(CheckReason.Timeout, facts.Memory.Reason);
+        Assert.Equal(new[] { HardwareCategory.Os, HardwareCategory.Cpu, HardwareCategory.Memory, HardwareCategory.Gpu, HardwareCategory.Storage }.Order(), hardware.Asked.Order()); // no second call was made for it
     }
 
     [Fact]
@@ -382,11 +386,12 @@ public sealed class SystemFaultTests
         var late = new TaskCompletionSource<HardwareInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
         var hardware = new FakeHardware().Then(HardwareCategory.Storage, _ => late.Task);
 
-        var read = HardwareFacts.ReadAsync(hardware, clock, CancellationToken.None);
+        var calls = new HardwareCalls();
+        var read = HardwareFacts.ReadAsync(() => hardware, calls, clock, CancellationToken.None);
         await Settle(hardware);
         var facts = await RunOutTheClock(read, clock);
         late.SetException(new InvalidOperationException("late and broken"));
-        await Task.Delay(50); // the continuation that looks at the failure has run
+        Assert.True(QueryTest.Eventually(() => !calls.IsRunning(HardwareCategory.Storage)), "the failed late call did not end");
 
         Assert.Equal(CheckReason.Timeout, facts.Storage.Reason);
         Assert.True(facts.Os.HasValue);
@@ -403,10 +408,17 @@ public sealed class SystemFaultTests
 
         var read = HardwareFacts.ReadAsync(hardware, clock, CancellationToken.None);
         await Settle(hardware);
-        clock.Advance(TimeSpan.FromSeconds(9));
-        await Task.Delay(50);
-        Assert.False(read.IsCompleted); // nine seconds are not enough for the two that wait
-        var facts = await RunOutTheClock(read, clock);
+
+        // The clock is moved a second at a time: the two that wait end together at ten seconds in all, not at ten each (twenty), and not before ten.
+        var moved = TimeSpan.Zero;
+        Assert.True(QueryTest.Eventually(() =>
+        {
+            clock.Advance(OneSecond);
+            moved += OneSecond;
+            return read.IsCompleted;
+        }), "the task did not end although the clock ran on");
+        var facts = await read;
+        Assert.InRange(moved, HardwareFacts.Budget, 2 * HardwareFacts.Budget - OneSecond); // nine seconds were not enough, twenty were not needed
 
         Assert.Equal(CheckReason.Timeout, facts.Memory.Reason);
         Assert.Equal(CheckReason.Timeout, facts.Gpus.Reason);

@@ -264,6 +264,10 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                                 handles.AsSpan(0, Math.Min(quota, BatchSize)), out var count);
                             try
                             {
+                                if (error == EventLogFlags.ErrorTimeout && count == 0 && !Stopped())
+                                {
+                                    continue; // one 250 ms wait with nothing in it is not the end: the deadline of the whole read is what ends it
+                                }
                                 if (error != 0 || count == 0)
                                 {
                                     error = error == 0 ? -1 : error;
@@ -377,7 +381,12 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 return Reason(error);
             }
             Span<nint> handles = stackalloc nint[1];
-            error = api.Next(cursor, Math.Min(250, deadline.RemainingMilliseconds()), handles, out var count);
+            int count;
+            do
+            {
+                error = api.Next(cursor, Math.Min(250, deadline.RemainingMilliseconds()), handles, out count);
+            }
+            while (error == EventLogFlags.ErrorTimeout && count == 0 && !stopped()); // a quiet 250 ms is not the end of the time
             try
             {
                 if (error != 0 || count != 1)

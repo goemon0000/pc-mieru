@@ -211,12 +211,37 @@ public sealed class FailuresTests
     }
 
     [Fact]
+    public async Task An_ordinary_machine_with_more_signed_drivers_than_the_event_row_limit_is_read_whole()
+    {
+        var count = 0;
+        var wmi = new ReliabilityTests.Wmi((_, visit) =>
+        {
+            // 300 signed drivers, the oldest of them last: the one a 256-row cut would lose.
+            for (var i = 0; i < 300; i++)
+            {
+                count++;
+                var date = WmiUtc.Literal(Now.AddDays(-(i < 299 ? 400 : 3000)));
+                if (!visit(DriverDate(date, i < 299 ? "oem1.inf" : "last.inf")))
+                {
+                    break;
+                }
+            }
+        });
+        var report = (await Reader(new FakeApi(Oldest()), wmi)
+            .ReadAsync(Request with { Category = "driver", MinDriverAgeDays = 250, Limit = 2 }, default))!;
+        Assert.Equal(300, count);
+        Assert.Equal("last.inf", report.DriverDates!.Value.Data![0].Fields.InfName.Data);
+        Assert.True(report.Coverage[^1].Complete);
+        Assert.Empty(report.Coverage[^1].Reasons);
+    }
+
+    [Fact]
     public async Task Driver_dates_report_partial_scan_and_keep_the_oldest_rows_seen()
     {
         var count = 0;
         var wmi = new ReliabilityTests.Wmi((_, visit) =>
         {
-            for (var i = 0; i < 500; i++)
+            for (var i = 0; i < FailuresReader.DriverScanLimit + 500; i++)
             {
                 count++;
                 var date = WmiUtc.Literal(Now.AddDays(-i));
@@ -228,11 +253,11 @@ public sealed class FailuresTests
         });
         var report = (await Reader(new FakeApi(Oldest()), wmi)
             .ReadAsync(Request with { Category = "driver", MinDriverAgeDays = 250, Limit = 2 }, default))!;
-        Assert.Equal(256, count);
-        Assert.Equal([255, 254], report.DriverDates!.Value.Data!.Select(row => row.Fields.AgeDays.Data));
+        Assert.Equal(FailuresReader.DriverScanLimit, count);
+        Assert.Equal([FailuresReader.DriverScanLimit - 1, FailuresReader.DriverScanLimit - 2], report.DriverDates!.Value.Data!.Select(row => row.Fields.AgeDays.Data));
         Assert.False(report.Coverage[^1].Complete);
         Assert.Equal("scanLimit", report.Coverage[^1].Read.Detail);
-        Assert.Equal(6, report.Coverage[^1].PartialCount);
+        Assert.Equal(FailuresReader.DriverScanLimit - 250, report.Coverage[^1].PartialCount);
         Assert.Null(report.Coverage[^1].OldestAvailableUtc);
         Assert.True(report.Truncated);
         Assert.Contains(report.Warnings, warning => warning.Code == "scanLimit");
