@@ -268,6 +268,10 @@ internal static class DeltaTrialChecks
         return copy;
     }
 
+    /// <summary>Equal, element by element: the findings compare with Equals, which is the reference for two lists of different kinds.</summary>
+    public static void SameList(this Findings findings, IReadOnlyList<string> expected, IReadOnlyList<string> actual, string what) =>
+        findings.Expect(expected.SequenceEqual(actual), $"{what}: expected [{string.Join(", ", expected)}], got [{string.Join(", ", actual)}]");
+
     /// <summary>The names in the cache folder of L (one folder per stage): empty when there is none or the folder is not there.</summary>
     public static IReadOnlyList<string> StageFolders(string stateFolder)
     {
@@ -360,7 +364,7 @@ public sealed class HandOffTrialDeltaTests
 
             // The second stage: the first one is discarded (a stage that is whole would simply be reused), and the same check is staged again. The bad delta is known now: nothing asks for it.
             made.Service.DiscardStage();
-            findings.Equal<IReadOnlyList<string>>([], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders in L after the first stage was discarded");
+            findings.SameList([], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders in L after the first stage was discarded");
             var second = await made.Service.StageAsync(UpdateMode.Automatic, check, cts.Token);
             Assert.True(second.Kind == UpdateStageKind.Staged, $"the second stage did not happen: {second}{Environment.NewLine}{findings}{Environment.NewLine}{trial.Diagnostics()}");
             var again = second.Staged ?? throw new InvalidOperationException("the second stage says it happened but names no folder");
@@ -371,7 +375,7 @@ public sealed class HandOffTrialDeltaTests
             findings.Equal<string?>(StageDiagnostics.Full, after.LastStageSource, "state.json after the second stage: how it got its files (LastStageSource)");
             findings.Equal<string?>("Broken", after.LastDeltaSkip, "state.json after the second stage: why the delta was skipped (LastDeltaSkip)");
             findings.Equal(string.Empty, Rig.Diff(release.ExpectedTree(), DeltaRig.Tree(again.FilesFolder())), "the files of the second stage against the files of B's full zip (path and SHA-256)");
-            findings.Equal<IReadOnlyList<string>>([Path.GetFileName(again.Folder)], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders in L after the second stage");
+            findings.SameList([Path.GetFileName(again.Folder)], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders in L after the second stage");
             if (findings.Any)
             {
                 Assert.Fail($"A broken delta: the fall-back was not what it must be:{Environment.NewLine}{findings}{Environment.NewLine}{trial.Diagnostics()}");
@@ -414,7 +418,7 @@ public sealed class HandOffTrialDeltaTests
             findings.Expect(result.Staged is null, "the refused stage still names a stage: " + result.Staged?.Folder);
             findings.Equal(1, TrialDeltaRelease.Requests(made.Github, release.DeltaZipUrl), "requests for the delta zip (1: the stage was made from the delta, in memory and in the stage folder, before the write failed)");
             findings.Equal(0, TrialDeltaRelease.Requests(made.Github, release.FullZipUrl), "requests for the full zip (0: the refusal is not a reason to download it)");
-            findings.Equal<IReadOnlyList<string>>([], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders left in L (the folder of a stage state.json does not name must go)");
+            findings.SameList([], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders left in L (the folder of a stage state.json does not name must go)");
             findings.Expect(new UpdateStateStore(made.StateFolder).Read().Staged is null, "state.json names a stage after the refusal");
             if (findings.Any)
             {
@@ -468,7 +472,7 @@ public sealed class HandOffTrialDeltaTests
 
         findings.Equal(1, TrialDeltaRelease.Requests(made.Github, release.DeltaZipUrl), "requests for the delta zip");
         findings.Equal(string.Empty, Rig.Diff(release.ExpectedTree(), DeltaRig.Tree(staged.FilesFolder())), "the files of the stage against the files of B's full zip (path and SHA-256)");
-        findings.Equal<IReadOnlyList<string>>([Path.GetFileName(staged.Folder)], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders in L");
+        findings.SameList([Path.GetFileName(staged.Folder)], DeltaTrialChecks.StageFolders(made.StateFolder), "the stage folders in L");
     }
 }
 
