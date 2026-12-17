@@ -1926,7 +1926,8 @@ public class RecordTabTests(ITestOutputHelper output)
             // Still saving: the wait ends at its bound and says so.
             var clock = Stopwatch.StartNew();
             Assert.False(rig.Hub.WaitUntilSaved(TimeSpan.FromMilliseconds(100)));
-            Assert.InRange(clock.Elapsed, TimeSpan.FromMilliseconds(60), TimeSpan.FromSeconds(3));
+            // The floor (it did wait for its 100 ms bound) is the point; the ceiling only says "it did not hang", so it is wide enough for a loaded machine (a parallel build).
+            Assert.InRange(clock.Elapsed, TimeSpan.FromMilliseconds(60), TimeSpan.FromSeconds(10));
 
             // The process has left its message loop: nothing is pumped while it waits, and what finishes the save is another thread.
             var released = false;
@@ -1998,7 +1999,9 @@ public class RecordTabTests(ITestOutputHelper output)
             Assert.Equal(1, rig.Kit.Backend.StopCalls);
             Assert.Equal(RunStopReason.WindowClose, rig.Kit.Backend.LastStopReason);
             Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(1500), $"It gave up too early ({watch.ElapsedMilliseconds} ms): the stop was not waited for.");
-            Assert.True(watch.Elapsed < RunRecorderExtensions.ExitBound + TimeSpan.FromSeconds(3), $"It waited {watch.ElapsedMilliseconds} ms: longer than the bound.");
+            // The product's bound is ExitBound (2 s: it is not injectable here); the slack on top of it is only the test's allowance for a loaded machine, wide enough that a parallel build does not trip it,
+            // narrow enough that a wait without the bound (a hung writer waited for much longer) still fails.
+            Assert.True(watch.Elapsed < RunRecorderExtensions.ExitBound + TimeSpan.FromSeconds(8), $"It waited {watch.ElapsedMilliseconds} ms: longer than the bound.");
             Assert.Empty(Dialogs.Log);
             rig.Kit.Backend.ReleaseStop();
         });
@@ -2034,13 +2037,14 @@ public class RecordTabTests(ITestOutputHelper output)
                 output.WriteLine($"Session end with a hanging writer waited {first.ElapsedMilliseconds} ms.");
                 Assert.NotEqual(IntPtr.Zero, answer);
                 Assert.True(first.Elapsed >= TimeSpan.FromMilliseconds(1500));
-                Assert.True(first.Elapsed < RunRecorderExtensions.ExitBound + TimeSpan.FromSeconds(3));
+                Assert.True(first.Elapsed < RunRecorderExtensions.ExitBound + TimeSpan.FromSeconds(8));   // the same allowance as for the window close above
 
                 var second = Stopwatch.StartNew();
                 _ = SendMessage(rig.Form.Handle, WmQueryEndSession, IntPtr.Zero, IntPtr.Zero);
                 second.Stop();
                 output.WriteLine($"The second ask waited {second.ElapsedMilliseconds} ms.");
-                Assert.True(second.Elapsed < TimeSpan.FromMilliseconds(1000));
+                // "Does not wait again" means well under the bound it would otherwise wait for (ExitBound, 2 s): the ceiling can only move up to just below that, or it could not tell the two apart.
+                Assert.True(second.Elapsed < TimeSpan.FromMilliseconds(1800), $"The second ask waited {second.ElapsedMilliseconds} ms: it waited for the stop again.");
                 Assert.Equal(1, rig.Kit.Backend.StopCalls);
                 Assert.All(rig.Reasons, reason => Assert.Equal(CloseReason.WindowsShutDown, reason));
                 rig.Kit.Backend.ReleaseStop();
