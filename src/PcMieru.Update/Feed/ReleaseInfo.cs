@@ -152,8 +152,8 @@ public static class ReleaseParser
     }
 
     /// <summary>
-    /// The delta zip and its descriptor (app.zip and app.json of this version) when the release has both, finished, at this repo's address, within their limits, each with exactly one
-    /// line of <paramref name="list"/> and no API digest that disagrees with it. Otherwise null and the reason. **Never a refusal and never throws**: a delta is an extra, so whatever
+    /// The delta zip and its descriptor (app.zip and app.json of this version) when the release has both, finished, at this repo's address, within their limits, each with one value
+    /// in <paramref name="list"/> (a name listed with two different values does not count) and no API digest that disagrees with it. Otherwise null and the reason. **Never a refusal and never throws**: a delta is an extra, so whatever
     /// is wrong with it only means that the full zip is the way this time (WP5 I6).
     /// </summary>
     internal static ValidatedDelta? TrySelectDelta(ReleaseInfo release, Sha256List list, out DeltaSkipReason skip)
@@ -206,7 +206,7 @@ public static class ReleaseParser
         UpdateRefusal.AssetNotReady => DeltaSkipReason.NotReady,
         UpdateRefusal.AssetUrlMismatch => DeltaSkipReason.UrlMismatch,
         UpdateRefusal.AssetTooLarge => DeltaSkipReason.TooBig,
-        _ => DeltaSkipReason.Missing,
+        _ => DeltaSkipReason.Internal,
     };
 
     private static bool TryOne(ReleaseInfo release, string name, long maxBytes, out ReleaseAsset? asset, out UpdateRefusal refusal, out string detail)

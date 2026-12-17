@@ -87,8 +87,9 @@ public sealed class FeedDeltaSelectTests : IDisposable
         Assert.Equal("sha256:" + Hex(DeltaJson), d.DescriptorApiDigest);
     }
 
+    // A guard against a future regression: it passes today whatever the selection does (the full path does not read the delta), so it does not prove the selection; the tests around it do.
     [Fact]
-    public async Task Choosing_the_delta_asks_for_nothing_more_than_before()
+    public async Task Guard_Choosing_the_delta_asks_for_nothing_more_than_before()
     {
         var release = Publish();
 
@@ -121,8 +122,9 @@ public sealed class FeedDeltaSelectTests : IDisposable
         Assert.Equal(UpdateCheckKind.Candidate, check.Kind);
     }
 
+    // A guard against a future regression: it passes today whatever the selection does (the full path does not read the delta), so it does not prove the selection; the tests around it do.
     [Fact]
-    public async Task A_four_line_list_does_not_change_the_full_release()
+    public async Task Guard_A_four_line_list_does_not_change_the_full_release()
     {
         // The same release published twice: once with two lines, once with four lines and the two assets.
         var release = new FakeRelease(Version);
@@ -148,8 +150,9 @@ public sealed class FeedDeltaSelectTests : IDisposable
         Assert.NotEqual(before.HashListSha256, after.HashListSha256); // the list itself is the one that grew
     }
 
+    // A guard against a future regression: it passes today whatever the selection does (the full path does not read the delta), so it does not prove the selection; the tests around it do.
     [Fact]
-    public async Task A_four_line_list_stages_the_full_zip_exactly_as_before()
+    public async Task Guard_A_four_line_list_stages_the_full_zip_exactly_as_before()
     {
         using var rig = new StageRig();
         var (release, check) = await rig.Found(edit: r =>
@@ -369,10 +372,102 @@ public sealed class FeedDeltaSelectTests : IDisposable
         Assert.Equal(UpdateRefusal.DigestMismatch, check.Refusal);
     }
 
-    // ---------------------------------------------------------------------------------------------------------------- the parser by itself
+    // ---------------------------------------------------------------------------------------------------------------- spellings of digests and names
 
     [Fact]
-    public void The_parser_never_throws_on_a_release_with_no_assets_at_all()
+    public async Task An_upper_case_API_digest_agrees_and_the_hashes_kept_are_lower_case()
+    {
+        Publish(assets: r => [
+            ZipAsset(r) with { Digest = "SHA256:" + Hex(DeltaZip).ToUpperInvariant() },
+            JsonAsset(r) with { Digest = "SHA256:" + Hex(DeltaJson).ToUpperInvariant() }]);
+
+        var d = Validated(await _rig.Check()).Delta!;
+
+        Assert.NotNull(d);
+        Assert.Equal(Hex(DeltaZip), d.ZipSha256);
+        Assert.Equal(Hex(DeltaJson), d.DescriptorSha256);
+    }
+
+    [Fact]
+    public async Task A_digest_of_another_algorithm_is_not_read_and_the_delta_is_still_selected()
+    {
+        Publish(assets: r => [ZipAsset(r) with { Digest = "sha512:" + new string('a', 128) }, JsonAsset(r) with { Digest = "sha512:" + new string('b', 128) }]);
+
+        var d = Validated(await _rig.Check()).Delta!;
+
+        Assert.NotNull(d);
+        Assert.Equal(Hex(DeltaZip), d.ZipSha256);
+    }
+
+    [Fact]
+    public async Task An_upper_case_line_of_the_list_is_kept_as_lower_case_and_the_list_is_the_value_that_counts()
+    {
+        // The line is in upper case, the API's digest of the descriptor in lower case: they agree, and what is kept is the list's value, in lower case.
+        Publish(lines: ZipLine + $"{Hex(DeltaJson).ToUpperInvariant()}  {JsonName}\n");
+
+        var d = Validated(await _rig.Check()).Delta!;
+
+        Assert.NotNull(d);
+        Assert.Equal(Hex(DeltaJson), d.DescriptorSha256);
+        Assert.Equal(Hex(DeltaZip), d.ZipSha256);
+    }
+
+    [Fact]
+    public async Task A_line_whose_name_differs_in_case_is_not_the_line_of_the_asset()
+    {
+        var release = Publish(lines: $"{Hex(DeltaZip)}  {ZipName.Replace(".app.", ".APP.", StringComparison.Ordinal)}\n" + JsonLine);
+
+        AssertNoDelta(await _rig.Check(), release, DeltaSkipReason.NoListLine);
+    }
+
+    [Fact]
+    public async Task A_name_listed_twice_with_the_same_value_is_one_value_and_the_delta_is_selected()
+    {
+        // The rule of Sha256List, as for the full zip: only two different values for one name make it unusable.
+        Publish(lines: ZipLine + ZipLine + JsonLine);
+
+        Assert.NotNull(Validated(await _rig.Check()).Delta);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- which reason wins
+
+    [Fact]
+    public async Task The_zip_twice_and_no_descriptor_is_only_one()
+    {
+        var release = Publish(assets: r => [ZipAsset(r), ZipAsset(r)]);
+
+        AssertNoDelta(await _rig.Check(), release, DeltaSkipReason.OnlyOne);
+    }
+
+    [Fact]
+    public async Task The_descriptor_twice_and_no_zip_is_only_one()
+    {
+        var release = Publish(assets: r => [JsonAsset(r), JsonAsset(r)]);
+
+        AssertNoDelta(await _rig.Check(), release, DeltaSkipReason.OnlyOne);
+    }
+
+    [Fact]
+    public async Task A_descriptor_at_another_address_is_no_delta()
+    {
+        var release = Publish(assets: r => [ZipAsset(r), JsonAsset(r) with { Url = "https://example.com/" + JsonName }]);
+
+        AssertNoDelta(await _rig.Check(), release, DeltaSkipReason.UrlMismatch);
+    }
+
+    [Fact]
+    public async Task An_empty_descriptor_is_no_delta()
+    {
+        var release = Publish(assets: r => [ZipAsset(r), JsonAsset(r) with { Size = 0 }]);
+
+        AssertNoDelta(await _rig.Check(), release, DeltaSkipReason.NotReady);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- the parser by itself
+
+    // A guard against a future regression: it passes today whatever the selection does (the full path does not read the delta), so it does not prove the selection; the tests around it do.
+    [Fact]
+    public void Guard_The_parser_never_throws_on_a_release_with_no_assets_at_all()
     {
         var release = new ReleaseInfo(new AppVersion(0, 5, 0), UpdateEndpoints.ReleasePageUrl("v0.5.0"), []);
 

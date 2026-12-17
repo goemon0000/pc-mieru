@@ -2,7 +2,7 @@ namespace PcMieru.Update.Feed;
 
 /// <summary>
 /// The two extra files of a release that carries a delta (<c>PCMieru-X.Y.Z-win-x64.app.zip</c> and <c>.app.json</c>) as a check validated them (WP5 3.1): both finished, at this repo's
-/// address, within their limits, each named by exactly one line of SHA256.txt, and each digest of the API in agreement with that line. Built only by <see cref="ReleaseParser.TrySelectDelta"/>.
+/// address, within their limits, each named by one value in SHA256.txt (a name listed with two different values does not count), and each digest of the API in agreement with that value. Built only by <see cref="ReleaseParser.TrySelectDelta"/>.
 /// Nothing is downloaded for it at check time; the stage decides whether to use it.
 /// </summary>
 internal sealed record ValidatedDelta
@@ -59,4 +59,7 @@ internal enum DeltaSkipReason
 
     /// <summary>The API's digest of one of them differs from SHA256.txt.</summary>
     DigestMismatch,
+
+    /// <summary>The selection itself failed unexpectedly (a defect, not a property of the release); the full zip is still offered.</summary>
+    Internal,
 }

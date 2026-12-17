@@ -325,7 +325,18 @@ public sealed partial class UpdateService : IUpdateService
         }
 
         // The delta assets, if the release has them and every rule holds. Never a refusal: without them the full zip below is the way (WP5 I6). No request: it reads what is already here.
-        var delta = ReleaseParser.TrySelectDelta(release, list, out var deltaSkip);
+        ValidatedDelta? delta;
+        DeltaSkipReason deltaSkip;
+        try
+        {
+            delta = ReleaseParser.TrySelectDelta(release, list, out deltaSkip);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // A defect in the selection must not cost the person the update either.
+            delta = null;
+            deltaSkip = DeltaSkipReason.Internal;
+        }
 
         // Everything the stage needs and nothing it must take on trust: the two small files as they were read and the numbers the zip is checked against. Only this code makes one.
         var validated = new ValidatedRelease
