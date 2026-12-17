@@ -1,5 +1,6 @@
 // Provenance: Round_trips_and_survives_garbage of StateTests and Writable_probe_leaves_nothing_behind of SwapperTests of the owner's pl-cloud (Parts Life, MIT, same owner;
 // see NOTICE.txt) are ported; the lock, the id of an install, the refusal that is remembered and the placement kinds are new (DESIGN-B 4 and 5).
+using System.Reflection;
 using System.Text.RegularExpressions;
 using PcMieru.Update.Feed;
 using PcMieru.Update.Transaction;
@@ -51,6 +52,113 @@ public sealed class UpdateStateStoreTests : IDisposable
         Assert.Equal("0.5.0", read.LatestVersion);
         Assert.Equal(written.LatestPageUrl, read.LatestPageUrl);
         Assert.Equal("AssetMissing", read.LastRefusal);
+    }
+
+    // New (audit 12-17, finding 5): the round trip above looks at five fields; a field that is added to UpdateState and is lost by the writer or the reader (a name, a converter, a missing setter) would pass it.
+    // This one fills EVERY public property of UpdateState (and of what it holds, to the leaves) with a value that is not the default, and compares every one after the round trip.
+    [Fact]
+    public void Every_field_of_the_state_survives_a_round_trip_with_a_value_that_is_not_the_default()
+    {
+        var store = Store();
+        var written = (UpdateState)Filled(typeof(UpdateState), "State");
+        var properties = typeof(UpdateState).GetProperties(BindingFlags.Public | BindingFlags.Instance);
+        Assert.True(properties.Length >= 13, $"the reflection saw only {properties.Length} properties");
+        foreach (var property in properties)
+        {
+            Assert.True(property.GetValue(written) is not null, $"the test did not fill {property.Name}"); // none left at the default
+        }
+
+        Assert.True(store.TryWrite(written));
+        Assert.Equal(StateRead.Ok, store.TryRead(out var read));
+
+        foreach (var property in properties)
+        {
+            AssertSame(property.GetValue(written), property.GetValue(read), property.Name);
+        }
+    }
+
+    private static int _seed;
+
+    /// <summary>A value of <paramref name="type"/> whose every leaf is not the default: found by reflection, so a field that is added later is filled without a change here.</summary>
+    private static object Filled(Type type, string path)
+    {
+        var n = ++_seed;
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (type == typeof(string))
+        {
+            return $"{path}-{n}";
+        }
+
+        if (type == typeof(DateTimeOffset))
+        {
+            return new DateTimeOffset(2026, 11, 1 + (n % 27), 3, 4, 5, TimeSpan.FromHours(9));
+        }
+
+        if (type == typeof(int))
+        {
+            return 10 + n;
+        }
+
+        if (type == typeof(bool))
+        {
+            return true;
+        }
+
+        if (type.IsEnum)
+        {
+            return Enum.GetValues(type).Cast<object>().Last(); // the last of the names: never the 0 that a missing field would read as
+        }
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
+        {
+            var list = (System.Collections.IList)Activator.CreateInstance(type)!;
+            list.Add(Filled(type.GetGenericArguments()[0], path + "[0]"));
+            list.Add(Filled(type.GetGenericArguments()[0], path + "[1]"));
+            return list;
+        }
+
+        if (type.GetConstructor(Type.EmptyTypes) is { } plain)
+        {
+            var value = plain.Invoke(null);
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.SetMethod is { IsPublic: true }))
+            {
+                property.SetValue(value, Filled(property.PropertyType, path + "." + property.Name));
+            }
+
+            return value;
+        }
+
+        var constructor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
+        return constructor.Invoke([.. constructor.GetParameters().Select(p => Filled(p.ParameterType, path + "." + p.Name))]);
+    }
+
+    private static void AssertSame(object? expected, object? actual, string path)
+    {
+        Assert.True(expected is not null, $"{path}: the test value is the default");
+        Assert.True(actual is not null, $"{path}: lost in the round trip");
+        var type = expected.GetType();
+        if (expected is System.Collections.IList list)
+        {
+            var other = (System.Collections.IList)actual;
+            Assert.True(list.Count == other.Count, $"{path}: {list.Count} items became {other.Count}");
+            for (var i = 0; i < list.Count; i++)
+            {
+                AssertSame(list[i], other[i], $"{path}[{i}]");
+            }
+
+            return;
+        }
+
+        if (type.IsPrimitive || type.IsEnum || expected is string or DateTimeOffset)
+        {
+            Assert.True(Equals(expected, actual), $"{path}: {expected} became {actual}");
+            return;
+        }
+
+        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.GetIndexParameters().Length == 0))
+        {
+            AssertSame(property.GetValue(expected), property.GetValue(actual), path + "." + property.Name);
+        }
     }
 
     [Fact]
