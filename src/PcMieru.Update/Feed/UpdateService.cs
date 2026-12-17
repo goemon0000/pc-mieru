@@ -251,13 +251,20 @@ public sealed partial class UpdateService : IUpdateService
             state.RefusedVersion = result is { Kind: UpdateCheckKind.Refused, RefusedVersion: { } refusedVersion } ? refusedVersion.ToString() : null;
 
             // A release that is no longer offered (withdrawn, blocked, replaced by "nothing newer") is not applied: its stage goes. An operational failure learned nothing, so a stage stays.
-            if (!operational && state.Staged is { } stale && !(result.Kind == UpdateCheckKind.Candidate && result.Version is { } offered && stale.Tag == offered.Tag))
+            // state.json stops naming it FIRST, but the folder is cleared whether or not that write succeeded: a withdrawn release (possibly one pulled for safety) must fail CLOSED. If the write failed
+            // the file still names it (the status may still say "prepared"), but the folder is gone, so the apply finds no stage and nothing is installed; the next start's tidy drops the record (a recorded stage whose folder is missing).
+            var dropStage = !operational && state.Staged is { } stale && !(result.Kind == UpdateCheckKind.Candidate && result.Version is { } offered && stale.Tag == offered.Tag);
+            if (dropStage)
             {
                 state.Staged = null;
-                StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
             }
 
             _store.TryWrite(state);
+            if (dropStage)
+            {
+                StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
+            }
+
             return result;
         }
     }
@@ -534,7 +541,8 @@ public sealed partial class UpdateService : IUpdateService
                 changed = true;
             }
 
-            if (state.Staged is { } staged && !(AppVersion.TryParse(staged.Version, out var stagedVersion) && stagedVersion > installed && staged.IsWellFormedFor(_options.StateFolder)))
+            // A record is dropped when it is not newer, is malformed, or names a folder that is no longer there (the check cleared it when the write that stopped naming it failed): it heals itself.
+            if (state.Staged is { } staged && !(AppVersion.TryParse(staged.Version, out var stagedVersion) && stagedVersion > installed && staged.IsWellFormedFor(_options.StateFolder) && StageFolderExists(staged)))
             {
                 state.Staged = null;
                 changed = true;
@@ -546,11 +554,25 @@ public sealed partial class UpdateService : IUpdateService
                 changed = true;
             }
 
-            StageCache.Clear(_options.StateFolder, keep: state.Staged?.Folder, localFolder: _options.LocalFolder);
-            if (changed)
+            // Write first, clear after: if the record cannot be written, nothing is cleared (it still names the stage and the folder is still there); the next start tidies.
+            if (!changed || _store.TryWrite(state))
             {
-                _store.TryWrite(state);
+                StageCache.Clear(_options.StateFolder, keep: state.Staged?.Folder, localFolder: _options.LocalFolder);
             }
+        }
+    }
+
+    /// <summary>Whether the files folder of a well-formed stage can still be opened the way <see cref="StageCache.IsIntact"/> opens it. A folder that is missing is not there; one that merely cannot be opened right now stays (the next start tries again).</summary>
+    private bool StageFolderExists(StagedUpdate staged)
+    {
+        try
+        {
+            using var files = StageDirectory.Open(_options.LocalFolder ?? _options.StateFolder, staged.FilesFolder());
+            return files is not null || Directory.Exists(staged.FilesFolder()) || File.Exists(staged.FilesFolder());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 
