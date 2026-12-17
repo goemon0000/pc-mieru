@@ -5,10 +5,21 @@ using PcMieru.Update.Transaction;
 namespace PcMieru.Update.Tests;
 
 /// <summary>
+/// The tests that change an environment variable of the whole test process (a variable is the process's, not the test's: every test that runs at the same moment, and every program it starts, sees it).
+/// Nothing else runs while one of these does.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ProcessEnvironmentCollection
+{
+    public const string Name = "process-environment";
+}
+
+/// <summary>
 /// The test-only entry of the runner stays out of the product (review of step 4, S3). A swap with a scripted verdict and a stop at a named step are what a trial needs and what no shipped program may have: they are in
 /// tests/PcMieru.Swap.TestBuild (the TEST BUILD of PCMieru.Swap.exe) and nowhere in src/. These tests read the source of the product and the built product assembly; tools/publish.ps1 then looks at the built exe itself
 /// (the option name and the variable name, as ASCII and as UTF-16, with a control that proves the scan sees them), and the compile guard in the product's csproj stops a build that defines the test symbol.
 /// </summary>
+[Collection(ProcessEnvironmentCollection.Name)]
 public sealed class TestBuildSeparationTests
 {
     private const string Option = "--test-swap";
