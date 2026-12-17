@@ -192,61 +192,108 @@ public sealed class LaunchProcessTests
         var values = attempt.Inherited.Split(',', StringSplitOptions.RemoveEmptyEntries);
         Assert.Contains(((ulong)attempt.Gate).ToString(System.Globalization.CultureInfo.InvariantCulture), values);
         Assert.Contains(((ulong)attempt.Pipe).ToString(System.Globalization.CultureInfo.InvariantCulture), values);
-        // EVERY inheritable handle of the child, by kind: the gate (a file), the pipe, and at most one event. That event is the managed runtime's own, made in the child before Main (its value changes from run to run
-        // and a plain start shows it too); anything else (a second file or pipe, a mutex, a process...) is a handle the launcher let through. The extra pipe the test holds (inheritable) must not be among them.
-        var rest = KindsOf(attempt.Lines).ToList();
-        Assert.True(rest.Remove("file"), "the gate is not among the inherited handles: " + string.Join(',', rest));
-        Assert.True(rest.Remove("pipe"), "the pipe is not among the inherited handles: " + string.Join(',', rest));
-        Assert.True(rest.Count <= 1 && rest.All(kind => kind == "other-Event"), "the child inherited more than the gate and the pipe: " + string.Join(',', rest));
-        Assert.DoesNotContain(((ulong)extraInheritableClient.DangerousGetHandle()).ToString(System.Globalization.CultureInfo.InvariantCulture), values);
+        // EVERY inheritable handle of the child, as (value, kind). The baseline is what the same child has of its own when it is started with bInheritHandles = FALSE (nothing of this process reaches it): the handles
+        // its runtime makes for itself. What the launcher hands over must be exactly baseline + the gate (a file, by its value) + the pipe (a pipe, by its value): a second file or pipe, a mutex, a process...
+        // is a handle the launcher let through. The extra pipe the test holds (inheritable) must not be among them.
+        var baseline = KindsOf(RunBaselineChild());
+        var inherited = HandlesOf(attempt.Lines).ToList();
+        Assert.True(inherited.Remove(((ulong)attempt.Gate, "file")), "the gate (by value and kind) is not among the inherited handles: " + Describe(inherited));
+        Assert.True(inherited.Remove(((ulong)attempt.Pipe, "pipe")), "the pipe (by value and kind) is not among the inherited handles: " + Describe(inherited));
+        Assert.Equal(string.Join(',', baseline.Order(StringComparer.Ordinal)), string.Join(',', inherited.Select(h => h.Kind).Order(StringComparer.Ordinal)));
+        Assert.DoesNotContain(inherited, h => h.Value == (ulong)extraInheritableClient.DangerousGetHandle());
+    }
+
+    [Fact]
+    public void The_handles_a_child_has_of_its_own_are_what_the_handle_check_expects_as_its_baseline()
+    {
+        // A managed child has one unnamed, inheritable event of its own before Main (seen with bInheritHandles = FALSE, so no parent made it; a native child started the same way has none, so it is the .NET runtime's, not
+        // Windows'; the diagnostics, event-pipe, GC and tiering switches do not remove it, so its exact owner inside the runtime is not known). The test above allows exactly that one, by comparison with this baseline,
+        // and this says that it is really there: if a runtime stops making it, the allowance has nothing to stand on and the test above must go back to "the gate and the pipe and nothing else".
+        var baseline = KindsOf(RunBaselineChild());
+        Assert.Equal(["other-Event"], baseline);
     }
 
     [Fact]
     public void The_child_reports_a_leaked_handle_even_when_the_parent_has_already_closed_its_copy()
     {
-        // The product's launcher hands over exactly two handles, so a leak cannot be made through it. This makes the leak by hand: an ordinary start (which inherits every inheritable handle) with one extra inheritable
-        // handle, closed by the parent right after the start, like the runner closes its launch copies. The child's report must still name it (it used to be found only while the parent held a handle of that value).
-        var baseline = KindsOf(RunPlainChild(extraHandle: null));
+        // The product's launcher hands over exactly two handles, so a leak cannot be made through it. This makes the leak by hand, with the product's own starter and ONE handle in its list (the extra pipe end), closed by
+        // the parent right after the start, like the runner closes its launch copies. The child's report must still name it (it used to be found only while the parent held a handle of that value). Nothing else of this
+        // process is inherited (the list is exact), so other tests running at the same time cannot change what the child has: it is the baseline plus that one pipe end.
+        var baseline = KindsOf(RunBaselineChild());
         Assert.True(LaunchNative.TryCreatePipe(out var extraServer, out var extraInheritableClient));
         using var server = extraServer;
         var leaked = (ulong)extraInheritableClient.DangerousGetHandle();
-        var lines = RunPlainChild(extraInheritableClient);
-        var inherited = lines.First(l => l.StartsWith("inherited ", StringComparison.Ordinal))[10..].Split(',', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Contains(leaked.ToString(System.Globalization.CultureInfo.InvariantCulture), inherited);
-        var kinds = lines.First(l => l.StartsWith("inheritedkinds ", StringComparison.Ordinal));
-        Assert.Contains(FormattableString.Invariant($"{leaked}:pipe"), kinds, StringComparison.Ordinal);
-        Assert.Equal(string.Join(',', baseline.Concat(["pipe"]).Order(StringComparer.Ordinal)), string.Join(',', KindsOf(lines).Order(StringComparer.Ordinal)));
+        var lines = RunReportingChild(exe => commandLine =>
+        {
+            var child = LaunchNative.TryStart(new LaunchNative.StartRequest(exe, commandLine, Path.GetDirectoryName(exe)!, [(nint)leaked], NoWindow: true, InJob: false), out var error);
+            Assert.True(child is not null, "the child did not start: " + error);
+            extraInheritableClient.Dispose();
+            return () =>
+            {
+                using (child)
+                {
+                    return child.WaitForExit(TimeSpan.FromSeconds(60));
+                }
+            };
+        });
+        extraInheritableClient.Dispose();
+        var inherited = HandlesOf(lines).ToList();
+        Assert.Contains((leaked, "pipe"), inherited);
+        Assert.True(inherited.Remove((leaked, "pipe")));
+        Assert.Equal(string.Join(',', baseline.Order(StringComparer.Ordinal)), string.Join(',', inherited.Select(h => h.Kind).Order(StringComparer.Ordinal)));
     }
 
-    /// <summary>The kinds ("file", "pipe", "other-Event", ...) of the child's inheritable handles, from its "inheritedkinds" line.</summary>
-    private static string[] KindsOf(string[] lines) => lines.First(l => l.StartsWith("inheritedkinds ", StringComparison.Ordinal))[15..]
-        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(item => item[(item.IndexOf(':', StringComparison.Ordinal) + 1)..]).ToArray();
+    /// <summary>The (value, kind) of the child's inheritable handles ("file", "pipe", "other-Event", ...), from its "inheritedkinds" line.</summary>
+    private static IEnumerable<(ulong Value, string Kind)> HandlesOf(string[] lines) => lines.First(l => l.StartsWith("inheritedkinds ", StringComparison.Ordinal))[15..]
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(item =>
+        {
+            var colon = item.IndexOf(':', StringComparison.Ordinal);
+            return (ulong.Parse(item[..colon], System.Globalization.CultureInfo.InvariantCulture), item[(colon + 1)..]);
+        });
+
+    private static string[] KindsOf(string[] lines) => HandlesOf(lines).Select(h => h.Kind).ToArray();
+
+    private static string Describe(IEnumerable<(ulong Value, string Kind)> handles) => string.Join(',', handles.Select(h => FormattableString.Invariant($"{h.Value}:{h.Kind}")));
 
     /// <summary>
-    /// An ordinary start of the test child in its verify mode (it inherits every inheritable handle of this process), optionally with one extra inheritable handle that this call closes right after the start.
-    /// Returns the child's report.
+    /// The test child in its verify mode, started with bInheritHandles = FALSE: nothing of this process reaches it, so what it reports is what its own runtime made inheritable (the baseline). The result does not
+    /// depend on what any other test does at the same time.
     /// </summary>
-    private static string[] RunPlainChild(Microsoft.Win32.SafeHandles.SafeFileHandle? extraHandle)
+    private static string[] RunBaselineChild() => RunReportingChild(exe => commandLine =>
+    {
+        var process = NoInheritance.Start(exe, commandLine);
+        Assert.True(process != 0, "the child did not start: " + System.Runtime.InteropServices.Marshal.GetLastPInvokeError());
+        return () =>
+        {
+            try
+            {
+                return LaunchNative.WaitForProcessHandle(process, TimeSpan.FromSeconds(60));
+            }
+            finally
+            {
+                LaunchNative.CloseHandle(process);
+            }
+        };
+    });
+
+    /// <summary>
+    /// Starts the test child in its verify mode with the starter it is given (exe, then command line, which returns a wait for the end of the child) and returns the child's report.
+    /// </summary>
+    private static string[] RunReportingChild(Func<string, Func<string, Func<bool>>> starter)
     {
         var folder = Path.Combine(Path.GetTempPath(), "pcm-leak-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {
             var report = Path.Combine(folder, "report.txt");
-            var start = new ProcessStartInfo(ManagedChild.ChildExe()) { UseShellExecute = false, CreateNoWindow = true };
-            foreach (var argument in new[] { VerifyAdmission.Option, "0123456789ab", "0", "0", "good", report, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) })
-            {
-                start.ArgumentList.Add(argument);
-            }
-
-            using var child = Process.Start(start)!;
-            extraHandle?.Dispose();
-            Assert.True(child.WaitForExit(60_000), "the child did not end");
+            var exe = ManagedChild.ChildExe();
+            var arguments = new[] { VerifyAdmission.Option, "0123456789ab", "0", "0", "good", LaunchNative.Quote(report), Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            var wait = starter(exe)(LaunchNative.Quote(exe) + " " + string.Join(' ', arguments));
+            Assert.True(wait(), "the child did not end");
             return File.ReadAllLines(report);
         }
         finally
         {
-            extraHandle?.Dispose();
             try
             {
                 Directory.Delete(folder, true);
@@ -254,6 +301,46 @@ public sealed class LaunchProcessTests
             catch (IOException)
             {
             }
+        }
+    }
+
+    /// <summary>CreateProcessW with bInheritHandles = FALSE (and no window): the child gets nothing of this process.</summary>
+    private static class NoInheritance
+    {
+        private const uint CreateNoWindow = 0x08000000;
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct StartupInfo
+        {
+            public uint Size;
+            public nint Reserved, Desktop, Title;
+            public uint X, Y, XSize, YSize, XCountChars, YCountChars, FillAttribute, Flags;
+            public ushort ShowWindow, Reserved2Size;
+            public nint Reserved2, StdInput, StdOutput, StdError;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct ProcessInfo
+        {
+            public nint Process, Thread;
+            public uint ProcessId, ThreadId;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateProcessW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcess(string application, StringBuilder commandLine, nint processAttributes, nint threadAttributes, bool inherit, uint flags, nint environment, string? directory, ref StartupInfo startup, out ProcessInfo information);
+
+        /// <summary>The process handle of the started program (the caller closes it), or 0.</summary>
+        public static nint Start(string exe, string commandLine)
+        {
+            var startup = default(StartupInfo);
+            startup.Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<StartupInfo>();
+            if (!CreateProcess(exe, new StringBuilder(commandLine), 0, 0, inherit: false, CreateNoWindow, 0, Path.GetDirectoryName(exe), ref startup, out var information))
+            {
+                return 0;
+            }
+
+            LaunchNative.CloseHandle(information.Thread);
+            return information.Process;
         }
     }
 

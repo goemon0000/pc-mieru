@@ -63,6 +63,74 @@ public sealed class MeterNativeUnitTests
     }
 
     [Fact]
+    public void The_pause_between_tries_after_a_client_that_came_and_went_is_ended_by_the_parent_exiting_or_a_stop_and_is_short_otherwise()
+    {
+        var name = "pcm-test-" + Guid.NewGuid().ToString("N");
+        using var parent = Native.CreateEventW(0, true, false, 0);
+        using var stop = Native.CreateEventW(0, true, false, 0);
+        using var server = NewServer(name, parent, stop);
+
+        // Nothing has happened: the pause is the 1 ms of a pause, not a wait that could go on.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(server.PauseBeforeRetry());
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"the pause took {clock.Elapsed}");
+
+        Assert.True(Native.SetEvent(stop));
+        Assert.Equal(PipeOutcome.StopRequested, server.PauseBeforeRetry());
+
+        // Both: the parent is named first, as everywhere else in the server.
+        Assert.True(Native.SetEvent(parent));
+        Assert.Equal(PipeOutcome.ParentGone, server.PauseBeforeRetry());
+    }
+
+    [Fact]
+    public async Task A_stop_and_an_exiting_parent_are_heard_while_clients_keep_connecting_and_closing()
+    {
+        var name = "pcm-test-" + Guid.NewGuid().ToString("N");
+        using var parent = Native.CreateEventW(0, true, false, 0);
+        using var stop = Native.CreateEventW(0, true, false, 0);
+        using var server = NewServer(name, parent, stop);
+        using var quiet = new CancellationTokenSource();
+        var hammer = Task.Run(() =>
+        {
+            while (!quiet.IsCancellationRequested)
+            {
+                try
+                {
+                    using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.None);
+                    client.Connect(200);
+                }
+                catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+                {
+                    // the server is between two clients
+                }
+            }
+        });
+        try
+        {
+            Assert.True(Native.SetEvent(stop));
+
+            // A client that is still connected when the wait starts is a client like any other (it is served: Done); otherwise the stop is heard, and always within a short time.
+            var outcome = await Task.Run(() =>
+            {
+                PipeOutcome last;
+                while ((last = server.Connect(deadline: 0)) == PipeOutcome.Done)
+                {
+                    server.Disconnect();
+                }
+
+                return last;
+            }).WaitAsync(Patience);
+            Assert.Equal(PipeOutcome.StopRequested, outcome);
+        }
+        finally
+        {
+            quiet.Cancel();
+            await hammer.WaitAsync(Patience);
+        }
+    }
+
+    [Fact]
     public void Stop_does_not_free_the_native_blocks_while_the_processing_thread_is_still_running()
     {
         using var release = new ManualResetEventSlim();

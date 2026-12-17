@@ -142,12 +142,35 @@ internal sealed unsafe class PipeServer : IDisposable
                     return PipeOutcome.TimedOut;
                 }
 
-                Thread.Sleep(1); // a client that keeps connecting and closing must not make this a busy loop
+                if (PauseBeforeRetry() is { } ended)
+                {
+                    return ended;
+                }
+
                 continue;
             }
 
             return error == Native.ERROR_IO_PENDING ? Finish(deadline, out _) : PipeOutcome.Broken;
         }
+    }
+
+    /// <summary>
+    /// The pause between two tries after ERROR_NO_DATA: 1 ms (a client that keeps connecting and closing must not make the wait a busy loop), ended at once when the parent has exited or a stop was requested
+    /// (the parent first, as in <see cref="Finish"/>). Null when nothing happened and the wait goes on.
+    /// </summary>
+    internal PipeOutcome? PauseBeforeRetry()
+    {
+        var handles = stackalloc nint[2];
+        handles[0] = _parent.DangerousGetHandle();
+        handles[1] = _stop.DangerousGetHandle();
+        var result = Native.WaitForMultipleObjects(2, handles, false, 1);
+        return result switch
+        {
+            Native.WAIT_OBJECT_0 => PipeOutcome.ParentGone,
+            Native.WAIT_OBJECT_0 + 1 => PipeOutcome.StopRequested,
+            Native.WAIT_TIMEOUT => null,
+            _ => PipeOutcome.Broken,
+        };
     }
 
     /// <summary>The process id of the connected client, or 0.</summary>

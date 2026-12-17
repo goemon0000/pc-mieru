@@ -39,7 +39,7 @@ public class GpuSamplerCachesTests
                     failures.Add(ex);
                 }
             }
-        })).ToList();
+        }) { IsBackground = true }).ToList();
         threads.ForEach(t => t.Start());
         foreach (var t in threads)
         {
@@ -133,5 +133,71 @@ public class GpuSamplerCachesTests
         var c = cache.Get(61_001, 60_000, Build);
         Assert.NotSame(a, c);
         Assert.Equal(2, builds);
+    }
+
+    [Fact]
+    public async Task The_call_gate_lets_one_thread_into_the_library_and_tells_the_next_one_to_go_on_when_the_first_is_stuck()
+    {
+        var gate = new VendorCallGate();
+        using var inside = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var stuck = Task.Run(() => gate.TryRun((int)StuckFor.TotalMilliseconds, () => { inside.Set(); release.Wait(StuckFor); return 1; }, out _));
+        Assert.True(inside.Wait(Bound));
+        try
+        {
+            // The second thread does not get in, and is told within its own short wait (the library is never entered twice at once).
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var entered = false;
+            var got = gate.TryRun(50, () => { entered = true; return 2; }, out var result);
+            Assert.False(got);
+            Assert.False(entered);
+            Assert.Equal(0, result);
+            Assert.True(clock.Elapsed < Bound, $"the refused caller waited {clock.Elapsed}");
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(await stuck.WaitAsync(Bound));
+        Assert.True(gate.TryRun(50, () => 3, out var after));
+        Assert.Equal(3, after);
+    }
+
+    [Fact]
+    public void The_call_gate_never_has_two_threads_inside_at_once()
+    {
+        var gate = new VendorCallGate();
+        var inside = 0;
+        var worst = 0;
+        var threads = Enumerable.Range(0, 6).Select(_ => new Thread(() =>
+        {
+            for (var i = 0; i < 2_000; i++)
+            {
+                gate.TryRun(10_000, () =>
+                {
+                    var now = Interlocked.Increment(ref inside);
+                    InterlockedMax(ref worst, now);
+                    Thread.SpinWait(20);
+                    Interlocked.Decrement(ref inside);
+                    return 0;
+                }, out _);
+            }
+        }) { IsBackground = true }).ToList();
+        threads.ForEach(t => t.Start());
+        foreach (var t in threads)
+        {
+            Assert.True(t.Join(Bound));
+        }
+
+        Assert.Equal(1, worst);
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int seen;
+        while (value > (seen = Volatile.Read(ref target)) && Interlocked.CompareExchange(ref target, value, seen) != seen)
+        {
+        }
     }
 }

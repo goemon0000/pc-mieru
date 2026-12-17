@@ -1,7 +1,7 @@
 // Adapted from goemon0000/parts-life (MIT) src/PartsLife.Checks/Gpu/Nvml.cs
 // Changes for PC Mieru: the library is loaded from System32 or the driver store by full path only; more read-only functions (VBIOS, driver
-// version, PCIe link, power limit range, memory total); results carry the NVML result code; no thread guard because this whole process
-// is thrown away by its parent when a call hangs.
+// version, PCIe link, power limit range, memory total); results carry the NVML result code; no thread guard of our own: NVML is documented thread-safe ("NVML is
+// thread-safe so it is safe to make simultaneous NVML calls from multiple threads", NVML API Reference), and the sensor host process is thrown away by its parent when a call hangs.
 // Since DESIGN-D step 2 this is the ONE nvml.dll binding of the program: the sensor host and the GPU check (Checks/Load/GpuLoadTarget.cs)
 // both use it, so which nvml.dll loads is decided by one search (VendorLibraries) only.
 

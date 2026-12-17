@@ -197,7 +197,10 @@ internal sealed unsafe class EtwSession
         }
     }
 
-    /// <summary>How long Stop waits for the processing thread, once before and once after closing the trace.</summary>
+    /// <summary>
+    /// How long Stop waits for the processing thread, once before and once after closing the trace. The worst case (6 s, only when the thread does not end at all) is harmless: Stop runs on the way out of the
+    /// meter process, and the front end waits only its own 3 s for that exit (NetMeterTimings.StopWait) and does not depend on it.
+    /// </summary>
     internal int ConsumerJoinMs { get; set; } = 3000;
 
     /// <summary>For the tests: whether the native blocks are still allocated.</summary>

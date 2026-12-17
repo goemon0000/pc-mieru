@@ -31,7 +31,7 @@
     <ProjectReference Include="..\..\src\PcMieru.NetMeter\PcMieru.NetMeter.csproj" />
   </ItemGroup>
 
-  <!-- The real-machine tests start PCMieru.NetMeter.exe: build it and put it next to the test binaries. -->
+  <!-- The real-machine tests start PCMieru.NetMeter.exe: build it and put it next to the test binaries. (The import adds a second reference to the meter project on purpose: ReferenceOutputAssembly=false, only to build it and copy its files; the reference above is the one that is compiled against.) -->
   <Import Project="..\..\build\NetMeterNextToApp.targets" />
 
 </Project>
