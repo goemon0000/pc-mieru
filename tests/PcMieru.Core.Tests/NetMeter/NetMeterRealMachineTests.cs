@@ -57,8 +57,16 @@ public sealed class NetMeterRealMachineTests : IDisposable
 
     public void Dispose()
     {
+        // The meters this test started: the PID each control still holds, taken before the control is disposed. The constructor has made sure that no
+        // meter was running when the test began, so these are the only ones that are ours; a meter of anyone else is never touched.
+        var ownMeterPids = new List<int>();
         foreach (var control in _controls)
         {
+            if (control.LivePid is { } pid)
+            {
+                ownMeterPids.Add(pid);
+            }
+
             control.Dispose();
         }
 
@@ -69,10 +77,9 @@ public sealed class NetMeterRealMachineTests : IDisposable
             child.Dispose();
         }
 
-        foreach (var meter in Process.GetProcessesByName(MeterProcessName))
+        foreach (var pid in ownMeterPids)
         {
-            Kill(meter);
-            meter.Dispose();
+            KillOwnMeter(pid);
         }
 
         if (EtwProbe.Exists(_sessionName))
@@ -264,11 +271,28 @@ public sealed class NetMeterRealMachineTests : IDisposable
 
     private static string Describe(NetMeterState state) => state.Status + (state.Detail is null ? string.Empty : ": " + state.Detail);
 
-    private static Process AliveMeter()
+    private static void KillOwnMeter(int pid)
+    {
+        try
+        {
+            using var meter = Process.GetProcessById(pid);
+            if (string.Equals(meter.ProcessName, MeterProcessName, StringComparison.OrdinalIgnoreCase))
+            {
+                Kill(meter);
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Already gone (no process has this id any more).
+        }
+    }
+
+    private Process AliveMeter()
     {
         Process[] meters = [];
         Assert.True(WaitFor(() => (meters = Process.GetProcessesByName(MeterProcessName)).Length > 0, TimeSpan.FromSeconds(10)), "no meter process is running");
         var meter = Assert.Single(meters);
+        _children.Add(meter); // the PID is kept from the moment the meter is seen, so Dispose ends this one and no other
         _ = meter.SafeHandle; // opened now, while it is alive, so its exit code can still be read after it ended
         return meter;
     }

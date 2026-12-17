@@ -494,6 +494,7 @@ public class HelperClientTests : IDisposable
             CreateTime = ping.CreateTime,
         });
         Assert.Equal(OperationCode.Ok, right.Code);
+        Assert.True(ping.WaitForExit(5000), "the terminated process has not ended");
         Assert.True(ping.HasExited);
 
         Assert.False(Directory.Exists(_results) && Directory.EnumerateFiles(_results).Any(), "every result file is removed");
