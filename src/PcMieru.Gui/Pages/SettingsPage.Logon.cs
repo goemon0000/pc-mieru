@@ -120,6 +120,7 @@ internal sealed partial class SettingsPage
         _logonBusy = true;
         SyncLogon();
         LogonChange? change = null;
+        var afterThrow = PartyLogonState.Unknown;
         try
         {
             change = await Task.Run(() =>
@@ -130,7 +131,16 @@ internal sealed partial class SettingsPage
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            // Swallowed on purpose: a task left faulted unseen shows the owner nothing (handled below, after the busy flag is cleared).
+            // Swallowed on purpose: a task left faulted unseen shows the owner nothing (the failed line is shown below). The worker may have thrown after the change was written (the launcher's check comes after
+            // it), so the box shows what the store says now, not what it showed before the click. Only the store is read (no launcher: it is what threw); when even that fails the box says "unknown".
+            try
+            {
+                afterThrow = await Task.Run(() => PartyLogon.Read(store, exe)).ConfigureAwait(true);
+            }
+            catch (Exception e2) when (e2 is not OutOfMemoryException)
+            {
+                afterThrow = PartyLogonState.Unknown;
+            }
         }
         finally
         {
@@ -139,8 +149,7 @@ internal sealed partial class SettingsPage
 
         if (change is null)
         {
-            // The box shows what it showed before the click, with the failed line.
-            FinishLogon(_logonRead ? _logonState : PartyLogonState.Unknown, _logonExeThere, failed: true);
+            FinishLogon(afterThrow, _logonExeThere, failed: true);
             return;
         }
 

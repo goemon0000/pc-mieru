@@ -81,15 +81,40 @@ public sealed class PartyLogonThrowTests
 
             Assert.False(rig.Page.PartyLogonPending.IsFaulted, "the exception reached nobody");
             Assert.Equal("Could not change the sign-in setting", rig.Page.PartyLogonLineText);
-            Assert.False(rig.Page.PartyLogonBox.Checked);   // what the setting was before the click
+            // The worker threw only at the launcher's check, after the change was written: the box shows what the store says now (on), not what it showed before the click.
+            Assert.Equal(PartyLogonState.On, rig.Page.PartyLogonShown);
+            Assert.True(rig.Page.PartyLogonBox.Checked, "the box shows the state from before the click although the store was changed");
             Assert.True(rig.Page.PartyLogonBox.Enabled, "the box stayed gray after the failure");
 
             // and the next click goes through
             rig.ExistsThrows = false;
-            rig.Click(true);
-            Assert.True(rig.Page.PartyLogonBox.Checked);
-            Assert.Equal(PartyLogonState.On, rig.Page.PartyLogonShown);
+            rig.Click(false);
+            Assert.False(rig.Page.PartyLogonBox.Checked);
+            Assert.Equal(PartyLogonState.Off, rig.Page.PartyLogonShown);
             Assert.Equal(string.Empty, rig.Page.PartyLogonLineText);
+        });
+    }
+
+    [Fact]
+    public void A_throw_after_which_the_store_cannot_be_read_either_shows_unknown_with_the_failed_line()
+    {
+        Ui.Run(_ =>
+        {
+            using var rig = new Rig();
+            rig.Refresh();
+            rig.ExistsThrows = true;
+            rig.Store.FailOn(RunStoreCall.ReadRun, new InvalidOperationException("injected: ReadRun"));
+            rig.Click(true);
+
+            Assert.False(rig.Page.PartyLogonPending.IsFaulted, "the exception reached nobody");
+            Assert.Equal("Could not change the sign-in setting", rig.Page.PartyLogonLineText);
+            Assert.Equal(PartyLogonState.Unknown, rig.Page.PartyLogonShown);
+            Assert.False(rig.Page.PartyLogonBox.Enabled);   // an unreadable state is never rewritten blind
+
+            rig.ExistsThrows = false;
+            rig.Store.Heal();
+            rig.Refresh();
+            Assert.True(rig.Page.PartyLogonBox.Enabled, "the next read did not recover the box");
         });
     }
 
