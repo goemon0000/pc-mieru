@@ -1,7 +1,9 @@
 // New (audit of the Update area, 12-18): a stage is cleared only AFTER state.json stopped naming it. A check that withdraws a release and a tidy that drops a stage used to clear the folder first and write
 // after, ignoring the result; if that last write failed (another program holds the temporary file), the folder was gone and state.json still named it, and the status said "prepared".
-// With the write failing nothing is cleared (record and folder agree, the next check or start tidies); with the write succeeding both go.
+// A tidy whose write fails clears nothing (record and folder agree, the next start tidies); a check that withdraws a release clears the folder EVEN IF the write failed (a withdrawn release fails closed), and a
+// later tidy drops the record that names a folder that is gone; with the write succeeding both go.
 using PcMieru.Update.Feed;
+using PcMieru.Update.Staging;
 
 namespace PcMieru.Update.Tests;
 
@@ -52,15 +54,35 @@ public sealed class StateWriteOrderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_check_that_withdraws_the_release_with_the_final_write_failing_clears_nothing_and_the_record_still_names_the_stage()
+    public async Task A_check_that_withdraws_the_release_with_the_final_write_failing_still_clears_the_folder_so_it_can_no_longer_be_applied()
     {
         var staged = await AStage();
 
         var result = await AWithdrawingCheck(failFinalWrite: true);
 
         Assert.Equal(UpdateCheckKind.NoCandidate, result.Kind); // the result is what the check found, whatever happened to the record
+        // A withdrawn release (it may have been pulled for safety) fails closed: the file may still name it, but the folder is gone, so nothing can be handed off.
+        Assert.False(Directory.Exists(staged.Folder));
+        Assert.Empty(_r.CacheFolders());
+        Assert.False(StageCache.IsIntact(_r.Feed.StateFolder, staged));
+    }
+
+    [Fact]
+    public async Task A_tidy_drops_a_record_whose_folder_is_gone_so_a_failed_write_after_a_withdrawal_heals_at_the_next_start()
+    {
+        var staged = await AStage();
+        var installed = new AppVersion(0, 4, 0);
+
+        _r.Feed.Service().Tidy(installed); // the folder is there: the record stays (the newer, well-formed stage is kept)
+        Assert.Equal(staged, _r.Feed.State().Staged);
         Assert.True(Directory.Exists(staged.Folder));
-        Assert.Equal(staged, _r.Feed.State().Staged); // the file still names it, and the folder is there: they agree
+
+        Assert.True(StageCache.Remove(staged.Folder)); // what a withdrawal whose write failed leaves: the file names it, the folder is gone
+        Assert.Equal(staged, _r.Feed.State().Staged);
+
+        _r.Feed.Service().Tidy(installed);
+
+        Assert.Null(_r.Feed.State().Staged);
     }
 
     [Fact]
