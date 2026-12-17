@@ -16,7 +16,15 @@ namespace PcMieru.Party.Game;
 /// In adapter order.
 /// </param>
 /// <param name="SlotsChanged">True when <see cref="PartyState.GpuSlots"/> was rewritten by this call: the save has changed and should be written.</param>
-public sealed record GpuSlotFrame(IReadOnlyList<GpuSlotAssignment> Adapters, IReadOnlyList<string> EarningKeys, bool SlotsChanged);
+/// <param name="ListUnknown">
+/// True when the frame's adapter list could not be read (<see cref="BoardFrame.AllGpus"/> null), or no frame has been taken yet. Then <paramref name="Adapters"/>
+/// is empty because nothing is known, NOT because no card is plugged in: no card may be called absent from such a frame.
+/// </param>
+public sealed record GpuSlotFrame(IReadOnlyList<GpuSlotAssignment> Adapters, IReadOnlyList<string> EarningKeys, bool SlotsChanged, bool ListUnknown = false)
+{
+    /// <summary>True only when the list was read and no card of it holds this slot. An unknown list says nothing, so it is never "absent".</summary>
+    public bool IsKnownAbsent(int slot) => !ListUnknown && !Adapters.Any(a => a.Slot == slot);
+}
 
 /// <summary>
 /// The join between the board frame, the slot map and the save (DESIGN-C 2.3 and 4.2). The map is built once per run from the save
@@ -84,7 +92,7 @@ public static class GpuSlotKeys
 
         if (frame.AllGpus is not { } all)
         {
-            return new GpuSlotFrame([], [], false);
+            return new GpuSlotFrame([], [], false, ListUnknown: true);
         }
 
         var firstRun = map.Records.Count == 0;
@@ -132,22 +140,25 @@ public static class GpuSlotKeys
     }
 
     /// <summary>
-    /// <see cref="ForgetSlot"/> for the window's "let it go" button, which asks first: the answer to the question can come a while after the button was drawn,
-    /// and the card may be plugged in again by then. <paramref name="current"/> is the frame as it is NOW (not the one the button was drawn from); a number a
-    /// card holds in it is not let go (false, nothing changes), because a card that is in use would lose its number and start again under a new one.
+    /// <see cref="ForgetSlot"/> for the window's "let it go" button, which asks first. The question is open for a while (the window goes on taking samples
+    /// meanwhile), so the frame is read AFTER <paramref name="confirm"/> has answered yes, through <paramref name="current"/>, not taken when the button was
+    /// drawn: a card plugged in again meanwhile holds its number in the new frame and is not let go. A frame whose adapter list could not be read
+    /// (<see cref="GpuSlotFrame.ListUnknown"/>) proves nothing about any card and lets none go either. True only when the number was let go (false: not
+    /// confirmed, the card is back or unknown, or <see cref="ForgetSlot"/> had nothing to do); nothing changes then.
     /// </summary>
-    public static bool ForgetSlotIfAbsent(this GpuSlotMap map, PartyState state, int slot, GpuSlotFrame current)
+    public static bool ForgetSlotAfterConfirm(this GpuSlotMap map, PartyState state, int slot, Func<bool> confirm, Func<GpuSlotFrame> current)
     {
         ArgumentNullException.ThrowIfNull(map);
         ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(confirm);
         ArgumentNullException.ThrowIfNull(current);
 
-        if (current.Adapters.Any(a => a.Slot == slot))
+        if (!confirm())
         {
             return false;
         }
 
-        return map.ForgetSlot(state, slot);
+        return current().IsKnownAbsent(slot) && map.ForgetSlot(state, slot);
     }
 
     /// <summary>

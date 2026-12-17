@@ -343,16 +343,27 @@ internal sealed partial class PartyWindow
                     _slotMap.ResetSlotKeepingGear(_state, _director.Adventure, slot);
                     RefreshSettings();
                 }, Strings.GpuResetTitle)));
-            else if (!present.Contains(slot))
-                // 使用中のカードには出さない。手放すと、そのカードは次の採取で新しい番号へ移ってしまう（terra 4b の 1）
-                row.Children.Add(ActionButton(Strings.GpuForget, () => ConfirmReset(Strings.GpuForgetAsk(slot), () =>
-                {
-                    // 確認を待つ間にそのカードが差し直されていたら手放さない（今の盤で見直す。ボタンを作った時の盤ではない）
-                    _slotMap.ForgetSlotIfAbsent(_state, slot, _gpuFrame);
-                    RefreshSettings();
-                }, Strings.GpuForgetTitle)));
+            else if (_gpuFrame.IsKnownAbsent(slot))
+                // 使用中のカードには出さない。手放すと、そのカードは次の採取で新しい番号へ移ってしまう（terra 4b の 1）。
+                // 一覧が読めなかった盤（ListUnknown）では、どのカードも「不在」と決められないので出さない
+                row.Children.Add(ActionButton(Strings.GpuForget, () => ForgetSlotAsked(slot)));
             SettingsStack.Children.Add(row);
         }
+    }
+
+    /// <summary>
+    /// 「手放す」: 確認に OK が来たあとの最新の盤（<c>_gpuFrame</c>。確認の最中も標本は進む）で、まだ不在のときだけ手放す。
+    /// 順序（確認 → 盤を読む）は Core の <see cref="GpuSlotKeys.ForgetSlotAfterConfirm"/> が持つ。
+    /// </summary>
+    private void ForgetSlotAsked(int slot)
+    {
+        bool answered = false;
+        _slotMap.ForgetSlotAfterConfirm(_state, slot,
+            () => answered = AskReset(Strings.GpuForgetAsk(slot), Strings.GpuForgetTitle),
+            () => _gpuFrame);
+        if (!answered) return;
+        RefreshSettings();
+        FinishReset();
     }
 
     // --- 欄の部品 ---

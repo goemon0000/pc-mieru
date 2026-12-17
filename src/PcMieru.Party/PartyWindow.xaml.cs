@@ -30,7 +30,7 @@ internal sealed partial class PartyWindow : Window
 
     // GPU の番号（席）。窓が 1 つ持ち、標本ごとに ApplyTo で決める。_state の変更は全部 UI スレッド（SamplerFeed は Latest を出すだけ）
     private readonly GpuSlotMap _slotMap;
-    private GpuSlotFrame _gpuFrame = new([], [], false);
+    private GpuSlotFrame _gpuFrame = new([], [], false, ListUnknown: true);   // 最初の標本まで盤は分からない
     /// <summary>最後の標本で盤に居た席（番号のビット）。-1 は「まだ見ていない」。設定の GPU の番号の欄を作り直す目印（<see cref="GpuSlotsSettingsStale"/>）。</summary>
     private int _presentSlotMask = -1;
     /// <summary>標本を一度でも処理したか（席を決める処理を通したか）（または持ち主が明示で変えたか）。それまでは何も保存しない（番号を決める前の状態で、保存を書き換えない）。</summary>
@@ -865,6 +865,15 @@ internal sealed partial class PartyWindow : Window
 
     private void ConfirmReset(string ask, Action apply, string? title = null)
     {
+        if (!AskReset(ask, title)) return;
+
+        apply();
+        FinishReset();
+    }
+
+    /// <summary>確認の窓。OK なら真。</summary>
+    private bool AskReset(string ask, string? title)
+    {
         Dispatcher.VerifyAccess();       // apply は _state を変える: UI スレッドだけ。本文も同じ操作の中で取る
         bool wasTopmost = Topmost;
         Topmost = false;                 // 確認の窓が最前面の後ろに隠れないように
@@ -872,10 +881,13 @@ internal sealed partial class PartyWindow : Window
                                      MessageBoxButton.OKCancel, MessageBoxImage.Warning,
                                      MessageBoxResult.Cancel);
         Topmost = wasTopmost;
-        if (answer != MessageBoxResult.OK) return;
+        return answer == MessageBoxResult.OK;
+    }
 
-        apply();
-        SaveState(force: true);          // すぐ書き戻す。ここで落ちても戻らないように
+    /// <summary>apply の後始末: すぐ書き戻す（ここで落ちても戻らないように）、画面を作り直す。</summary>
+    private void FinishReset()
+    {
+        SaveState(force: true);
         _lastSignature = 0;
         _labelKeySet = false;
         UpdateStoryText();
