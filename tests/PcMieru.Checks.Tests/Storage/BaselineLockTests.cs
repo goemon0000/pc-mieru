@@ -251,6 +251,47 @@ public class BaselineLockTests
     // ---- waiting for it ----
 
     [Fact]
+    public void A_stop_ends_the_wait_for_the_lock_at_once()
+    {
+        var root = NewRoot();
+        try
+        {
+            var lockFile = new FileBaselineLock(BaselineOf(root));
+            using var holder = lockFile.TryAcquire(TimeSpan.FromSeconds(5));
+            Assert.NotNull(holder);
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+
+            var clock = Stopwatch.StartNew();
+            Assert.Throws<OperationCanceledException>(() => lockFile.TryAcquire(TimeSpan.FromSeconds(60), stop.Token));
+
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"the wait went on for {clock.Elapsed} after the stop");
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void A_stop_that_was_given_before_the_wait_takes_no_lock()
+    {
+        var root = NewRoot();
+        try
+        {
+            using var stop = new CancellationTokenSource();
+            stop.Cancel();
+
+            Assert.Throws<OperationCanceledException>(() => new FileBaselineLock(BaselineOf(root)).TryAcquire(TimeSpan.FromSeconds(5), stop.Token));
+            using var free = new FileBaselineLock(BaselineOf(root)).TryAcquire(TimeSpan.FromSeconds(5));
+            Assert.NotNull(free);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
     public async Task A_waiter_retries_and_gets_the_lock_when_the_holder_lets_go_before_the_deadline()
     {
         var root = NewRoot();

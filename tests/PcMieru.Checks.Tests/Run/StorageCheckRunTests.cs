@@ -744,6 +744,33 @@ public sealed class StorageCheckRunTests
     }
 
     [Fact]
+    public async Task Starting_a_run_does_not_wait_for_the_baseline_lock_on_the_callers_thread()
+    {
+        using var rig = new RunRig();
+        using var release = new ManualResetEventSlim();
+        // The first lock is the one BeginRun takes: another process holds it, so it is not given until the test lets go.
+        rig.Baseline.Lock.BeforeAcquire = taken =>
+        {
+            if (taken == 0)
+            {
+                release.Wait(TimeSpan.FromSeconds(20));
+            }
+        };
+        rig.Source.Returns(Drives.Inspect(Nvme()));
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var running = rig.RunAsync();
+        var returnedAfter = clock.Elapsed;
+        var stillRunning = !running.IsCompleted;
+        release.Set();
+        var run = await running;
+
+        Assert.True(returnedAfter < TimeSpan.FromSeconds(5), $"RunAsync held the caller's thread for {returnedAfter} while the baseline lock was held");
+        Assert.True(stillRunning);
+        Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
+    }
+
+    [Fact]
     public async Task Two_runs_one_after_the_other_have_their_own_ids_files_and_baseline_entries()
     {
         using var rig = new RunRig();

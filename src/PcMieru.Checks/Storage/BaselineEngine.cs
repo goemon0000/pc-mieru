@@ -130,10 +130,11 @@ public sealed class BaselineEngine
     /// Takes the next acquisition number (DESIGN-A §14.5): the lock is taken, the per-user sequence is advanced and stored, the lock is
     /// released. Call this before sampling starts. When it cannot be done the ticket is <see cref="BaselineRunTicket.Failed"/> and
     /// <see cref="Complete"/> compares and records nothing. Like <see cref="Complete"/> it may wait for the lock: not for the UI thread.
+    /// A stop (<paramref name="ct"/>) ends the wait with an <see cref="OperationCanceledException"/>.
     /// </summary>
-    public BaselineRunTicket BeginRun()
+    public BaselineRunTicket BeginRun(CancellationToken ct = default)
     {
-        using var held = _lock.TryAcquire(_lockTimeout);
+        using var held = _lock.TryAcquire(_lockTimeout, ct);
         if (held is null)
         {
             return new BaselineRunTicket(0, Failed: true);

@@ -116,7 +116,7 @@ internal sealed class FakeBaselineLock : IBaselineLock
 
     public bool IsHeld => _depth > 0;
 
-    public IDisposable? TryAcquire(TimeSpan timeout)
+    public IDisposable? TryAcquire(TimeSpan timeout, CancellationToken ct = default)
     {
         BeforeAcquire?.Invoke(Taken);
         if (Refuse)
