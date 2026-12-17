@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PcMieru.Wire\PcMieru.Wire.csproj" />
+    <InternalsVisibleTo Include="PcMieru.Core.Tests" />
   </ItemGroup>
 
   <ItemGroup>

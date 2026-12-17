@@ -113,22 +113,41 @@ internal sealed unsafe class PipeServer : IDisposable
         }
     }
 
-    /// <summary>Waits for a client to connect, until <paramref name="deadline"/> (a <see cref="MeterClock"/> time).</summary>
+    /// <summary>
+    /// Waits for a client to connect, until <paramref name="deadline"/> (a <see cref="MeterClock"/> time). A client that connected AND closed again
+    /// before this call (ERROR_NO_DATA: a restarting front end, or any process of the same user) is not the end of the meter: its end of the pipe is
+    /// dropped and the wait starts again, for as long as the deadline allows.
+    /// </summary>
     public PipeOutcome Connect(long deadline)
     {
-        Begin();
-        if (Native.ConnectNamedPipe(_pipe, _overlapped))
+        while (true)
         {
-            return PipeOutcome.Done;
-        }
+            Begin();
+            if (Native.ConnectNamedPipe(_pipe, _overlapped))
+            {
+                return PipeOutcome.Done;
+            }
 
-        var error = (uint)Marshal.GetLastWin32Error();
-        if (error == Native.ERROR_PIPE_CONNECTED)
-        {
-            return PipeOutcome.Done;
-        }
+            var error = (uint)Marshal.GetLastWin32Error();
+            if (error == Native.ERROR_PIPE_CONNECTED)
+            {
+                return PipeOutcome.Done;
+            }
 
-        return error == Native.ERROR_IO_PENDING ? Finish(deadline, out _) : PipeOutcome.Broken;
+            if (error == Native.ERROR_NO_DATA)
+            {
+                Disconnect();
+                if (deadline != 0 && MeterClock.Now() >= deadline)
+                {
+                    return PipeOutcome.TimedOut;
+                }
+
+                Thread.Sleep(1); // a client that keeps connecting and closing must not make this a busy loop
+                continue;
+            }
+
+            return error == Native.ERROR_IO_PENDING ? Finish(deadline, out _) : PipeOutcome.Broken;
+        }
     }
 
     /// <summary>The process id of the connected client, or 0.</summary>

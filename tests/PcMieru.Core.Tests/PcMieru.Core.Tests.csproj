@@ -27,6 +27,8 @@
     <ProjectReference Include="..\..\src\PcMieru.Core\PcMieru.Core.csproj" />
     <ProjectReference Include="..\..\src\PcMieru.Wire\PcMieru.Wire.csproj" />
     <ProjectReference Include="..\..\src\PcMieru.SensorHost\PcMieru.SensorHost.csproj" />
+    <!-- The meter's own units (the pipe wait, the ETW stop) are tested in-process; the exe next to the test binaries still comes from NetMeterNextToApp.targets. -->
+    <ProjectReference Include="..\..\src\PcMieru.NetMeter\PcMieru.NetMeter.csproj" />
   </ItemGroup>
 
   <!-- The real-machine tests start PCMieru.NetMeter.exe: build it and put it next to the test binaries. -->

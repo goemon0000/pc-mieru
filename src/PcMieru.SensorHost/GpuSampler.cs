@@ -21,11 +21,11 @@ internal sealed class GpuSampler
     private readonly NvmlReader? _nvml;
     private readonly AdlxReader? _adlx;
     private readonly string _missingReason;
-    private readonly Dictionary<int, NvmlStatic> _nvmlStatic = [];
+    // The map and the static values are reached from the frame loop and from a detail worker that outlived its wait (see GpuSamplerCaches.cs).
+    private readonly SettledCache<NvmlStatic> _nvmlStatic = new();
+    private readonly SlotMapCache<Slot> _slotMap = new();
     private VendorText _nvmlDriver;
     private bool _nvmlDriverSettled;
-    private List<Slot>? _slots;
-    private long _mapBuiltAt;
 
     // Intel (IGCL) is opened on the first detail request for an Intel adapter, not at start: most PCs have no Intel GPU worth a library load.
     private IgclSession<IgclReader>? _igclSession;
@@ -195,14 +195,7 @@ internal sealed class GpuSampler
 
     private List<Slot> EnsureMap()
     {
-        var now = Environment.TickCount64;
-        if (_slots is null || now - _mapBuiltAt > MapLifetimeMs)
-        {
-            _slots = BuildMap();
-            _mapBuiltAt = now;
-        }
-
-        return _slots;
+        return _slotMap.Get(Environment.TickCount64, MapLifetimeMs, BuildMap);
     }
 
     private List<Slot> BuildMap()
@@ -345,20 +338,12 @@ internal sealed class GpuSampler
     /// <summary>VBIOS, link maximum and limit range do not change while the driver is loaded: read once, and again only if a read failed for a reason that may pass.</summary>
     private NvmlStatic StaticOf(NvmlReader nvml, int index)
     {
-        if (_nvmlStatic.TryGetValue(index, out var cached))
-        {
-            return cached;
-        }
-
-        var read = nvml.ReadStatic(index);
-        if (Settled(read.Vbios.Code) && Settled(read.PcieMaxGeneration.Code) && Settled(read.PcieMaxWidth.Code)
-            && Settled(read.PowerLimitMinW.Code) && Settled(read.PowerLimitMaxW.Code) && Settled(read.PowerLimitDefaultW.Code)
-            && Settled(read.TemperatureSlowdownC.Code))
-        {
-            _nvmlStatic[index] = read;
-        }
-
-        return read;
+        return _nvmlStatic.GetOrRead(
+            index,
+            () => nvml.ReadStatic(index),
+            read => Settled(read.Vbios.Code) && Settled(read.PcieMaxGeneration.Code) && Settled(read.PcieMaxWidth.Code)
+                && Settled(read.PowerLimitMinW.Code) && Settled(read.PowerLimitMaxW.Code) && Settled(read.PowerLimitDefaultW.Code)
+                && Settled(read.TemperatureSlowdownC.Code));
     }
 
     /// <summary>Read, or "not supported" for good. Anything else (timeout, no permission yet, a driver hiccup) is worth asking again.</summary>

@@ -189,8 +189,72 @@ public sealed class LaunchProcessTests
         var run = SwapWith("good", rig, inspectInheritance: true);
         Assert.Equal(TxOutcome.Committed, run.Result.Outcome);
         var attempt = run.Attempts.Single();
-        var expected = new[] { (ulong)attempt.Gate, (ulong)attempt.Pipe }.Order().Select(v => v.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal(string.Join(',', expected), attempt.Inherited);
+        var values = attempt.Inherited.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains(((ulong)attempt.Gate).ToString(System.Globalization.CultureInfo.InvariantCulture), values);
+        Assert.Contains(((ulong)attempt.Pipe).ToString(System.Globalization.CultureInfo.InvariantCulture), values);
+        // EVERY inheritable handle of the child, by kind: the gate (a file), the pipe, and at most one event. That event is the managed runtime's own, made in the child before Main (its value changes from run to run
+        // and a plain start shows it too); anything else (a second file or pipe, a mutex, a process...) is a handle the launcher let through. The extra pipe the test holds (inheritable) must not be among them.
+        var rest = KindsOf(attempt.Lines).ToList();
+        Assert.True(rest.Remove("file"), "the gate is not among the inherited handles: " + string.Join(',', rest));
+        Assert.True(rest.Remove("pipe"), "the pipe is not among the inherited handles: " + string.Join(',', rest));
+        Assert.True(rest.Count <= 1 && rest.All(kind => kind == "other-Event"), "the child inherited more than the gate and the pipe: " + string.Join(',', rest));
+        Assert.DoesNotContain(((ulong)extraInheritableClient.DangerousGetHandle()).ToString(System.Globalization.CultureInfo.InvariantCulture), values);
+    }
+
+    [Fact]
+    public void The_child_reports_a_leaked_handle_even_when_the_parent_has_already_closed_its_copy()
+    {
+        // The product's launcher hands over exactly two handles, so a leak cannot be made through it. This makes the leak by hand: an ordinary start (which inherits every inheritable handle) with one extra inheritable
+        // handle, closed by the parent right after the start, like the runner closes its launch copies. The child's report must still name it (it used to be found only while the parent held a handle of that value).
+        var baseline = KindsOf(RunPlainChild(extraHandle: null));
+        Assert.True(LaunchNative.TryCreatePipe(out var extraServer, out var extraInheritableClient));
+        using var server = extraServer;
+        var leaked = (ulong)extraInheritableClient.DangerousGetHandle();
+        var lines = RunPlainChild(extraInheritableClient);
+        var inherited = lines.First(l => l.StartsWith("inherited ", StringComparison.Ordinal))[10..].Split(',', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains(leaked.ToString(System.Globalization.CultureInfo.InvariantCulture), inherited);
+        var kinds = lines.First(l => l.StartsWith("inheritedkinds ", StringComparison.Ordinal));
+        Assert.Contains(FormattableString.Invariant($"{leaked}:pipe"), kinds, StringComparison.Ordinal);
+        Assert.Equal(string.Join(',', baseline.Concat(["pipe"]).Order(StringComparer.Ordinal)), string.Join(',', KindsOf(lines).Order(StringComparer.Ordinal)));
+    }
+
+    /// <summary>The kinds ("file", "pipe", "other-Event", ...) of the child's inheritable handles, from its "inheritedkinds" line.</summary>
+    private static string[] KindsOf(string[] lines) => lines.First(l => l.StartsWith("inheritedkinds ", StringComparison.Ordinal))[15..]
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(item => item[(item.IndexOf(':', StringComparison.Ordinal) + 1)..]).ToArray();
+
+    /// <summary>
+    /// An ordinary start of the test child in its verify mode (it inherits every inheritable handle of this process), optionally with one extra inheritable handle that this call closes right after the start.
+    /// Returns the child's report.
+    /// </summary>
+    private static string[] RunPlainChild(Microsoft.Win32.SafeHandles.SafeFileHandle? extraHandle)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "pcm-leak-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var report = Path.Combine(folder, "report.txt");
+            var start = new ProcessStartInfo(ManagedChild.ChildExe()) { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var argument in new[] { VerifyAdmission.Option, "0123456789ab", "0", "0", "good", report, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            using var child = Process.Start(start)!;
+            extraHandle?.Dispose();
+            Assert.True(child.WaitForExit(60_000), "the child did not end");
+            return File.ReadAllLines(report);
+        }
+        finally
+        {
+            extraHandle?.Dispose();
+            try
+            {
+                Directory.Delete(folder, true);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 
     [Theory]
