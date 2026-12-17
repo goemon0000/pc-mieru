@@ -580,6 +580,8 @@ function Invoke-BundleCheckProcess([string[]]$CheckArgs, [int]$TimeoutSeconds = 
     $process = [System.Diagnostics.Process]::Start($info)
     try {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            # pwsh (.NET 5+) does nothing for a Kill of a process that has just ended, so the check comes first: an exit at the very moment of the limit is a result like any other.
+            if ($process.HasExited) { return $process.ExitCode }
             $killed = $false
             try { $process.Kill(); $killed = $true } catch { if (-not $process.HasExited) { Write-Warning "BundleCheck could not be stopped: $($_.Exception.Message)" } }
             # Kill only asks for the end: until the process is really gone it still holds its handles (the app.zip of delta\, which the cleanup after the throw must be able to remove).

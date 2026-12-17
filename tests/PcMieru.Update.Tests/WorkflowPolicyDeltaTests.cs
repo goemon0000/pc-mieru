@@ -206,7 +206,7 @@ public partial class WorkflowPolicyTests
         }
 
         Assert.DoesNotContain("app.", CodeOf(plain), StringComparison.Ordinal);
-        Assert.DoesNotContain("delta", CodeOf(plain), StringComparison.Ordinal);
+        Assert.DoesNotContain("dist/delta", CodeOf(plain), StringComparison.Ordinal); // its condition names the delta status (the complement of the other step), its files never name the delta folder
 
         // The main artifact keeps its three globs; the delta goes to an artifact of its own, which may be empty.
         var main = Steps(yaml).Single(s => CodeOf(s).Contains("uses: actions/upload-artifact@v4", StringComparison.Ordinal) && string.IsNullOrEmpty(StepId(s)));
