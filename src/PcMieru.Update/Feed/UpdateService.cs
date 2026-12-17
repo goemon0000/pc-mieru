@@ -245,13 +245,18 @@ public sealed partial class UpdateService : IUpdateService
             state.RefusedVersion = result is { Kind: UpdateCheckKind.Refused, RefusedVersion: { } refusedVersion } ? refusedVersion.ToString() : null;
 
             // A release that is no longer offered (withdrawn, blocked, replaced by "nothing newer") is not applied: its stage goes. An operational failure learned nothing, so a stage stays.
-            if (!operational && state.Staged is { } stale && !(result.Kind == UpdateCheckKind.Candidate && result.Version is { } offered && stale.Tag == offered.Tag))
+            // state.json stops naming it FIRST; the folder goes only once that is written. If the write fails nothing is cleared: the record and the folder still agree, and the next check or start tidies.
+            var dropStage = !operational && state.Staged is { } stale && !(result.Kind == UpdateCheckKind.Candidate && result.Version is { } offered && stale.Tag == offered.Tag);
+            if (dropStage)
             {
                 state.Staged = null;
+            }
+
+            if (_store.TryWrite(state) && dropStage)
+            {
                 StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
             }
 
-            _store.TryWrite(state);
             return result;
         }
     }
@@ -540,10 +545,10 @@ public sealed partial class UpdateService : IUpdateService
                 changed = true;
             }
 
-            StageCache.Clear(_options.StateFolder, keep: state.Staged?.Folder, localFolder: _options.LocalFolder);
-            if (changed)
+            // Write first, clear after: if the record cannot be written, nothing is cleared (it still names the stage and the folder is still there); the next start tidies.
+            if (!changed || _store.TryWrite(state))
             {
-                _store.TryWrite(state);
+                StageCache.Clear(_options.StateFolder, keep: state.Staged?.Folder, localFolder: _options.LocalFolder);
             }
         }
     }
