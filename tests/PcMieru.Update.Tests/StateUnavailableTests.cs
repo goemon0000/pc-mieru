@@ -56,6 +56,21 @@ public sealed class StateReadTests : IDisposable
     }
 
     [Fact]
+    public void A_file_that_cannot_be_read_but_can_be_replaced_is_Unavailable_and_that_is_a_state_a_write_would_get_through()
+    {
+        // The premise of the service tests below: here a write over the file WOULD work, so a store that took "cannot read" for "corrupt" would lose the file; only its own rule keeps it.
+        var store = Store();
+        Assert.True(store.TryWrite(new UpdateState { LatestVersion = "0.5.0" }));
+        using (new FileStream(store.StatePath, FileMode.Open, FileAccess.Read, FileShare.Delete))
+        {
+            Assert.Equal(StateRead.Unavailable, store.TryRead(out _));
+            Assert.True(store.TryWrite(new UpdateState { LatestVersion = "0.6.0" }));
+        }
+
+        Assert.Equal("0.6.0", store.Read().LatestVersion);
+    }
+
+    [Fact]
     public void A_file_that_another_program_holds_is_Unavailable_and_so_is_one_that_is_a_folder()
     {
         var store = Store();
@@ -105,7 +120,11 @@ public sealed class StateUnavailableServiceTests : IDisposable
         return stage;
     }
 
-    private static FileStream Hold(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.None);
+    /// <summary>
+    /// The file is held so that it cannot be READ but can still be replaced (the share allows only delete/rename): the state a program that scans or locks the file for reading leaves. A hold with FileShare.None
+    /// would block the write as well, and a store that wrote over an unreadable file (the old behaviour: "cannot read" = "corrupt") would be stopped by the hold, not by its own rule.
+    /// </summary>
+    private static FileStream Hold(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
 
     [Fact]
     public async Task A_check_while_the_file_is_held_asks_nobody_and_leaves_the_file_as_it_was()

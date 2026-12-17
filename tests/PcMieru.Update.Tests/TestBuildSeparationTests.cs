@@ -171,6 +171,7 @@ public sealed class TestBuildSeparationTests
             Seams = Rig.Seams(),
             Starter = starter,
         };
+        var original = Environment.GetEnvironmentVariable(Variable); // put back what was there, not null: this test does not own the variable
         Environment.SetEnvironmentVariable(Variable, rig.Install);
         try
         {
@@ -178,7 +179,7 @@ public sealed class TestBuildSeparationTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(Variable, null);
+            Environment.SetEnvironmentVariable(Variable, original);
         }
 
         Assert.StartsWith("swap: ", err.ToString(), StringComparison.Ordinal);
