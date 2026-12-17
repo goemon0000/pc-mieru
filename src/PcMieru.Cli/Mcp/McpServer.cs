@@ -13,9 +13,10 @@ using PcMieru.Party.View;
 namespace PcMieru.Cli.Mcp;
 
 /// <summary>
-/// MCP over stdio (newline-delimited JSON-RPC 2.0), read-only. Structural guarantees: the constructor takes only
+/// MCP over stdio (newline-delimited JSON-RPC 2.0), read-only. Structural guarantees: the public constructor takes only
 /// <see cref="IReadOnlyInsights"/> (what may be asked), <see cref="IReadOnlyCheckHistory"/> (the saved checks, which can be
-/// listed and read and nothing else: the type that saves is not one) and <see cref="IRedactor"/> (applied to every result right
+/// listed and read and nothing else: the type that saves is not one), the other read-only views (<see cref="IReadOnlyPartyView"/>, hardware details,
+/// display protection, hardware history and the six Windows readers: 12 read-only views in all) and <see cref="IRedactor"/> (applied to every result right
 /// before it is written); there is no argument that turns redaction off, and no tool changes anything. The check history is always
 /// redacted, even when the server itself was started with redaction off.
 /// Limits: one observation at a time, requests up to <see cref="MaxLineChars"/>, results up to

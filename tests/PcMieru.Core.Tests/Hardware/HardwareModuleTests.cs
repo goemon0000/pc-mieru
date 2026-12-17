@@ -180,7 +180,7 @@ public class HardwareRedactionTests
 
     private static readonly Regex SensitiveLooking = new(@"serial|mac(address)?$|ssid|uuid|guid|^ip|dns|hostname|address$|instanceid|owner", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static SimpleRedactor Redactor() => new(new RedactionContext("tatsuki", "DESKTOP-TEST", @"C:\Users\tatsuki"), enabled: true);
+    private static SimpleRedactor Redactor() => new(new RedactionContext("foobaro", "DESKTOP-TEST", @"C:\Users\foobaro"), enabled: true);
 
     [Fact]
     public void EveryPropertyThatLooksSensitiveIsOneTheRedactorBlanks()
@@ -335,9 +335,9 @@ public class HardwareRedactionTests
     [Fact]
     public void ADeviceNameWithTheUsersNameIsRedactedByText()
     {
-        var text = Redactor().RedactText("tatsuki's USB stick on DESKTOP-TEST");
+        var text = Redactor().RedactText("foobaro's USB stick on DESKTOP-TEST");
 
-        Assert.DoesNotContain("tatsuki", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("foobaro", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("DESKTOP-TEST", text, StringComparison.Ordinal);
     }
 
@@ -396,14 +396,14 @@ public class HardwareRedactionTests
             {
                 Details = new DisplayDetails(
                     Ok("MONITOR\\FAKE1234"), Ok(0x1234), Ok("FAKE-DISPLAY-SERIAL"), Ok("1.4"), Ok(true), Ok(1), Ok(27.0),
-                    Ok("Digital"), Ok(8), Ok("tatsuki's monitor"), Ok(48.0), Ok(165.0), Ok(false), Ok(false), Ok(0)),
+                    Ok("Digital"), Ok(8), Ok("foobaro's monitor"), Ok(48.0), Ok(165.0), Ok(false), Ok(false), Ok(0)),
             })
             .ToList();
         var audio = info.Audio.Data!
             .Select(a => a with { Details = new AudioDetails(Ok("active"), Ok("Speakers"), Ok("Realtek(R) Audio"), Ok(2)) })
             .ToList();
         var network = info.Network.Data!
-            .Select(n => n with { Details = new NetworkDetails(Ok("tatsuki's connection"), Ok(true), Ok(1500), Ok(true), Ok("Wi-Fi 6"), Ok(1L), Ok(1L)) })
+            .Select(n => n with { Details = new NetworkDetails(Ok("foobaro's connection"), Ok(true), Ok(1500), Ok(true), Ok("Wi-Fi 6"), Ok(1L), Ok(1L)) })
             .ToList();
         return info with
         {

@@ -25,7 +25,7 @@ internal sealed class Scratch : IDisposable
 
     public Scratch()
     {
-        // The long spelling of the temporary folder (TEMP is often the 8.3 one: C:\Users\ADMINI~1\...), found with the system's own long-name call and not with the code under test: the gate
+        // The long spelling of the temporary folder (TEMP is often the 8.3 one: C:\Users\<SHORT>\...), found with the system's own long-name call and not with the code under test: the gate
         // answers with the FINAL path of the exe (long names), and a test that spells its folders the same way can then ask "is it the folder I made" in one comparison.
         var temp = Path.GetTempPath();
         Root = Path.Combine(Probes.LongPathOf(temp) ?? temp, "gate-" + Guid.NewGuid().ToString("N")[..10]);
