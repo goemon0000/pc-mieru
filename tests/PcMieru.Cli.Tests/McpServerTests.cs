@@ -556,6 +556,78 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task A_tool_that_never_looks_at_its_token_is_still_stopped_at_the_timeout_and_the_gate_comes_back()
+    {
+        using var services = McpRun.Services();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var stub = new StubInsights(services.Insights)
+        {
+            OnList = async (query, ct) =>
+            {
+                // ct is ignored on purpose: only the server's own wait can end this call
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    await release.Task;
+                }
+
+                return Samples.List(Samples.Process(1, "second.exe"));
+            },
+        };
+        var input = new LiveInput();
+        var sink = new LineSink();
+        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), TimeSpan.FromMilliseconds(200)).RunAsync(input, sink, CancellationToken.None);
+        try
+        {
+            input.Send(McpRun.Initialize);
+            input.Send(McpRun.Call("first", "list_processes"));
+            await sink.WaitForLinesAsync(2);   // answered although the tool is still stuck
+            var first = McpRun.Reply(sink.Messages, "first")["result"]!;
+            Assert.True((bool)first["isError"]!);
+            Assert.Contains("too long", (string)first["content"]![0]!["text"]!, StringComparison.Ordinal);
+
+            input.Send(McpRun.Call("second", "list_processes"));
+            await sink.WaitForLinesAsync(3);
+            Assert.False((bool)McpRun.Reply(sink.Messages, "second")["result"]!["isError"]!);
+        }
+        finally
+        {
+            release.TrySetResult();
+            input.Finish();
+            await run.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+    }
+
+    [Fact]
+    public async Task A_stuck_tool_that_fails_after_it_was_stopped_adds_no_second_answer()
+    {
+        using var services = McpRun.Services();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stub = new StubInsights(services.Insights)
+        {
+            OnList = async (query, ct) =>
+            {
+                await release.Task;
+                throw new InvalidOperationException("late failure");
+            },
+        };
+        var input = new LiveInput();
+        var sink = new LineSink();
+        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), TimeSpan.FromMilliseconds(200)).RunAsync(input, sink, CancellationToken.None);
+        input.Send(McpRun.Initialize);
+        input.Send(McpRun.Call("stuck", "list_processes"));
+        await sink.WaitForLinesAsync(2);
+        release.SetResult();   // the abandoned work now fails; nobody is waiting for it
+        input.Send(McpRun.Request("after", "ping"));
+        await sink.WaitForLinesAsync(3);
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Single(sink.Messages, m => m["id"]?.ToJsonString() == "\"stuck\"");
+        Assert.Equal(3, sink.Messages.Count);
+    }
+
+    [Fact]
     public async Task A_tool_that_does_not_observe_is_not_blocked_by_a_running_observation()
     {
         using var services = McpRun.Services();

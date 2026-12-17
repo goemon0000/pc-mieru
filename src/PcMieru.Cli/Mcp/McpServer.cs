@@ -475,8 +475,20 @@ public sealed class McpServer
 
             if (!bounded)
             {
-                var data = await run(source.Token).ConfigureAwait(false);
-                return JsonRpc.Result(id, ToolSuccess(data));
+                // WaitAsync: the 45 seconds (and a client's 'cancelled') end the wait even for a tool that never looks at its token.
+                // The abandoned task is not awaited any more: a later failure of it is observed here so that it is never an unobserved exception.
+                // (It may still run on to its end, and the gate below is given back when the wait ends; see the tests.)
+                var work = run(source.Token);
+                try
+                {
+                    var data = await work.WaitAsync(source.Token).ConfigureAwait(false);
+                    return JsonRpc.Result(id, ToolSuccess(data));
+                }
+                catch (OperationCanceledException) when (!work.IsCompleted)
+                {
+                    _ = work.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    throw;
+                }
             }
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(source.Token);
