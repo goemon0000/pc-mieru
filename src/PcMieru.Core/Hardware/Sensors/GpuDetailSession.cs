@@ -158,7 +158,9 @@ internal sealed class GpuDetailSession : IDisposable
 
         // No reading yet (or any more). After the deadline the answer is a Timeout; before it, what the client said (usually "waiting").
         // Decide adjudicates a missing event as soon as it is given a deadline, so the deadline is handed over only once it has passed.
-        long? passed = _deadlineMs is long due && nowMs > due ? due : null;
+        // An Unsupported answer is a standing state (e.g. the detail was switched off after a host restart), not a reading that is late: it keeps its
+        // own reason instead of turning into "no GPU detail arrived in time" once the deadline of the subscription has passed.
+        long? passed = _deadlineMs is long due && nowMs > due && answer.Status != ValueStatus.Unsupported ? due : null;
         var status = GpuDetailDeadline.Decide(passed, null, answer.Status == ValueStatus.Ok ? ValueStatus.NotCollected : answer.Status, ct.IsCancellationRequested);
         if (status is null)
         {

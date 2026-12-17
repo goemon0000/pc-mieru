@@ -90,7 +90,15 @@ internal sealed class GpuDetailTarget
 /// A detail answer of the SensorHost client: the reading (or why there is none) with the frame it came from. The reading says when it was
 /// taken, so a value that arrived late is still shown with its own time.
 /// </summary>
-internal readonly record struct GpuDetailView(GpuDetailReading? Reading, ValueStatus Status, string Reason, SourceOrigin? Origin);
+internal readonly record struct GpuDetailView(GpuDetailReading? Reading, ValueStatus Status, string Reason, SourceOrigin? Origin)
+{
+    /// <summary>
+    /// True for the answer of a GPU whose detail the breaker switched off. That is a standing state the app chose (the detail is not asked again
+    /// until restart), not a read that failed, so its status is Unsupported and never Error. Callers tell it from "this GPU has no vendor reader"
+    /// by this.
+    /// </summary>
+    public bool IsDetailDisabled => Status == ValueStatus.Unsupported && Reason == SensorHostClient.DetailDisabledReason;
+}
 
 /// <summary>Checks of a detail before it is believed: its version, its id, its time and the length of every text. Never throws.</summary>
 internal static class GpuDetailCheck

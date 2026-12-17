@@ -193,7 +193,7 @@ internal sealed partial class HardwareDetailFields
         "mapping" or "baseline" or "invalidSample" or "counterMissing" or "packageMissing" or "nominal"
             or "socketMappingUnavailable" or "dtsUnavailable" or "instantaneousClock" or "currentMultiplier"
             or "spdUnavailable" or "deviceMaximum" or "linkMaximum" or "vendorDeviceScope"
-            or "liveOnly" or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing"
+            or "liveOnly" or "detailDisabled" or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing"
             or "adapterTypeFlagsUnavailable" => detail,
         _ => status switch
         {
