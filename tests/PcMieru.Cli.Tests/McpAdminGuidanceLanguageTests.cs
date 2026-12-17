@@ -36,6 +36,45 @@ public class McpAdminGuidanceLanguageTests
         }
     }
 
+    [Fact]
+    public void The_description_says_what_is_accepted_the_default_what_ja_and_the_others_return_and_what_happens_to_a_bad_value()
+    {
+        // The text is the same before and after the languages are switched on: it points at the listed values instead of counting them.
+        foreach (var switchedOn in new[] { false, true })
+        {
+            using var scope = switchedOn ? Strings.UseProvided(LanguageTags.Real) : null;
+            var description = (string)WindowsAdminGuidanceTool.InputSchema()["properties"]!["language"]!["description"]!;
+            Assert.Contains("one of the listed values", description, StringComparison.Ordinal);
+            Assert.Contains("letter case are ignored", description, StringComparison.Ordinal);
+            Assert.Contains("pt_br is read as pt-BR", description, StringComparison.Ordinal);
+            Assert.Contains("Default ja when omitted", description, StringComparison.Ordinal);
+            Assert.Contains("OS language is not used", description, StringComparison.Ordinal);
+            Assert.Contains("Japanese and English only", description, StringComparison.Ordinal);
+            Assert.Contains("ja returns Japanese", description, StringComparison.Ordinal);
+            Assert.Contains("every other listed tag returns the same English text as en", description, StringComparison.Ordinal);
+            Assert.Contains("not listed is refused", description, StringComparison.Ordinal);
+            Assert.DoesNotContain("Default Japanese (ja); en for English", description, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task What_the_description_says_holds_the_default_is_ja_and_spacing_case_and_underscore_are_read_and_an_unlisted_value_is_refused()
+    {
+        var omitted = McpRun.Reply(await McpRun.RunAsync(McpRun.Initialize, McpRun.Call("g", Tool, "{\"category\":\"all\"}")), "g")["result"]!;
+        Assert.False((bool)omitted["isError"]!);
+        Assert.NotEqual((await AskAsync("en")).Instructions, [.. omitted["structuredContent"]!["proposals"]!["value"]!.AsArray().Select(row => (string)row!["instruction"]!)]);
+
+        Assert.Equal((await AskAsync("ja")).Instructions, (await AskAsync(" JA ")).Instructions);
+        Assert.Equal((await AskAsync("en")).Instructions, (await AskAsync("En")).Instructions);
+        using (Strings.UseProvided(LanguageTags.Real))
+        {
+            Assert.Equal((await AskAsync("en")).Instructions, (await AskAsync("pt_br")).Instructions);
+        }
+
+        Assert.True((await AskAsync("klingon")).IsError);
+        Assert.True((await AskAsync("qps")).IsError);
+    }
+
     [Theory]
     [InlineData("zh-Hans")]
     [InlineData("zh-Hant")]

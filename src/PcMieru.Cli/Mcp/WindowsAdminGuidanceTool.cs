@@ -50,7 +50,7 @@ internal sealed class WindowsAdminGuidanceTool(IRedactor redactor)
            "category":{"type":"string","enum":["securityLog","systemFiles","componentStore","energy","bootLog","all"],"default":"all","description":"Select the guidance topic. Default all."},
            "language":{"type":"string","enum":[
         """ + LanguageEnum + """
-        ],"default":"ja","description":"Language for the instructions. Default Japanese (ja); en for English."}
+        ],"default":"ja","description":"Language tag of the guidance text; one of the listed values (surrounding spaces and letter case are ignored, pt_br is read as pt-BR). Default ja when omitted; the OS language is not used. The guidance text exists in Japanese and English only: ja returns Japanese, and every other listed tag returns the same English text as en. A value that is not listed is refused."}
         }}
         """)!.AsObject();
 
