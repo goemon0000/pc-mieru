@@ -57,7 +57,7 @@ public sealed class UpdateStageDiagnosticsTests
             var expected = Words(language, "全体。差分を使わなかった理由: " + ja, "full package. The changes-only update was not used: " + en);
             Assert.True(rig.Page.UpdatePreparedShown, reason);
             Assert.Equal(expected, rig.Page.UpdatePreparedText);
-            Assert.Equal(Words(language, "前回の準備", "Last download"), rig.Page.UpdatePreparedLabelText);
+            Assert.Equal(Words(language, "前回の準備", "Last prepared update"), rig.Page.UpdatePreparedLabelText);
             Assert.DoesNotContain("{", rig.Page.UpdatePreparedText, StringComparison.Ordinal);
             Assert.False(SmokeText.IsPlaceholder(rig.Page.UpdatePreparedText), reason);
         }
@@ -124,6 +124,17 @@ public sealed class UpdateStageDiagnosticsTests
         using var ja = new UpdateUiTests.PageRig("notify", language: Language.Ja);
         Show(ja, Full("Broken"));
         Assert.StartsWith("全体。", ja.Page.UpdatePreparedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_row_follows_the_record_alone_and_not_the_delta_switch()
+    {
+        // By design: the page is never told whether the delta switch is on. A record left by a stage made with it on is shown as it stands (even if the switch is off now) until a stage that succeeds
+        // with the switch off clears it (UpdateService.StageAsync); a state that never had the switch on has no record and so no row.
+        using var rig = new UpdateUiTests.PageRig("notify");
+        Show(rig, Delta(2 * Mb));
+        Assert.True(rig.Page.UpdatePreparedShown);
+        Assert.Contains("2.0", rig.Page.UpdatePreparedText, StringComparison.Ordinal);
     }
 
     [Fact]

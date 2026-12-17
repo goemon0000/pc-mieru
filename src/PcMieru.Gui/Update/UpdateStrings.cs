@@ -92,7 +92,7 @@ internal static class UpdateStrings
         new("gui.update.candidate.none", "なし", "none"),
         // The row "last time the update was prepared" (UpdateText.LastStageText): shown only when the last stage was made from the delta, or from the full package although the delta path was on. One reason per name
         // in StageDiagnostics.SkipReasons (a test keeps them in step). The detail the code keeps of an internal problem is for the log and is never shown here.
-        new("gui.update.laststage.label", "前回の準備", "Last download"),
+        new("gui.update.laststage.label", "前回の準備", "Last prepared update"),
         new("gui.update.laststage.delta", "差分（{size} MB）", "changes-only update ({size} MB)"),
         new("gui.update.laststage.full", "全体。差分を使わなかった理由: {reason}", "full package. The changes-only update was not used: {reason}"),
         new("gui.update.laststage.reason.none", "この版では使える差分が見つからなかった", "no usable changes-only update was found for this version"),
@@ -718,7 +718,8 @@ internal static class UpdateText
     /// <summary>
     /// The value of the settings row 「前回の準備」: how the last stage got its files, from the diagnostics in <paramref name="status"/> (<see cref="StageDiagnostics"/>). A delta stage says it and what it downloaded
     /// (only when the size is known); a full stage says why the delta was not used (only when a reason was written, that is, when the delta path was on). Null (no row) otherwise, for a state that has never
-    /// staged, one made with the delta path off, or one that holds a word that is not ours. The detail kept for the log is never part of it.
+    /// staged, one whose record was cleared by a stage made with the delta path off, or one that holds a word that is not ours. The row follows the record alone, never the delta switch: a record left by a stage
+    /// made with the switch on is shown until a stage that succeeds with it off clears it. The detail kept for the log is never part of it.
     /// </summary>
     internal static string? LastStageText(UpdateStatus status)
     {
