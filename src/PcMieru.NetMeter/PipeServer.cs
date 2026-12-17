@@ -154,12 +154,18 @@ internal sealed unsafe class PipeServer : IDisposable
         }
     }
 
+    private int _retryPauses;
+
+    /// <summary>How many times <see cref="Connect"/> went through <see cref="PauseBeforeRetry"/> (for the test that the wait really uses it).</summary>
+    internal int RetryPauses => Volatile.Read(ref _retryPauses);
+
     /// <summary>
     /// The pause between two tries after ERROR_NO_DATA: 1 ms (a client that keeps connecting and closing must not make the wait a busy loop), ended at once when the parent has exited or a stop was requested
     /// (the parent first, as in <see cref="Finish"/>). Null when nothing happened and the wait goes on.
     /// </summary>
     internal PipeOutcome? PauseBeforeRetry()
     {
+        Interlocked.Increment(ref _retryPauses);
         var handles = stackalloc nint[2];
         handles[0] = _parent.DangerousGetHandle();
         handles[1] = _stop.DangerousGetHandle();

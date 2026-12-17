@@ -63,6 +63,26 @@ public sealed class MeterNativeUnitTests
     }
 
     [Fact]
+    public async Task The_wait_goes_through_the_pause_after_a_client_that_came_and_went_and_hears_a_stop_in_it()
+    {
+        // The other tests of the pause call PauseBeforeRetry by hand, and a stop that is already set is also heard by the NEXT wait (Finish), so neither shows that Connect uses the pause (a plain Sleep(1) in its place would
+        // pass them). This counts: one client that came and went makes ERROR_NO_DATA once, so the wait goes through the pause once, and with the stop already set the pause is where it is heard.
+        var name = "pcm-test-" + Guid.NewGuid().ToString("N");
+        using var parent = Native.CreateEventW(0, true, false, 0);
+        using var stop = Native.CreateEventW(0, true, false, 0);
+        using var server = NewServer(name, parent, stop);
+        using (var first = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.None))
+        {
+            first.Connect((int)Patience.TotalMilliseconds);
+        }
+
+        Assert.Equal(0, server.RetryPauses);
+        Assert.True(Native.SetEvent(stop));
+        Assert.Equal(PipeOutcome.StopRequested, await Task.Run(() => server.Connect(deadline: 0)).WaitAsync(Patience));
+        Assert.Equal(1, server.RetryPauses);
+    }
+
+    [Fact]
     public void The_pause_between_tries_after_a_client_that_came_and_went_is_ended_by_the_parent_exiting_or_a_stop_and_is_short_otherwise()
     {
         var name = "pcm-test-" + Guid.NewGuid().ToString("N");
@@ -70,10 +90,8 @@ public sealed class MeterNativeUnitTests
         using var stop = Native.CreateEventW(0, true, false, 0);
         using var server = NewServer(name, parent, stop);
 
-        // Nothing has happened: the pause is the 1 ms of a pause, not a wait that could go on.
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // Nothing has happened: the pause ends by itself (its own 1 ms) with "go on". That it is short is not timed here: a test that waits on the clock is the kind the repo guard keeps out, and a pause that did not end would hang this very line.
         Assert.Null(server.PauseBeforeRetry());
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"the pause took {clock.Elapsed}");
 
         Assert.True(Native.SetEvent(stop));
         Assert.Equal(PipeOutcome.StopRequested, server.PauseBeforeRetry());

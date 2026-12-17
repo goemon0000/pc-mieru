@@ -76,11 +76,16 @@ internal sealed class SettledCache<T>
 internal sealed class VendorCallGate
 {
     private readonly object _gate = new();
+    private long _refusals;
+
+    /// <summary>How many callers were turned away so far (never goes down).</summary>
+    public long Refusals => Interlocked.Read(ref _refusals);
 
     public bool TryRun<T>(int waitMs, Func<T> call, out T result)
     {
         if (!Monitor.TryEnter(_gate, waitMs))
         {
+            Interlocked.Increment(ref _refusals);
             result = default!;
             return false;
         }
@@ -94,5 +99,34 @@ internal sealed class VendorCallGate
         {
             Monitor.Exit(_gate);
         }
+    }
+}
+
+/// <summary>
+/// Tells the frame loop when to give up on a vendor library that a detail worker is stuck in. After the worker did not come back (detailHung) every frame's
+/// reads of that library are turned away at the <see cref="VendorCallGate"/>, so frames keep coming (all values failed) and the parent's watchdog, which only
+/// looks for silence, never replaces this process. Before the gate existed the frame side blocked in the same call and the watchdog replaced the host after
+/// six seconds; this restores that way back: after <see cref="Limit"/> frames in a row that were turned away the loop ends the process, and the parent starts a
+/// new one and does not ask it for the same detail again (SensorHostClient: circuit breaker), so the new one does not meet the same hang.
+/// 3 frames: the worker had already been stuck for 2.5 s (DetailWaitMs) when the first such frame was written, and a frame is 1 or 2 s apart, so the process is
+/// ended after about 5.5 to 8.5 s of the library being stuck, the same order as the parent's six seconds of silence; one or two turned-away frames (a worker
+/// that comes back a little late) end the process for nothing, and each such end switches that GPU's detail off for the rest of the app's life.
+/// </summary>
+internal sealed class StuckFrameWatch(int limit)
+{
+    public const int DefaultLimit = 3;
+
+    private long _seenRefusals;
+    private int _streak;
+
+    public int Limit { get; } = limit;
+
+    /// <summary>Called once per frame, after the frame's reads. True when the process should end now.</summary>
+    public bool EndOfFrame(bool detailHung, long refusalsSoFar)
+    {
+        var turnedAway = refusalsSoFar > _seenRefusals;
+        _seenRefusals = refusalsSoFar;
+        _streak = detailHung && turnedAway ? _streak + 1 : 0;
+        return _streak >= Limit;
     }
 }

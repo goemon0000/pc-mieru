@@ -193,6 +193,95 @@ public class GpuSamplerCachesTests
         Assert.Equal(1, worst);
     }
 
+    [Fact]
+    public async Task The_call_gate_counts_every_caller_it_turned_away()
+    {
+        var gate = new VendorCallGate();
+        using var inside = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var stuck = Task.Run(() => gate.TryRun((int)StuckFor.TotalMilliseconds, () => { inside.Set(); release.Wait(StuckFor); return 1; }, out _));
+        Assert.True(inside.Wait(Bound));
+        try
+        {
+            Assert.Equal(0, gate.Refusals);
+            Assert.False(gate.TryRun(10, () => 2, out _));
+            Assert.False(gate.TryRun(10, () => 2, out _));
+            Assert.Equal(2, gate.Refusals);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(await stuck.WaitAsync(Bound));
+        Assert.True(gate.TryRun(10, () => 3, out _));
+        Assert.Equal(2, gate.Refusals); // a caller that got in is not counted
+    }
+
+    // The frame loop of SensorHost, reduced to what decides the end: a detail worker stuck in the vendor library holds the gate shut, each frame reads once
+    // (as ReadLive does) and is turned away, and the frame goes on. Without the watch the process would write such frames for ever and the parent, which only
+    // looks for silence, would never replace it.
+    [Fact]
+    public async Task A_hung_detail_worker_that_keeps_the_gate_shut_ends_the_host_after_the_limit()
+    {
+        var gate = new VendorCallGate();
+        var watch = new StuckFrameWatch(StuckFrameWatch.DefaultLimit);
+        using var inside = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var worker = Task.Run(() => gate.TryRun((int)StuckFor.TotalMilliseconds, () => { inside.Set(); release.Wait(StuckFor); return 1; }, out _));
+        Assert.True(inside.Wait(Bound));
+        try
+        {
+            var framesWritten = 0;
+            var ended = false;
+            for (var frame = 1; frame <= 50 && !ended; frame++)
+            {
+                Assert.False(gate.TryRun(1, () => 0, out _)); // the frame's AMD read: turned away
+                ended = watch.EndOfFrame(detailHung: true, gate.Refusals);
+                if (!ended)
+                {
+                    framesWritten++;
+                }
+            }
+
+            Assert.True(ended, "the host went on writing frames for ever");
+            Assert.Equal(StuckFrameWatch.DefaultLimit - 1, framesWritten);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(await worker.WaitAsync(Bound));
+    }
+
+    [Fact]
+    public void The_watch_counts_only_frames_in_a_row_that_were_turned_away_while_the_detail_is_hung()
+    {
+        var watch = new StuckFrameWatch(3);
+        long refusals = 0;
+
+        // A detail that is not hung (a slow worker that is still inside its wait) never ends the host, however many reads were turned away.
+        for (var i = 0; i < 10; i++)
+        {
+            refusals += 2;
+            Assert.False(watch.EndOfFrame(detailHung: false, refusals));
+        }
+
+        // Two turned-away frames, then one that got through: the count starts again.
+        refusals += 1;
+        Assert.False(watch.EndOfFrame(true, refusals));
+        refusals += 1;
+        Assert.False(watch.EndOfFrame(true, refusals));
+        Assert.False(watch.EndOfFrame(true, refusals)); // the worker came back: nothing was turned away in this frame
+        refusals += 1;
+        Assert.False(watch.EndOfFrame(true, refusals));
+        refusals += 1;
+        Assert.False(watch.EndOfFrame(true, refusals));
+        refusals += 1;
+        Assert.True(watch.EndOfFrame(true, refusals));
+    }
+
     private static void InterlockedMax(ref int target, int value)
     {
         int seen;

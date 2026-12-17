@@ -33,6 +33,9 @@ internal sealed class GpuSampler
     private long? _displaysAt;
     private volatile HashSet<string> _intelIds = [];
 
+    /// <summary>How many reads of a vendor library were turned away so far because another thread was still inside it (see <see cref="StuckFrameWatch"/>).</summary>
+    public long VendorRefusals => _adlx?.GateRefusals ?? 0;
+
     public GpuSampler(Action<string> log)
     {
         _nvml = NvmlReader.TryOpen(out var nvmlWhy);

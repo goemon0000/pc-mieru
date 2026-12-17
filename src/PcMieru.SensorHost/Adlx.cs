@@ -52,7 +52,6 @@ internal sealed unsafe class AdlxReader
     // check the order of IADLXGPU (and the argument lists of VRAMType and BIOSInfo) in its header, then add the calls with a test of the layout.
 
     private const int CallWaitMs = 100;
-    private const int PendingOperation = 13;
 
     private readonly VendorCallGate _calls = new();
     private readonly IntPtr _perf;
@@ -149,7 +148,10 @@ internal sealed unsafe class AdlxReader
         return new AdlxReader(perf, gpus, described, path);
     }
 
-    /// <summary>One thread at a time in ADLX (its manual does not promise two threads are safe); a caller that cannot get in within a short wait gets "pending" (ADLX_PENDING_OPERATION, 13) and the frame goes on.</summary>
+    /// <summary>How many times a caller was turned away at the gate so far (see <see cref="StuckFrameWatch"/>).</summary>
+    public long GateRefusals => _calls.Refusals;
+
+    /// <summary>One thread at a time in ADLX (its manual does not promise two threads are safe); a caller that cannot get in within a short wait gets this app's own "previous read not finished" code (not an ADLX result) and the frame goes on.</summary>
     public AdlxLive ReadLive(int index)
     {
         if (_calls.TryRun(CallWaitMs, () => ReadLiveInGate(index), out var live))
@@ -157,7 +159,7 @@ internal sealed unsafe class AdlxReader
             return live;
         }
 
-        var busy = VendorNumber.Failed(PendingOperation);
+        var busy = VendorNumber.Failed(SensorMapping.AdlxPreviousReadPending);
         return new AdlxLive(busy, busy, busy, busy, busy, false, busy);
     }
 
@@ -208,7 +210,7 @@ internal sealed unsafe class AdlxReader
             return detail;
         }
 
-        var busy = VendorNumber.Failed(PendingOperation);
+        var busy = VendorNumber.Failed(SensorMapping.AdlxPreviousReadPending);
         return new AdlxDetailRaw(busy, busy, busy, busy, busy, busy, busy);
     }
 

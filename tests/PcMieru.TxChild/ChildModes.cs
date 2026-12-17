@@ -32,6 +32,9 @@ internal static class ChildModes
     [DllImport("ntdll.dll")]
     private static extern int NtQueryObject(nint handle, int informationClass, nint buffer, uint length, out uint returned);
 
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryEvent(nint handle, int informationClass, nint buffer, uint length, out uint returned);
+
     private const uint HandleFlagInherit = 1;
 
     public static int Verify(string[] args)
@@ -46,7 +49,7 @@ internal static class ChildModes
             // The 7th argument (the parent's pid) only says "report the inheritance"; the report no longer depends on the parent still holding anything.
             var inherited = InheritedHandles();
             Report(report, "inherited " + string.Join(',', inherited.Select(h => h.Value.ToString(CultureInfo.InvariantCulture))));
-            Report(report, "inheritedkinds " + string.Join(',', inherited.Select(h => FormattableString.Invariant($"{h.Value}:{h.Kind}"))));
+            Report(report, "inheritedkinds " + string.Join('|', inherited.Select(h => FormattableString.Invariant($"{h.Value}:{h.Kind}"))));
         }
 
         using var entry = VerifyAdmission.Admit([.. args.Take(4)], exe, out var code);
@@ -195,8 +198,66 @@ internal static class ChildModes
         1 => "file",
         2 => "char",
         3 => "pipe",
-        _ => "other-" + TypeNameOf(handle),
+        _ => "other-" + DescribeOther(handle),
     };
+
+    /// <summary>
+    /// What is known of a handle that is neither a file, a pipe nor a console: its kernel type, its name ("unnamed" when it has none; a name is what a parent's object would show) and, for an Event, whether it is a
+    /// notification or a synchronization event, in the form "Event(unnamed,notification)". A part that cannot be asked is "?". A test pins this whole string, so an event that gets a name, or changes its kind, is seen.
+    /// </summary>
+    private static string DescribeOther(nint handle)
+    {
+        var type = TypeNameOf(handle);
+        var name = NameOf(handle);
+        return type == "Event" ? FormattableString.Invariant($"{type}({name},{EventKindOf(handle)})") : FormattableString.Invariant($"{type}({name})");
+    }
+
+    /// <summary>The object name by NtQueryObject(ObjectNameInformation): "unnamed" for an object without one, "?" when it cannot be asked.</summary>
+    private static string NameOf(nint handle)
+    {
+        const int objectNameInformation = 1;
+        var buffer = Marshal.AllocHGlobal(2048);
+        try
+        {
+            if (NtQueryObject(handle, objectNameInformation, buffer, 2048, out _) != 0)
+            {
+                return "?";
+            }
+
+            var length = Marshal.ReadInt16(buffer);
+            var characters = Marshal.ReadIntPtr(buffer, nint.Size);
+            return length == 0 ? "unnamed" : Marshal.PtrToStringUni(characters, length / 2).Replace('|', ';');
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>"notification" (manual reset) or "synchronization" (auto reset) by NtQueryEvent(EventBasicInformation: EventType, EventState); "?" when it cannot be asked. The state (signaled or not) is not reported: it changes.</summary>
+    private static string EventKindOf(nint handle)
+    {
+        const int eventBasicInformation = 0;
+        var buffer = Marshal.AllocHGlobal(16);
+        try
+        {
+            if (NtQueryEvent(handle, eventBasicInformation, buffer, 8, out _) != 0)
+            {
+                return "?";
+            }
+
+            return Marshal.ReadInt32(buffer) switch
+            {
+                0 => "notification",
+                1 => "synchronization",
+                _ => "?",
+            };
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
 
     /// <summary>The kernel object type of a handle ("Event", "Mutant", "Process", ...), by NtQueryObject(ObjectTypeInformation); "unknown" when it cannot be asked.</summary>
     private static string TypeNameOf(nint handle)

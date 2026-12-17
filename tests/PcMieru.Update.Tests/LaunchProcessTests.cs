@@ -203,14 +203,19 @@ public sealed class LaunchProcessTests
         Assert.DoesNotContain(inherited, h => h.Value == (ulong)extraInheritableClient.DangerousGetHandle());
     }
 
+    // The one handle a managed child has of its own before Main, as the child itself reports it: the kernel type, the object name ("unnamed" = none) and the kind of event.
+    private const string OwnEvent = "other-Event(unnamed,notification)";
+
     [Fact]
     public void The_handles_a_child_has_of_its_own_are_what_the_handle_check_expects_as_its_baseline()
     {
-        // A managed child has one unnamed, inheritable event of its own before Main (seen with bInheritHandles = FALSE, so no parent made it; a native child started the same way has none, so it is the .NET runtime's, not
-        // Windows'; the diagnostics, event-pipe, GC and tiering switches do not remove it, so its exact owner inside the runtime is not known). The test above allows exactly that one, by comparison with this baseline,
-        // and this says that it is really there: if a runtime stops making it, the allowance has nothing to stand on and the test above must go back to "the gate and the pipe and nothing else".
+        // A managed child has one inheritable event of its own before Main (seen with bInheritHandles = FALSE, so no parent made it; a native child started the same way has none, so it is the .NET runtime's, not
+        // Windows'). It is pinned to its kind, not only its type: an Event, with NO name (NtQueryObject ObjectNameInformation gives an empty name, so no other process can open it by name) and a notification
+        // (manual-reset) one (NtQueryEvent EventBasicInformation). Which part of the runtime owns it cannot be told from these queries; the diagnostics, event-pipe, GC and tiering switches do not remove it. The handle
+        // check below allows exactly this (by comparison with this baseline and with the fixed form), so a runtime that adds a named event, a mutex or a second one is seen, and if the runtime stops making it the
+        // allowance has nothing to stand on and the check must go back to "the gate and the pipe and nothing else".
         var baseline = KindsOf(RunBaselineChild());
-        Assert.Equal(["other-Event"], baseline);
+        Assert.Equal([OwnEvent], baseline);
     }
 
     [Fact]
@@ -243,9 +248,9 @@ public sealed class LaunchProcessTests
         Assert.Equal(string.Join(',', baseline.Order(StringComparer.Ordinal)), string.Join(',', inherited.Select(h => h.Kind).Order(StringComparer.Ordinal)));
     }
 
-    /// <summary>The (value, kind) of the child's inheritable handles ("file", "pipe", "other-Event", ...), from its "inheritedkinds" line.</summary>
+    /// <summary>The (value, kind) of the child's inheritable handles ("file", "pipe", "other-Event", ...), from its "inheritedkinds" line (items separated by '|': a kind such as "other-Event(unnamed,notification)" has commas in it).</summary>
     private static IEnumerable<(ulong Value, string Kind)> HandlesOf(string[] lines) => lines.First(l => l.StartsWith("inheritedkinds ", StringComparison.Ordinal))[15..]
-        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(item =>
+        .Split('|', StringSplitOptions.RemoveEmptyEntries).Select(item =>
         {
             var colon = item.IndexOf(':', StringComparison.Ordinal);
             return (ulong.Parse(item[..colon], System.Globalization.CultureInfo.InvariantCulture), item[(colon + 1)..]);

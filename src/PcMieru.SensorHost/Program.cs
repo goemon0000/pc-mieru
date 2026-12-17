@@ -140,6 +140,13 @@ const long DetailMinGapMs = 1500;
 // replacement for the same detail again (SensorHostClient: circuit breaker).
 const int DetailWaitMs = 2500;
 var detailHung = false;
+
+// A hung detail worker keeps the vendor gate shut, so each later frame has its AMD reads turned away (all values failed) yet frames keep coming and the
+// parent's watchdog sees no silence. After StuckFrameWatch.DefaultLimit such frames in a row this process ends (exit code below); the parent starts a new
+// one that is not asked for the same detail again (SensorHostClient: circuit breaker). Environment.Exit does not wait for the stuck thread; if it were to
+// hang anyway, no frame is written after it, and the parent's six seconds of silence replace the process.
+const int ExitVendorStuck = 4;
+var stuckWatch = new StuckFrameWatch(StuckFrameWatch.DefaultLimit);
 do
 {
     // The sampling boundary. The frame says the period that led up to it; a request that came in while we waited starts to count now.
@@ -209,6 +216,12 @@ do
             lastDetailId = wanted;
             lastDetailAtMs = nowMs;
         }
+    }
+
+    if (stuckWatch.EndOfFrame(detailHung, sampler.VendorRefusals))
+    {
+        stderr.WriteLine("sensorhost the vendor library is still held by the hung detail read after " + stuckWatch.Limit + " frames; ending so that the app starts a new host");
+        Environment.Exit(ExitVendorStuck);
     }
 
     sequence++;
