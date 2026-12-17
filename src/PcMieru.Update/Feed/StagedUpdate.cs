@@ -69,5 +69,10 @@ public static class StageLayout
     public const string ZipFileName = "bundle.zip";
     public const string ZipPartName = "bundle.zip.part";
 
+    /// <summary>The delta zip while it is on disk (WP5): <c>cache\&lt;tx&gt;\delta.zip.part</c>, renamed to <see cref="DeltaZipFileName"/> when whole and removed once its entries are unpacked.</summary>
+    public const string DeltaZipPartName = "delta.zip.part";
+
+    public const string DeltaZipFileName = "delta.zip";
+
     public static string CacheOf(string stateFolder) => Path.Combine(stateFolder, CacheFolderName);
 }

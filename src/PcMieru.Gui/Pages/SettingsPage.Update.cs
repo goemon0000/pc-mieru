@@ -24,6 +24,8 @@ internal sealed partial class SettingsPage
     private readonly ComboBox _updateMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "settingsUpdateMode" };
     private readonly Label _updateLastLabel = new() { AutoSize = true };
     private readonly Label _updateLast = new() { AutoSize = true, Name = "settingsUpdateLast" };
+    private readonly Label _updatePreparedLabel = new() { AutoSize = true };
+    private readonly ToneLabel _updatePrepared = new() { AutoSize = true, Name = "settingsUpdatePrepared", Visible = false };
     private readonly Label _updatePlacementLabel = new() { AutoSize = true };
     private readonly ToneLabel _updatePlacement = new() { AutoSize = true, Name = "settingsUpdatePlacement" };
     private readonly Label _updateCandidateLabel = new() { AutoSize = true };
@@ -78,6 +80,17 @@ internal sealed partial class SettingsPage
 
     internal string UpdateLastText => _updateLast.Text;
 
+    /// <summary>The 「前回の準備」 value (a delta stage and its size, or a full stage and why the delta was not used); empty while the row is not shown.</summary>
+    internal string UpdatePreparedText => _updatePrepared.Visible ? _updatePrepared.Text : string.Empty;
+
+    /// <summary>Whether the 「前回の準備」 row (label and value) is on show.</summary>
+    internal bool UpdatePreparedShown => _updatePrepared.Visible && _updatePreparedLabel.Visible;
+
+    /// <summary>Whether the label and the value are on show, each by itself (they go and come together; a row with one of them alone is a bug).</summary>
+    internal (bool Label, bool Value) UpdatePreparedParts => (_updatePreparedLabel.Visible, _updatePrepared.Visible);
+
+    internal string UpdatePreparedLabelText => _updatePreparedLabel.Text;
+
     /// <summary>The "Install folder" value: "Writable", or that updates can only be announced here and why; "checking" until the first probe ended.</summary>
     internal string UpdatePlacementText => _updatePlacement.Text;
 
@@ -116,13 +129,19 @@ internal sealed partial class SettingsPage
         AddUpdateRow(grid, _updateVersionLabel, _updateVersion, row + 1);
         AddUpdateRow(grid, _updateModeLabel, _updateMode, row + 2);
         AddUpdateRow(grid, _updateLastLabel, _updateLast, row + 3);
+
+        // How the last stage got its files (WP5 3.4): the row is there only when there is something to say (a delta stage, or a full one although the delta path was on); hidden, it takes no room.
+        _updatePrepared.MaximumSize = new Size(Px(520), 0);
+        _updatePrepared.SetTone(CellTone.Dim);
+        _updatePreparedLabel.Visible = false;
+        AddUpdateRow(grid, _updatePreparedLabel, _updatePrepared, row + 4);
         _updatePlacement.MaximumSize = new Size(Px(520), 0);
-        AddUpdateRow(grid, _updatePlacementLabel, _updatePlacement, row + 4);
-        AddUpdateRow(grid, _updateCandidateLabel, _updateCandidate, row + 5);
+        AddUpdateRow(grid, _updatePlacementLabel, _updatePlacement, row + 5);
+        AddUpdateRow(grid, _updateCandidateLabel, _updateCandidate, row + 6);
         _updateStatus.MaximumSize = new Size(Px(520), 0);
-        AddUpdateRow(grid, _updateStatusLabel, _updateStatus, row + 6);
+        AddUpdateRow(grid, _updateStatusLabel, _updateStatus, row + 7);
         _updateResult.MaximumSize = new Size(Px(520), 0);
-        grid.Controls.Add(_updateResult, 1, row + 7);
+        grid.Controls.Add(_updateResult, 1, row + 8);
 
         // The download's bar and 取り消し: one row that is there only while a download (or its check) runs. The bar has a width of its own, so the row does not stretch with the text.
         _updateProgress.Size = new Size(Px(280), Px(12));
@@ -143,7 +162,7 @@ internal sealed partial class SettingsPage
         };
         _updateProgressRow.Controls.Add(_updateProgress);
         _updateProgressRow.Controls.Add(_updateCancel);
-        grid.Controls.Add(_updateProgressRow, 1, row + 8);
+        grid.Controls.Add(_updateProgressRow, 1, row + 9);
 
         var buttons = new FlowLayoutPanel
         {
@@ -191,12 +210,12 @@ internal sealed partial class SettingsPage
             _updateButtonColumns.Add((column, button, reason));
         }
 
-        grid.Controls.Add(buttons, 0, row + 9);
+        grid.Controls.Add(buttons, 0, row + 10);
         grid.SetColumnSpan(buttons, 2);
 
         // Tab goes through the buttons from left to right: the columns' TabIndex is their order in the row (the buttons are the only control in theirs).
         _updateMode.TabIndex = 9;
-        return row + 10;
+        return row + 11;
     }
 
     private readonly List<(TableLayoutPanel Column, Button Button, ToneLabel Reason)> _updateButtonColumns = [];
@@ -274,6 +293,7 @@ internal sealed partial class SettingsPage
         _updateMode.Items.Clear();
         _updateMode.Items.AddRange([.. UpdateModeOrder.Select(UpdateText.ModeName).Cast<object>()]);
         _updateLastLabel.Text = Strings.Get("gui.update.lastcheck");
+        _updatePreparedLabel.Text = Strings.Get("gui.update.laststage.label");
         _updatePlacementLabel.Text = Strings.Get("gui.update.placement.label");
         _updateCandidateLabel.Text = Strings.Get("gui.update.candidate.label");
         _updateStatusLabel.Text = Strings.Get("gui.update.status.label");
@@ -310,6 +330,10 @@ internal sealed partial class SettingsPage
         _updateVersion.Text = AppInfo.Version;
         _updateMode.SelectedIndex = Array.IndexOf(UpdateModeOrder, updates.Mode);
         _updateLast.Text = status.LastCheckUtc is { } at ? UpdateText.When(at, now) : Strings.Get("gui.update.lastcheck.never");
+        var prepared = UpdateText.LastStageText(status);
+        _updatePrepared.Text = prepared ?? string.Empty;
+        _updatePrepared.Visible = prepared is not null;
+        _updatePreparedLabel.Visible = prepared is not null;
         if (placement is { } seen)
         {
             _updatePlacement.Text = UpdateText.PlacementText(seen);

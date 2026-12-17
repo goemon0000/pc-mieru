@@ -139,6 +139,26 @@ public partial class GuiStringsTests
     }
 
     [Fact]
+    public void Every_reason_the_last_stage_may_name_for_not_using_the_delta_has_a_sentence_in_both_languages()
+    {
+        using var _ = Harness.Locale();
+        Assert.NotEmpty(StageDiagnostics.SkipReasons);
+        foreach (var reason in StageDiagnostics.SkipReasons)
+        {
+            var key = "gui.update.laststage.reason." + reason.ToLowerInvariant();
+            Assert.Contains(key, Registered);
+            foreach (var language in new[] { Language.Ja, Language.En })
+            {
+                Assert.NotEqual("[" + key + "]", Strings.Get(key, language));
+            }
+        }
+
+        // and no sentence is left over for a reason the stage cannot write
+        var known = StageDiagnostics.SkipReasons.Select(r => "gui.update.laststage.reason." + r.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        Assert.Equal(known.Order(StringComparer.Ordinal), Registered.Where(k => k.StartsWith("gui.update.laststage.reason.", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void A_missing_key_shows_as_a_bracketed_placeholder_which_the_smoke_run_looks_for()
     {
         Assert.True(SmokeText.IsPlaceholder(Strings.Get("gui.no.such.key")));

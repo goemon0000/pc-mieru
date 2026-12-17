@@ -99,6 +99,11 @@ public sealed class UpdateStateStoreTests : IDisposable
             return 10 + n;
         }
 
+        if (type == typeof(long))
+        {
+            return 10_000_000_000L + n; // above int range: a field that is narrowed on the way would show
+        }
+
         if (type == typeof(bool))
         {
             return true;

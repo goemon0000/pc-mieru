@@ -19,6 +19,9 @@ public sealed record Limits
     /// <summary>The longest manifest (outer or inner), in bytes.</summary>
     public int ManifestBytes { get; init; } = 2 * 1024 * 1024;
 
+    /// <summary>The longest delta descriptor (<c>pcm-delta/1</c>, the app.json of a release), in bytes.</summary>
+    public int DeltaDescriptorBytes { get; init; } = 64 * 1024;
+
     /// <summary>The proposed v0.5 limits.</summary>
     public static Limits Default { get; } = new();
 }

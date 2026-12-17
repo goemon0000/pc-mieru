@@ -151,6 +151,64 @@ public static class ReleaseParser
         return true;
     }
 
+    /// <summary>
+    /// The delta zip and its descriptor (app.zip and app.json of this version) when the release has both, finished, at this repo's address, within their limits, each with one value
+    /// in <paramref name="list"/> (a name listed with two different values does not count) and no API digest that disagrees with it. Otherwise null and the reason. **Never a refusal and never throws**: a delta is an extra, so whatever
+    /// is wrong with it only means that the full zip is the way this time (WP5 I6).
+    /// </summary>
+    internal static ValidatedDelta? TrySelectDelta(ReleaseInfo release, Sha256List list, out DeltaSkipReason skip)
+    {
+        var version = release.Version.ToString();
+        var zipName = BundleFormat.DeltaZipName(version);
+        var descriptorName = BundleFormat.DeltaDescriptorName(version);
+        var zipOk = TryOne(release, zipName, Limits.Default.ZipBytes, out var zip, out var zipWhy, out _);
+        var descriptorOk = TryOne(release, descriptorName, Limits.Default.DeltaDescriptorBytes, out var descriptor, out var descriptorWhy, out _);
+        if (!zipOk || !descriptorOk)
+        {
+            skip = (zipOk, zipWhy, descriptorOk, descriptorWhy) switch
+            {
+                (false, UpdateRefusal.AssetMissing, false, UpdateRefusal.AssetMissing) => DeltaSkipReason.Missing,
+                (false, UpdateRefusal.AssetMissing, _, _) or (_, _, false, UpdateRefusal.AssetMissing) => DeltaSkipReason.OnlyOne,
+                _ => SkipOf(zipOk ? descriptorWhy : zipWhy),
+            };
+            return null;
+        }
+
+        if (list.For(zipName) is not { } zipHash || list.For(descriptorName) is not { } descriptorHash)
+        {
+            skip = DeltaSkipReason.NoListLine;
+            return null;
+        }
+
+        if (!DigestAgrees(zip!.Digest, zipHash) || !DigestAgrees(descriptor!.Digest, descriptorHash))
+        {
+            skip = DeltaSkipReason.DigestMismatch;
+            return null;
+        }
+
+        skip = DeltaSkipReason.None;
+        return new ValidatedDelta
+        {
+            ZipUrl = UpdateEndpoints.AssetUrl(release.Tag, zip.Name),
+            ZipSha256 = zipHash,
+            ZipDeclaredBytes = zip.Size,
+            ZipApiDigest = zip.Digest,
+            DescriptorUrl = UpdateEndpoints.AssetUrl(release.Tag, descriptor.Name),
+            DescriptorSha256 = descriptorHash,
+            DescriptorDeclaredBytes = descriptor.Size,
+            DescriptorApiDigest = descriptor.Digest,
+        };
+    }
+
+    private static DeltaSkipReason SkipOf(UpdateRefusal why) => why switch
+    {
+        UpdateRefusal.AssetDuplicate => DeltaSkipReason.Duplicate,
+        UpdateRefusal.AssetNotReady => DeltaSkipReason.NotReady,
+        UpdateRefusal.AssetUrlMismatch => DeltaSkipReason.UrlMismatch,
+        UpdateRefusal.AssetTooLarge => DeltaSkipReason.TooBig,
+        _ => DeltaSkipReason.Internal,
+    };
+
     private static bool TryOne(ReleaseInfo release, string name, long maxBytes, out ReleaseAsset? asset, out UpdateRefusal refusal, out string detail)
     {
         asset = null;

@@ -55,6 +55,53 @@ public sealed class UpdateState
     /// <summary>The last update the person asked for that did not happen, and why (see <see cref="UserUpdateRefusal"/>). Cleared by the next press, and not reported once its release is no longer the candidate.</summary>
     public UserUpdateRefusal? LastUserUpdateRefusal { get; set; }
 
+    /// <summary>
+    /// The tag ("v1.2.3") whose delta zip was proven bad by the stage (WP5 I9: a complete download whose hash is not the named one, a container, descriptor or subset fault of bytes that hashed
+    /// correctly, or a name that left the stage). With <see cref="DeltaBrokenSha"/> it keeps the delta from being downloaded again; the full zip is not affected. The ONLY delta failure that is remembered.
+    /// </summary>
+    public string? DeltaBrokenTag { get; set; }
+
+    /// <summary>The SHA-256 of the delta zip that was proven bad: a release whose delta was uploaded again is tried again.</summary>
+    public string? DeltaBrokenSha { get; set; }
+
+    /// <summary>How the last stage got its files: "delta" or "full" (diagnostics only; written by the stage when the delta path is switched on, never read by a decision).</summary>
+    public string? LastStageSource { get; set; }
+
+    /// <summary>
+    /// Why the last stage did not use the delta: the name of a <c>DeltaReason</c> (Broken, Transient, NotApplicable, Internal, NoSpace), or "None" when the release had no delta (diagnostics only; free text in a file the
+    /// user can edit, so a reader maps it with Enum.TryParse and shows nothing for a name it does not know). Null after a stage that used the delta.
+    /// </summary>
+    public string? LastDeltaSkip { get; set; }
+
+    /// <summary>
+    /// What the delta stage said when it ended <c>Internal</c> (our own bug: a line of at most <see cref="DetailLimit"/> characters; diagnostics only, never read by a decision). Written only with
+    /// <see cref="LastDeltaSkip"/> = "Internal" when the delta path is switched on; null for every other outcome and after a stage that used the delta.
+    /// </summary>
+    public string? LastDeltaSkipDetail { get; set; }
+
+    /// <summary>What the delta zip of the last stage weighed, in bytes, as the release declared it: written with <see cref="LastStageSource"/> = "delta" (the page shows the size of what was downloaded); null for every other outcome (diagnostics only).</summary>
+    public long? LastStageDeltaBytes { get; set; }
+
+    /// <summary>The longest <see cref="LastDeltaSkipDetail"/>.</summary>
+    internal const int DetailLimit = 200;
+
+    /// <summary>A detail line cut to <see cref="DetailLimit"/> characters (never in the middle of a surrogate pair).</summary>
+    internal static string CutDetail(string? detail)
+    {
+        if (string.IsNullOrEmpty(detail) || detail.Length <= DetailLimit)
+        {
+            return detail ?? string.Empty;
+        }
+
+        var length = char.IsHighSurrogate(detail[DetailLimit - 1]) ? DetailLimit - 1 : DetailLimit;
+        return detail[..length];
+    }
+
+    /// <summary>Whether the delta of this release is remembered as bad (<see cref="DeltaBrokenTag"/>, <see cref="DeltaBrokenSha"/>): the same tag AND the same delta zip.</summary>
+    internal bool DeltaBroken(string tag, string deltaZipSha256) =>
+        DeltaBrokenTag is not null && DeltaBrokenSha is not null
+        && string.Equals(DeltaBrokenTag, tag, StringComparison.Ordinal) && string.Equals(DeltaBrokenSha, deltaZipSha256, StringComparison.Ordinal);
+
     /// <param name="stateFolder">The folder of this install's state (<c>L\update\&lt;id&gt;</c>), to check <see cref="Staged"/> against. Null: a staged update is not reported.</param>
     internal UpdateStatus ToStatus(string? stateFolder = null)
     {
@@ -80,7 +127,11 @@ public sealed class UpdateState
 
         // A refusal of a press is reported while the release it was for is still the candidate (or it did not know one); once that release is installed or replaced the sentence is stale and is not shown.
         var userRefusal = LastUserUpdateRefusal is { } said && (said.Version is null || (candidate is { } named && said.Version == named.ToString())) ? said : null;
-        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown, cancelled, userRefusal);
+
+        // The stage diagnostics are in a file a person can edit: a word that is not one of ours, or a size that is not a size, is not shown. The size is only meaningful with a delta stage.
+        var source = StageDiagnostics.KnownSource(LastStageSource);
+        var deltaBytes = source == StageDiagnostics.Delta && LastStageDeltaBytes is > 0 ? LastStageDeltaBytes : null;
+        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown, cancelled, userRefusal, LastStageSource: source, LastDeltaSkip: StageDiagnostics.KnownSkip(LastDeltaSkip), LastStageDeltaBytes: deltaBytes);
     }
 }
 

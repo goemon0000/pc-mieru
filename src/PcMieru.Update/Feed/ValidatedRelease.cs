@@ -35,4 +35,10 @@ internal sealed class ValidatedRelease
     public required string ManifestSha256 { get; init; }
 
     public required BundleManifest Manifest { get; init; }
+
+    /// <summary>The delta assets of this release when the check validated them, otherwise null (the full zip is the way, as always). Never a reason to refuse.</summary>
+    public ValidatedDelta? Delta { get; init; }
+
+    /// <summary>Why <see cref="Delta"/> is null (diagnostics only); <see cref="DeltaSkipReason.None"/> when there is a delta.</summary>
+    public DeltaSkipReason DeltaSkip { get; init; }
 }

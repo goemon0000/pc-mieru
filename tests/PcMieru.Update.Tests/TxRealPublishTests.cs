@@ -170,7 +170,7 @@ public sealed class TxRealPublishTests
         public void Dispose() => Scratch.Delete(_root);
     }
 
-    [Fact]
+    [RealPublishFact(FolderVariable)]
     public void A_real_publish_folder_is_swapped_to_another_build_and_the_whole_new_set_is_in_place()
     {
         using var trial = new Trial("real-ok");
@@ -189,7 +189,7 @@ public sealed class TxRealPublishTests
         Assert.Equal(TxOutcome.NothingToDo, trial.Recover().Outcome);
     }
 
-    [Fact]
+    [RealPublishFact(FolderVariable)]
     public void A_real_publish_folder_whose_new_build_never_starts_is_put_back_byte_for_byte()
     {
         using var trial = new Trial("real-back");
@@ -201,7 +201,7 @@ public sealed class TxRealPublishTests
         Assert.Equal(TxOutcome.NothingToDo, trial.Recover().Outcome);
     }
 
-    [Theory]
+    [RealPublishTheory(FolderVariable)]
     [InlineData("swap.add", "After", 2)]
     [InlineData("swap.overwrite", "After", 1)]
     [InlineData("swap.overwrite", "After", 2)]

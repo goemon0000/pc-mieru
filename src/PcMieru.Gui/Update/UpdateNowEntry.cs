@@ -22,7 +22,7 @@ internal interface IUpdateNowView
     CancellationToken Cancelled { get; }
 
     /// <summary>The step, with the version it is about and (while downloading) how much has arrived.</summary>
-    void Say(UpdateNowStep step, string? version = null, long bytes = 0, long total = 0);
+    void Say(UpdateNowStep step, string? version = null, long bytes = 0, long total = 0, StageSource source = StageSource.Full, bool fellBack = false);
 
     /// <summary>The hand-off to the runner starts: from here on it cannot be taken back, so cancel is off.</summary>
     void NoMoreCancel();
@@ -281,8 +281,19 @@ internal static class UpdateNowEntry
     /// <summary>The service's reports go to the small window as they come.</summary>
     private sealed class ViewProgress(IUpdateNowView view, string? version) : IProgress<StageProgress>
     {
-        public void Report(StageProgress value) =>
-            view.Say(value.Phase == StagePhase.Verifying ? UpdateNowStep.Verifying : UpdateNowStep.Downloading, version, value.Bytes, value.Total);
+        private bool _sawDelta; // reports come one after the other from the one stage: a Full one after a Delta one is the fallback
+
+        public void Report(StageProgress value)
+        {
+            _sawDelta |= value.Source == StageSource.Delta;
+            view.Say(
+                value.Phase == StagePhase.Verifying ? UpdateNowStep.Verifying : UpdateNowStep.Downloading,
+                version,
+                value.Bytes,
+                value.Total,
+                value.Source,
+                fellBack: _sawDelta && value.Source == StageSource.Full);
+        }
     }
 
     /// <summary>The real helper: the real settings file, token, shell state and runner. Returns what the entry came to; never throws.</summary>

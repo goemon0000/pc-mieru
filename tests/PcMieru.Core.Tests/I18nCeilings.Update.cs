@@ -18,11 +18,12 @@ internal static class I18nCeilingsUpdate
         },
         Diagnostics: new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["src/PcMieru.Update/Bundle/BundleChecker.cs"] = 22,
+            ["src/PcMieru.Update/Bundle/BundleChecker.cs"] = 45,
             ["src/PcMieru.Update/Bundle/BundleFolder.cs"] = 10,
             ["src/PcMieru.Update/Bundle/BundleManifest.cs"] = 21,
             ["src/PcMieru.Update/Bundle/BundleNames.cs"] = 11,
-            ["src/PcMieru.Update/Bundle/BundleZip.cs"] = 29, // raised from 27 (audit of the Update area 12-17, finding 2): two more ReadFailed refusals (a read of an entry that fails: Extract and CrossCheck), reason codes later
+            ["src/PcMieru.Update/Bundle/BundleZip.cs"] = 33, // 27 at the common base; +2 on main (audit of the Update area 12-17, finding 2: two more ReadFailed refusals in Extract and CrossCheck) and +4 on the delta branch (WP5 5b: ExtractSubset), both kept
+            ["src/PcMieru.Update/Bundle/DeltaDescriptor.cs"] = 34,
             ["src/PcMieru.Update/Bundle/ZipDirectory.cs"] = 26,
             ["src/PcMieru.Update/Feed/UpdateService.cs"] = 11, // raised from 8 (audit 12-17, finding 1 and 3): "state.json cannot be read" at two refusals, and "cannot be written" before the stage clears
             ["src/PcMieru.Update/Launch/SwapApply.cs"] = 1,

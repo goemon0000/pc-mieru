@@ -123,4 +123,21 @@ public sealed class StateWriteOrderTests : IDisposable
         Assert.False(Directory.Exists(staged.Folder));
         Assert.Empty(_r.CacheFolders());
     }
+
+    [Fact]
+    public async Task A_full_stage_whose_state_cannot_be_written_afterwards_leaves_no_folder_and_no_record_of_the_stage()
+    {
+        // The first state has no stage, so the first write is the one after the stage; the temporary file of the write is held open so it fails.
+        var (_, check) = await _r.Found(version: "0.5.0");
+        UpdateStageResult result;
+        using (File.Create(Tmp))
+        {
+            result = await _r.Stage(check);
+        }
+
+        Assert.Equal(UpdateStageKind.Refused, result.Kind);
+        Assert.Equal(UpdateRefusal.StateUnavailable, result.Reason);
+        Assert.Null(_r.Feed.State().Staged);
+        Assert.Empty(_r.CacheFolders());
+    }
 }

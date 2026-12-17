@@ -934,6 +934,37 @@ public class BundleZipTests
     }
 
     [Fact]
+    public void A_file_that_comes_out_shorter_than_the_manifest_says_on_the_second_reading_of_the_extraction_is_a_length_mismatch_and_not_a_hash_one()
+    {
+        // The zip is judged in full, then read again to be written. If the second reading of System.Runtime.dll ends after 100 of its 3000 bytes (the file was cut short in between),
+        // the length check, which comes before the hash check, must refuse it as LengthMismatch and say how many bytes were read.
+        var bundle = new TestBundle();
+        var zip = TestBundle.WriteStored(bundle.Entries());
+        var at = zip.AsSpan().IndexOf(Encoding.ASCII.GetBytes(new string('r', 3000)));
+        Assert.True(at > 0);
+
+        using var stream = new ShortenedAfterStream(new MemoryStream(zip));
+        var created = new List<string>();
+        var result = BundleZip.Extract(
+            stream,
+            bundle.Version,
+            bundle.Outer(),
+            Limits.Default,
+            name =>
+            {
+                created.Add(name);
+                stream.CutAt = name == "System.Runtime.dll" ? at + 100 : null;
+                return new MemoryStream();
+            },
+            BundleFloor.ForThisBuild);
+        Assert.False(result.Ok);
+        Assert.Equal(BundleFault.LengthMismatch, result.Fault);
+        Assert.Contains("System.Runtime.dll", result.Detail, StringComparison.Ordinal);
+        Assert.Contains("100 bytes were read", result.Detail, StringComparison.Ordinal);
+        Assert.Equal("System.Runtime.dll", created[^1]); // it stopped at the first file that was wrong
+    }
+
+    [Fact]
     public void The_inner_manifest_must_be_the_one_the_outer_manifest_hashes()
     {
         var bundle = new TestBundle();
