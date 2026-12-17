@@ -138,17 +138,23 @@ public sealed class McpServer
                         var call = JsonRpc.IsValidId(request["id"]) ? BeginCall(request["id"]!, ct) : null;
                         pending.Add(Task.Run(async () =>
                         {
+                            var live = call;
                             try
                             {
                                 var response = await HandleAsync(request, ct, call).ConfigureAwait(false);
+                                var serialized = call?.SerializedDisplayResponse;
+                                // The id is given back before the answer is written: a client that reuses an id the moment it has the answer
+                                // must not meet its own finished call (it would be refused as a second call under a running id).
+                                EndCall(live);
+                                live = null;
                                 if (response is not null)
                                 {
-                                    await WriteAsync(output, response, call?.SerializedDisplayResponse).ConfigureAwait(false);
+                                    await WriteAsync(output, response, serialized).ConfigureAwait(false);
                                 }
                             }
                             finally
                             {
-                                EndCall(call);
+                                EndCall(live);
                             }
                         }));
                         break;
@@ -374,7 +380,7 @@ public sealed class McpServer
         var key = id.ToJsonString();
         var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
         source.CancelAfter(_callTimeout);
-        // A second call with an id that is still running cannot be cancelled by id; it is still bounded by the timeout.
+        // A second call with an id that is still running is not registered (Registered false): CallToolAsync refuses it at once.
         return new InflightCall(key, source, _inflight.TryAdd(key, source));
     }
 
@@ -409,6 +415,19 @@ public sealed class McpServer
 
         // Calls read off the wire arrive already registered; a call inside a batch registers itself here.
         var call = started ?? BeginCall(id, ct);
+        if (!call.Registered)
+        {
+            // The id belongs to a call that is still running. A second one under it could not be cancelled by id, and a 'cancelled' that cancels the first
+            // would take this one's answer with it (the key is marked as cancelled by the client). Refused at once; the first call is not touched
+            // (a call that was not registered ends without removing the first one's entries).
+            if (started is null)
+            {
+                EndCall(call);
+            }
+
+            return JsonRpc.Error(id, JsonRpc.InvalidRequest, "a call with this id is already running");
+        }
+
         var key = call.Key;
         var source = call.Source;
         var gateTaken = false;

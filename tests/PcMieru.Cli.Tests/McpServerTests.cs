@@ -474,6 +474,88 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task A_second_call_under_an_id_that_is_still_running_is_refused_at_once_and_the_first_is_not_touched()
+    {
+        using var services = McpRun.Services();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = 0;
+        var stub = new StubInsights(services.Insights)
+        {
+            OnList = async (query, ct) =>
+            {
+                Interlocked.Increment(ref entered);
+                started.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return Samples.List(Samples.Process(1, "first.exe"));
+            },
+        };
+        var input = new LiveInput();
+        var sink = new LineSink();
+        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
+        try
+        {
+            input.Send(McpRun.Initialize);
+            input.Send(McpRun.Call("dup", "list_processes"));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            input.Send(McpRun.Call("dup", "list_processes"));
+
+            await sink.WaitForLinesAsync(2);   // initialize + the refusal; the first call has not answered
+            var refusal = Assert.Single(sink.Messages, m => m["id"]?.ToJsonString() == "\"dup\"");
+            Assert.Null(refusal["result"]);
+            Assert.Equal(JsonRpc.InvalidRequest, (int)refusal["error"]!["code"]!);
+            Assert.Equal(1, Volatile.Read(ref entered));
+
+            release.SetResult();
+            await sink.WaitForLinesAsync(3);
+            var answers = sink.Messages.Where(m => m["id"]?.ToJsonString() == "\"dup\"").ToList();
+            Assert.Equal(2, answers.Count);
+            var first = Assert.Single(answers, m => m["result"] is not null);
+            Assert.False((bool)first["result"]!["isError"]!);
+            Assert.Contains("first.exe", first.ToJsonString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            release.TrySetResult();
+            input.Finish();
+            await run.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+    }
+
+    [Fact]
+    public async Task A_cancel_after_a_refused_duplicate_stops_the_first_and_the_refusal_is_still_the_answer_to_the_second()
+    {
+        using var services = McpRun.Services();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stub = new StubInsights(services.Insights)
+        {
+            OnList = async (query, ct) =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+                return Samples.List();
+            },
+        };
+        var input = new LiveInput();
+        var sink = new LineSink();
+        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
+        input.Send(McpRun.Initialize);
+        input.Send(McpRun.Call("dup", "list_processes"));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        input.Send(McpRun.Call("dup", "list_processes"));
+        input.Send("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"dup"}}""");
+        input.Send(McpRun.Request("after", "ping"));
+        await sink.WaitForLinesAsync(3);   // initialize, the refusal, the ping
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+
+        var dup = sink.Messages.Where(m => m["id"]?.ToJsonString() == "\"dup\"").ToList();
+        var refusal = Assert.Single(dup);   // the cancelled first call sends nothing; the second was answered at once
+        Assert.Equal(JsonRpc.InvalidRequest, (int)refusal["error"]!["code"]!);
+        Assert.NotNull(McpRun.Reply(sink.Messages, "after")["result"]);
+    }
+
+    [Fact]
     public async Task A_tool_that_does_not_observe_is_not_blocked_by_a_running_observation()
     {
         using var services = McpRun.Services();
