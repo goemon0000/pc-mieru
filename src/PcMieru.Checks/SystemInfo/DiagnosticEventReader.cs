@@ -156,6 +156,9 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
     private const int Forward = 0x100;
     private const int InsufficientBuffer = 122;
     private const int BatchSize = 8;
+    // A channel that answers every wait with ERROR_TIMEOUT is given up this long before its deadline, not at it: the read then returns its own
+    // (incomplete) answer instead of racing the lane's timer, which would turn it into a timeout of the whole read and leave the channels after it unread.
+    private static readonly TimeSpan GiveUpMargin = TimeSpan.FromMilliseconds(50);
     private static readonly string[] TimePath = ["Event/System/TimeCreated/@SystemTime"];
     private static readonly string[] HeaderPaths =
     [
@@ -169,6 +172,9 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
         var selection = scan.Selection;
         var progress = scan.Progress;
         bool Stopped() => job.IsAbandoned || ct.IsCancellationRequested || deadline.IsExpired;
+        // The caller stopped waiting or the user stopped: the only stops that are a timeout of the read. The deadline running out on a channel that
+        // only ever times out is not one (the read says what it got and the next channel still has its own share).
+        bool Dropped() => job.IsAbandoned || ct.IsCancellationRequested;
         var renderers = new Dictionary<string[], nint>();
         try
         {
@@ -188,10 +194,16 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
 
             if (scan.Remaining is null)
             {
-                var oldestIssue = ReadOldest(selection.Channel, Context, deadline, Stopped, progress, out var oldest, out var oldestCharge);
-                if (Stopped())
+                var oldestIssue = ReadOldest(selection.Channel, Context, deadline, Stopped, progress, out var oldest, out var oldestCharge,
+                    out var oldestLastWaitHitDeadline);
+                if (Dropped() || Stopped() && !oldestLastWaitHitDeadline)
                 {
                     return CheckReading<bool>.TimedOut();
+                }
+                if (oldestLastWaitHitDeadline)
+                {
+                    GiveUp(scan, progress);
+                    return CheckReading<bool>.Ok(true);
                 }
                 progress.Oldest(oldest, oldestIssue);
                 if (oldestIssue is "accessDenied" or "channelMissing" or "apiUnavailable" or "sourceChanged")
@@ -248,6 +260,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 spare = 0;
                 DateTime? oldestScanned = null;
                 var timestampMissing = false;
+                var lastWaitHitDeadline = false;
                 var error = api.Query(selection.Channel, BuildXPath(group, narrowed, category), EventLogFlags.QueryChannelPath | Reverse, out var cursor);
                 try
                 {
@@ -260,12 +273,16 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                         progress.Queried(window);
                         while (quota > 0 && !Stopped())
                         {
-                            error = api.Next(cursor, Math.Min(250, deadline.RemainingMilliseconds()),
-                                handles.AsSpan(0, Math.Min(quota, BatchSize)), out var count);
+                            error = api.Next(cursor, WaitMilliseconds(deadline), handles.AsSpan(0, Math.Min(quota, BatchSize)), out var count);
                             try
                             {
+                                if (error == EventLogFlags.ErrorTimeout && count == 0 && !Stopped() && !NearDeadline(deadline))
+                                {
+                                    continue; // one 250 ms wait with nothing in it is not the end: the deadline of the whole read is what ends it
+                                }
                                 if (error != 0 || count == 0)
                                 {
+                                    lastWaitHitDeadline = error == EventLogFlags.ErrorTimeout && count == 0 && !Dropped();
                                     error = error == 0 ? -1 : error;
                                     break;
                                 }
@@ -300,9 +317,15 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 {
                     api.Close(cursor);
                 }
-                if (Stopped())
+                if (Dropped() || Stopped() && !lastWaitHitDeadline)
                 {
                     return CheckReading<bool>.TimedOut();
+                }
+                if (lastWaitHitDeadline)
+                {
+                    // Every wait of this channel ended in ERROR_TIMEOUT until its time was up: what was read stands, the rest of it is not known.
+                    GiveUp(scan, progress);
+                    return CheckReading<bool>.Ok(true);
                 }
                 if (error == EventLogFlags.ErrorNoMoreItems)
                 {
@@ -337,6 +360,23 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
         }
     }
 
+    private static void GiveUp(EventScan scan, EventReadProgress progress)
+    {
+        progress.Reason("deadlineExceeded", boundaryUnknown: true);
+        scan.Finished = true;
+    }
+
+    private static bool NearDeadline(QueryDeadline deadline) => deadline.Remaining <= GiveUpMargin;
+
+    // One wait of at most 250 ms that ends GiveUpMargin before the deadline (when there is that much left), so a quiet channel is given up before the
+    // deadline and not at it.
+    private static int WaitMilliseconds(QueryDeadline deadline)
+    {
+        var ms = deadline.RemainingMilliseconds();
+        var margin = (int)GiveUpMargin.TotalMilliseconds;
+        return Math.Min(250, ms > margin ? ms - margin : ms);
+    }
+
     // Reserved groups take their fixed reads first. The other groups split what is left evenly, as before.
     internal static int[] Allocate(EventSelection selection, int budget)
     {
@@ -365,10 +405,11 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
     private delegate int OpenContext(string[] paths, out nint context);
 
     private string? ReadOldest(string channel, OpenContext getContext, QueryDeadline deadline, Func<bool> stopped,
-        EventReadProgress progress, out DateTime? oldest, out int charged)
+        EventReadProgress progress, out DateTime? oldest, out int charged, out bool lastWaitHitDeadline)
     {
         oldest = null;
         charged = 0;
+        lastWaitHitDeadline = false;
         var error = api.Query(channel, "*", EventLogFlags.QueryChannelPath | Forward, out var cursor);
         try
         {
@@ -377,9 +418,15 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 return Reason(error);
             }
             Span<nint> handles = stackalloc nint[1];
-            error = api.Next(cursor, Math.Min(250, deadline.RemainingMilliseconds()), handles, out var count);
+            int count;
+            do
+            {
+                error = api.Next(cursor, WaitMilliseconds(deadline), handles, out count);
+            }
+            while (error == EventLogFlags.ErrorTimeout && count == 0 && !stopped() && !NearDeadline(deadline)); // a quiet 250 ms is not the end of the time
             try
             {
+                lastWaitHitDeadline = error == EventLogFlags.ErrorTimeout && count == 0;
                 if (error != 0 || count != 1)
                 {
                     return error == EventLogFlags.ErrorNoMoreItems ? "logEmpty" : Reason(error);

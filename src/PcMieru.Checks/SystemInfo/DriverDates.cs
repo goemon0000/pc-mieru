@@ -41,7 +41,7 @@ internal sealed class DriverDateScan(DateOnly takenOn, int minAgeDays)
             {
                 _rows.Add(projected);
             }
-            return ++_scanned < FailuresReader.WmiLimit;
+            return ++_scanned < FailuresReader.DriverScanLimit;
         }
     }
 

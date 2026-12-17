@@ -10,6 +10,9 @@ namespace PcMieru.Checks.Tests.Storage;
 /// </summary>
 public class BaselineLockTests
 {
+    // The hang guard of a test that waits for a hand-off: it is never what a test measures.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     private static string NewRoot() => Path.Combine(Path.GetTempPath(), "pcmieru-checks-tests", "lock-" + Guid.NewGuid().ToString("N"));
 
     private static string BaselineOf(string root) => Path.Combine(root, "baseline");
@@ -249,6 +252,75 @@ public class BaselineLockTests
     }
 
     // ---- waiting for it ----
+
+    [Fact]
+    public async Task A_stop_ends_the_wait_for_the_lock_at_once()
+    {
+        var root = NewRoot();
+        try
+        {
+            var lockFile = new FileBaselineLock(BaselineOf(root));
+            using var holder = lockFile.TryAcquire(TimeSpan.FromSeconds(5));
+            Assert.NotNull(holder);
+            using var stop = new CancellationTokenSource();
+
+            // The lock is held for the whole 60 s of the deadline and nothing lets go: only the stop can end the wait. A wait that ignored it would
+            // end by the deadline (a null, not a throw) long after the hang guard, so the guard is what tells "at once" from "at the deadline". The
+            // stop may land before the waiter's first try or while it waits: both must throw, and neither takes a lock.
+            var waiting = Task.Run(() => lockFile.TryAcquire(TimeSpan.FromSeconds(60), stop.Token));
+            stop.Cancel();
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() => waiting.WaitAsync(Patience));
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void A_stop_given_while_the_waiter_sleeps_between_two_tries_ends_the_wait_without_another_sleep()
+    {
+        var root = NewRoot();
+        try
+        {
+            using var stop = new CancellationTokenSource();
+            var sleeps = 0;
+            var waiter = new FileBaselineLock(BaselineOf(root), sleep: _ =>
+            {
+                sleeps++;
+                stop.Cancel(); // the stop comes in the middle of the wait
+            });
+            using var held = new FileBaselineLock(BaselineOf(root)).TryAcquire(TimeSpan.FromSeconds(5));
+            Assert.NotNull(held);
+
+            Assert.Throws<OperationCanceledException>(() => waiter.TryAcquire(TimeSpan.FromSeconds(60), stop.Token));
+            Assert.Equal(1, sleeps);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void A_stop_that_was_given_before_the_wait_takes_no_lock()
+    {
+        var root = NewRoot();
+        try
+        {
+            using var stop = new CancellationTokenSource();
+            stop.Cancel();
+
+            Assert.Throws<OperationCanceledException>(() => new FileBaselineLock(BaselineOf(root)).TryAcquire(TimeSpan.FromSeconds(5), stop.Token));
+            using var free = new FileBaselineLock(BaselineOf(root)).TryAcquire(TimeSpan.FromSeconds(5));
+            Assert.NotNull(free);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
 
     [Fact]
     public async Task A_waiter_retries_and_gets_the_lock_when_the_holder_lets_go_before_the_deadline()

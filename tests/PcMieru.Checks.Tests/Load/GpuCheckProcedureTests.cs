@@ -53,6 +53,14 @@ internal sealed class QuickWaitClock : ILoadClock
     public IDisposable CallAfter(TimeSpan delay, Action callback) => _real.CallAfter(delay, callback);
 }
 
+/// <summary>A target source that runs out of memory while it lists: the selection thread must not take the process down with it.</summary>
+internal sealed class OutOfMemoryGpuTargets : IGpuTargetSource
+{
+    public GpuTargetListing List() => throw new OutOfMemoryException("pretend");
+
+    public GpuTargetResult Select(GpuLuid luid) => throw new OutOfMemoryException("pretend");
+}
+
 /// <summary>The cards of a pretend machine: the candidates a listing gives, and the one target a selection of the first of them gives.</summary>
 internal sealed class FakeGpuTargets(GpuLoadTarget target, GpuLuid targetLuid, IReadOnlyList<GpuTargetCandidate> candidates) : IGpuTargetSource
 {
@@ -85,6 +93,9 @@ internal sealed class HungGpuTargets(ManualResetEventSlim gate) : IGpuTargetSour
 [Collection("Warp")]
 public sealed class GpuCheckProcedureTests
 {
+    // The hang guard of a test that waits for a hand-off: it is never what a test measures.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     private static readonly string[] Rows = ["gpu.safety", "gpu.adapter", "gpu.start_temperature", "gpu.peak_temperature", "gpu.compute_errors"];
 
     private static (GpuLoadTarget Target, GpuLuid Luid, GpuPciLocation Pci) Warp()
@@ -426,13 +437,13 @@ public sealed class GpuCheckProcedureTests
     }
 
     [Fact]
-    public async Task A_stop_while_the_card_is_being_looked_for_ends_the_wait_at_once()
+    public async Task A_stop_while_the_card_is_being_looked_for_waits_for_the_selection_until_the_bound_runs_out_and_retires_one_that_is_still_inside_the_library()
     {
         using var rig = new RunRig();
         using var gate = new ManualResetEventSlim(false);
         using var cts = new CancellationTokenSource();
         var hung = new HungGpuTargets(gate);
-        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromMinutes(5) };
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(2) };
         try
         {
             var running = Go(rig, seams, cts.Token);
@@ -440,11 +451,67 @@ public sealed class GpuCheckProcedureTests
             cts.Cancel();
             var run = await running.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
-            Assert.False(seams.Latch.Retired, "a stop is not a hung library");
+            Assert.True(seams.Latch.Retired, "the stop waited out the bound and the selection thread is still in the library, so no second one may enter it");
         }
         finally
         {
             gate.Set();
         }
+    }
+
+    [Fact]
+    public async Task A_stop_while_the_card_is_being_looked_for_does_not_retire_a_selection_that_comes_back_at_once()
+    {
+        using var rig = new RunRig();
+        using var gate = new ManualResetEventSlim(false);
+        using var cts = new CancellationTokenSource();
+        var hung = new HungGpuTargets(gate);
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(20) };
+        var running = Go(rig, seams, cts.Token);
+        Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, Patience), "the selection began");
+        cts.Cancel();
+        gate.Set(); // it answers while the stop is still waiting for the rest of the bound
+        var run = await running.WaitAsync(Patience);
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.False(seams.Latch.Retired, "a stop that met a selection that was only slow is not a hung library");
+    }
+
+    [Fact]
+    public async Task A_stop_while_the_card_is_being_looked_for_does_not_retire_a_selection_that_is_slow_but_still_inside_the_bound()
+    {
+        using var rig = new RunRig();
+        using var gate = new ManualResetEventSlim(false);
+        using var cts = new CancellationTokenSource();
+        var hung = new HungGpuTargets(gate);
+
+        // The selection is "hung" only after the bound (from its own start): one that answers at 1.5 s of a 5 s bound is a slow library, not a hung one.
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(5) };
+        var running = Go(rig, seams, cts.Token);
+        Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, Patience), "the selection began");
+        cts.Cancel();
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            gate.Set();
+        });
+        try
+        {
+            var run = await running.WaitAsync(Patience);
+            Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+            Assert.False(seams.Latch.Retired, "a selection that comes back inside the bound is only slow, however soon after the stop it does");
+        }
+        finally
+        {
+            await release; // the release task touches the gate: it ends before the gate is disposed
+        }
+    }
+
+    [Fact]
+    public async Task A_selection_that_runs_out_of_memory_is_thrown_on_the_callers_thread_and_does_not_end_the_process()
+    {
+        using var rig = new RunRig();
+        var seams = Seams(new WarpSession(Cool), new OutOfMemoryGpuTargets());
+
+        await Assert.ThrowsAsync<OutOfMemoryException>(() => Go(rig, seams).WaitAsync(Patience));
     }
 }

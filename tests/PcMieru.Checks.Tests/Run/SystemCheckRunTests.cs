@@ -483,6 +483,10 @@ public sealed class SystemCheckRunTests
         Assert.Empty(CheckResultValidator.Validate(run.Result));
     }
 
+    // True when no category but the one that is left to hang has a call that is still running.
+    private static bool Quiet(RunRig rig, HardwareCategory hanging) =>
+        Enum.GetValues<HardwareCategory>().Where(c => c != hanging).All(c => !rig.Services.HardwareCalls.IsRunning(c));
+
     [Fact]
     public async Task When_the_provider_is_late_the_rows_of_that_part_are_timeouts_and_the_late_answer_is_thrown_away()
     {
@@ -493,7 +497,8 @@ public sealed class SystemCheckRunTests
 
         var task = Run(rig);
         Assert.True(QueryTest.Eventually(() => rig.Hardware.Asked.Count == 5), "the provider was not asked for all five categories");
-        await Task.Delay(100); // real time: the four categories that answer at once have answered before the clock moves
+        // The four categories that answer at once have really answered before the clock moves (a call that is over is no longer running).
+        Assert.True(QueryTest.Eventually(() => Quiet(rig, HardwareCategory.Memory)), "the four categories that answer at once did not finish");
         Assert.True(QueryTest.Eventually(() =>
         {
             clock.Advance(OneSecond);
@@ -513,9 +518,9 @@ public sealed class SystemCheckRunTests
         Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
         Assert.Empty(CheckResultValidator.Validate(run.Result));
 
-        // The answer comes at last: the result, and the file, are not changed by it.
+        // The answer comes at last: the result, and the file, are not changed by it. The call is over once it has been taken in (not a moment of real time).
         late.SetResult(Hw.Machine());
-        await Task.Delay(50);
+        Assert.True(QueryTest.Eventually(() => !rig.Services.HardwareCalls.IsRunning(HardwareCategory.Memory)), "the late call was not taken in");
         Assert.Equal(before, Kit.Bytes(run.Result));
         Assert.Equal(before, Kit.Bytes((await rig.ReadBackAsync(run.Result.RunId))!));
         Assert.Single(rig.History.Saved);

@@ -35,6 +35,10 @@ internal sealed class FailuresReader(DiagnosticEventReader events, ManagementWmi
     private const string EventLog = "windowsEventLog";
     private const int ChannelLimit = 128;
     internal const int WmiLimit = 256;
+
+    // The driver dates are read from every signed driver (the query cannot be narrowed by age), and an ordinary PC has more than WmiLimit of them:
+    // this query has its own, larger bound, so that a normal machine is not reported as an incomplete read.
+    internal const int DriverScanLimit = 4096;
     private const int StateScanLimit = 1024;
 
     public Task<WindowsFailures?> ReadAsync(FailuresQuery query, CancellationToken cancellationToken) =>

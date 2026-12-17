@@ -116,9 +116,10 @@ internal sealed class FakeBaselineLock : IBaselineLock
 
     public bool IsHeld => _depth > 0;
 
-    public IDisposable? TryAcquire(TimeSpan timeout)
+    public IDisposable? TryAcquire(TimeSpan timeout, CancellationToken ct = default)
     {
         BeforeAcquire?.Invoke(Taken);
+        ct.ThrowIfCancellationRequested(); // a stop during the wait ends it, as the real lock does
         if (Refuse)
         {
             return null;

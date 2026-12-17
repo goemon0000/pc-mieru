@@ -186,8 +186,87 @@ public class CrashTimelineTests
         Assert.Equal(0, api.OpenHandles);
     }
 
+    [Fact]
+    public void A_wait_for_events_that_times_out_is_repeated_until_the_deadline_of_the_whole_read()
+    {
+        var clock = new ManualTimeProvider();
+        var api = new FakeApi(
+            new(SystemLog, Scm, 7045, 5, Now),
+            new(SystemLog, Scm, 7045, 6, Now.AddSeconds(-1)))
+        {
+            LeadingTimeouts = 4, // a slow event log: four quiet waits of 250 ms on every query (one second of a five second deadline)
+            Clock = clock,
+        };
+        var window = new EventWindow(Query.StartUtc, Query.EndUtc);
+        var scan = new EventScan(DiagnosticEventFields.Context.Single(source => source.Channel == SystemLog), 5);
+
+        var reading = new DiagnosticEventReader(api).Read(scan, window, true, TimelineCategory.All, new EventAliases(),
+            QueryTest.Deadline(clock), new LaneJob(), default);
+
+        var result = scan.Progress.Seal(SystemLog, "context", window.StartUtc, null);
+        var coverage = CrashTimelineReader.Coverage(result);
+        Assert.True(reading.Value);
+        Assert.Equal([5ul, 6ul], result.Events.Select(row => row.Number).Order());
+        Assert.DoesNotContain("deadlineExceeded", coverage.Reasons);
+        Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Fact]
+    public void A_wait_that_keeps_timing_out_is_given_up_at_the_deadline_and_not_before_it_as_an_incomplete_answer_and_not_a_timeout()
+    {
+        var clock = new ManualTimeProvider();
+        var api = new FakeApi(new FakeEvent(SystemLog, Scm, 7045, 5, Now))
+        {
+            LeadingTimeouts = int.MaxValue,
+            Clock = clock,
+        };
+        var window = new EventWindow(Query.StartUtc, Query.EndUtc);
+        var scan = new EventScan(DiagnosticEventFields.Context.Single(source => source.Channel == SystemLog), 5);
+
+        var reading = new DiagnosticEventReader(api).Read(scan, window, true, TimelineCategory.All, new EventAliases(),
+            QueryTest.Deadline(clock, seconds: 2), new LaneJob(), default);
+
+        // The reader says what it got and that the rest is not known; it does not turn into a timeout of the whole read (the callers would then leave
+        // every channel after this one unread).
+        Assert.True(reading.HasValue);
+        Assert.True(scan.Finished);
+        Assert.True(api.NextCalls >= 8, $"the read gave up after {api.NextCalls} waits of 250 ms, with two seconds to spend");
+        var result = scan.Progress.Seal(SystemLog, "context", window.StartUtc, null);
+        Assert.False(result.Complete);
+        Assert.Contains("deadlineExceeded", result.Reasons);
+        Assert.Null(result.CompleteFrom);
+        Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Fact]
+    public void A_wait_that_keeps_timing_out_is_still_a_timeout_when_the_user_stopped_it()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var clock = new ManualTimeProvider();
+        var api = new FakeApi(new FakeEvent(SystemLog, Scm, 7045, 5, Now))
+        {
+            LeadingTimeouts = int.MaxValue,
+            Clock = clock,
+            OnTimeout = calls =>
+            {
+                if (calls == 3)
+                {
+                    cancellation.Cancel();
+                }
+            },
+        };
+        var window = new EventWindow(Query.StartUtc, Query.EndUtc);
+        var scan = new EventScan(DiagnosticEventFields.Context.Single(source => source.Channel == SystemLog), 5);
+
+        var reading = new DiagnosticEventReader(api).Read(scan, window, true, TimelineCategory.All, new EventAliases(),
+            QueryTest.Deadline(clock, seconds: 2), new LaneJob(), cancellation.Token);
+
+        Assert.Equal(CheckReason.Timeout, reading.Reason);
+        Assert.False(scan.Finished);
+        Assert.Equal(0, api.OpenHandles);
+    }
+
     [Theory]
-    [InlineData(EventLogFlags.ErrorTimeout, "deadlineExceeded")]
     [InlineData(1117, "readFailed")]
     [InlineData(5, "accessDenied")]
     public void Next_error_in_one_group_suppresses_the_cutoff_from_another_group(int error, string reason)
@@ -380,13 +459,24 @@ public class CrashTimelineTests
 
     internal sealed class FakeApi(params FakeEvent[] rows) : IDiagnosticEventApi
     {
-        private sealed record Cursor(string Channel, string XPath, Queue<FakeEvent> Events);
+        private sealed record Cursor(string Channel, string XPath, Queue<FakeEvent> Events)
+        {
+            public int TimeoutsLeft { get; set; }
+        }
         private readonly Dictionary<nint, object> _handles = [];
         private nint _next;
         public string? Denied { get; init; }
         public string? Disabled { get; init; }
         public bool FilterWindow { get; init; }
         public Func<string, int>? NextErrorAtEnd { get; init; }
+        /// <summary>The first this many waits of every query come back as ERROR_TIMEOUT, each taking its whole timeout on <see cref="Clock"/>.</summary>
+        public int LeadingTimeouts { get; init; }
+        /// <summary>When set, <see cref="LeadingTimeouts"/> applies to the queries of this channel only.</summary>
+        public string? SlowChannel { get; init; }
+        /// <summary>Called with the number of the wait that is about to answer ERROR_TIMEOUT.</summary>
+        public Action<int>? OnTimeout { get; init; }
+        public ManualTimeProvider? Clock { get; init; }
+        public int NextCalls { get; private set; }
         public Action<FakeEvent>? BeforePayload { get; init; }
         public int OpenHandles => _handles.Count;
         public int MaxBatch { get; private set; }
@@ -435,7 +525,7 @@ public class CrashTimelineTests
                     events = events.Where(row => row.Time >= start && row.Time < end);
                 }
             }
-            resultSet = Hold(new Cursor(channel, xpath, new Queue<FakeEvent>(events)));
+            resultSet = Hold(new Cursor(channel, xpath, new Queue<FakeEvent>(events)) { TimeoutsLeft = SlowChannel is null || SlowChannel == channel ? LeadingTimeouts : 0 });
             return 0;
         }
 
@@ -445,6 +535,14 @@ public class CrashTimelineTests
             MaxBatch = Math.Max(MaxBatch, events.Length);
             var cursor = (Cursor)_handles[resultSet];
             returned = 0;
+            NextCalls++;
+            if (cursor.TimeoutsLeft > 0)
+            {
+                cursor.TimeoutsLeft--;
+                OnTimeout?.Invoke(NextCalls);
+                Clock?.Advance(TimeSpan.FromMilliseconds(timeoutMs)); // the real call waits its whole timeout
+                return EventLogFlags.ErrorTimeout;
+            }
             while (returned < events.Length && cursor.Events.TryDequeue(out var row))
             {
                 events[returned++] = Hold(row);
