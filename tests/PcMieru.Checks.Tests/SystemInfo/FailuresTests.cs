@@ -211,12 +211,37 @@ public sealed class FailuresTests
     }
 
     [Fact]
+    public async Task An_ordinary_machine_with_more_signed_drivers_than_the_event_row_limit_is_read_whole()
+    {
+        var count = 0;
+        var wmi = new ReliabilityTests.Wmi((_, visit) =>
+        {
+            // 300 signed drivers, the oldest of them last: the one a 256-row cut would lose.
+            for (var i = 0; i < 300; i++)
+            {
+                count++;
+                var date = WmiUtc.Literal(Now.AddDays(-(i < 299 ? 400 : 3000)));
+                if (!visit(DriverDate(date, i < 299 ? "oem1.inf" : "last.inf")))
+                {
+                    break;
+                }
+            }
+        });
+        var report = (await Reader(new FakeApi(Oldest()), wmi)
+            .ReadAsync(Request with { Category = "driver", MinDriverAgeDays = 250, Limit = 2 }, default))!;
+        Assert.Equal(300, count);
+        Assert.Equal("last.inf", report.DriverDates!.Value.Data![0].Fields.InfName.Data);
+        Assert.True(report.Coverage[^1].Complete);
+        Assert.Empty(report.Coverage[^1].Reasons);
+    }
+
+    [Fact]
     public async Task Driver_dates_report_partial_scan_and_keep_the_oldest_rows_seen()
     {
         var count = 0;
         var wmi = new ReliabilityTests.Wmi((_, visit) =>
         {
-            for (var i = 0; i < 500; i++)
+            for (var i = 0; i < FailuresReader.DriverScanLimit + 500; i++)
             {
                 count++;
                 var date = WmiUtc.Literal(Now.AddDays(-i));
@@ -228,11 +253,11 @@ public sealed class FailuresTests
         });
         var report = (await Reader(new FakeApi(Oldest()), wmi)
             .ReadAsync(Request with { Category = "driver", MinDriverAgeDays = 250, Limit = 2 }, default))!;
-        Assert.Equal(256, count);
-        Assert.Equal([255, 254], report.DriverDates!.Value.Data!.Select(row => row.Fields.AgeDays.Data));
+        Assert.Equal(FailuresReader.DriverScanLimit, count);
+        Assert.Equal([FailuresReader.DriverScanLimit - 1, FailuresReader.DriverScanLimit - 2], report.DriverDates!.Value.Data!.Select(row => row.Fields.AgeDays.Data));
         Assert.False(report.Coverage[^1].Complete);
         Assert.Equal("scanLimit", report.Coverage[^1].Read.Detail);
-        Assert.Equal(6, report.Coverage[^1].PartialCount);
+        Assert.Equal(FailuresReader.DriverScanLimit - 250, report.Coverage[^1].PartialCount);
         Assert.Null(report.Coverage[^1].OldestAvailableUtc);
         Assert.True(report.Truncated);
         Assert.Contains(report.Warnings, warning => warning.Code == "scanLimit");
@@ -313,6 +338,32 @@ public sealed class FailuresTests
         });
         Assert.Null(report.Current);
         Assert.Empty(wmi.Queries);
+        Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Fact]
+    public async Task A_channel_that_only_ever_times_out_is_incomplete_and_the_channel_after_it_is_still_read()
+    {
+        var clock = new ManualTimeProvider();
+        var api = new FakeApi(Oldest(), Oldest(UpdateLog), UpdateEvent(SystemLog, 20, 2), UpdateEvent(UpdateLog, 25, 3))
+        {
+            SlowChannel = SystemLog, // every wait of the first channel ends in ERROR_TIMEOUT, taking its whole 250 ms
+            LeadingTimeouts = int.MaxValue,
+            Clock = clock,
+        };
+        var worker = new QueryLane("failures-test", 1);
+        var wmi = new ReliabilityTests.Wmi((_, _) => throw new InvalidOperationException());
+        var reader = new FailuresReader(new(api), new(wmi, worker), new(worker), clock);
+
+        var report = (await QueryTest.Done(reader.ReadAsync(Request with { Category = "update" }, default)))!;
+
+        var slow = report.Coverage.Single(row => row.Source == "eventLog:" + SystemLog);
+        var fast = report.Coverage.Single(row => row.Source == "eventLog:" + UpdateLog);
+        Assert.False(slow.Complete);
+        Assert.Contains("deadlineExceeded", slow.Reasons);
+        Assert.True(fast.Complete, "the channel after a slow one is read in its own share of the time");
+        Assert.DoesNotContain("sourceNotReached", fast.Reasons);
+        Assert.Equal("updateSearchFailed", Assert.Single(report.Events.Data!).Kind);
         Assert.Equal(0, api.OpenHandles);
     }
 

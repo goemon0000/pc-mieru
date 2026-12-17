@@ -145,7 +145,12 @@ internal sealed unsafe class EtwSession
         return new EtwStatus(eventsLost, buffersLost, error == 0, error);
     }
 
-    /// <summary>Stops this session (never another one), closes the trace and waits for the processing thread. Safe to repeat.</summary>
+    /// <summary>
+    /// Stops this session (never another one), closes the trace and waits for the processing thread. Safe to repeat. The three native blocks the
+    /// thread and its callback read (the logfile, the logger name, the properties) are freed ONLY once the thread has ended: if it has not
+    /// ended after the waits, they are left allocated (a leak of about 4 KB in a process that is exiting) rather than freed under it, and a
+    /// later call to this method frees them once the thread is gone.
+    /// </summary>
     public void Stop()
     {
         _stopping = true;
@@ -160,22 +165,29 @@ internal sealed unsafe class EtwSession
         }
 
         // Stopping the session makes ProcessTrace drain what is left and return.
-        if (_thread is not null)
-        {
-            _ = _thread.Join(3000);
-            _thread = null;
-        }
+        var ended = _thread is null || _thread.Join(ConsumerJoinMs);
 
         if (_trace != Native.INVALID_PROCESSTRACE_HANDLE)
         {
             _ = Native.CloseTrace(_trace);
             _trace = Native.INVALID_PROCESSTRACE_HANDLE;
+            if (!ended)
+            {
+                // Closing the trace is what makes a ProcessTrace that is still draining return: give it one more wait.
+                ended = _thread!.Join(ConsumerJoinMs);
+            }
         }
 
         lock (_gate)
         {
-            // The thread has ended (or 3 s have gone by and it is about to): the callback no longer needs the counters.
+            // The callback no longer needs the counters (it checks for null).
             s_counters = null;
+            if (!ended)
+            {
+                return; // the thread may still read the blocks: they stay allocated
+            }
+
+            _thread = null;
             NativeMemory.Free(_properties);
             NativeMemory.Free(_logfile);
             NativeMemory.Free(_loggerName);
@@ -183,6 +195,24 @@ internal sealed unsafe class EtwSession
             _logfile = null;
             _loggerName = null;
         }
+    }
+
+    /// <summary>
+    /// How long Stop waits for the processing thread, once before and once after closing the trace. The worst case (6 s, only when the thread does not end at all) is harmless: Stop runs on the way out of the
+    /// meter process, and the front end waits only its own 3 s for that exit (NetMeterTimings.StopWait) and does not depend on it.
+    /// </summary>
+    internal int ConsumerJoinMs { get; set; } = 3000;
+
+    /// <summary>For the tests: whether the native blocks are still allocated.</summary>
+    internal bool BlocksAllocated => _properties is not null || _logfile is not null || _loggerName is not null;
+
+    /// <summary>For the tests: allocates the native blocks as Start does, and takes a thread as the processing thread, without opening a session.</summary>
+    internal void AdoptForTest(Thread consumer)
+    {
+        _properties = (byte*)NativeMemory.AllocZeroed(BlockSize);
+        _logfile = (byte*)NativeMemory.AllocZeroed(LogfileSize);
+        _loggerName = (char*)NativeMemory.AllocZeroed(sizeof(char));
+        _thread = consumer;
     }
 
     /// <summary>Whether a session of this exact name exists (any user, any process). For the tests and diagnostics only.</summary>

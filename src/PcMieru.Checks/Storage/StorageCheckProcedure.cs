@@ -26,7 +26,9 @@ internal sealed class StorageCheckProcedure : ICheckProcedure
         var collector = context.Collector;
 
         context.Stage(CheckStage.Collecting);
-        var ticket = services.Baseline.BeginRun();
+        // Off the caller's thread, and a stop ends the wait: the baseline may wait up to 15 s for a lock that another process holds, and this
+        // starts on the caller's (the app's UI) thread.
+        var ticket = await Task.Run(() => services.Baseline.BeginRun(ct), CancellationToken.None).ConfigureAwait(false);
 
         StorageInspection inspection;
         try

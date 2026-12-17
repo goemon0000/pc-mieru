@@ -108,6 +108,36 @@ public sealed class PartySaveWriterTests : IDisposable
     }
 
     [Fact]
+    public void A_write_that_throws_reports_the_exception_type_and_hresult()
+    {
+        const int Forced = unchecked((int)0x80070020); // sharing violation
+        var writer = new PartySaveWriter(false, (_, _) => throw new IOException("forced", Forced));
+
+        writer.Submit("{}", StatePath);
+        var result = writer.Flush(TimeSpan.FromSeconds(10));
+
+        Assert.False(result.Ok);
+        Assert.Equal("forced", result.Message);
+        Assert.Equal(typeof(IOException).FullName, result.ExceptionType);
+        Assert.Equal(Forced, result.HResult);
+        Assert.Equal(Forced, writer.Last.HResult);
+    }
+
+    [Fact]
+    public void A_successful_write_leaves_the_exception_fields_empty()
+    {
+        var writer = new PartySaveWriter(false, (_, _) => { });
+
+        writer.Submit("{}", StatePath);
+        var result = writer.Flush(TimeSpan.FromSeconds(10));
+
+        Assert.True(result.Ok);
+        Assert.Null(result.ExceptionType);
+        Assert.Null(result.HResult);
+        Assert.Null(writer.Last.ExceptionType);
+    }
+
+    [Fact]
     public void A_blocked_state_writes_nothing()
     {
         var writer = new PartySaveWriter(saveBlocked: true);

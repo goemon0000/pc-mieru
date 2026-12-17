@@ -79,6 +79,9 @@ internal sealed class OwnPing : IDisposable
         }
     }
 
+    /// <summary>Waits for the process to end, up to <paramref name="milliseconds"/>: a kill is asked of the system and may take a moment to show.</summary>
+    public bool WaitForExit(int milliseconds) => _process.WaitForExit(milliseconds);
+
     public System.Diagnostics.ProcessPriorityClass Priority
     {
         get

@@ -578,6 +578,34 @@ public sealed class GpuLoadWarpTests
     }
 
     [Fact]
+    public void A_stop_that_cuts_off_a_temperature_read_stuck_in_the_library_retires_the_process_too()
+    {
+        using var hang = new ManualResetEventSlim(false);
+        using var cts = new CancellationTokenSource();
+        var session = new WarpSession(call =>
+        {
+            if (call >= 3)
+            {
+                cts.Cancel(); // the user stops while the first read of the watch is inside the library, and it never comes back
+                hang.Wait();
+            }
+
+            return GpuTemperatureSample.Of(50);
+        });
+        var latch = new GpuRetryLatch();
+        try
+        {
+            var result = Run(session, Options(30), latch, cts.Token);
+            Assert.Equal(GpuRunEnd.UserStopped, result.End);
+            Assert.True(latch.Retired, "a read that a stop cut off is still inside the library: no second reader may be made after it");
+        }
+        finally
+        {
+            hang.Set();
+        }
+    }
+
+    [Fact]
     public void A_temperature_read_that_never_returns_ends_the_run_and_retires_the_process_so_no_second_reader_is_made()
     {
         using var hang = new ManualResetEventSlim(false);

@@ -126,15 +126,29 @@ internal sealed class GpuCheckProcedure(Func<GpuCheckSeams> seams) : ICheckProce
     private static GpuLoadResult Synthetic(GpuLoadResult result) => result with { EndConfirmed = true };
 
     // The selection asks NVML and DXGI, which may never answer: it runs on a thread of its own and the run waits at most the bound. Past it the run is
-    // a refusal (the target is unavailable) and the process is retired, so a hung library is not asked again; a stop ends the wait at once.
+    // a refusal (the target is unavailable) and the process is retired, so a hung library is not asked again. A stop does not cut the wait short:
+    // it waits until the selection has finished or the rest of the bound is used up, and retires the process if it has not come back by then.
     private static (GpuTargetResult Result, bool TimedOut) SelectBounded(GpuCheckSeams made, string? adapter, CancellationToken ct)
     {
         var answer = new StrongBox<GpuTargetResult>();
+        var failure = new StrongBox<Exception>();
         var done = new ManualResetEventSlim(false); // not disposed: a worker that comes back late still sets it
+        var started = System.Diagnostics.Stopwatch.StartNew();
         new Thread(() =>
         {
-            answer.Value = Select(made.Targets, adapter);
-            done.Set();
+            try
+            {
+                answer.Value = Select(made.Targets, adapter);
+            }
+            catch (Exception ex)
+            {
+                // Nothing may escape a thread nobody awaits (an out-of-memory would end the whole process): the caller throws it again.
+                failure.Value = ex;
+            }
+            finally
+            {
+                done.Set();
+            }
         })
         { IsBackground = true, Name = "PCMieru.GpuSelect" }.Start();
 
@@ -148,7 +162,21 @@ internal sealed class GpuCheckProcedure(Func<GpuCheckSeams> seams) : ICheckProce
         }
         catch (OperationCanceledException)
         {
+            // A stop ends the wait, not the selection. "Hung" means the same with or without a stop: a selection still inside the library when the bound
+            // (counted from its own start) runs out. So the stop waits out the rest of that bound, never a shorter grace that would call a selection
+            // that normally takes a second or two hung. The cost is a stop that may take up to the bound while the library is slow.
+            var rest = made.SelectBound - started.Elapsed;
+            if (!done.Wait(rest > TimeSpan.Zero ? rest : TimeSpan.Zero))
+            {
+                made.Latch.Retire();
+            }
+
             return (GpuTargetResult.Refuse(GpuTargetRefusal.EnumerationIncomplete, "stopped while the card was being looked for"), false);
+        }
+
+        if (failure.Value is { } thrown)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(thrown).Throw();
         }
 
         return (answer.Value!, false);

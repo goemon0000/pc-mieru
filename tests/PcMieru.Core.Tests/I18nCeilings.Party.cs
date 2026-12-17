@@ -27,7 +27,7 @@ internal static class I18nCeilingsParty
             ["src/PcMieru.Party.Core/Game/Director.cs"] = 9,
             ["src/PcMieru.Party.Core/Game/PartyComposition.cs"] = 2,
             ["src/PcMieru.Party/I18n/ImportFieldNames.cs"] = 56,
-            ["src/PcMieru.Party/I18n/Strings.cs"] = 114,
+            ["src/PcMieru.Party/I18n/Strings.cs"] = 115, // +1: ImportReason.DestinationFuture sits in the same T() switch as the other ImportReason sentences (the area has no StringEntry table for them yet)
             ["src/PcMieru.Party/PartyStrings.cs"] = 3,
             ["src/PcMieru.Party/PartyWindow.Tabs.cs"] = 1,
         },

@@ -18,6 +18,12 @@ public enum SignatureKind
 
     /// <summary>A signature that is there and is not accepted: damaged, a changed file, a certificate chain that cannot be built from what is on this PC.</summary>
     Invalid,
+
+    /// <summary>
+    /// The check itself could not be completed on this PC, at this moment (a file another program holds, no memory, a revocation service that is offline): nothing is known about the signature.
+    /// It stops the candidate like <see cref="Invalid"/> does, but it says nothing about the release, so the refusal is NOT remembered (<c>UpdateRefusal.StageFailed</c>) and the next check may try again.
+    /// </summary>
+    Unverifiable,
 }
 
 /// <summary>A file's signature: the kind, and the signer's subject (only for a Valid one).</summary>
@@ -52,12 +58,21 @@ public static class SignaturePolicy
     public static bool IsProgramFile(string bundleRelativeName) =>
         bundleRelativeName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || bundleRelativeName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
 
-    /// <returns>Null when the file may go on, otherwise why not (for a log; the person is told by <c>UpdateRefusal.SignatureInvalid</c>).</returns>
+    /// <summary>True when the check did not finish (see <see cref="SignatureKind.Unverifiable"/>): the candidate stops, and the release is not remembered as bad.</summary>
+    public static bool IsUnverifiable(SignatureInfo candidate) => candidate.Kind == SignatureKind.Unverifiable;
+
+    /// <returns>Null when the file may go on, otherwise why not (for a log; the person is told by <c>UpdateRefusal.SignatureInvalid</c>, or by <c>StageFailed</c> when <see cref="IsUnverifiable"/>).</returns>
     public static string? Check(string name, SignatureInfo candidate)
     {
         if (candidate.Kind == SignatureKind.Invalid)
         {
             return $"the signature of '{name}' is not valid";
+        }
+
+        // Fail closed: a check that did not finish passes nothing (the caller tells it apart with IsUnverifiable, to not remember the release).
+        if (candidate.Kind == SignatureKind.Unverifiable)
+        {
+            return $"the signature of '{name}' could not be checked on this PC just now";
         }
 
         // TODO(DESIGN-B 12): when the owner has a certificate, pin the Subject and the Issuer here: a file of the installed set that was Valid must stay Valid with the same Subject,
@@ -79,20 +94,9 @@ public static partial class Authenticode
     public static SignatureInfo Inspect(string path)
     {
         var (hr, subject) = Verify(path);
-        if (hr == TrustENoSignature)
-        {
-            return SignatureInfo.Unsigned;
-        }
-
-        if (hr != 0 || string.IsNullOrEmpty(subject))
-        {
-            return new SignatureInfo(SignatureKind.Invalid, null);
-        }
-
-        return new SignatureInfo(SignatureKind.Valid, subject);
+        return TrustVerdict.Classify(hr, subject);
     }
 
-    private const int TrustENoSignature = unchecked((int)0x800B0100);
     private const uint WtdUiNone = 2;
     private const uint WtdRevokeNone = 0;
     private const uint WtdChoiceFile = 1;
@@ -213,5 +217,67 @@ public static partial class Authenticode
                 WinVerifyTrust(new IntPtr(-1), ref action, ref data);
             }
         }
+    }
+}
+
+/// <summary>
+/// What a WinVerifyTrust result means for the update. Only a result that says the SIGNATURE is bad may be remembered against a release (the candidate is refused for good, by tag and zip hash):
+/// a result that says this PC could not finish the check must not be, or one busy moment (a virus scanner holding the file, no memory) would shut a good release out for ever.
+///
+/// The table (HRESULTs of winerror.h / WinTrust.h; the Win32 codes of a file or memory fault come either bare or as 0x8007xxxx):
+/// <list type="bullet">
+/// <item>0 with a signer subject: Valid. 0 without one: Invalid (the signer could not be read, so nothing is known to be right).</item>
+/// <item>TRUST_E_NOSIGNATURE: Unsigned (what the project's own files are until the owner has a certificate).</item>
+/// <item>Transient, Unverifiable (not remembered): CRYPT_E_REVOCATION_OFFLINE, CERT_E_REVOCATION_FAILURE (a revocation service that cannot be asked; this reader turns revocation off, so they are for a future setting), CRYPT_E_FILE_ERROR and
+/// TRUST_E_SYSTEM_ERROR (a read or system fault), and the Win32 faults ACCESS_DENIED, NOT_READY, SHARING_VIOLATION, LOCK_VIOLATION, NOT_ENOUGH_MEMORY, OUTOFMEMORY, BUSY, IO_DEVICE, NO_SYSTEM_RESOURCES, TIMEOUT.</item>
+/// <item>Everything else, the clear ones (TRUST_E_BAD_DIGEST, CERT_E_EXPIRED, CERT_E_UNTRUSTEDROOT, CERT_E_REVOKED, TRUST_E_EXPLICIT_DISTRUST, ...) and every code that is not listed: Invalid. An unknown code is never given the benefit of the doubt,
+/// and CERT_E_CHAINING (an intermediate that is not on this PC; revocation and the network are off by design) stays Invalid as the class summary of <see cref="Authenticode"/> says.</item>
+/// </list>
+/// </summary>
+internal static class TrustVerdict
+{
+    private const int TrustENoSignature = unchecked((int)0x800B0100);
+
+    private static readonly HashSet<int> TransientHresults =
+    [
+        unchecked((int)0x80092013), // CRYPT_E_REVOCATION_OFFLINE
+        unchecked((int)0x800B010E), // CERT_E_REVOCATION_FAILURE
+        unchecked((int)0x80092003), // CRYPT_E_FILE_ERROR
+        unchecked((int)0x80096001), // TRUST_E_SYSTEM_ERROR
+    ];
+
+    // ERROR_ACCESS_DENIED 5, ERROR_NOT_READY 21, ERROR_SHARING_VIOLATION 32, ERROR_LOCK_VIOLATION 33, ERROR_NOT_ENOUGH_MEMORY 8, ERROR_OUTOFMEMORY 14, ERROR_BUSY 170, ERROR_IO_DEVICE 1117, ERROR_NO_SYSTEM_RESOURCES 1450, ERROR_TIMEOUT 1460.
+    private static readonly HashSet<int> TransientWin32 = [5, 8, 14, 21, 32, 33, 170, 1117, 1450, 1460];
+
+    public static SignatureInfo Classify(int hr, string? subject)
+    {
+        if (hr == TrustENoSignature)
+        {
+            return SignatureInfo.Unsigned;
+        }
+
+        if (IsTransient(hr))
+        {
+            return new SignatureInfo(SignatureKind.Unverifiable, null);
+        }
+
+        if (hr != 0 || string.IsNullOrEmpty(subject))
+        {
+            return new SignatureInfo(SignatureKind.Invalid, null);
+        }
+
+        return new SignatureInfo(SignatureKind.Valid, subject);
+    }
+
+    public static bool IsTransient(int hr)
+    {
+        if (TransientHresults.Contains(hr))
+        {
+            return true;
+        }
+
+        // HRESULT_FROM_WIN32 (0x8007xxxx) or the bare Win32 code.
+        var win32 = (hr & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? hr & 0xFFFF : hr;
+        return TransientWin32.Contains(win32);
     }
 }

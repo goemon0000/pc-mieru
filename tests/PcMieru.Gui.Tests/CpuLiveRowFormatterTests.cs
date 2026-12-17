@@ -111,8 +111,11 @@ public partial class DataAndPagesTests
             Thread.Sleep(50);
         }
 
-        // One row costs well over 100 bytes when it is built again: 100 passes of 16 rows would be hundreds of kilobytes.
-        Assert.InRange(leastAllocated, 0, 4096);
+        // Whether the JIT has promoted the formatter to tier 1 by now depends on how busy the machine is (on a loaded one it had not in ten tries): in tier 0 a row costs one boxed double
+        // (24 bytes) in Value<double>.TryGet, and that is not the formatter building a row again. So the limit is not "zero" but "less than one small object per row":
+        // a row that is built again costs well over 100 bytes (the string alone), so 100 passes of 16 rows would be 160 KB or more, against this limit of 50 KB.
+        const int rowsFormatted = 100 * 16;
+        Assert.InRange(leastAllocated, 0, rowsFormatted * 32L);
 
         void FormatRows(int passes)
         {

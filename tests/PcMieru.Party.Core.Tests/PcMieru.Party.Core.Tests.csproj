@@ -29,6 +29,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/BoundedProcess.cs" Link="Shared/BoundedProcess.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Tests run against the real text: passing on made-up text would not say the shipped text passes. -->
     <None Include="..\..\assets\party\story.json" Link="assets\story.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\assets\party\adventure.json" Link="assets\adventure.json" CopyToOutputDirectory="PreserveNewest" />

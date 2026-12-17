@@ -92,10 +92,13 @@ public sealed class WatchCommandTests
     [Fact]
     public async Task Ctrl_c_ends_watch_normally_with_exit_0_after_at_least_one_tick()
     {
+        // Ctrl+C is sent when the first tick has been written, not after a guessed time: on a slow machine 900 ms could pass before the first tick.
         using var cts = new CancellationTokenSource();
-        cts.CancelAfter(TimeSpan.FromMilliseconds(900));
-
-        var r = await CliRun.RunAsync(["watch", "--ndjson", "--interval", "250ms"], ct: cts.Token).WaitAsync(TimeSpan.FromSeconds(30));
+        var sink = new LineSink();
+        var run = CliRun.RunAsync(["watch", "--ndjson", "--interval", "250ms"], ct: cts.Token, liveOutput: sink);
+        await sink.WaitForLinesAsync(1);
+        cts.Cancel();
+        var r = await run.WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.Equal(0, r.ExitCode);
         Assert.InRange(r.OutLines.Length, 1, 5);

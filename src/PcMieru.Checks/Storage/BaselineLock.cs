@@ -10,7 +10,8 @@ namespace PcMieru.Checks.Storage;
 internal interface IBaselineLock
 {
     /// <summary>The lock, held until the returned object is disposed, or null when it could not be taken within <paramref name="timeout"/>.</summary>
-    IDisposable? TryAcquire(TimeSpan timeout);
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled while waiting for the lock.</exception>
+    IDisposable? TryAcquire(TimeSpan timeout, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -38,7 +39,7 @@ internal sealed class FileBaselineLock : IBaselineLock
 
     private readonly string _directory;
     private readonly string _path;
-    private readonly Action<TimeSpan> _sleep;
+    private readonly Action<TimeSpan>? _sleep;
 
     /// <param name="directory">The baseline folder (<c>&lt;root&gt;\checks\baseline</c>, DESIGN-A §4). It is created when it is not there yet.</param>
     /// <param name="sleep">Waits between two tries. Tests give their own.</param>
@@ -46,14 +47,15 @@ internal sealed class FileBaselineLock : IBaselineLock
     {
         _directory = Path.GetFullPath(directory);
         _path = Path.Combine(_directory, FileName);
-        _sleep = sleep ?? Thread.Sleep;
+        _sleep = sleep;
     }
 
-    public IDisposable? TryAcquire(TimeSpan timeout)
+    public IDisposable? TryAcquire(TimeSpan timeout, CancellationToken ct = default)
     {
         var clock = Stopwatch.StartNew();
         while (true)
         {
+            ct.ThrowIfCancellationRequested();
             try
             {
                 Directory.CreateDirectory(_directory);
@@ -75,7 +77,15 @@ internal sealed class FileBaselineLock : IBaselineLock
                 return null;
             }
 
-            _sleep(left < RetryInterval ? left : RetryInterval);
+            var wait = left < RetryInterval ? left : RetryInterval;
+            if (_sleep is { } sleep)
+            {
+                sleep(wait);
+            }
+            else
+            {
+                ct.WaitHandle.WaitOne(wait); // a stop ends the wait at once; the loop's first line then throws
+            }
         }
     }
 

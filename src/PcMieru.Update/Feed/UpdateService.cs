@@ -126,6 +126,9 @@ public sealed class UpdateServiceOptions
     /// <summary>What says how much room the volume has. Null: the real one.</summary>
     public IDiskSpace? DiskSpace { get; init; }
 
+    /// <summary>Test seam: wraps the stream of the downloaded zip that the stage reads (a read that fails part-way). Null in the product.</summary>
+    internal Func<Stream, Stream>? ZipStreamWrapper { get; init; }
+
     /// <summary>
     /// How long a MANUAL check waits for check.lock when another check holds it (the one that Off just cancelled has not let go yet, or another window is just
     /// finishing). A scheduled tick never waits: it gives way at once. Zero: do not wait.
@@ -185,7 +188,12 @@ public sealed partial class UpdateService : IUpdateService
         using (held)
         {
             var now = _options.Clock.GetUtcNow();
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                // The file may be good and only held at this moment: a fresh state written over it would lose the record, and a check without a record to write is a check that cannot stop itself looping.
+                return UpdateCheck.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be read", fetched: false);
+            }
+
             if (UpdateSchedule.InBackoff(state, now))
             {
                 return UpdateCheck.Wait(state.BackoffUntilUtc!.Value, fetched: false);
@@ -243,13 +251,20 @@ public sealed partial class UpdateService : IUpdateService
             state.RefusedVersion = result is { Kind: UpdateCheckKind.Refused, RefusedVersion: { } refusedVersion } ? refusedVersion.ToString() : null;
 
             // A release that is no longer offered (withdrawn, blocked, replaced by "nothing newer") is not applied: its stage goes. An operational failure learned nothing, so a stage stays.
-            if (!operational && state.Staged is { } stale && !(result.Kind == UpdateCheckKind.Candidate && result.Version is { } offered && stale.Tag == offered.Tag))
+            // state.json stops naming it FIRST, but the folder is cleared whether or not that write succeeded: a withdrawn release (possibly one pulled for safety) must fail CLOSED. If the write failed
+            // the file still names it (the status may still say "prepared"), but the folder is gone, so the apply finds no stage and nothing is installed; the next start's tidy drops the record (a recorded stage whose folder is missing).
+            var dropStage = !operational && state.Staged is { } stale && !(result.Kind == UpdateCheckKind.Candidate && result.Version is { } offered && stale.Tag == offered.Tag);
+            if (dropStage)
             {
                 state.Staged = null;
-                StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
             }
 
             _store.TryWrite(state);
+            if (dropStage)
+            {
+                StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
+            }
+
             return result;
         }
     }
@@ -390,7 +405,10 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return UpdateStageResult.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be read");
+            }
 
             if (IsBlocked(release.Version))
             {
@@ -431,16 +449,27 @@ public sealed partial class UpdateService : IUpdateService
                 return UpdateStageResult.Refuse(before, "refused by an earlier stage of this release");
             }
 
-            // Old stage folders go before a new one is made (and a stage that is not wanted any more with them).
+            // Old stage folders go before a new one is made (and a stage that is not wanted any more with them). state.json stops naming the old stage FIRST and on disk: a stage that then ends with an
+            // exception that nobody catches here (the inspector, a disk, anything unexpected) must not leave state.json pointing at a folder that is gone, which the status would report as "prepared".
+            // If the record cannot be written, nothing is cleared: the record and the folder still agree.
+            if (state.Staged is not null)
+            {
+                state.Staged = null;
+                if (!_store.TryWrite(state))
+                {
+                    return UpdateStageResult.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be written");
+                }
+            }
+
             StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
-            state.Staged = null;
 
             using var transport = _options.TransportFactory?.Invoke() ?? new UpdateHttp(_options.Running.ToString(), clock: _options.Clock);
             var stager = new UpdateStager(
                 transport,
                 _options.SignatureInspector ?? new WindowsSignatureInspector(),
                 Limits.Default,
-                _options.DiskSpace ?? SystemDiskSpace.Instance);
+                _options.DiskSpace ?? SystemDiskSpace.Instance,
+                _options.ZipStreamWrapper);
 
             StageRun run;
             try
@@ -500,7 +529,11 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return; // the file is there and cannot be read now: nothing is written and no stage is cleared (the stage it names may be a good one); the next start tidies
+            }
+
             var changed = false;
             if (AppVersion.TryParse(state.LatestVersion, out var candidate) && candidate <= installed)
             {
@@ -508,7 +541,8 @@ public sealed partial class UpdateService : IUpdateService
                 changed = true;
             }
 
-            if (state.Staged is { } staged && !(AppVersion.TryParse(staged.Version, out var stagedVersion) && stagedVersion > installed && staged.IsWellFormedFor(_options.StateFolder)))
+            // A record is dropped when it is not newer, is malformed, or names a folder that is no longer there (the check cleared it when the write that stopped naming it failed): it heals itself.
+            if (state.Staged is { } staged && !(AppVersion.TryParse(staged.Version, out var stagedVersion) && stagedVersion > installed && staged.IsWellFormedFor(_options.StateFolder) && StageFolderExists(staged)))
             {
                 state.Staged = null;
                 changed = true;
@@ -520,11 +554,25 @@ public sealed partial class UpdateService : IUpdateService
                 changed = true;
             }
 
-            StageCache.Clear(_options.StateFolder, keep: state.Staged?.Folder, localFolder: _options.LocalFolder);
-            if (changed)
+            // Write first, clear after: if the record cannot be written, nothing is cleared (it still names the stage and the folder is still there); the next start tidies.
+            if (!changed || _store.TryWrite(state))
             {
-                _store.TryWrite(state);
+                StageCache.Clear(_options.StateFolder, keep: state.Staged?.Folder, localFolder: _options.LocalFolder);
             }
+        }
+    }
+
+    /// <summary>Whether the files folder of a well-formed stage can still be opened the way <see cref="StageCache.IsIntact"/> opens it. A folder that is missing is not there; one that merely cannot be opened right now stays (the next start tries again).</summary>
+    private bool StageFolderExists(StagedUpdate staged)
+    {
+        try
+        {
+            using var files = StageDirectory.Open(_options.LocalFolder ?? _options.StateFolder, staged.FilesFolder());
+            return files is not null || Directory.Exists(staged.FilesFolder()) || File.Exists(staged.FilesFolder());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 
@@ -538,7 +586,11 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return; // not marked: the person is shown the result once more, and nothing else in the file is lost
+            }
+
             if (state.ShownResultTx != tx)
             {
                 state.ShownResultTx = tx;
@@ -557,7 +609,10 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            DiscardStage(_store.Read());
+            if (_store.TryRead(out var state) != StateRead.Unavailable)
+            {
+                DiscardStage(state);
+            }
         }
     }
 
@@ -573,7 +628,11 @@ public sealed partial class UpdateService : IUpdateService
 
             using (held)
             {
-                var state = _store.Read();
+                if (_store.TryRead(out var state) == StateRead.Unavailable)
+                {
+                    return; // a sentence that cannot be kept is only not shown
+                }
+
                 var next = reason is null ? null : new UserUpdateRefusal(reason, version, _options.Clock.GetUtcNow());
                 if (state.LastUserUpdateRefusal is null && next is null)
                 {

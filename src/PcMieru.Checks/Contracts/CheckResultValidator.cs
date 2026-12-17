@@ -52,6 +52,12 @@ public static class CheckNotes
     /// <summary>A memory run that stopped because free memory fell (DESIGN-A §14.3).</summary>
     public const string MemoryPressure = "memory.pressure";
 
+    /// <summary>
+    /// A memory run that stopped because Windows stopped answering how much memory is free (DESIGN-A §6.2). It is not a finding about the memory
+    /// (so it is not <see cref="MemoryPressure"/>), and it is not a stop by the caller: the note says which of the two the stop was.
+    /// </summary>
+    public const string MemoryStatusUnreadable = "memory.status_unreadable";
+
     /// <summary>A storage result whose baseline could not be read (DESIGN-A §3).</summary>
     public const string StorageBaselineReadFailed = "storage.baseline_read_failed";
 
@@ -70,7 +76,7 @@ public static class CheckNotes
 
     /// <summary>Every note a writer may write.</summary>
     public static IReadOnlyList<string> Known { get; } =
-        [CpuTemperatureNotMeasured, MemoryBorrowedRegionOnly, MemoryPressure, StorageBaselineReadFailed, StorageLegacyImportAbandoned, GpuShutdownUnconfirmed];
+        [CpuTemperatureNotMeasured, MemoryBorrowedRegionOnly, MemoryPressure, MemoryStatusUnreadable, StorageBaselineReadFailed, StorageLegacyImportAbandoned, GpuShutdownUnconfirmed];
 
     public static bool IsKnown(string? note) => note is not null && Known.Contains(note);
 

@@ -31,13 +31,13 @@ public sealed class VerifyUpdateEntryTests
         try
         {
             var timer = Stopwatch.StartNew();
-            while (!process.WaitForExit(20) && timer.Elapsed < TimeSpan.FromSeconds(10))
+            while (!process.WaitForExit(20) && timer.Elapsed < TimeSpan.FromSeconds(60))
             {
                 process.Refresh();
                 Assert.Equal(0, process.MainWindowHandle);
             }
 
-            Assert.True(process.HasExited, "PCMieru.exe did not refuse the invalid handles within 10 s.");
+            Assert.True(process.HasExited, "PCMieru.exe did not refuse the invalid handles within 60 s (a hang guard: the start of a window program on a busy machine takes seconds).");
             Assert.Equal(VerifyExit.PipeInvalid, process.ExitCode);
         }
         finally

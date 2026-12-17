@@ -309,7 +309,61 @@ public class SensorHostClientDetailTests : IDisposable
         Assert.DoesNotContain(Luid, _factory.Last.DetailTargets.ToArray());
         var view = await Framed(client).ReadGpuDetailAsync(Luid);
         Assert.Null(view.Reading);
-        Assert.Equal(ValueStatus.Error, view.Status);
+        Assert.Equal(ValueStatus.Unsupported, view.Status);
+        Assert.Contains("detail-disabled-after-host-restart", view.Reason);
+    }
+
+    // SensorHost ends itself (exit code 4, StuckFrameWatch) when a hung detail worker keeps the vendor library shut. Here EVERY host that is told the
+    // detail target hangs on it again and ends itself; the app must not go round launch -> hang -> exit for ever: it is replaced once, the next host is
+    // never told the target, and the detail shows a stable "switched off" state.
+    [Fact]
+    public async Task HostsThatEndThemselvesOnTheDetailAreReplacedOnceAndThenTheDetailStaysSwitchedOff()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, Reading());
+
+        for (var round = 0; round < 6; round++)
+        {
+            var host = _factory.Last;
+            var started = _factory.Started.Count;
+            var told = host.DetailTargets.ToArray().Contains(Luid);
+            if (told)
+            {
+                host.StderrTail = "sensorhost the vendor library is still held by the hung detail read";
+                host.ExitCode = 4;
+                host.HasExited = true; // this host was asked for the detail, hung on it and ended itself
+            }
+
+            Advance(0.5);
+            client.Tick();
+            Advance(1.1);
+            client.Tick();
+            if (told)
+            {
+                await WaitUntil(() => _factory.Started.Count > started, "the replacement host to be launched");
+            }
+
+            await Send(client, null); // a host that was not told the detail stays healthy and keeps giving frames
+        }
+
+        var launches = _factory.StartAttempts;
+        for (var i = 0; i < 20; i++)
+        {
+            Advance(2);
+            client.Tick();
+            await Send(client, null);
+        }
+
+        Assert.Equal(2, launches);
+        Assert.Equal(launches, _factory.StartAttempts); // no third launch: the loop stopped at the breaker
+        Assert.Equal(0, client.ConsecutiveFailures);
+        Assert.True(client.IsDetailDisabled(Luid));
+        Assert.DoesNotContain(Luid, _factory.Last.DetailTargets.ToArray());
+        var view = await Framed(client).ReadGpuDetailAsync(Luid);
+        Assert.Null(view.Reading);
+        Assert.Equal(ValueStatus.Unsupported, view.Status);
         Assert.Contains("detail-disabled-after-host-restart", view.Reason);
     }
 
@@ -383,6 +437,82 @@ public class SensorHostClientDetailTests : IDisposable
 
         await RestartAfterExit(client);
 
+        Assert.False(client.IsDetailDisabled(Luid));
+    }
+
+    private static GpuDetailReading HungMarker(string gpuId) =>
+        GpuDetailMapper.Unavailable(gpuId, "nvml", ValueStatus.Timeout, "sensorhost", "the detail read did not finish in time", 8_000_000, 2000);
+
+    // The host hung on Luid and said so (all values Timeout, GpuId = Luid); the view moved to another GPU before the host ended itself.
+    // The breaker must switch off the GPU that hung, not the one that happens to be subscribed when the host stops.
+    [Fact]
+    public async Task AHostThatReportedAHangOnAnEarlierGpuSwitchesOffThatGpuNotTheOneSubscribedSince()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, HungMarker(Luid));
+
+        Framed(client).SetGpuDetail("nvml:1");
+        await RestartAfterExit(client);
+
+        Assert.True(client.IsDetailDisabled(Luid));
+        Assert.False(client.IsDetailDisabled("nvml:1"));
+        Assert.Contains("nvml:1", _factory.Last.DetailTargets.ToArray()); // the innocent GPU is asked again by the new host
+        Assert.DoesNotContain(Luid, _factory.Last.DetailTargets.ToArray());
+    }
+
+    [Fact]
+    public async Task AReportedHangStillSwitchesOffItsGpuWhenTheViewWasLeftBeforeTheHostStopped()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, HungMarker(Luid));
+
+        Framed(client).SetGpuDetail(null);
+        await RestartAfterExit(client);
+
+        Assert.True(client.IsDetailDisabled(Luid));
+    }
+
+    [Fact]
+    public async Task AReportedHangBelongsToThatHostOnlyAndIsForgottenWhenItStops()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, HungMarker(Luid));
+        await RestartAfterExit(client); // Luid is switched off here
+        await Send(client, null);
+        Framed(client).SetGpuDetail("nvml:1");
+
+        _factory.Last.HasExited = true;
+        _factory.Last.ExitCode = 3;
+        Advance(0.5);
+        client.Tick();
+        Advance(1.1);
+        client.Tick();
+        await WaitUntil(() => _factory.StartAttempts >= 3, "the third host to be launched");
+
+        Assert.True(client.IsDetailDisabled(Luid));
+        Assert.True(client.IsDetailDisabled("nvml:1")); // no hang was reported by the second host: it is the subscribed GPU that is blamed
+    }
+
+    // The host stopped without saying which GPU hung. The client cannot tell whether the read that stuck was on the old or on the new target, so
+    // it blames the subscribed one. A fix needs SensorHost to say which GPU it is reading (a protocol change); until then this is the behaviour.
+    [Fact]
+    public async Task CurrentBehaviour_AHostThatStopsWithoutReportingBlamesTheGpuSubscribedAtThatMomentEvenIfTheTargetWasJustSwitched()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, Reading()); // Luid was read fine
+
+        Framed(client).SetGpuDetail("nvml:1");
+        await RestartAfterExit(client);
+
+        Assert.True(client.IsDetailDisabled("nvml:1"));
         Assert.False(client.IsDetailDisabled(Luid));
     }
 

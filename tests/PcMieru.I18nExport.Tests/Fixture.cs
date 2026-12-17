@@ -89,5 +89,9 @@ internal sealed class TempDir : IDisposable
         {
             // A scanner holding a file for a moment: the folder is in the temp folder, the next cleanup gets it.
         }
+        catch (UnauthorizedAccessException)
+        {
+            // The same, when the hold shows as "access denied" (a file just made read-only, or being deleted): not a failure of the test.
+        }
     }
 }

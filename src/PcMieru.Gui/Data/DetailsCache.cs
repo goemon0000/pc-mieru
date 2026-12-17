@@ -14,10 +14,14 @@ internal sealed class DetailsCache
     private readonly Dictionary<ProcessKey, ProcessDetails> _done = [];
     private readonly HashSet<ProcessKey> _pending = [];
 
-    public DetailsCache(IProcessDetailsProvider provider, Control owner)
+    private readonly Action<Action> _post;
+
+    /// <param name="post">How an answer is handed to the owner's UI thread (default: the owner's BeginInvoke). A test seam: it lets a test make the post fail the way a window going away does.</param>
+    public DetailsCache(IProcessDetailsProvider provider, Control owner, Action<Action>? post = null)
     {
         _provider = provider;
         _owner = owner;
+        _post = post ?? (a => owner.BeginInvoke(a));
     }
 
     public event Action<ProcessKey>? Loaded;
@@ -29,7 +33,13 @@ internal sealed class DetailsCache
             return found;
         }
 
-        if (_pending.Add(key))
+        bool added;
+        lock (_pending)
+        {
+            added = _pending.Add(key);
+        }
+
+        if (added)
         {
             _ = Fetch(key);
         }
@@ -53,7 +63,11 @@ internal sealed class DetailsCache
 
         void Done()
         {
-            _pending.Remove(key);
+            lock (_pending)
+            {
+                _pending.Remove(key);
+            }
+
             if (details is null || _owner.IsDisposed || _owner.Disposing)
             {
                 return;
@@ -68,26 +82,29 @@ internal sealed class DetailsCache
             Loaded?.Invoke(key);
         }
 
-        // Answers come back on the owner's UI thread. Without a window yet (a test), they are applied where they arrive.
-        if (_owner.IsDisposed)
+        // Answers come back on the owner's UI thread. Without a window handle there is no UI thread to hand them to: applying them here would change the caches and fire Loaded off the UI thread, so the answer is
+        // dropped (the key is only taken off the pending set, under its lock, so a later TryGet asks again once the window exists).
+        if (_owner.IsDisposed || !_owner.IsHandleCreated)
         {
+            lock (_pending)
+            {
+                _pending.Remove(key);
+            }
+
             return;
         }
 
-        if (_owner.IsHandleCreated)
+        try
         {
-            try
-            {
-                _owner.BeginInvoke(Done);
-            }
-            catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
-            {
-                // The page was released before the answer could be posted.
-            }
+            _post(Done);
         }
-        else
+        catch (InvalidOperationException)
         {
-            Done();
+            // The page was released before the answer could be posted (or its handle went away between the check and the post): the key leaves the pending set, or a later ask would never fetch it again.
+            lock (_pending)
+            {
+                _pending.Remove(key);
+            }
         }
     }
 }

@@ -71,7 +71,7 @@ internal sealed class GuardedStage<T>
         {
             if (!_wait(task, timeout))
             {
-                failure = $"did not answer within {timeout.TotalSeconds:0.#} s";
+                failure = $"did not answer within {DurationText.Seconds(timeout)} s";
                 failureStatus = ValueStatus.Timeout;
                 return false;
             }

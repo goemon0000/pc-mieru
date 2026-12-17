@@ -127,7 +127,7 @@ public class IgclBreakerTests : IDisposable
         Assert.DoesNotContain(IntelId, _factory.Last.DetailTargets.ToArray());
         var view = await Framed(client).ReadGpuDetailAsync(IntelId);
         Assert.Null(view.Reading);
-        Assert.Equal(ValueStatus.Error, view.Status);
+        Assert.Equal(ValueStatus.Unsupported, view.Status);
         Assert.Contains("detail-disabled-after-host-restart", view.Reason);
     }
 

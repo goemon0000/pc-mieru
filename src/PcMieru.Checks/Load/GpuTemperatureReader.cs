@@ -103,6 +103,21 @@ internal sealed class GpuTemperatureReader : IGpuTemperatureReads, IDisposable
         }
     }
 
+    /// <summary>
+    /// A read is still inside the source after <paramref name="grace"/> (a read that a stop cut short has had that long to come back). Unlike
+    /// <see cref="HungRead"/> it does not need the read to have missed its deadline: the library has not answered, and that is all the caller needs.
+    /// </summary>
+    public bool StillInside(TimeSpan grace)
+    {
+        Request? request;
+        lock (_gate)
+        {
+            request = _inFlight;
+        }
+
+        return request is not null && !request.Done.Wait(grace);
+    }
+
     /// <summary>A read is still inside the source (the thread may be in the vendor library).</summary>
     public bool Busy
     {

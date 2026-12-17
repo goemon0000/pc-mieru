@@ -144,6 +144,12 @@ internal sealed class GuiContext
         return true;
     }
 
+    /// <summary>The one support page (Ko-fi) that the "Support development" button of the settings page opens. Opened only by that press, never at start.</summary>
+    internal const string SupportPageUrl = "https://ko-fi.com/kuroganeai";
+
+    /// <summary>Opens <see cref="SupportPageUrl"/> in the default browser (a plain open; nothing is sent from the app).</summary>
+    internal void OpenSupportPage() => ShellActions.OpenUrl(SupportPageUrl);
+
     /// <summary>
     /// The quiet line about a newer version, in the language the window shows now; null when there is none to say. It follows the CURRENT state (what
     /// <see cref="UpdateController.Candidate"/> says): it stays through a failed check that learned nothing about the release, and goes when the candidate is

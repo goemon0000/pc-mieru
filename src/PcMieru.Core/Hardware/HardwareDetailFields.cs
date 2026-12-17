@@ -160,7 +160,9 @@ internal sealed partial class HardwareDetailFields
         Fields[key] = field;
     }
 
-    internal static string StatusName(ValueStatus status) => JsonNamingPolicy.CamelCase.ConvertName(status.ToString());
+    // A status outside the enum (a cast from a bad number) is "error", the same as Value<T> on the wire and Strings.Status; ToString() would give "7".
+    internal static string StatusName(ValueStatus status) =>
+        Enum.IsDefined(status) ? JsonNamingPolicy.CamelCase.ConvertName(status.ToString()) : JsonNamingPolicy.CamelCase.ConvertName(nameof(ValueStatus.Error));
 
     // Only fixed identifiers leave this boundary. Native messages and counter/registry paths are not output.
     private static string SourceName(string key, string source)
@@ -193,7 +195,7 @@ internal sealed partial class HardwareDetailFields
         "mapping" or "baseline" or "invalidSample" or "counterMissing" or "packageMissing" or "nominal"
             or "socketMappingUnavailable" or "dtsUnavailable" or "instantaneousClock" or "currentMultiplier"
             or "spdUnavailable" or "deviceMaximum" or "linkMaximum" or "vendorDeviceScope"
-            or "liveOnly" or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing"
+            or "liveOnly" or "detailDisabled" or "fanActualUnavailable" or "packageSum" or "zoneClassMissing" or "zoneUnits" or "zoneMissing"
             or "adapterTypeFlagsUnavailable" => detail,
         _ => status switch
         {
