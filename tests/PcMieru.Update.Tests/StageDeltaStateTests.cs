@@ -1,4 +1,5 @@
 using PcMieru.Update.Feed;
+using PcMieru.Update.Staging;
 using PcMieru.Update.Transaction;
 
 namespace PcMieru.Update.Tests;
@@ -224,5 +225,85 @@ public sealed class StageDeltaStateTests : IDisposable
         Assert.Equal(UpdateStageKind.Staged, result.Kind);
         Assert.Null(r.State().LastDeltaSkip);
         Assert.Equal("delta", r.State().LastStageSource);
+        Assert.Equal(r.DeltaZip.Length, r.State().LastStageDeltaBytes);
+    }
+
+    // ---- 5h: what the update page may read of the stage diagnostics (UpdateState.ToStatus) ----
+
+    [Fact]
+    public void The_skip_reasons_the_page_knows_are_the_reasons_the_stage_can_write()
+    {
+        // UpdateService.StageAsync writes every DeltaReason as LastDeltaSkip except the two that end the stage before anything is written (the person's cancel and the rate limit).
+        var written = Enum.GetNames<DeltaReason>().Where(n => n is not (nameof(DeltaReason.Cancelled) or nameof(DeltaReason.RateLimited)));
+
+        Assert.Equal(written.Order(StringComparer.Ordinal), StageDiagnostics.SkipReasons.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_well_formed_delta_stage_and_a_well_formed_fallback_are_read()
+    {
+        var delta = new UpdateState { LastStageSource = "delta", LastStageDeltaBytes = 123456 }.ToStatus();
+        Assert.Equal("delta", delta.LastStageSource);
+        Assert.Equal(123456, delta.LastStageDeltaBytes);
+        Assert.Null(delta.LastDeltaSkip);
+
+        foreach (var reason in StageDiagnostics.SkipReasons)
+        {
+            var full = new UpdateState { LastStageSource = "full", LastDeltaSkip = reason, LastDeltaSkipDetail = "a line for the log" }.ToStatus();
+            Assert.Equal("full", full.LastStageSource);
+            Assert.Equal(reason, full.LastDeltaSkip);
+            Assert.Null(full.LastStageDeltaBytes);
+        }
+    }
+
+    [Theory]
+    [InlineData("Cancelled")]
+    [InlineData("RateLimited")]
+    [InlineData("none")]
+    [InlineData("Bogus")]
+    [InlineData("")]
+    public void A_skip_that_is_not_one_of_ours_is_not_passed_on(string reason)
+    {
+        var status = new UpdateState { LastStageSource = "full", LastDeltaSkip = reason }.ToStatus();
+
+        Assert.Null(status.LastDeltaSkip);
+    }
+
+    [Theory]
+    [InlineData("Delta")]
+    [InlineData("zip")]
+    [InlineData("")]
+    public void A_source_that_is_not_one_of_ours_is_not_passed_on_and_takes_its_size_with_it(string source)
+    {
+        var status = new UpdateState { LastStageSource = source, LastStageDeltaBytes = 99 }.ToStatus();
+
+        Assert.Null(status.LastStageSource);
+        Assert.Null(status.LastStageDeltaBytes);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-5L)]
+    public void A_size_that_is_not_a_size_is_not_passed_on(long bytes)
+    {
+        Assert.Null(new UpdateState { LastStageSource = "delta", LastStageDeltaBytes = bytes }.ToStatus().LastStageDeltaBytes);
+    }
+
+    [Fact]
+    public void A_size_beside_a_full_stage_is_not_passed_on_and_the_log_detail_is_never_part_of_the_status()
+    {
+        Assert.Null(new UpdateState { LastStageSource = "full", LastStageDeltaBytes = 1000 }.ToStatus().LastStageDeltaBytes);
+        Assert.DoesNotContain(typeof(UpdateStatus).GetProperties(), p => p.Name == nameof(UpdateState.LastDeltaSkipDetail));
+    }
+
+    [Fact]
+    public void The_new_size_round_trips_and_a_state_from_before_has_none()
+    {
+        var store = Store();
+        Assert.True(store.TryWrite(new UpdateState { LastStageSource = "delta", LastStageDeltaBytes = 4096 }));
+        Assert.Equal(4096, store.Read().LastStageDeltaBytes);
+
+        File.WriteAllText(store.StatePath, """{"LastStageSource":"delta"}""");
+        Assert.Null(store.Read().LastStageDeltaBytes);
     }
 }

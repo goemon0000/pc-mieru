@@ -249,7 +249,7 @@ public sealed class UpdateCheck
     };
 }
 
-/// <summary>What the state file says, for a page that shows it. Reading it asks nobody. <c>BlockedReason</c> is the tag (<see cref="PcMieru.Update.Transaction.TxTag"/>) blocked.json holds for <c>RefusedVersion</c> when the refusal is BlockedTag; null when it is not known.</summary>
+/// <summary>What the state file says, for a page that shows it. Reading it asks nobody. <c>BlockedReason</c> is the tag (<see cref="PcMieru.Update.Transaction.TxTag"/>) blocked.json holds for <c>RefusedVersion</c> when the refusal is BlockedTag; null when it is not known. <c>LastStageSource</c>, <c>LastDeltaSkip</c> and <c>LastStageDeltaBytes</c> are the stage diagnostics of the last stage (<see cref="StageDiagnostics"/>; null when not written or not one of ours): diagnostics only, never read by a decision.</summary>
 public sealed record UpdateStatus(
     DateTimeOffset? LastCheckUtc,
     DateTimeOffset? BackoffUntilUtc,
@@ -261,7 +261,10 @@ public sealed record UpdateStatus(
     string? ShownResultTx = null,
     CancelledStage? UserCancelled = null,
     UserUpdateRefusal? LastUserUpdateRefusal = null,
-    string? BlockedReason = null)
+    string? BlockedReason = null,
+    string? LastStageSource = null,
+    string? LastDeltaSkip = null,
+    long? LastStageDeltaBytes = null)
 {
     public static UpdateStatus Empty { get; } = new(null, null, null, null, UpdateRefusal.None);
 }

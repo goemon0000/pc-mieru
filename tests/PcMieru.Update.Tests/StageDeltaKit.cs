@@ -364,6 +364,7 @@ internal sealed class DeltaRig : IDisposable
         var state = State();
         Assert.Equal(skip, state.LastDeltaSkip);
         Assert.Equal("full", state.LastStageSource);
+        Assert.Null(state.LastStageDeltaBytes); // a full stage has no delta size to show
         Assert.Null(state.StageRefusedTag);
         Assert.Null(state.StageRefusedReason);
         Assert.Null(state.StageRefusedZipSha256);

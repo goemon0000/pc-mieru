@@ -90,6 +90,17 @@ internal static class UpdateStrings
         new("gui.update.placement.notntfs", "NTFS ではないドライブにあります", "on a drive that is not NTFS"),
         new("gui.update.candidate.label", "利用できる新しい版", "Available version"),
         new("gui.update.candidate.none", "なし", "none"),
+        // The row "last time the update was prepared" (UpdateText.LastStageText): shown only when the last stage was made from the delta, or from the full package although the delta path was on. One reason per name
+        // in StageDiagnostics.SkipReasons (a test keeps them in step). The detail the code keeps of an internal problem is for the log and is never shown here.
+        new("gui.update.laststage.label", "前回の準備", "Last download"),
+        new("gui.update.laststage.delta", "差分（{size} MB）", "changes only ({size} MB)"),
+        new("gui.update.laststage.full", "全体。差分を使わなかった理由: {reason}", "full package. Changes-only was not used: {reason}"),
+        new("gui.update.laststage.reason.none", "この版には差分が用意されていない", "this version has no changes-only update"),
+        new("gui.update.laststage.reason.notapplicable", "入っているファイルが前の版と違う", "the installed files differ from the previous version"),
+        new("gui.update.laststage.reason.broken", "差分のファイルが壊れていた", "the changes-only file was damaged"),
+        new("gui.update.laststage.reason.transient", "差分の準備中にファイルや回線が使えなかった", "a file or the connection could not be used while preparing the changes-only update"),
+        new("gui.update.laststage.reason.internal", "差分の準備で内部の問題が起きた（記録しました）", "an internal problem occurred while preparing the changes-only update (it was logged)"),
+        new("gui.update.laststage.reason.nospace", "差分の準備に必要な空きが足りなかった", "there was not enough free space to prepare the changes-only update"),
         new("gui.update.status.label", "状態", "Status"),
         new("gui.update.checknow", "今すぐ確認", "Check now"),
         new("gui.update.notes", "更新内容をブラウザーで開く", "Open the update notes in browser"),
@@ -187,6 +198,20 @@ internal static class UpdateStrings
         // The first moments of a download, before the first report names the size (the size is known to the library only once the download starts).
         new("gui.update.state.downloadingnosize", "新しい版 {version} をダウンロードしています…", "Downloading version {version}…"),
         new("gui.update.state.verifying", "ダウンロードした新しい版 {version} を確かめています…", "Checking the downloaded version {version}…"),
+        // The delta path (WP5 3.4), chosen by the source the stage reports: only the changed files are downloaded ({size} MB, as the release declares), the unchanged ones are copied from the installed version and
+        // checked, and when the delta cannot be used the same line says the whole package is being downloaded instead. When the delta path is off none of these is said (the lines above stay as they were).
+        new(
+            "gui.update.state.deltadownloading",
+            "更新で変わったファイルだけ（約 {size} MB）をダウンロードしています…",
+            "Downloading only the files this update changes (about {size} MB)…"),
+        new(
+            "gui.update.state.deltacopying",
+            "変わっていないファイルを今の版から写して確かめています…",
+            "Copying and checking the unchanged files from the installed version…"),
+        new(
+            "gui.update.state.deltafallback",
+            "差分の更新が使えなかったため、全体（約 {size} MB）をダウンロードしています。",
+            "The small update could not be used, so the full package (about {size} MB) is being downloaded."),
         new(
             "gui.update.state.staged",
             "新しい版 {version} の準備ができました。「更新」を押すと、PCミエルを閉じて新しい版で開き直します。",
@@ -415,7 +440,11 @@ internal static class UpdateText
             case UpdatePhase.Downloading:
                 return new UpdateLine(Downloading(view!.Value), CellTone.Normal);
             case UpdatePhase.Verifying:
-                return new UpdateLine(Strings.Format("gui.update.state.verifying", Fmt.Dict(("version", VersionOf(view!.Value)))), CellTone.Normal);
+                return new UpdateLine(
+                    view!.Value.Source == StageSource.Delta
+                        ? Strings.Get("gui.update.state.deltacopying")
+                        : Strings.Format("gui.update.state.verifying", Fmt.Dict(("version", VersionOf(view.Value)))),
+                    CellTone.Normal);
         }
 
         if (checking)
@@ -655,11 +684,52 @@ internal static class UpdateText
     /// <summary>The share done as a whole number between 0 and 100 (the size is always known once the first report came; 0 before).</summary>
     public static int Percent(long bytes, long total) => total <= 0 ? 0 : (int)Math.Clamp(bytes * 100 / total, 0, 100);
 
-    internal static string Downloading(UpdateView view) => view.Total <= 0
-        ? Strings.Format("gui.update.state.downloadingnosize", Fmt.Dict(("version", VersionOf(view))))
-        : Strings.Format(
+    /// <summary>
+    /// The download line. Without a size yet, the plain "downloading" line. With one: the delta download names only what is downloaded (the size, no done/percent: the bar shows the progress), a download that
+    /// fell back from the delta says so with the size of the whole package, and any other keeps the line it always had.
+    /// </summary>
+    internal static string Downloading(UpdateView view)
+    {
+        if (view.Total <= 0)
+        {
+            return Strings.Format("gui.update.state.downloadingnosize", Fmt.Dict(("version", VersionOf(view))));
+        }
+
+        if (view.Source == StageSource.Delta)
+        {
+            return Strings.Format("gui.update.state.deltadownloading", Fmt.Dict(("size", Megabytes(view.Total))));
+        }
+
+        if (view.FellBack)
+        {
+            return Strings.Format("gui.update.state.deltafallback", Fmt.Dict(("size", Megabytes(view.Total))));
+        }
+
+        return Strings.Format(
             "gui.update.state.downloading",
             Fmt.Dict(("version", VersionOf(view)), ("done", Megabytes(view.Bytes)), ("total", Megabytes(view.Total)), ("percent", Percent(view.Bytes, view.Total).ToString(CultureInfo.InvariantCulture))));
+    }
+
+    /// <summary>
+    /// The value of the settings row 「前回の準備」: how the last stage got its files, from the diagnostics in <paramref name="status"/> (<see cref="StageDiagnostics"/>). A delta stage says it and what it downloaded
+    /// (only when the size is known); a full stage says why the delta was not used (only when a reason was written, that is, when the delta path was on). Null (no row) otherwise, for a state that has never
+    /// staged, one made with the delta path off, or one that holds a word that is not ours. The detail kept for the log is never part of it.
+    /// </summary>
+    internal static string? LastStageText(UpdateStatus status)
+    {
+        if (status.LastStageSource == StageDiagnostics.Delta && status.LastStageDeltaBytes is > 0 and var bytes)
+        {
+            return Strings.Format("gui.update.laststage.delta", Fmt.Dict(("size", Megabytes(bytes))));
+        }
+
+        if (status.LastStageSource == StageDiagnostics.Full && status.LastDeltaSkip is { } skip && StageDiagnostics.SkipReasons.Contains(skip, StringComparer.Ordinal))
+        {
+            var because = Fmt.Dict(("reason", Strings.Get("gui.update.laststage.reason." + skip.ToLowerInvariant())));
+            return Strings.Format("gui.update.laststage.full", because);
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// The sentence for what the helper or the start-up apply remembered (<see cref="UserUpdateRefusal.Reason"/>): the name of an <see cref="UpdateNowRefusal"/> (the same sentence as the button's), of an
@@ -701,6 +771,8 @@ internal static class UpdateText
 /// <param name="Cancelled">The person cancelled the download and has not done anything since.</param>
 /// <param name="AutoSwap">Automatic and not elevated: the idle timer will switch over by itself (an extra sentence after "ready").</param>
 /// <param name="Elevated">This window is open as administrator: it never switches over by itself.</param>
+/// <param name="Source">Downloading, Verifying: where the files of this run come from (<see cref="StageSource.Full"/> unless the stage reported the delta path).</param>
+/// <param name="FellBack">Downloading: the delta path was tried in this run and the stage went on to the full package.</param>
 internal readonly record struct UpdateView(
     UpdatePhase Phase = UpdatePhase.Idle,
     long Bytes = 0,
@@ -709,4 +781,6 @@ internal readonly record struct UpdateView(
     bool ButtonAvailable = false,
     bool Cancelled = false,
     bool AutoSwap = false,
-    bool Elevated = false);
+    bool Elevated = false,
+    StageSource Source = StageSource.Full,
+    bool FellBack = false);

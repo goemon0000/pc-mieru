@@ -79,6 +79,9 @@ public sealed class UpdateState
     /// </summary>
     public string? LastDeltaSkipDetail { get; set; }
 
+    /// <summary>What the delta zip of the last stage weighed, in bytes, as the release declared it: written with <see cref="LastStageSource"/> = "delta" (the page shows the size of what was downloaded); null for every other outcome (diagnostics only).</summary>
+    public long? LastStageDeltaBytes { get; set; }
+
     /// <summary>The longest <see cref="LastDeltaSkipDetail"/>.</summary>
     internal const int DetailLimit = 200;
 
@@ -124,7 +127,11 @@ public sealed class UpdateState
 
         // A refusal of a press is reported while the release it was for is still the candidate (or it did not know one); once that release is installed or replaced the sentence is stale and is not shown.
         var userRefusal = LastUserUpdateRefusal is { } said && (said.Version is null || (candidate is { } named && said.Version == named.ToString())) ? said : null;
-        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown, cancelled, userRefusal);
+
+        // The stage diagnostics are in a file a person can edit: a word that is not one of ours, or a size that is not a size, is not shown. The size is only meaningful with a delta stage.
+        var source = StageDiagnostics.KnownSource(LastStageSource);
+        var deltaBytes = source == StageDiagnostics.Delta && LastStageDeltaBytes is > 0 ? LastStageDeltaBytes : null;
+        return new UpdateStatus(LastCheckUtc, BackoffUntilUtc, candidate, page, refusal, refused, staged, shown, cancelled, userRefusal, LastStageSource: source, LastDeltaSkip: StageDiagnostics.KnownSkip(LastDeltaSkip), LastStageDeltaBytes: deltaBytes);
     }
 }
 

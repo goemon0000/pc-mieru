@@ -477,6 +477,7 @@ public sealed partial class UpdateService : IUpdateService
             var installed = RunnerHandOff.CurrentRecord(new TxPaths(install));
             StageRun? run = null;
             var viaDelta = false;
+            long deltaBytes = 0;
             try
             {
                 // The delta first, when the release has one, it is switched on and this release's delta is not remembered as bad. It is never a judge (I6): whatever it does not stage, the full zip below does,
@@ -500,6 +501,7 @@ public sealed partial class UpdateService : IUpdateService
                         {
                             run = StageRun.Done(deltaStaged);
                             viaDelta = true;
+                            deltaBytes = delta.ZipDeclaredBytes;
                             state.LastDeltaSkip = null;
                             state.LastDeltaSkipDetail = null;
                         }
@@ -550,7 +552,8 @@ public sealed partial class UpdateService : IUpdateService
                 state.StageRefusedTag = state.StageRefusedReason = state.StageRefusedZipSha256 = null;
                 if (_options.DeltaEnabled)
                 {
-                    state.LastStageSource = viaDelta ? "delta" : "full";
+                    state.LastStageSource = viaDelta ? StageDiagnostics.Delta : StageDiagnostics.Full;
+                    state.LastStageDeltaBytes = viaDelta ? deltaBytes : null;
                 }
 
                 if (!_store.TryWrite(state))

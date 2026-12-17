@@ -447,7 +447,7 @@ internal static partial class SmokeRun
             {
                 page.ScrollToUpdateSection();
                 await Task.Delay(200).ConfigureAwait(true);
-                var texts = new[] { page.UpdateStatusText, page.UpdateResultText, page.UpdateCandidateText, page.UpdateLastText, page.UpdatePlacementText, page.UpdateCheckNowReasonText, page.UpdateNotesReasonText, page.UpdateModeBox.Text, page.UpdateCheckNowButton.Text, page.UpdateNotesButton.Text, page.ThemeBox.Text };
+                var texts = new[] { page.UpdateStatusText, page.UpdateResultText, page.UpdateCandidateText, page.UpdateLastText, page.UpdatePreparedText, page.UpdatePlacementText, page.UpdateCheckNowReasonText, page.UpdateNotesReasonText, page.UpdateModeBox.Text, page.UpdateCheckNowButton.Text, page.UpdateNotesButton.Text, page.ThemeBox.Text };
                 var missing = SmokeText.Missing(page).Concat(SmokeText.Missing(form)).Distinct().Take(5).ToList();
                 Check($"update: the settings section has its texts, {state} ({look})", missing.Count == 0 && !texts.Any(SmokeText.IsPlaceholder), string.Join(" | ", missing));
                 if (expectedStatus is not null)

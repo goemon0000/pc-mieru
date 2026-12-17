@@ -49,6 +49,12 @@ internal sealed class UpdateController : IDisposable
     private long _bytes;
     private long _total;
     private AppVersion? _runVersion;
+
+    // Which way the files of this run come (WP5 3.4): the source of the last report, and whether the delta was seen in this run and the stage then went on from the full package. Both are only what the
+    // stage reported; with the delta path off every report is Full and nothing here changes a sentence.
+    private StageSource _source;
+    private bool _fellBack;
+    private bool _sawDelta;
     private bool _userCancel;
     private bool _applying;
     private bool _pressing;
@@ -104,7 +110,7 @@ internal sealed class UpdateController : IDisposable
     public UpdateProgress Progress => new(_applying ? UpdatePhase.Applying : _checking is not null ? _runPhase : UpdatePhase.Idle, _bytes, _total, _runVersion);
 
     /// <summary>What the status line needs while a download is on: from the fields of the run only (no file is read, it is drawn at most five times a second).</summary>
-    internal UpdateView ProgressView() => new(Progress.Phase, _bytes, _total, _runVersion);
+    internal UpdateView ProgressView() => new(Progress.Phase, _bytes, _total, _runVersion, Source: _source, FellBack: _fellBack);
 
     /// <summary>
     /// The download moved (a report arrived, at most one per few hundred milliseconds and never more than one waiting): only the bar and the status line change, so the page does not lay itself out
@@ -156,7 +162,7 @@ internal sealed class UpdateController : IDisposable
         var phase = PhaseOf(status);
         var elevated = IsElevated();
         var version = phase == UpdatePhase.Staged && AppVersion.TryParse(status.Staged!.Version, out var staged) ? staged : _runVersion;
-        return new UpdateView(phase, _bytes, _total, version, ApplyAvailableFor(status), StageCancelled, Mode == UpdateMode.Automatic && !elevated, elevated);
+        return new UpdateView(phase, _bytes, _total, version, ApplyAvailableFor(status), StageCancelled, Mode == UpdateMode.Automatic && !elevated, elevated, _source, _fellBack);
     }
 
     internal UpdateDeferral? Deferral { get; private set; }
@@ -532,6 +538,7 @@ internal sealed class UpdateController : IDisposable
         _runVersion = null;
         _bytes = 0;
         _total = 0;
+        ResetSource();
         _userCancel = false;
         if (manual || pressed)
         {
@@ -656,6 +663,7 @@ internal sealed class UpdateController : IDisposable
             _runVersion = candidate.Version;
             _bytes = 0;
             _total = 0;
+            ResetSource();
             _runPhase = tag is not null && status.Staged is { } staged && staged.Tag == tag ? UpdatePhase.Verifying : UpdatePhase.Downloading;
             Changed?.Invoke();
         }
@@ -679,11 +687,17 @@ internal sealed class UpdateController : IDisposable
         }
 
         var phase = report.Phase == StagePhase.Verifying ? UpdatePhase.Verifying : UpdatePhase.Downloading;
-        var phaseChanged = phase != _runPhase;
+
+        // A run that has reported the delta and then reports the full package has fallen back: the stage starts over from the full zip (WP5 3.4). A fallback stays said until the run ends.
+        _sawDelta |= report.Source == StageSource.Delta;
+        var fellBack = _sawDelta && report.Source == StageSource.Full;
+        var sentenceChanges = phase != _runPhase || report.Source != _source || fellBack != _fellBack;
         _runPhase = phase;
         _bytes = report.Bytes;
         _total = report.Total;
-        if (phaseChanged)
+        _source = report.Source;
+        _fellBack = fellBack;
+        if (sentenceChanges)
         {
             Changed?.Invoke();
         }
@@ -691,6 +705,13 @@ internal sealed class UpdateController : IDisposable
         {
             ProgressChanged?.Invoke();
         }
+    }
+
+    private void ResetSource()
+    {
+        _source = StageSource.Full;
+        _fellBack = false;
+        _sawDelta = false;
     }
 
     /// <summary>

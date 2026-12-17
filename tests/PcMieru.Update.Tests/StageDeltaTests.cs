@@ -70,6 +70,7 @@ public sealed class StageDeltaTests : IDisposable
         var state = _r.State();
         Assert.Equal(staged, state.Staged);
         Assert.Equal("delta", state.LastStageSource);
+        Assert.Equal(_r.DeltaZip.Length, state.LastStageDeltaBytes); // the size the page says it downloaded (5h)
         Assert.Null(state.LastDeltaSkip);
         Assert.Null(state.DeltaBrokenTag);
         Assert.Null(state.StageRefusedTag);
@@ -100,6 +101,7 @@ public sealed class StageDeltaTests : IDisposable
         Assert.Equal(first.Staged, second.Staged);
         Assert.Equal(asked, _r.Gh.Count);
         Assert.Equal("delta", _r.State().LastStageSource);
+        Assert.Equal(_r.DeltaZip.Length, _r.State().LastStageDeltaBytes);
     }
 
     [Fact]
