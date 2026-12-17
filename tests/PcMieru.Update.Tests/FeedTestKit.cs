@@ -329,6 +329,15 @@ internal sealed class FeedRig : IDisposable
 
     public IDiskSpace? Disk { get; set; }
 
+    /// <summary>WP5 5g: the switch of the delta stage (it ships off); a test of the delta turns it on.</summary>
+    public bool DeltaEnabled { get; set; }
+
+    /// <summary>WP5 5g: the seams of the delta stage.</summary>
+    internal DeltaSeams? DeltaSeams { get; set; }
+
+    /// <summary>The clock the transport (UpdateHttp) runs its timers on; null: <see cref="Clock"/>. A test of the stall timeout gives it a <see cref="ManualTimeProvider"/>.</summary>
+    public TimeProvider? TransportClock { get; set; }
+
     /// <summary>How many transports (HTTP clients) the service made.</summary>
     public int ClientsMade { get; private set; }
 
@@ -346,13 +355,15 @@ internal sealed class FeedRig : IDisposable
         PlacementOf = PlacementOf,
         SignatureInspector = Inspector,
         DiskSpace = Disk,
+        DeltaEnabled = DeltaEnabled,
+        DeltaSeams = DeltaSeams,
         TransportFactory = () =>
         {
             ClientsMade++;
 #if BEFORE_TREE
             return new UpdateHttp(Running.ToString(), Gh);
 #else
-            return new UpdateHttp(Running.ToString(), Gh, clock: Clock); // a Retry-After given as a date is read against the same clock as the rest
+            return new UpdateHttp(Running.ToString(), Gh, clock: TransportClock ?? Clock); // a Retry-After given as a date is read against the same clock as the rest
 #endif
         },
     });

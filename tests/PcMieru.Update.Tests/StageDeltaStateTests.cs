@@ -1,0 +1,189 @@
+using PcMieru.Update.Feed;
+using PcMieru.Update.Transaction;
+
+namespace PcMieru.Update.Tests;
+
+/// <summary>
+/// WP5 5g, what the delta stage leaves in state.json (I9: only a delta that is proven bad is remembered), that the new fields are additive, and that the switch ships OFF and, off, changes nothing.
+/// </summary>
+[Collection(FeedCollection.Name)]
+public sealed class StageDeltaStateTests : IDisposable
+{
+    private readonly TempFolder _temp = new();
+
+    public void Dispose() => _temp.Dispose();
+
+    private UpdateStateStore Store() => new(_temp.Sub("update-state"));
+
+    [Fact]
+    public void The_delta_ships_off_and_a_service_made_without_a_word_about_it_is_off()
+    {
+        Assert.False(UpdateService.DeltaEnabledByDefault);
+        Assert.False(new UpdateServiceOptions { Running = new AppVersion(0, 4, 0), StateFolder = _temp.Sub("s") }.DeltaEnabled);
+    }
+
+    [Fact]
+    public void A_state_file_from_before_the_delta_still_loads_and_has_nothing_remembered()
+    {
+        var store = Store();
+        Directory.CreateDirectory(store.Folder);
+        File.WriteAllText(store.StatePath, """{"LatestVersion":"0.5.0","LastRefusal":"AssetMissing","StageRefusedTag":"v0.5.0"}""");
+
+        var state = store.Read();
+
+        Assert.Equal("0.5.0", state.LatestVersion);
+        Assert.Equal("AssetMissing", state.LastRefusal);
+        Assert.Equal("v0.5.0", state.StageRefusedTag);
+        Assert.Null(state.DeltaBrokenTag);
+        Assert.Null(state.DeltaBrokenSha);
+        Assert.Null(state.LastStageSource);
+        Assert.Null(state.LastDeltaSkip);
+        Assert.False(state.DeltaBroken("v0.5.0", new string('a', 64)));
+    }
+
+    [Fact]
+    public void The_new_fields_round_trip()
+    {
+        var store = Store();
+        Assert.True(store.TryWrite(new UpdateState
+        {
+            DeltaBrokenTag = "v0.5.0",
+            DeltaBrokenSha = new string('a', 64),
+            LastStageSource = "full",
+            LastDeltaSkip = "Broken",
+        }));
+
+        var read = store.Read();
+
+        Assert.Equal("v0.5.0", read.DeltaBrokenTag);
+        Assert.Equal(new string('a', 64), read.DeltaBrokenSha);
+        Assert.Equal("full", read.LastStageSource);
+        Assert.Equal("Broken", read.LastDeltaSkip);
+    }
+
+    [Theory]
+    [InlineData("v0.5.0", "v0.5.0", 'a', 'a', true)]
+    [InlineData("v0.5.0", "v0.5.0", 'a', 'b', false)] // the same release with another delta zip (uploaded again) is tried again
+    [InlineData("v0.5.0", "v0.5.1", 'a', 'a', false)] // another release is tried
+    [InlineData("v0.5.0", "V0.5.0", 'a', 'a', false)] // ordinal, as the tag is
+    public void A_delta_is_remembered_as_bad_only_for_the_same_tag_and_the_same_zip(string rememberedTag, string tag, char rememberedSha, char sha, bool expected)
+    {
+        var state = new UpdateState { DeltaBrokenTag = rememberedTag, DeltaBrokenSha = new string(rememberedSha, 64) };
+
+        Assert.Equal(expected, state.DeltaBroken(tag, new string(sha, 64)));
+    }
+
+    [Fact]
+    public void Half_a_memory_is_no_memory()
+    {
+        Assert.False(new UpdateState { DeltaBrokenTag = "v0.5.0" }.DeltaBroken("v0.5.0", new string('a', 64)));
+        Assert.False(new UpdateState { DeltaBrokenSha = new string('a', 64) }.DeltaBroken("v0.5.0", new string('a', 64)));
+    }
+
+    [Fact]
+    public void Tidy_forgets_a_delta_that_was_bad_once_the_install_has_caught_up_and_keeps_it_while_the_release_is_still_ahead()
+    {
+        using var rig = new StageRig();
+        Assert.True(rig.Feed.Store.TryWrite(new UpdateState { DeltaBrokenTag = "v0.5.0", DeltaBrokenSha = new string('a', 64), LastDeltaSkip = "Broken" }));
+
+        rig.Feed.Service().Tidy(new AppVersion(0, 4, 0));
+
+        Assert.Equal("v0.5.0", rig.Feed.State().DeltaBrokenTag);
+        Assert.Equal(new string('a', 64), rig.Feed.State().DeltaBrokenSha);
+
+        rig.Feed.Service().Tidy(new AppVersion(0, 5, 0));
+
+        Assert.Null(rig.Feed.State().DeltaBrokenTag);
+        Assert.Null(rig.Feed.State().DeltaBrokenSha);
+        Assert.Equal("Broken", rig.Feed.State().LastDeltaSkip); // diagnostics are left as they were
+
+        Assert.True(rig.Feed.Store.TryWrite(new UpdateState { DeltaBrokenTag = "not a tag", DeltaBrokenSha = new string('a', 64) }));
+        rig.Feed.Service().Tidy(new AppVersion(0, 1, 0));
+        Assert.Null(rig.Feed.State().DeltaBrokenTag); // what is not a version is not kept (the file can be edited by hand)
+    }
+
+    [Fact]
+    public async Task With_the_switch_off_a_release_that_has_a_delta_is_staged_in_full_and_no_new_field_is_written()
+    {
+        using var r = new DeltaRig();
+        r.Feed.DeltaEnabled = false;
+        var check = await r.Found();
+
+        var result = await r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        Assert.Equal(0, r.Requests(r.JsonUrl));
+        Assert.Equal(0, r.Requests(r.DeltaZipUrl));
+        Assert.Equal(1, r.Requests(r.FullZipUrl));
+        var state = r.State();
+        Assert.Null(state.LastStageSource);
+        Assert.Null(state.LastDeltaSkip);
+        Assert.Null(state.DeltaBrokenTag);
+        Assert.Null(state.DeltaBrokenSha);
+        Assert.Equal(r.ExpectedTree(), DeltaRig.Tree(r.FilesOf(result.Staged!)));
+    }
+
+    [Fact]
+    public async Task With_the_switch_off_a_delta_that_the_state_remembers_as_bad_changes_nothing_either()
+    {
+        using var r = new DeltaRig();
+        r.Feed.DeltaEnabled = false;
+        var check = await r.Found();
+        Assert.True(r.Feed.Store.TryWrite(new UpdateState { DeltaBrokenTag = check.Validated!.Tag, DeltaBrokenSha = check.Validated.Delta!.ZipSha256 }));
+
+        var result = await r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        Assert.Null(r.State().LastDeltaSkip);
+        Assert.Null(r.State().LastStageSource);
+    }
+
+    [Fact]
+    public async Task With_the_switch_on_a_release_without_a_delta_says_None_and_stages_in_full()
+    {
+        using var rig = new StageRig();
+        rig.Feed.DeltaEnabled = true;
+        var (release, check) = await rig.Found();
+        Assert.Null(check.Validated!.Delta);
+
+        var result = await rig.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        Assert.Equal(1, rig.ZipRequests(release));
+        var state = rig.Feed.State();
+        Assert.Equal("None", state.LastDeltaSkip);
+        Assert.Equal("full", state.LastStageSource);
+        Assert.Null(state.DeltaBrokenTag);
+    }
+
+    [Fact]
+    public async Task A_delta_that_is_remembered_as_bad_is_not_asked_for_and_the_full_zip_is_the_stage()
+    {
+        using var r = new DeltaRig();
+        var check = await r.Found();
+        Assert.True(r.Feed.Store.TryWrite(new UpdateState { DeltaBrokenTag = check.Validated!.Tag, DeltaBrokenSha = check.Validated.Delta!.ZipSha256 }));
+
+        var result = await r.Stage(check);
+
+        r.AssertFellBack(result, "Broken", remembered: true);
+        Assert.Equal(0, r.Requests(r.JsonUrl));
+        Assert.Equal(0, r.Requests(r.DeltaZipUrl));
+    }
+
+    [Fact]
+    public async Task A_stage_by_the_delta_after_one_that_fell_back_clears_the_skip_and_the_memory_of_nothing_else()
+    {
+        using var r = new DeltaRig();
+        var check = await r.Found();
+        r.Seams(open: _ => throw new IOException("the share went away"));
+        r.AssertFellBack(await r.Stage(check), "Transient", remembered: false);
+        r.Seams();
+        r.Feed.Service().DiscardStage();
+
+        var result = await r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        Assert.Null(r.State().LastDeltaSkip);
+        Assert.Equal("delta", r.State().LastStageSource);
+    }
+}

@@ -131,6 +131,15 @@ public sealed class UpdateServiceOptions
     /// finishing). A scheduled tick never waits: it gives way at once. Zero: do not wait.
     /// </summary>
     public TimeSpan ManualLockWait { get; init; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Whether <see cref="UpdateService.StageAsync"/> tries the delta of a release that has one before the full zip (WP5 3.2). Internal on purpose: the app cannot turn it on, a test can. It is
+    /// <see cref="UpdateService.DeltaEnabledByDefault"/>, which ships OFF: with it off a stage is exactly the full stage and no new field of the state is touched.
+    /// </summary>
+    internal bool DeltaEnabled { get; init; } = UpdateService.DeltaEnabledByDefault;
+
+    /// <summary>Seams of the delta path for tests (the log line, the copy-forward's source and destination). Null in the app.</summary>
+    internal DeltaSeams? DeltaSeams { get; init; }
 }
 
 /// <summary>
@@ -140,6 +149,12 @@ public sealed class UpdateServiceOptions
 /// </summary>
 public sealed partial class UpdateService : IUpdateService
 {
+    /// <summary>
+    /// The shipped state of the delta (WP5 5g): OFF. The stage code is here and tested, and stays unused until the slice-4 entry conditions are met (two published releases proven on every base, the Opus review, the
+    /// trials on the owner's PC); turning it on is this one value. A constant, not a setting: nothing a user or a file can change.
+    /// </summary>
+    internal const bool DeltaEnabledByDefault = false;
+
     private readonly UpdateServiceOptions _options;
     private readonly UpdateStateStore _store;
 
@@ -456,25 +471,66 @@ public sealed partial class UpdateService : IUpdateService
                 transport,
                 _options.SignatureInspector ?? new WindowsSignatureInspector(),
                 Limits.Default,
-                _options.DiskSpace ?? SystemDiskSpace.Instance);
+                _options.DiskSpace ?? SystemDiskSpace.Instance,
+                _options.DeltaSeams);
 
-            StageRun run;
+            var installed = RunnerHandOff.CurrentRecord(new TxPaths(install));
+            StageRun? run = null;
+            var viaDelta = false;
             try
             {
-                run = await stager.RunAsync(release, _options.StateFolder, _options.LocalFolder ?? _options.StateFolder, RunnerHandOff.CurrentRecord(new TxPaths(install)), TxPaths.NewTx(), ct, progress).ConfigureAwait(false);
+                // The delta first, when the release has one, it is switched on and this release's delta is not remembered as bad. It is never a judge (I6): whatever it does not stage, the full zip below does,
+                // from the start, with a transaction of its own. A person's cancel and a rate limit end the stage as they do on the full path (no second download the person did not want, none the server said to wait for).
+                if (_options.DeltaEnabled)
+                {
+                    if (release.Delta is not { } delta)
+                    {
+                        state.LastDeltaSkip = nameof(DeltaReason.None);
+                    }
+                    else if (state.DeltaBroken(release.Tag, delta.ZipSha256))
+                    {
+                        state.LastDeltaSkip = nameof(DeltaReason.Broken);
+                    }
+                    else
+                    {
+                        var attempt = await stager.RunDeltaAsync(release, _options.StateFolder, _options.LocalFolder ?? _options.StateFolder, install, installed, TxPaths.NewTx(), ct, progress).ConfigureAwait(false);
+                        if (attempt.Staged is { } deltaStaged)
+                        {
+                            run = StageRun.Done(deltaStaged);
+                            viaDelta = true;
+                            state.LastDeltaSkip = null;
+                        }
+                        else if (attempt.Reason == DeltaReason.Cancelled)
+                        {
+                            return StageCancelled(state, release);
+                        }
+                        else if (attempt.Reason == DeltaReason.RateLimited && attempt.Limited is { } limitedDelta)
+                        {
+                            return StageRateLimited(state, limitedDelta);
+                        }
+                        else
+                        {
+                            // Diagnostics, and the ONE thing that is remembered: a delta that is proven bad (I9). Not a StageRefused*: the release is not refused, its delta is not used.
+                            state.LastDeltaSkip = attempt.Reason.ToString();
+                            if (attempt.Reason == DeltaReason.Broken)
+                            {
+                                state.DeltaBrokenTag = release.Tag;
+                                state.DeltaBrokenSha = delta.ZipSha256;
+                            }
+                        }
+                    }
+                }
+
+                run ??= await stager.RunAsync(release, _options.StateFolder, _options.LocalFolder ?? _options.StateFolder, installed, TxPaths.NewTx(), ct, progress).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 // Not a refusal and not a failure: no StageRefused*, no backoff. The stager has removed what it made; the old stage was cleared above, so state.json must not name it any more.
-                state.UserCancelled = new CancelledStage(release.Tag, _options.Clock.GetUtcNow());
-                _store.TryWrite(state);
-                return UpdateStageResult.Cancelled("the download was cancelled");
+                return StageCancelled(state, release);
             }
             catch (RateLimitedException limited)
             {
-                state.BackoffUntilUtc = UpdateSchedule.BackoffUntil(_options.Clock.GetUtcNow(), limited.RetryAfter, limited.Reset);
-                _store.TryWrite(state);
-                return UpdateStageResult.Refuse(UpdateRefusal.HttpError, "rate limited");
+                return StageRateLimited(state, limited);
             }
             catch (UpdateHttpException refused)
             {
@@ -485,6 +541,11 @@ public sealed partial class UpdateService : IUpdateService
             {
                 state.Staged = staged;
                 state.StageRefusedTag = state.StageRefusedReason = state.StageRefusedZipSha256 = null;
+                if (_options.DeltaEnabled)
+                {
+                    state.LastStageSource = viaDelta ? "delta" : "full";
+                }
+
                 if (!_store.TryWrite(state))
                 {
                     StageCache.Remove(staged.Folder);
@@ -504,6 +565,22 @@ public sealed partial class UpdateService : IUpdateService
             _store.TryWrite(state);
             return UpdateStageResult.Refuse(run.Reason, run.Detail);
         }
+    }
+
+    /// <summary>The person cancelled the stage (the full path's or the delta's): remembered for a day against the background check; no StageRefused*, no backoff. The stager has removed what it made.</summary>
+    private UpdateStageResult StageCancelled(UpdateState state, ValidatedRelease release)
+    {
+        state.UserCancelled = new CancelledStage(release.Tag, _options.Clock.GetUtcNow());
+        _store.TryWrite(state);
+        return UpdateStageResult.Cancelled("the download was cancelled");
+    }
+
+    /// <summary>The server said wait (the full path's request or the delta's): the schedule waits as long as it asked, and the stage is a refusal that is not remembered.</summary>
+    private UpdateStageResult StageRateLimited(UpdateState state, RateLimitedException limited)
+    {
+        state.BackoffUntilUtc = UpdateSchedule.BackoffUntil(_options.Clock.GetUtcNow(), limited.RetryAfter, limited.Reset);
+        _store.TryWrite(state);
+        return UpdateStageResult.Refuse(UpdateRefusal.HttpError, "rate limited");
     }
 
     /// <inheritdoc />
@@ -533,6 +610,12 @@ public sealed partial class UpdateService : IUpdateService
             if (state.StageRefusedTag is not null && !(AppVersion.TryParse(state.StageRefusedTag, out var refusedVersion) && refusedVersion > installed))
             {
                 state.StageRefusedTag = state.StageRefusedReason = state.StageRefusedZipSha256 = null;
+                changed = true;
+            }
+
+            if (state.DeltaBrokenTag is not null && !(AppVersion.TryParse(state.DeltaBrokenTag, out var brokenVersion) && brokenVersion > installed))
+            {
+                state.DeltaBrokenTag = state.DeltaBrokenSha = null;
                 changed = true;
             }
 
