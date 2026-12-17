@@ -102,8 +102,16 @@ internal sealed partial class SettingsPage
     private async Task ReadLogonAsync()
     {
         var (store, exe, launcher) = (Context.LogonStore!, Context.PartyExePath, Context.PartyLauncherOverride ?? PartyLauncher.Real());
-        var (state, there) = await Task.Run(() => (PartyLogon.Read(store, exe), launcher.Exists(exe))).ConfigureAwait(true);
-        FinishLogon(state, there, failed: false);
+        try
+        {
+            var (state, there) = await Task.Run(() => (PartyLogon.Read(store, exe), launcher.Exists(exe))).ConfigureAwait(true);
+            FinishLogon(state, there, failed: false);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Core catches every store failure; what is left is the launcher's check. An exception must not leave the box gray without a word: it shows "could not read" (the next read, when the page opens again, tries anew).
+            FinishLogon(PartyLogonState.Unknown, exeThere: false, failed: false);
+        }
     }
 
     private async Task ChangeLogonAsync(bool on)
@@ -111,12 +119,31 @@ internal sealed partial class SettingsPage
         var (context, store, exe, launcher) = (Context, Context.LogonStore!, Context.PartyExePath, Context.PartyLauncherOverride ?? PartyLauncher.Real());
         _logonBusy = true;
         SyncLogon();
-        var change = await Task.Run(() =>
+        LogonChange? change = null;
+        try
         {
-            var applied = ApplyLogonChange(context, store, exe, on);
-            return applied with { State = PartyLogon.Read(store, exe), ExeThere = launcher.Exists(exe) };
-        }).ConfigureAwait(true);
-        _logonBusy = false;
+            change = await Task.Run(() =>
+            {
+                var applied = ApplyLogonChange(context, store, exe, on);
+                return applied with { State = PartyLogon.Read(store, exe), ExeThere = launcher.Exists(exe) };
+            }).ConfigureAwait(true);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Swallowed on purpose: a task left faulted unseen shows the owner nothing (handled below, after the busy flag is cleared).
+        }
+        finally
+        {
+            _logonBusy = false;   // also when the worker threw: a flag that stays set keeps the box gray and refuses every later read until the app restarts
+        }
+
+        if (change is null)
+        {
+            // The box shows what it showed before the click, with the failed line.
+            FinishLogon(_logonRead ? _logonState : PartyLogonState.Unknown, _logonExeThere, failed: true);
+            return;
+        }
+
         if (change.Done)
         {
             Context.LogonNeedsCheck = false;   // the setting now says what the owner chose: a recovery that was stuck is settled by it
