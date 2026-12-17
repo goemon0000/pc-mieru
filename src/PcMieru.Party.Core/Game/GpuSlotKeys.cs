@@ -24,6 +24,30 @@ public sealed record GpuSlotFrame(IReadOnlyList<GpuSlotAssignment> Adapters, IRe
 {
     /// <summary>True only when the list was read and no card of it holds this slot. An unknown list says nothing, so it is never "absent".</summary>
     public bool IsKnownAbsent(int slot) => !ListUnknown && !Adapters.Any(a => a.Slot == slot);
+
+    /// <summary>
+    /// The frame as the window may trust it: a STALE one (the sampler stopped, so the frame is the last one that was read) says nothing about which cards are
+    /// plugged in now, and counts as an unknown list. A fresh frame is itself.
+    /// </summary>
+    public GpuSlotFrame AsSeen(bool stale) => stale && !ListUnknown ? this with { ListUnknown = true } : this;
+
+    /// <summary>
+    /// The mark the settings column "GPU slots" is rebuilt on (the window compares it with the last one): the set of slots with a card (bits 0..30) and, in bit 31,
+    /// "the list is unknown". A change of only the unknown flag changes the mark too, so the "Forget" buttons come and go with it. Use it on <see cref="AsSeen"/>.
+    /// </summary>
+    public int PresenceMark()
+    {
+        var mark = ListUnknown ? int.MinValue : 0;
+        foreach (var a in Adapters)
+        {
+            if (a.Slot is { } n and >= 0 and < 31)
+            {
+                mark |= 1 << n;
+            }
+        }
+
+        return mark;
+    }
 }
 
 /// <summary>

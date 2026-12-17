@@ -701,13 +701,15 @@ internal sealed partial class PartyWindow : Window
     /// </summary>
     private bool GpuSlotsSettingsStale()
     {
-        int mask = 0;
-        foreach (var a in _gpuFrame.Adapters)
-            if (a.Slot is { } n and >= 0 and < 31) mask |= 1 << n;
+        // 一覧が読めない盤・止まった盤（_stale）も印に入れる（「手放す」が出る/消えるのは、居る席の組が同じでも起きる）
+        int mask = SeenGpuFrame().PresenceMark();
         bool presenceChanged = mask != _presentSlotMask;
         _presentSlotMask = mask;
         return (_gpuFrame.SlotsChanged || presenceChanged) && _tab == SettingsTab.Data;
     }
+
+    /// <summary>窓が信じてよい盤。標本が止まっている間（_stale）の盤は、今の GPU の組を言えないので「一覧が読めない盤」と同じに扱う。</summary>
+    private GpuSlotFrame SeenGpuFrame() => _gpuFrame.AsSeen(_stale);
 
     /// <summary>古い標本の値は薄く見せる（最新だと思わせない）。</summary>
     private void SetStale(bool stale)
@@ -717,6 +719,8 @@ internal sealed partial class PartyWindow : Window
         double opacity = stale ? 0.45 : 1.0;
         BoardHost.Opacity = opacity;
         DetailPanel.Opacity = opacity;
+        // 止まった/動き出したことで「手放す」の出る・出ないが変わるので、欄が開いていれば作り直す（標本が来なくても）
+        if (GpuSlotsSettingsStale()) RefreshSettings();
     }
 
     private int LevelSum()

@@ -105,4 +105,44 @@ public class GpuSlotForgetGuardTests
         Assert.True(slotless.IsKnownAbsent(1));
         Assert.True(map.ForgetSlotAfterConfirm(state, 1, () => true, () => slotless));
     }
+
+    // ---- the frame the window trusts, and the mark the settings column is rebuilt on ----
+
+    [Fact]
+    public void A_stale_frame_is_treated_as_an_unknown_list_and_a_fresh_one_as_it_is()
+    {
+        var (map, state) = TwoCardsRemembered();
+        var fresh = map.ApplyTo(state, Frame(Gpu("a", "A", 8 * GiB, 1u)));    // card B out: its button is drawn
+        Assert.True(fresh.IsKnownAbsent(1));
+
+        // The sampler stopped; B is plugged in meanwhile and the window still holds the last frame. The answer is OK.
+        Assert.False(map.ForgetSlotAfterConfirm(state, 1, () => true, () => fresh.AsSeen(stale: true)));
+        Assert.False(state.GpuSlots.Single(r => r.Slot == 1).Retired);
+        Assert.False(fresh.AsSeen(stale: true).IsKnownAbsent(1));
+
+        Assert.Same(fresh, fresh.AsSeen(stale: false));
+        Assert.True(map.ForgetSlotAfterConfirm(state, 1, () => true, () => fresh.AsSeen(stale: false)));
+        Assert.True(map.ApplyTo(state, Frame(null)).AsSeen(stale: true).ListUnknown);
+    }
+
+    [Fact]
+    public void The_rebuild_mark_changes_when_only_the_unknown_flag_changes()
+    {
+        var (map, state) = TwoCardsRemembered();
+        var unknown = map.ApplyTo(state, Frame(null));
+        var knownEmpty = map.ApplyTo(state, Frame());    // a read list that is empty: the slot set is the same (none) as the unknown one
+        Assert.Empty(unknown.Adapters);
+        Assert.Empty(knownEmpty.Adapters);
+        Assert.NotEqual(unknown.PresenceMark(), knownEmpty.PresenceMark());
+
+        var fresh = map.ApplyTo(state, Frame(Gpu("a", "A", 8 * GiB, 1u)));
+        Assert.NotEqual(fresh.PresenceMark(), fresh.AsSeen(stale: true).PresenceMark());    // the sampler stops: the buttons go
+        Assert.Equal(fresh.PresenceMark(), fresh.AsSeen(stale: false).PresenceMark());
+
+        // The slot set still counts: a card in or out changes the mark, and bit 0..30 never meets the unknown bit.
+        var both = map.ApplyTo(state, Frame(Gpu("a", "A", 8 * GiB, 1u), Gpu("b", "B", 8 * GiB, 2u)));
+        Assert.NotEqual(fresh.PresenceMark(), both.PresenceMark());
+        Assert.Equal(0b11, both.PresenceMark());
+        Assert.Equal(int.MinValue | 0b11, both.AsSeen(stale: true).PresenceMark());
+    }
 }
