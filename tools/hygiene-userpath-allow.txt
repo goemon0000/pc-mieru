@@ -2,7 +2,8 @@
 # One line per FILE, never per line of the file:   path | reason
 # The reason is required. A path with a <placeholder> after Users (for example <USER>) is not a match and needs no entry here.
 # An entry whose file no longer has a match is a failure too (so this list only shrinks when a file is cleaned up).
-# Every entry below was read: the user names are made up (alice, x, someone, ...) or are the Windows default "Administrator" fed to a redactor on purpose.
+# The name after Users is checked in EVERY file, listed here or not: it must be a <placeholder>, a variable, or a name on the generic-name list in tools/check-repo-hygiene.ps1
+# (made-up test names such as alice, x, someone, and Windows defaults such as Administrator). A listed file that gets any other name still fails.
 src/PcMieru.Core/Management/FakeManagement.cs | fake data for sample mode (--fakes): a made-up startup entry
 src/PcMieru.Core/Reporting/Redactor.cs | source comment: a made-up example of the string the code handles
 src/PcMieru.Gui/Update/StartGateScreen.cs | source comment: a made-up example of the string the code handles

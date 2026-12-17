@@ -25,6 +25,16 @@ jobs:
         shell: pwsh
         run: ./tools/check-repo-hygiene.ps1
 
+      # The mutation test of that check: it breaks a clone of this commit in the ways the check guards against and requires RED, then GREEN again.
+      # Run under both PowerShell hosts (the check itself must work in both).
+      - name: Repository hygiene mutation test (pwsh)
+        shell: pwsh
+        run: ./tools/test-repo-hygiene.ps1
+
+      - name: Repository hygiene mutation test (Windows PowerShell)
+        shell: powershell
+        run: ./tools/test-repo-hygiene.ps1
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x

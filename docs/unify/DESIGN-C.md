@@ -115,7 +115,7 @@
 
 **確認済み。** PCミエルのページは `/pc-mieru`（2026-11-10 に 0.1.0 で公開、同日 0.2.0 に更新。web-autoai の記録 8685d820・d6eb4d64）。旧 `docs/SPEC.md` の `/tools/pc-mieru` は使われていない。**未確認**は言語別経路、`/parts-life` の旧アンカー、転送後の最終レスポンスで、担当側が確認して表を確定する。恒久転送は配布と移行節が利用可能になった時点で有効にする。［`~/.claude/worklog/web-autoai-done.md:176`、`:177`、`PC/docs/SPEC.md:264`］
 
-文面は変わった点を短く伝える。評価・レビュー・価格に触れる文に数字を入れず、本文には URL や Markdown リンクを書かない。リンクは指定欄に設定する。負荷やメモリの数字は同条件で測定してから掲載する。［`SPEC-unify.md:192`、`:206`、`~/.claude/CLAUDE.md:110`、`~/.claude/projects/c--Users-Administrator/memory/feedback-pc-mieru-modest-posts.md:11`］
+文面は変わった点を短く伝える。評価・レビュー・価格に触れる文に数字を入れず、本文には URL や Markdown リンクを書かない。リンクは指定欄に設定する。負荷やメモリの数字は同条件で測定してから掲載する。［`SPEC-unify.md:192`、`:206`、`~/.claude/CLAUDE.md:110`、`~/.claude/projects/c--Users-<USER>/memory/feedback-pc-mieru-modest-posts.md:11`］
 
 ## 7. 配布と軽さの予算
 

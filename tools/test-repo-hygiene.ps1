@@ -8,8 +8,10 @@
   once under PowerShell 7 to test both). Exit code 0 only if every case behaved as expected.
 
   Cases: stray root file named like an argument (--fakes); an absolute user-profile path in a tracked text file (backslash, slash and
-  doubled-backslash spellings); a placeholder path (must stay green); a binary file (skipped by design, must stay green); a stale
-  allow-list entry; an empty repository (the check must fail because it looks at nothing).
+  doubled-backslash spellings; lower case; the MSYS form; the dashed Claude project-folder form; a placeholder and a real path on one line);
+  a placeholder path (must stay green); a binary file (skipped by design, must stay green); a name that is not on the generic-name list
+  inside a file that IS on the allow-list (must be red, in the backslash, MSYS and dashed forms), and a generic name there (must stay green);
+  a stale allow-list entry; an empty repository (the check must fail because it looks at nothing).
 #>
 [CmdletBinding()]
 param()
@@ -30,6 +32,11 @@ $bad1 = $drive + $bs + 'Users' + $bs + 'mutation-probe'          # backslash for
 $bad2 = $drive + '/Users/mutation-probe'                         # slash form
 $bad3 = $drive + $bs + $bs + 'Users' + $bs + $bs + 'mutation-probe'   # doubled backslash, as inside a C# or JSON string
 $okPlaceholder = $drive + $bs + 'Users' + $bs + '<USER>' + $bs + 'x'
+$bad4 = 'c:' + $bs + 'users' + $bs + 'mutation-probe'                # lower case
+$bad5 = '/c/' + 'Users/mutation-probe/scripts'                         # MSYS (Git Bash)
+$bad6 = 'c--' + 'Users-mutation-probe-dev'                             # the folder name Claude Code makes of a project
+$bad7 = $okPlaceholder + ' and ' + $bad1                          # a placeholder and a real path on one line
+$okGeneric = $drive + $bs + 'Users' + $bs + 'alice' + $bs + 'x'   # a made-up name from the generic-name list
 
 function Invoke-G([string]$dir, [string[]]$GitArgs) {
     $o = & git -C $dir -c core.quotepath=off @GitArgs 2>&1
@@ -101,6 +108,29 @@ try {
     [System.IO.File]::WriteAllBytes($target, $original)
     Invoke-G $tmp @('checkout', '--', 'docs/SPEC.md') | Out-Null
     Expect 'path reverted' $tmp 'GREEN' 'hygiene: OK' ''
+
+    # 2b. more spellings of the same thing (same file, same rule: RED, and the name is never printed)
+    foreach ($case in @(@('lower case', $bad4), @('MSYS', $bad5), @('dashed project-folder', $bad6), @('placeholder and a real path on one line', $bad7))) {
+        [System.IO.File]::WriteAllBytes($target, $original)
+        [System.IO.File]::AppendAllText($target, ("`n" + $case[1] + "`n"))
+        Expect ("user-profile path, {0}, in docs/SPEC.md" -f $case[0]) $tmp 'RED' 'absolute user-profile path: docs/SPEC.md:' 'mutation-probe'
+    }
+    [System.IO.File]::WriteAllBytes($target, $original)
+    Invoke-G $tmp @('checkout', '--', 'docs/SPEC.md') | Out-Null
+
+    # 2c. a file that IS on the allow-list still fails when the name after Users is not on the generic-name list
+    $listed = Join-Path $tmp 'src/PcMieru.Core/Reporting/Redactor.cs'
+    $listedOriginal = [System.IO.File]::ReadAllBytes($listed)
+    foreach ($case in @(@('backslash', $bad1), @('MSYS', $bad5), @('dashed', $bad6))) {
+        [System.IO.File]::WriteAllBytes($listed, $listedOriginal)
+        [System.IO.File]::AppendAllText($listed, ("`n// " + $case[1] + "`n"))
+        Expect ("allowed file, name not on the list, {0} form" -f $case[0]) $tmp 'RED' 'not on the generic-name list: src/PcMieru.Core/Reporting/Redactor.cs:' 'mutation-probe'
+    }
+    [System.IO.File]::WriteAllBytes($listed, $listedOriginal)
+    [System.IO.File]::AppendAllText($listed, ("`n// " + $okGeneric + "`n"))
+    Expect 'allowed file with a name from the generic list stays green' $tmp 'GREEN' 'hygiene: OK' ''
+    [System.IO.File]::WriteAllBytes($listed, $listedOriginal)
+    Invoke-G $tmp @('checkout', '--', 'src/PcMieru.Core/Reporting/Redactor.cs') | Out-Null
 
     # 3. a placeholder after Users is not a path
     [System.IO.File]::AppendAllText($target, ("`n" + $okPlaceholder + "`n"))
