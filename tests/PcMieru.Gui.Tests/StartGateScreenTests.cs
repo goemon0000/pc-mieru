@@ -267,7 +267,7 @@ public sealed class StartGateScreenTests : IDisposable
     public void A_long_folder_is_broken_only_after_a_backslash_every_line_fits_and_nothing_is_lost()
     {
         const string prefix = "This folder: ";
-        const string path = @"C:\Users\Administrator\AppData\Local\Temp\claude\c--Users-Administrator\scratchpad\tmpB3fix\pcmieru-smoke-gate-abcd1234\pending";
+        const string path = @"C:\Users\synthetic-usr\AppData\Local\Temp\claude\c--Users-synthetic-usr\scratchpad\tmpB3fix\pcmieru-smoke-gate-abcd1234\pending";
 
         var wrapped = FolderLineWrap.Wrap(prefix, path, Ten, room: 300);
 

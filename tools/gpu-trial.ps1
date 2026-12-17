@@ -44,7 +44,9 @@ $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $repo 'tests\PcMieru.GpuTrial.Tests\PcMieru.GpuTrial.Tests.csproj'
-$scripts = '/c/Users/Administrator/scripts'
+# The helper scripts live in this user's profile; Git Bash writes drive C as /c and uses forward slashes.
+$profileDir = [Environment]::GetFolderPath('UserProfile')
+$scripts = '/' + $profileDir.Substring(0, 1).ToLowerInvariant() + ($profileDir.Substring(2) -replace '\\', '/') + '/scripts'
 $leaseName = 'pcmi-gpu-trial'
 
 if (-not $OutRoot) {

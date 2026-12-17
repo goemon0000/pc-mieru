@@ -7,8 +7,8 @@ namespace PcMieru.Gui;
 /// <summary>
 /// The real place a path leads to, for the one question the measured run asks of a folder it was told to write into: is it inside one of the user's own
 /// folders? Comparing the words of two paths answers it wrongly whenever the same folder has two spellings: an 8.3 short name
-/// (<c>C:\Users\ADMINI~1\AppData\Roaming</c> is <c>C:\Users\Administrator\AppData\Roaming</c>), a junction or a symbolic link (a folder under the scratch
-/// directory that is a link into Documents), a redirected Documents (<c>E:\MovedFromC\Documents</c> for <c>C:\Users\Administrator\Documents</c>).
+/// (<c>C:\Users\&lt;SHORT&gt;\AppData\Roaming</c> is <c>C:\Users\&lt;USER&gt;\AppData\Roaming</c>), a junction or a symbolic link (a folder under the scratch
+/// directory that is a link into Documents), a redirected Documents (<c>E:\MovedFromC\Documents</c> for <c>C:\Users\&lt;USER&gt;\Documents</c>).
 /// The path is put in its one spelling the way Windows does it: the nearest part that exists is opened and asked for its final path
 /// (<c>GetFinalPathNameByHandle</c>, which follows every link and expands every short name), and the part that does not exist yet is appended as written.
 /// Nothing is created and nothing is written.

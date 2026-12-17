@@ -1,4 +1,4 @@
-[SPEC.md](C:/Users/Administrator/dev/pc-mieru/docs/SPEC.md) は全文読みました。**構成は実装に進められますが、§2 の実行ファイル名、§5.4 の起動制御、§8 の Helper 認証は fan-out 前に修正必須です。** 以下は資料に基づく設計レビューで、実機での API 動作検証は含みません。
+[SPEC.md](C:/Users/<USER>/dev/pc-mieru/docs/SPEC.md) は全文読みました。**構成は実装に進められますが、§2 の実行ファイル名、§5.4 の起動制御、§8 の Helper 認証は fan-out 前に修正必須です。** 以下は資料に基づく設計レビューで、実機での API 動作検証は含みません。
 
 **1. API・データの具体的な修正**
 

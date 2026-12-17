@@ -86,6 +86,12 @@ jobs:
           Write-Host "mode=$mode source=$source tolerant=$tolerant"
           "Delta mode: $mode (source: $source)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      # Repository hygiene (a few seconds, before anything is built): no absolute user-profile path in a tracked text file and no stray file in the repository root.
+      # A stray root file once shipped a GUI smoke output with this PC's paths. The step prints how many files it looked at and fails when that is 0.
+      - name: Repository hygiene
+        shell: pwsh
+        run: ./tools/check-repo-hygiene.ps1
+
       - name: Build
         run: dotnet build PcMieru.slnx -c Release --nologo
 

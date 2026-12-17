@@ -202,6 +202,40 @@ OEM によっては、型番を入れる欄（SKU・version・family・product�
 
 新しい文字列フィールドを足したら、まずこの表と上のテストの表に区分を書く。
 
+### 通信するもの（更新の確認）
+
+PC ミエルが自分から外へ出す通信は、更新の確認だけです（`src/PcMieru.Update/Feed/`）。計測・レポート・MCP・点検は通信しません。「Web で検索」（`ShellActions.cs`）は、利用者の既定のブラウザで検索ページを開くだけで、PC ミエル自身は送りません。
+
+| 項目 | 中身 |
+|---|---|
+| いつ通信するか | 設定 `update.mode`（`%LOCALAPPDATA%\PCMieru\gui.ini`。`auto`・`notify`・`off`）が **`notify` か `auto`** のときだけ。キーが無い・読めない・知らない値は「未選択」で、`off` と同じく通信しない（`UpdateModes.MayUseNetwork`）。初回の選択の画面で利用者が選ぶ |
+| 行き先 | https の `api.github.com`（`/repos/goemon0000/pc-mieru/releases/latest`）と、`github.com` の同じリポジトリの Release の添付（`/releases/download/<タグ>/…`）。リダイレクトは 1 回ずつ許可の範囲を確かめ、最大 5 回まで。https から http への切り替えは拒否（`UpdateEndpoints.cs`・`UpdateHttp.cs`） |
+| 送るもの | HTTP の `User-Agent: PCMieru/<動いている版>` と `Accept` だけ。Cookie・認証情報・PC の名前・ユーザー名・ハードウェアの値・インストール先のパス・インストールの識別子は送らない（`UpdateHttp.cs` の要求を作る所）。通信の性質上、GitHub 側には通信元の IP アドレスと時刻が見える |
+| 取りに行くもの | 確認では、最新の Release の情報（JSON）と、添付の manifest と `SHA256.txt`（小さな文字ファイル）。zip 本体は、`auto` の背景の確認か、`notify` の利用者が更新ボタンを押したときだけ（`StageProgress.cs`・`UpdateService.cs`）。確認の結果と zip は、manifest と `SHA256.txt` の SHA-256 で照合する |
+| 頻度 | 起動の 60 秒後に最初の確認、以後は 24 時間おき。応答が無かった確認の後は 2 時間後。レート制限を受けたら 24 時間以上（最大 7 日）待つ。確認中の時刻は `%LOCALAPPDATA%\PCMieru\update\<識別子>\state.json` に残す（`UpdateSchedule.cs`・`UpdateState.cs`） |
+
+### 保存するファイル一覧
+
+PC ミエルが自分で作る、設定・状態・記録のファイルのうち、次の 9 つを挙げます。「個人情報」は、パス・ユーザー名・機器の識別子が入るかです。書いてあるのは実装を読んで確かめたことだけです。`<名前>.record.jsonl` 以外は、通常の利用で作られます。
+
+| ファイル | 場所 | 中身 | 個人情報 |
+|---|---|---|---|
+| `eco-state.json` | `%LOCALAPPDATA%\PCMieru\` | 効率モードを入れる前の、プロセスの優先度クラスと電力抑制の値。キーは `<pid>:<作成時刻>`、値は優先度・制御・状態の数と「分かっているか」の真偽。動いていないプロセスは次の書き込みで消える（`EcoStateStore.cs`） | プロセス名・パス・ユーザー名は入らない |
+| `<名前>.record.jsonl` | `--measure` の目印ファイルの隣（試験用。`tools/measure.ps1 -Mode record` が使う。ふつうの利用では作られない） | 計測の 1 回の実行の出来事を 1 行 1 JSON で（`begin`・`start`・`period`・`stop`・`stopped`・`gc`）。時刻・間隔・メモリの量・行数など（`MeasureRecording.cs`） | **入る**: `begin` の記録先フォルダと、`start`・`stopped` の記録ファイル（json・csv）の絶対パス。ユーザー名は、そのフォルダがユーザーのフォルダの下にあれば入る（ただし記録先は、Documents・Desktop・Downloads・PC ミエルの設定などのユーザーのフォルダの中には置けない） |
+| `run-switch.json` | パーツぐらしの保存（`state.json`）と同じフォルダ。既定は `%APPDATA%\PCMieru\party\`（`RunSwitch.cs`・`PartyState.cs`） | 旧パーツぐらしのサインイン時の起動を新しい名前へ移す間の控え。段階・新しい exe の場所と起動のコマンド・旧と新の Run の値と有効の印。移し終えると消える（途中で止まった場合だけ残り、次の起動が戻すか仕上げる） | **入る**: 新しい exe の絶対パスと、旧・新の Run の値（コマンド行）。利用者のフォルダの下なら、ユーザー名が含まれる |
+| `journal.json` | インストール先の `update\`（`GateFile.cs`・`TxPaths.cs`） | 更新の入れ替えが途中で止まったときの控え（形式 `pcm-journal/1`）。取引の ID・段階・やり直しの回数・旧と新の版とインストール記録の SHA-256・触るファイルの一覧（インストール先からの相対名と SHA-256）。あるあいだは「途中」の印で、起動の門が回復を案内する | 相対名と版と SHA-256 だけ。絶対パスの項目は読んだ範囲では無い |
+| `blocked.json` | インストール先の `update\` | 起動しなかった版・入れ替えが成り立たなかった版を、もう一度試さないための印（形式 `pcm-blocked/1`）。`version`・`buildId`・`reason`（`launch-failed` か `generation-mismatch`）・`utc`。最大 32 件 | 入らない |
+| `twins.json` | `%LOCALAPPDATA%\PCMieru\checks\baseline\`（`BaselineStore.cs`・`CheckServices.cs`） | 点検の「記憶媒体」の基準（ベースライン）が、同じ見た目のドライブを区別するための、ドライブの鍵の文字列の配列（並べ替え済み）。鍵は `v2\|sn=…\|uid=…\|model=…\|size=…\|bus=…`（場所の `loc` は双子の鍵には付かない） | **機器の識別子が入る**: ドライブのシリアル番号（`sn`）と固有 ID（`uid`）と型番。パス・ユーザー名は入らない。このフォルダの `disk-*.json` なども同じ鍵を持つ（このファイルだけの話ではない） |
+| `acq-seq.json` | 同じ `…\checks\baseline\` | 点検の記録の新旧を比べるための通し番号 1 つ（`{ "seq": 数 }`）。無い・壊れているときは、記録の最大値から作り直す | 入らない |
+| `RECOVER.txt` | インストール先の `update\`（`RunnerPlacement.cs`） | 回復の手順の文（日本語と英語）。入れ替えの最初の変更の前に書く。更新前後の版が入る。URL は入れない。BOM つきの UTF-8・CRLF | 入らない（版だけ） |
+| `last-result.json` | インストール先の `update\`（`TxRecords.cs`） | 入れ替えまたは回復の最後の結果（形式 `pcm-last-result/1`）。`utc`・`tx`・`kind`・`outcome`・`reason`・`from`／`to`（版とビルド ID）・`detail`（ログ用の英文 1 つ） | **`detail` に入りうる**: 失敗の英文に .NET の例外メッセージがそのまま入る箇所がある（`TxEngine.Rollback.cs`・`TxEngine.Swap.cs`）。Windows の入出力エラーのメッセージにはファイルの絶対パスが入ることがあるので、人に渡す前に確かめる。それ以外の項目は版・ID・時刻だけ |
+
+補足です。
+
+- `journal.json`・`blocked.json`・`RECOVER.txt`・`last-result.json` は、ユーザーのフォルダではなく、**インストール先（PC ミエルを置いたフォルダ）** の `update\` に作られます。インストール先がユーザーのフォルダの下なら、そのフォルダ自体の場所にはユーザー名が入ります（ファイルの中身とは別の話です）。同じフォルダには `installed.json`・`recover.exe`・`recovery-failed`・`prev-<版>\`・`work\` も作られます（`TxPaths.cs`）。
+- 更新の確認の状態は `%LOCALAPPDATA%\PCMieru\update\<識別子>\` の `state.json` と `check.lock` です（`UpdateState.cs`）。最後に見た版・Release ページの URL・断られた理由・取り込み済みの更新の場所などが入ります。識別子はインストール先の起動の門のファイルから作ります（`InstallId.cs`）。
+- 共有するときは、上の「個人情報」の列が「入る」のファイルを、そのまま添付しないでください。
+
 ---
 
 ## English
@@ -401,3 +435,37 @@ Limits and guesses:
 - `ReportFieldWalker` fails on a field whose type does not say what it holds (`object` / `JsonElement` / `JsonNode`, a non-generic `IEnumerable` / `IList` / `ICollection` / `IDictionary`, a class or property with its own `[JsonConverter]` that is not a value type). A `Guid` is counted like a string.
 
 When you add a string field, first give it a class here and in the test's table.
+
+### What the app sends (the update check)
+
+The only traffic PC Mieru starts by itself is the update check (`src/PcMieru.Update/Feed/`). Measuring, the report, MCP and the checks send nothing. "Search the web" (`ShellActions.cs`) only opens a search page in the person's default browser; PC Mieru sends nothing itself.
+
+| Item | What it is |
+|---|---|
+| When | Only when the setting `update.mode` (`%LOCALAPPDATA%\PCMieru\gui.ini`; `auto`, `notify`, `off`) is **`notify` or `auto`**. A missing, unreadable or unknown value is "not chosen yet" and, like `off`, does not use the network (`UpdateModes.MayUseNetwork`). The person chooses in the first-run choice screen. |
+| Where | `api.github.com` over https (`/repos/goemon0000/pc-mieru/releases/latest`) and the release assets of the same repository on `github.com` (`/releases/download/<tag>/...`). Each redirect is checked against the allowed hosts, at most 5, and https to http is refused (`UpdateEndpoints.cs`, `UpdateHttp.cs`). |
+| What is sent | The HTTP headers `User-Agent: PCMieru/<running version>` and `Accept`, and nothing else: no cookie, no credential, no PC name, user name, hardware value, install path or install id (the request builder in `UpdateHttp.cs`). By the nature of the connection, GitHub sees the IP address and the time. |
+| What is fetched | A check reads the latest-release JSON and the attached `manifest.json` and `SHA256.txt` (small text files). The zip itself is downloaded only by the background check in `auto`, or when the person presses the update button in `notify` (`StageProgress.cs`, `UpdateService.cs`). What is fetched is checked against the SHA-256 in the manifest and in `SHA256.txt`. |
+| How often | The first check 60 seconds after the app starts, then every 24 hours. After a check that got no answer, 2 hours. After a rate limit, 24 hours or more (7 days at most). The times are kept in `%LOCALAPPDATA%\PCMieru\update\<id>\state.json` (`UpdateSchedule.cs`, `UpdateState.cs`). |
+
+### The files the app keeps
+
+These are nine of the settings, state and record files the app writes itself. "Personal information" means paths, user names and machine identifiers. Everything here was read from the implementation. All but `<name>.record.jsonl` are written in ordinary use.
+
+| File | Where | What it holds | Personal information |
+|---|---|---|---|
+| `eco-state.json` | `%LOCALAPPDATA%\PCMieru\` | The priority class and power throttling a process had before efficiency mode was applied. The key is `<pid>:<creation time>`; the value is the priority, control and state numbers and a "known" flag. Entries for processes that are gone are removed on the next write (`EcoStateStore.cs`). | No process name, path or user name. |
+| `<name>.record.jsonl` | Next to the `--measure` marker file (test only; used by `tools/measure.ps1 -Mode record`; not written in ordinary use) | The events of one measured run, one JSON per line (`begin`, `start`, `period`, `stop`, `stopped`, `gc`): times, intervals, memory sizes, row counts (`MeasureRecording.cs`). | **Yes**: the recording folder in `begin` and the absolute paths of the recording files (json, csv) in `start` and `stopped`. The user name is in them when the folder is under a user folder (the recording folder cannot be inside Documents, Desktop, Downloads or the PC Mieru settings folders). |
+| `run-switch.json` | The same folder as the Parts Life save (`state.json`); by default `%APPDATA%\PCMieru\party\` (`RunSwitch.cs`, `PartyState.cs`) | A note kept while the old Parts Life sign-in start entry is moved to the new name: the phase, the new exe and its start command, the old and new Run values and the enabled marks. Deleted when the move is done (it stays only if the move was interrupted; the next start undoes or finishes it). | **Yes**: the absolute path of the new exe and the old and new Run values (command lines). Under a user folder they contain the user name. |
+| `journal.json` | `update\` in the install folder (`GateFile.cs`, `TxPaths.cs`) | The note of an update swap that stopped halfway (format `pcm-journal/1`): the transaction id, the phase, retry counts, the old and new versions and install records with SHA-256, and the files it touches (names relative to the install folder, with SHA-256). While it exists the launch gate treats the install as "in the middle" and points to recovery. | Relative names, versions and SHA-256 only. I found no absolute-path field in what I read. |
+| `blocked.json` | `update\` in the install folder | Marks of versions that did not launch or whose swap did not hold, so they are not tried again (format `pcm-blocked/1`): `version`, `buildId`, `reason` (`launch-failed` or `generation-mismatch`), `utc`. At most 32 entries. | No. |
+| `twins.json` | `%LOCALAPPDATA%\PCMieru\checks\baseline\` (`BaselineStore.cs`, `CheckServices.cs`) | A sorted array of drive key strings the storage check's baseline uses to tell identical-looking drives apart. A key is `v2\|sn=...\|uid=...\|model=...\|size=...\|bus=...` (`loc` is not part of a twin key). | **Machine identifiers**: the drive serial number (`sn`), the unique id (`uid`) and the model. No path or user name. The other files in this folder (`disk-*.json` and so on) carry the same keys; it is not only this file. |
+| `acq-seq.json` | The same `...\checks\baseline\` | One counter that orders the check records, `{ "seq": N }`. If it is missing or damaged it is rebuilt from the largest value among the records. | No. |
+| `RECOVER.txt` | `update\` in the install folder (`RunnerPlacement.cs`) | A recovery guide (Japanese and English), written before the swap's first change. It names the versions before and after. No URL. UTF-8 with BOM, CRLF. | No (versions only). |
+| `last-result.json` | `update\` in the install folder (`TxRecords.cs`) | The last result of a swap or a recovery (format `pcm-last-result/1`): `utc`, `tx`, `kind`, `outcome`, `reason`, `from` / `to` (version and build id) and `detail` (one English sentence for the log). | **`detail` can**: in some failure paths it carries the .NET exception message as is (`TxEngine.Rollback.cs`, `TxEngine.Swap.cs`), and a Windows I/O error message can contain an absolute file path. Check it before passing it on. The other fields are versions, ids and times. |
+
+Notes.
+
+- `journal.json`, `blocked.json`, `RECOVER.txt` and `last-result.json` are written to `update\` in the **install folder (where PC Mieru was put)**, not to a user folder. If the install folder is under a user profile, the location of the folder itself contains the user name (separate from the file contents). The same folder also gets `installed.json`, `recover.exe`, `recovery-failed`, `prev-<version>\` and `work\` (`TxPaths.cs`).
+- The update check keeps its state in `state.json` and `check.lock` under `%LOCALAPPDATA%\PCMieru\update\<id>\` (`UpdateState.cs`): the last version seen, the Release page URL, why a release was refused, where a staged update is, and so on. The id is made from the launch gate file in the install folder (`InstallId.cs`).
+- When sharing, do not attach, as they are, the files marked "Yes" in the last column above.

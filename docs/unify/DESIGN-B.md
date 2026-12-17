@@ -4,7 +4,7 @@
 
 ## 0. 版の線
 
-正本は `docs/unify/SPEC-unify.md` u0.4、`area/unify@65bf1ba`。PCミエルの既存コードの行番号もこの版を指す。`PL/` は `C:\Users\Administrator\dev\pl-cloud` の `25e4571`、`REC/` は `C:\Users\Administrator\dev\pl-sensors` の `feature/sensor-log@25f7baf`。段 A の設計を実装上の前提とする。以下の **確認済み** は現物または仕様で確認した事項、**設計** は段 B で新設する契約を指す。
+正本は `docs/unify/SPEC-unify.md` u0.4、`area/unify@65bf1ba`。PCミエルの既存コードの行番号もこの版を指す。`PL/` は `C:\Users\<USER>\dev\pl-cloud` の `25e4571`、`REC/` は `C:\Users\<USER>\dev\pl-sensors` の `feature/sensor-log@25f7baf`。段 A の設計を実装上の前提とする。以下の **確認済み** は現物または仕様で確認した事項、**設計** は段 B で新設する契約を指す。
 
 段 B は配布一式の自動更新と、記録の開始・印・停止・一覧・削除・CSV・基本要約まで。AI 向けコピーと保持上限は後段、Party 本体とパーツぐらしからの移行は段 C。v0.5 の更新器による Party 入り ZIP の導入・巻き戻しは、記録と独立した出荷条件とする。更新モードは初回に尋ね、「知らせるだけ」を選択済みで表示する。同意確定まで更新通信はゼロ。未署名版を無人で入れるのは「自動」を明示選択した場合に限る。`docs/unify/SPEC-unify.md:121`、`:143`、`:199`、`:210`、`:224`、`:241`。
 
@@ -91,7 +91,7 @@ public interface IRunStore
 
 ### 3.2 ZIP の名前と中身
 
-**確認済み。** `publish.ps1` はフォルダ名を `PCMieru-<版>-<RID>` とし、結合時に相対パスを保ち `.pdb` を除外する。五つの製品 exe と Core の DLL（実名は `PcMieru.Core.dll`。AssemblyName を指定していないため。ZIP の現物も同じ綴り）を検査し、`LICENSE` と `NOTICE.txt` を加え、最上位フォルダごと ZIP にする。**ZIP 化は `[IO.Compression.ZipFile]::CreateFromDirectory`（`tools/publish.ps1:378`）で、Windows PowerShell 5.1（.NET Framework）で走らせると項目名の区切りが `\` になる。手元の v0.2.0 の ZIP は実際に `PCMieru-0.2.0-win-x64\pcmi.exe` の形（Opus が `unzip -l` で確認）。CI は pwsh（`.github/workflows/release.yml:46`）なので `/` になる**。現物 `C:\Users\Administrator\dev\pc-mieru\dist\PCMieru-0.2.0-win-x64.zip` は隣接 SHA と一致し、236 ファイルだった。内訳は DLL 222、exe 6、JSON 6、`NOTICE.txt` と `LICENSE`。製品 exe に加えて `createdump.exe` があり、サブディレクトリのファイルは `ja/` の `.resources.dll` 4 件だった。JSON 6 件は `PCMieru`、`pcmi`、`PCMieru.SensorHost` の `.deps.json` と `.runtimeconfig.json`。発行時のサテライト言語指定は `en;ja`。`tools/publish.ps1:228`、`:314`、`:327`、`:347`、`:350`、`:355`、`:376`、`Directory.Build.props:12`、`C:\Users\Administrator\dev\pc-mieru\dist\SHA256.txt:1`。
+**確認済み。** `publish.ps1` はフォルダ名を `PCMieru-<版>-<RID>` とし、結合時に相対パスを保ち `.pdb` を除外する。五つの製品 exe と Core の DLL（実名は `PcMieru.Core.dll`。AssemblyName を指定していないため。ZIP の現物も同じ綴り）を検査し、`LICENSE` と `NOTICE.txt` を加え、最上位フォルダごと ZIP にする。**ZIP 化は `[IO.Compression.ZipFile]::CreateFromDirectory`（`tools/publish.ps1:378`）で、Windows PowerShell 5.1（.NET Framework）で走らせると項目名の区切りが `\` になる。手元の v0.2.0 の ZIP は実際に `PCMieru-0.2.0-win-x64\pcmi.exe` の形（Opus が `unzip -l` で確認）。CI は pwsh（`.github/workflows/release.yml:46`）なので `/` になる**。現物 `C:\Users\<USER>\dev\pc-mieru\dist\PCMieru-0.2.0-win-x64.zip` は隣接 SHA と一致し、236 ファイルだった。内訳は DLL 222、exe 6、JSON 6、`NOTICE.txt` と `LICENSE`。製品 exe に加えて `createdump.exe` があり、サブディレクトリのファイルは `ja/` の `.resources.dll` 4 件だった。JSON 6 件は `PCMieru`、`pcmi`、`PCMieru.SensorHost` の `.deps.json` と `.runtimeconfig.json`。発行時のサテライト言語指定は `en;ja`。`tools/publish.ps1:228`、`:314`、`:327`、`:347`、`:350`、`:355`、`:376`、`Directory.Build.props:12`、`C:\Users\<USER>\dev\pc-mieru\dist\SHA256.txt:1`。
 
 **設計。** クライアントに次の名前規則を埋め込む。`<stem>` は ASCII の英数字で始まり、残りは英数字・`.`・`_`・`-`。大文字小文字の衝突判定は Windows に合わせ `OrdinalIgnoreCase`。ZIP と manifest の対応では正規名の綴りまで一致させる。
 

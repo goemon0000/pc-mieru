@@ -1,0 +1,57 @@
+# Files that may contain an absolute user-profile path (drive C, the Users folder), checked by tools/check-repo-hygiene.ps1.
+# One line per FILE, never per line of the file:   path | reason
+# The reason is required. A path with a <placeholder> after Users (for example <USER>) is not a match and needs no entry here.
+# An entry whose file no longer has a match is a failure too (so this list only shrinks when a file is cleaned up).
+# The name after Users is checked in EVERY file, listed here or not: it must be a <placeholder>, a variable, or a name on the generic-name list in tools/check-repo-hygiene.ps1
+# (made-up test names such as alice, x, someone, and Windows defaults such as Administrator). A listed file that gets any other name still fails.
+src/PcMieru.Core/Management/FakeManagement.cs | fake data for sample mode (--fakes): a made-up startup entry
+src/PcMieru.Core/Reporting/Redactor.cs | source comment: a made-up example of the string the code handles
+src/PcMieru.Gui/Update/StartGateScreen.cs | source comment: a made-up example of the string the code handles
+tests/PcMieru.Checks.Tests/SystemInfo/BootDurationsTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Checks.Tests/SystemInfo/CrashTimelineTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Checks.Tests/SystemInfo/DefenderTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Checks.Tests/SystemInfo/FailuresTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Checks.Tests/SystemInfo/QueryLaneTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Checks.Tests/SystemInfo/ReliabilityTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Checks.Tests/SystemInfo/StartupTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Checks.Tests/SystemInfo/WheaTimelineTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpAdminGuidanceTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpBootDurationsTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpCheckHistoryTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpCrashTimelineTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpDefenderTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpDisplayProtectionTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpFailuresTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpHardwareDetailsEchoTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpHardwareDetailsTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpHardwareHistoryTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpPartyLifeTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpReliabilityTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpServerTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/McpStartupTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/KnownProcessCatalogTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/RedactionRouteParityTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/RedactorTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/ReportGoldenTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/ReportRedactionClassificationTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/ReportRedactionMarkerTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/ReportRenderTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Cli.Tests/Reporting/SerialLookalikeTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/Hardware/HardwareModuleTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/Hardware/IgclPathTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/Hardware/UsbTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/Management/ProtectionRulesTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/Management/WireManagementTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/Reporting/RedactorWrapperTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/ServicesTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/WireTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Gui.Tests/BuildCodeUiTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Gui.Tests/CheckControllerTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Gui.Tests/ChecksPageTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Gui.Tests/HardwareCopyEchoTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Gui.Tests/HardwareCopyRouteParityTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Gui.Tests/SmokePixelsTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Gui.Tests/StartGateScreenTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Update.Tests/LaunchPipeTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Update.Tests/SwapApplyTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tools/measure.selftest.ps1 | self-test input: a made-up user path for a path-comparison helper

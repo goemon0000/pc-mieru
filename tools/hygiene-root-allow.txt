@@ -1,0 +1,14 @@
+# Files that may sit directly in the repository root (checked by tools/check-repo-hygiene.ps1).
+# One line per file:   name | reason
+# Directories are not listed: only files tracked at the root count.
+# A root file that is not here fails the check; so does an entry whose file is no longer at the root.
+# Never list a file that is named after a command-line argument (a stray output file); delete it instead.
+.editorconfig | editor settings
+.gitattributes | line-ending and binary rules
+.gitignore | ignore rules
+Directory.Build.props | shared MSBuild properties
+Directory.Packages.props | central NuGet package versions
+LICENSE | license text
+NOTICE.txt | third-party notices that ship with the app
+PcMieru.slnx | the solution
+global.json | pins the .NET SDK
