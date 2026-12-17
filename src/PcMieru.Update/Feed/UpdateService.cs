@@ -126,6 +126,9 @@ public sealed class UpdateServiceOptions
     /// <summary>What says how much room the volume has. Null: the real one.</summary>
     public IDiskSpace? DiskSpace { get; init; }
 
+    /// <summary>Test seam: wraps the stream of the downloaded zip that the stage reads (a read that fails part-way). Null in the product.</summary>
+    internal Func<Stream, Stream>? ZipStreamWrapper { get; init; }
+
     /// <summary>
     /// How long a MANUAL check waits for check.lock when another check holds it (the one that Off just cancelled has not let go yet, or another window is just
     /// finishing). A scheduled tick never waits: it gives way at once. Zero: do not wait.
@@ -185,7 +188,12 @@ public sealed partial class UpdateService : IUpdateService
         using (held)
         {
             var now = _options.Clock.GetUtcNow();
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                // The file may be good and only held at this moment: a fresh state written over it would lose the record, and a check without a record to write is a check that cannot stop itself looping.
+                return UpdateCheck.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be read", fetched: false);
+            }
+
             if (UpdateSchedule.InBackoff(state, now))
             {
                 return UpdateCheck.Wait(state.BackoffUntilUtc!.Value, fetched: false);
@@ -390,7 +398,10 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return UpdateStageResult.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be read");
+            }
 
             if (IsBlocked(release.Version))
             {
@@ -431,16 +442,27 @@ public sealed partial class UpdateService : IUpdateService
                 return UpdateStageResult.Refuse(before, "refused by an earlier stage of this release");
             }
 
-            // Old stage folders go before a new one is made (and a stage that is not wanted any more with them).
+            // Old stage folders go before a new one is made (and a stage that is not wanted any more with them). state.json stops naming the old stage FIRST and on disk: a stage that then ends with an
+            // exception that nobody catches here (the inspector, a disk, anything unexpected) must not leave state.json pointing at a folder that is gone, which the status would report as "prepared".
+            // If the record cannot be written, nothing is cleared: the record and the folder still agree.
+            if (state.Staged is not null)
+            {
+                state.Staged = null;
+                if (!_store.TryWrite(state))
+                {
+                    return UpdateStageResult.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be written");
+                }
+            }
+
             StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
-            state.Staged = null;
 
             using var transport = _options.TransportFactory?.Invoke() ?? new UpdateHttp(_options.Running.ToString(), clock: _options.Clock);
             var stager = new UpdateStager(
                 transport,
                 _options.SignatureInspector ?? new WindowsSignatureInspector(),
                 Limits.Default,
-                _options.DiskSpace ?? SystemDiskSpace.Instance);
+                _options.DiskSpace ?? SystemDiskSpace.Instance,
+                _options.ZipStreamWrapper);
 
             StageRun run;
             try
@@ -500,7 +522,11 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return; // the file is there and cannot be read now: nothing is written and no stage is cleared (the stage it names may be a good one); the next start tidies
+            }
+
             var changed = false;
             if (AppVersion.TryParse(state.LatestVersion, out var candidate) && candidate <= installed)
             {
@@ -538,7 +564,11 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return; // not marked: the person is shown the result once more, and nothing else in the file is lost
+            }
+
             if (state.ShownResultTx != tx)
             {
                 state.ShownResultTx = tx;
@@ -557,7 +587,10 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            DiscardStage(_store.Read());
+            if (_store.TryRead(out var state) != StateRead.Unavailable)
+            {
+                DiscardStage(state);
+            }
         }
     }
 
@@ -573,7 +606,11 @@ public sealed partial class UpdateService : IUpdateService
 
             using (held)
             {
-                var state = _store.Read();
+                if (_store.TryRead(out var state) == StateRead.Unavailable)
+                {
+                    return; // a sentence that cannot be kept is only not shown
+                }
+
                 var next = reason is null ? null : new UserUpdateRefusal(reason, version, _options.Clock.GetUtcNow());
                 if (state.LastUserUpdateRefusal is null && next is null)
                 {

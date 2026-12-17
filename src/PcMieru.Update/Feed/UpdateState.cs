@@ -90,6 +90,22 @@ public sealed class UpdateState
 [JsonSerializable(typeof(UserUpdateRefusal))]
 internal sealed partial class UpdateStateJson : JsonSerializerContext;
 
+/// <summary>What <see cref="UpdateStateStore.TryRead"/> found.</summary>
+internal enum StateRead
+{
+    /// <summary>The file was read.</summary>
+    Ok,
+
+    /// <summary>There is no file (a first run).</summary>
+    Missing,
+
+    /// <summary>There is a file that is not a state (damaged, cut off, too big): it starts again.</summary>
+    Corrupt,
+
+    /// <summary>There is a file that could not be opened or read now (another program holds it, no rights, an I/O error): nothing may be written over it.</summary>
+    Unavailable,
+}
+
 /// <summary>How <see cref="UpdateStateStore.TryLock"/> ended.</summary>
 public enum LockOutcome
 {
@@ -126,26 +142,54 @@ public sealed class UpdateStateStore
 
     public string LockPath => Path.Combine(_folder, LockFileName);
 
-    /// <summary>The saved state; a fresh one when there is none or it cannot be read (a broken file must not stop the app).</summary>
+    /// <summary>
+    /// The saved state; a fresh one when there is none or it cannot be read (a broken file must not stop the app). For a reader that only LOOKS (the status). Whoever reads the state to change it
+    /// and write it back uses <see cref="TryRead"/>: a fresh state that is written over a file that merely could not be opened at this moment loses what the file held.
+    /// </summary>
     public UpdateState Read()
     {
+        TryRead(out var state);
+        return state;
+    }
+
+    /// <summary>
+    /// Reads the state and says what it found. <paramref name="state"/> is the saved state only for <see cref="StateRead.Ok"/>; for every other outcome it is a fresh one.
+    /// <see cref="StateRead.Missing"/> (no file: a first run) and <see cref="StateRead.Corrupt"/> (the bytes are not a state: damaged, cut off, too big) are states that start again and are written over;
+    /// <see cref="StateRead.Unavailable"/> (the file is there but cannot be opened now: another program holds it, no rights) is NOT: the file may be good, so the caller writes nothing and tidies nothing
+    /// (a fresh state written over it would lose the hand-off attempts, the refusals and the stage that it names) and tries again at the next call.
+    /// </summary>
+    internal StateRead TryRead(out UpdateState state)
+    {
+        state = new UpdateState();
         try
         {
-            var info = new FileInfo(StatePath);
-            if (!info.Exists || info.Length > MaxStateBytes)
+            using var stream = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length > MaxStateBytes)
             {
-                return new UpdateState();
+                return StateRead.Corrupt;
             }
 
-            using var stream = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return JsonSerializer.Deserialize(stream, UpdateStateJson.Default.UpdateState) ?? new UpdateState();
+            if (JsonSerializer.Deserialize(stream, UpdateStateJson.Default.UpdateState) is not { } read)
+            {
+                return StateRead.Corrupt;
+            }
+
+            state = read;
+            return StateRead.Ok;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            // A state file that cannot be read (damaged, cut off, locked at this moment) reads as a fresh one: the app must run without it. The price is small and
-            // known: the last-check time and the remembered candidate are lost, so the next tick asks once more (one check, three small requests at most) and
-            // writes a good file again. It is one check, never a loop: the write before the request sets the time.
-            return new UpdateState();
+            return StateRead.Missing;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            // A damaged or cut-off file reads as a fresh one: the app must run without it. The price is small and known: the last-check time and the remembered candidate are lost, so the next tick
+            // asks once more (one check, three small requests at most) and writes a good file again. It is one check, never a loop: the write before the request sets the time.
+            return StateRead.Corrupt;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return StateRead.Unavailable;
         }
     }
 

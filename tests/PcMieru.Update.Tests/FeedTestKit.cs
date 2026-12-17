@@ -327,6 +327,9 @@ internal sealed class FeedRig : IDisposable
 
     public ISignatureInspector? Inspector { get; set; }
 
+    /// <summary>Wraps the stream of the downloaded zip that the stage reads (a read that fails part-way); null: the file itself.</summary>
+    public Func<Stream, Stream>? ZipWrapper { get; set; }
+
     public IDiskSpace? Disk { get; set; }
 
     /// <summary>How many transports (HTTP clients) the service made.</summary>
@@ -345,6 +348,7 @@ internal sealed class FeedRig : IDisposable
         InstallFolder = InstallFolder,
         PlacementOf = PlacementOf,
         SignatureInspector = Inspector,
+        ZipStreamWrapper = ZipWrapper,
         DiskSpace = Disk,
         TransportFactory = () =>
         {

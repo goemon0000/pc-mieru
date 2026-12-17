@@ -61,7 +61,7 @@ internal static class ZipDirectory
     /// <summary>
     /// Reads the central directory. <paramref name="maxEntries"/> bounds the entry count before anything is allocated.
     /// <paramref name="bodyLength"/> is where the central directory starts: the local headers and the data are below it.
-    /// On failure the fault is <see cref="BundleFault.NotZip"/>, <see cref="BundleFault.ZipAmbiguous"/>, <see cref="BundleFault.Zip64"/> or <see cref="BundleFault.TooManyFiles"/>.
+    /// On failure the fault is <see cref="BundleFault.NotZip"/>, <see cref="BundleFault.ReadFailed"/> (the read itself failed), <see cref="BundleFault.ZipAmbiguous"/>, <see cref="BundleFault.Zip64"/> or <see cref="BundleFault.TooManyFiles"/>.
     /// </summary>
     public static bool TryRead(Stream zip, int maxEntries, out List<ZipCentralEntry> entries, out long bodyLength, out BundleFault fault, out string detail)
     {
@@ -75,7 +75,7 @@ internal static class ZipDirectory
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
-            fault = BundleFault.NotZip;
+            fault = FaultOf(ex);
             detail = "the zip could not be read: " + ex.Message;
             return false;
         }
@@ -97,7 +97,7 @@ internal static class ZipDirectory
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
-            fault = BundleFault.NotZip;
+            fault = FaultOf(ex);
             detail = "the zip could not be read: " + ex.Message;
             return false;
         }
@@ -105,6 +105,13 @@ internal static class ZipDirectory
 
     private static bool IsReadFailure(Exception ex) =>
         ex is IOException or EndOfStreamException or ArgumentException or NotSupportedException or ObjectDisposedException or UnauthorizedAccessException;
+
+    /// <summary>
+    /// What a failed read says. A file that ENDS too early (EndOfStreamException, which is an IOException too: it is asked first) or whose bytes make no sense is not a zip: <see cref="BundleFault.NotZip"/>.
+    /// A read that FAILS (the disk, a share that goes away, a file another program holds) says nothing about the zip: <see cref="BundleFault.ReadFailed"/>, which the stage does not remember against the release.
+    /// </summary>
+    internal static BundleFault FaultOf(Exception ex) =>
+        ex is not EndOfStreamException && ex is IOException or UnauthorizedAccessException ? BundleFault.ReadFailed : BundleFault.NotZip;
 
     private static bool ReadLocalHeaders(Stream zip, IReadOnlyList<ZipCentralEntry> entries, long bodyLength, long[] dataStarts, out BundleFault fault, out string detail)
     {
