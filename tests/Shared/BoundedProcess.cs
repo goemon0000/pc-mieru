@@ -29,6 +29,12 @@ internal static class BoundedProcess
         info.RedirectStandardOutput = true;
         info.RedirectStandardError = true;
         var bound = limit ?? DefaultLimit;
+        if (string.Equals(Path.GetFileName(info.FileName), "powershell.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // Windows PowerShell started from PowerShell 7 (the CI steps run under pwsh) inherits its PSModulePath, finds the PowerShell 7 copies of the built-in modules and does not load them
+            // ("Get-FileHash is not recognized"). Without the variable it builds its own default path, as it does when started from a console.
+            info.Environment.Remove("PSModulePath");
+        }
 
         using var process = Process.Start(info) ?? throw new InvalidOperationException($"'{info.FileName}' did not start");
         var output = new Output(process);

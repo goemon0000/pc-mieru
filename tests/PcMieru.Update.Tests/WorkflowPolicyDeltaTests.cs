@@ -435,7 +435,7 @@ public partial class WorkflowPolicyTests
 
         // The assertions that make the delta REQUIRED: delta=yes, the four files, at least 10 and fewer than all, at most half of the full zip.
         var asserts = CodeOf(StepById(yaml, "deltaasserts"));
-        foreach (var required in new[] { "PCMieru.Swap.exe", "PCMieru.exe", "PCMieru.Update.dll", "PCMieru.bundle.json" })
+        foreach (var required in new[] { "PCMieru.Swap.exe", "PCMieru.exe", "PcMieru.Update.dll", "PCMieru.bundle.json" })
         {
             Assert.Contains($"'{required}'", asserts, StringComparison.Ordinal);
         }
