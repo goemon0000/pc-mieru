@@ -178,6 +178,24 @@ public sealed class StageDeltaStateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_release_without_a_delta_clears_an_old_detail_line()
+    {
+        using var rig = new StageRig();
+        rig.Feed.DeltaEnabled = true;
+        var (_, check) = await rig.Found();
+        var before = rig.Feed.State();
+        before.LastDeltaSkip = "Internal";
+        before.LastDeltaSkipDetail = "an old line";
+        Assert.True(rig.Feed.Store.TryWrite(before));
+
+        var result = await rig.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        Assert.Equal("None", rig.Feed.State().LastDeltaSkip);
+        Assert.Null(rig.Feed.State().LastDeltaSkipDetail);
+    }
+
+    [Fact]
     public async Task A_delta_that_is_remembered_as_bad_is_not_asked_for_and_the_full_zip_is_the_stage()
     {
         using var r = new DeltaRig();
