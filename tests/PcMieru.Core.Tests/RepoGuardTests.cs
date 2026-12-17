@@ -394,7 +394,6 @@ public class RepoGuardTests
         ["tests/PcMieru.Gui.Tests/CpuLiveDeadlineTests.cs"] = 5,
         ["tests/PcMieru.Gui.Tests/CpuLiveNativeCallFixtures.cs"] = 14,
         ["tests/PcMieru.Gui.Tests/DataAndPagesTests.cs"] = 2,
-        ["tests/PcMieru.Gui.Tests/ProcessIconCacheTests.cs"] = 1,
         ["tests/PcMieru.Gui.Tests/UpdateReviewFixTests.cs"] = 2,
         ["tests/PcMieru.Party.Core.Tests/Import/ImportEngineFreshAndLockTests.cs"] = 3,
         ["tests/PcMieru.Party.Core.Tests/Import/StateImportHoldTests.cs"] = 1,

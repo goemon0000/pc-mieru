@@ -24,93 +24,125 @@ public class ProcessIconCacheTests
         }
     }
 
-    private static Task Loaded(ProcessIconCache cache)
+    /// <summary>A window with a handle: the answers are handed to its UI thread (the thread of the test, which pumps).</summary>
+    private static Control Window()
     {
-        var source = new TaskCompletionSource();
-        cache.Loaded += () => source.TrySetResult();
-        return source.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var owner = new Control();
+        _ = owner.Handle;
+        return owner;
     }
 
-    [Fact]
-    public async Task An_icon_is_fetched_once_off_the_calling_thread_and_announced()
+    /// <summary>Counts what <see cref="ProcessIconCache.Loaded"/> says and returns whether it has fired; the handler remembers the threads it ran on.</summary>
+    private static Func<bool> Loaded(ProcessIconCache cache, List<int>? threads = null)
     {
-        var png = Png();
-        var source = new StubIcons(_ => Value.Ok(png, "stub"));
-        using var owner = new Control();
-        using var cache = new ProcessIconCache(source, owner);
-        var loaded = Loaded(cache);
-
-        Assert.Null(cache.TryGet(@"C:\app\a.exe")); // first call: not there yet, never blocks
-        await loaded;
-
-        var icon = cache.TryGet(@"C:\app\a.exe");
-        Assert.NotNull(icon);
-        Assert.Same(icon, cache.TryGet(@"C:\APP\A.EXE")); // the same file by another spelling is the same entry
-        Assert.Equal(1, source.Calls);
-    }
-
-    [Fact]
-    public async Task A_file_without_an_icon_is_remembered_and_not_asked_again()
-    {
-        var source = new StubIcons(_ => Value.Unsupported<byte[]>("stub", "no icon"));
-        using var owner = new Control();
-        using var cache = new ProcessIconCache(source, owner);
-        var loaded = Loaded(cache);
-
-        Assert.Null(cache.TryGet(@"C:\app\none.exe"));
-        await loaded;
-        for (var i = 0; i < 5; i++)
+        var fired = 0;
+        cache.Loaded += () =>
         {
+            if (threads is not null)
+            {
+                lock (threads)
+                {
+                    threads.Add(Environment.CurrentManagedThreadId);
+                }
+            }
+
+            Interlocked.Increment(ref fired);
+        };
+        return () => Volatile.Read(ref fired) > 0;
+    }
+
+    [Fact]
+    public void An_icon_is_fetched_once_off_the_calling_thread_and_announced()
+    {
+        Ui.Run(_ =>
+        {
+            var png = Png();
+            var source = new StubIcons(_ => Value.Ok(png, "stub"));
+            using var owner = Window();
+            using var cache = new ProcessIconCache(source, owner);
+            var loaded = Loaded(cache);
+
+            Assert.Null(cache.TryGet(@"C:\app\a.exe")); // first call: not there yet, never blocks
+            Assert.True(Ui.PumpUntil(loaded), "the icon was never announced");
+
+            var icon = cache.TryGet(@"C:\app\a.exe");
+            Assert.NotNull(icon);
+            Assert.Same(icon, cache.TryGet(@"C:\APP\A.EXE")); // the same file by another spelling is the same entry
+            Assert.Equal(1, source.Calls);
+        });
+    }
+
+    [Fact]
+    public void A_file_without_an_icon_is_remembered_and_not_asked_again()
+    {
+        Ui.Run(_ =>
+        {
+            var source = new StubIcons(_ => Value.Unsupported<byte[]>("stub", "no icon"));
+            using var owner = Window();
+            using var cache = new ProcessIconCache(source, owner);
+            var loaded = Loaded(cache);
+
             Assert.Null(cache.TryGet(@"C:\app\none.exe"));
-        }
+            Assert.True(Ui.PumpUntil(loaded), "the answer was never announced");
+            for (var i = 0; i < 5; i++)
+            {
+                Assert.Null(cache.TryGet(@"C:\app\none.exe"));
+            }
 
-        Assert.Equal(1, source.Calls);
-        Assert.Equal(1, cache.Count);
+            Assert.Equal(1, source.Calls);
+            Assert.Equal(1, cache.Count);
+        });
     }
 
     [Fact]
-    public async Task A_transient_failure_is_asked_again_only_after_the_interval()
+    public void A_transient_failure_is_asked_again_only_after_the_interval()
     {
-        var now = 1_000L;
-        var fail = true;
-        var png = Png();
-        var source = new StubIcons(_ => fail ? Value.Missing<byte[]>(ValueStatus.Timeout, "stub", "slow") : Value.Ok(png, "stub"));
-        using var owner = new Control();
-        using var cache = new ProcessIconCache(source, owner, () => Interlocked.Read(ref now));
+        Ui.Run(_ =>
+        {
+            var now = 1_000L;
+            var fail = true;
+            var png = Png();
+            var source = new StubIcons(_ => fail ? Value.Missing<byte[]>(ValueStatus.Timeout, "stub", "slow") : Value.Ok(png, "stub"));
+            using var owner = Window();
+            using var cache = new ProcessIconCache(source, owner, () => Interlocked.Read(ref now));
 
-        var first = Loaded(cache);
-        Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
-        await first;
-        Assert.Equal(1, source.Calls);
+            var first = Loaded(cache);
+            Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
+            Assert.True(Ui.PumpUntil(first), "the failure was never announced");
+            Assert.Equal(1, source.Calls);
 
-        // Repaints right after the failure do not hammer the source.
-        Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
-        Interlocked.Add(ref now, 10_000);
-        Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
-        Assert.Equal(1, source.Calls);
+            // Repaints right after the failure do not hammer the source.
+            Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
+            Interlocked.Add(ref now, 10_000);
+            Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
+            Assert.Equal(1, source.Calls);
 
-        // After the interval it asks again, and this time it works.
-        fail = false;
-        Interlocked.Add(ref now, 40_000);
-        var second = Loaded(cache);
-        Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
-        await second;
-        Assert.Equal(2, source.Calls);
-        Assert.NotNull(cache.TryGet(@"C:\app\slow.exe"));
+            // After the interval it asks again, and this time it works.
+            fail = false;
+            Interlocked.Add(ref now, 40_000);
+            var second = Loaded(cache);
+            Assert.Null(cache.TryGet(@"C:\app\slow.exe"));
+            Assert.True(Ui.PumpUntil(second), "the second answer was never announced");
+            Assert.Equal(2, source.Calls);
+            Assert.NotNull(cache.TryGet(@"C:\app\slow.exe"));
+        });
     }
 
     [Fact]
-    public async Task Bytes_that_are_not_an_image_count_as_no_icon()
+    public void Bytes_that_are_not_an_image_count_as_no_icon()
     {
-        var source = new StubIcons(_ => Value.Ok(new byte[] { 1, 2, 3, 4 }, "stub"));
-        using var owner = new Control();
-        using var cache = new ProcessIconCache(source, owner);
-        var loaded = Loaded(cache);
+        Ui.Run(_ =>
+        {
+            var source = new StubIcons(_ => Value.Ok(new byte[] { 1, 2, 3, 4 }, "stub"));
+            using var owner = Window();
+            using var cache = new ProcessIconCache(source, owner);
+            var loaded = Loaded(cache);
 
-        Assert.Null(cache.TryGet(@"C:\app\bad.exe"));
-        await loaded;
-        Assert.Null(cache.TryGet(@"C:\app\bad.exe"));
-        Assert.Equal(1, source.Calls);
+            Assert.Null(cache.TryGet(@"C:\app\bad.exe"));
+            Assert.True(Ui.PumpUntil(loaded), "the answer was never announced");
+            Assert.Null(cache.TryGet(@"C:\app\bad.exe"));
+            Assert.Equal(1, source.Calls);
+        });
     }
 
     [Fact]
@@ -124,22 +156,63 @@ public class ProcessIconCacheTests
     }
 
     [Fact]
-    public async Task Dispose_frees_the_images_and_later_answers_are_dropped()
+    public void Dispose_frees_the_images_and_later_answers_are_dropped()
     {
-        var png = Png();
-        var source = new StubIcons(_ => Value.Ok(png, "stub"));
-        using var owner = new Control();
-        var cache = new ProcessIconCache(source, owner);
-        var loaded = Loaded(cache);
-        Assert.Null(cache.TryGet(@"C:\app\a.exe"));
-        await loaded;
-        var icon = cache.TryGet(@"C:\app\a.exe");
-        Assert.NotNull(icon);
+        Ui.Run(_ =>
+        {
+            var png = Png();
+            var source = new StubIcons(_ => Value.Ok(png, "stub"));
+            using var owner = Window();
+            var cache = new ProcessIconCache(source, owner);
+            var loaded = Loaded(cache);
+            Assert.Null(cache.TryGet(@"C:\app\a.exe"));
+            Assert.True(Ui.PumpUntil(loaded), "the icon was never announced");
+            var icon = cache.TryGet(@"C:\app\a.exe");
+            Assert.NotNull(icon);
 
-        cache.Dispose();
+            cache.Dispose();
 
-        Assert.Equal(0, cache.Count);
-        Assert.Null(cache.TryGet(@"C:\app\a.exe")); // disposed: nothing is looked up any more
-        Assert.Throws<ArgumentException>(() => icon!.Width.ToString()); // GDI+ says the image is gone
+            Assert.Equal(0, cache.Count);
+            Assert.Null(cache.TryGet(@"C:\app\a.exe")); // disposed: nothing is looked up any more
+            Assert.Throws<ArgumentException>(() => icon!.Width.ToString()); // GDI+ says the image is gone
+        });
+    }
+
+    [Fact]
+    public void An_answer_that_arrives_while_the_owner_has_no_handle_is_dropped_off_the_UI_thread_and_a_later_ask_works()
+    {
+        Ui.Run(_ =>
+        {
+            var png = Png();
+            using var answerNow = new ManualResetEventSlim(false);
+            var source = new StubIcons(_ =>
+            {
+                answerNow.Wait(TimeSpan.FromSeconds(30)); // short-wait-ok: only a hang guard, the test releases it
+                return Value.Ok(png, "stub");
+            });
+            using var owner = new Control();   // no handle yet
+            using var cache = new ProcessIconCache(source, owner);
+            var threads = new List<int>();
+            var loaded = Loaded(cache, threads);
+
+            Assert.Null(cache.TryGet(@"C:\app\a.exe"));
+            answerNow.Set();
+            // Without a handle nothing may be applied: not on the pool thread that has the answer, and nowhere else either.
+            Assert.False(Ui.PumpUntil(() => loaded() || cache.Count > 0, 500), "the answer was applied although the owner had no handle");
+
+            // The window gets its handle: the same path is asked for again (the dropped answer did not leave it pending) and now arrives on this thread.
+            GC.KeepAlive(owner.Handle);
+            Assert.True(Ui.PumpUntil(() =>
+            {
+                GC.KeepAlive(cache.TryGet(@"C:\app\a.exe"));
+                return loaded();
+            }), "a later ask was never answered");
+            lock (threads)
+            {
+                Assert.All(threads, id => Assert.Equal(Environment.CurrentManagedThreadId, id));
+            }
+
+            Assert.NotNull(cache.TryGet(@"C:\app\a.exe"));
+        });
     }
 }

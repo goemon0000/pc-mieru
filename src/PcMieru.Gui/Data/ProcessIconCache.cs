@@ -52,7 +52,13 @@ internal sealed class ProcessIconCache : IDisposable
             }
         }
 
-        if (_pending.Add(path))
+        bool added;
+        lock (_pending)
+        {
+            added = _pending.Add(path);
+        }
+
+        if (added)
         {
             _ = Fetch(path);
         }
@@ -108,7 +114,11 @@ internal sealed class ProcessIconCache : IDisposable
 
         void Done()
         {
-            _pending.Remove(path);
+            lock (_pending)
+            {
+                _pending.Remove(path);
+            }
+
             if (_disposed || _owner.IsDisposed || _owner.Disposing)
             {
                 image?.Dispose();
@@ -125,27 +135,26 @@ internal sealed class ProcessIconCache : IDisposable
             Loaded?.Invoke();
         }
 
-        // Answers come back on the owner's UI thread. Without a window yet (a test), they are applied where they arrive.
-        if (_owner.IsDisposed)
+        // Answers come back on the owner's UI thread. Without a window handle there is no UI thread to hand them to: applying them here would change the caches and fire Loaded off the UI thread, so the answer is
+        // dropped (the path is only taken off the pending set, under its lock, so a later TryGet asks again once the window exists).
+        if (_owner.IsDisposed || !_owner.IsHandleCreated)
         {
             image?.Dispose();
+            lock (_pending)
+            {
+                _pending.Remove(path);
+            }
+
             return;
         }
 
-        if (_owner.IsHandleCreated)
+        try
         {
-            try
-            {
-                _owner.BeginInvoke(Done);
-            }
-            catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
-            {
-                image?.Dispose();
-            }
+            _owner.BeginInvoke(Done);
         }
-        else
+        catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
         {
-            Done();
+            image?.Dispose();
         }
     }
 }
