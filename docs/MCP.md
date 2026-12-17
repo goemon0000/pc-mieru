@@ -15,7 +15,7 @@ English: a read-only MCP server over stdio. It answers questions about this PC a
 
 | 守り | 中身 |
 |---|---|
-| 呼べる範囲 | MCP のコードが受け取るのは `IReadOnlyInsights`（読むだけの窓口）、`IReadOnlyCheckHistory`（保存済みの確認結果を読むだけの窓口。保存・退避・削除ができる `CheckHistoryStore` は、この型を実装しないので渡せない）、`IReadOnlyPartyView`（パーツぐらしの保存を読むだけの窓口。`PartyState`・`PartySaveWriter`・取り込みの型は、この型を実装しないので渡せない）、`IRedactor`（伏せ字）の 4 つだけ。プロセス操作・サービス・Helper（管理者権限の小さな実行体）への参照を持たない |
+| 呼べる範囲 | MCP のコードが受け取るのは `IReadOnlyInsights`（読むだけの窓口）、`IReadOnlyCheckHistory`（保存済みの確認結果を読むだけの窓口。保存・退避・削除ができる `CheckHistoryStore` は、この型を実装しないので渡せない）、`IReadOnlyPartyView`（パーツぐらしの保存を読むだけの窓口。`PartyState`・`PartySaveWriter`・取り込みの型は、この型を実装しないので渡せない）、`IReadOnlyHardwareDetails`・`IReadOnlyDisplayProtection`・`IReadOnlyHardwareHistory`・`IReadOnlyWindowsCrashTimeline`・`IReadOnlyWindowsReliability`・`IReadOnlyWindowsFailures`・`IReadOnlyWindowsBootDurations`・`IReadOnlyWindowsStartup`・`IReadOnlyWindowsDefender`（どれも読むだけの窓口）、`IRedactor`（伏せ字）の 13 個だけ（`McpServer` の公開コンストラクタの引数のうち、版の文字列を除いたもの。読むだけの窓口 12 個と伏せ字 1 個）。プロセス操作・サービス・Helper（管理者権限の小さな実行体）への参照を持たない |
 | 試験で固定 | `McpBoundaryTests` が、コンストラクタの引数・公開メンバ・ソース中の禁止語（`IProcessControl`・`IHelperClient`・`ITaskLauncher`・`PartyState`・`PartySaveWriter` など）を毎回調べる |
 | 注釈 | 全ツールに `readOnlyHint: true`・`destructiveHint: false`・`openWorldHint: false` を付ける（これは目印で、守りの本体は上の 2 つ） |
 | UAC | 読み取りの途中で UAC を出しません。権限が足りない値（例: 一部のドライブの健康状態）は `status: "denied"` のまま返します |
@@ -163,7 +163,9 @@ PC の確認（システム・CPU・メモリ・ストレージ・GPU）が保�
 | 1 回の結果の大きさ | 1,000,000 文字まで。超えたら `isError`（`top`・`limit`・`filter` などで減らす）を返す |
 | バッチ | 1〜16 件。空・17 件以上は `-32600` |
 | 1 回の呼び出し | 45 秒で打ち切り、`isError`（時間切れ）を返す |
-| 同時に走る観測 | 1 つ。観測を伴うツール（`get_system_summary`・`list_processes`・`get_process`・`diagnose`・`get_report`・`get_hardware_details`・`get_display_protection`・`get_hardware_history`）を重ねて呼ぶと、後の呼び出しは「別の観測が走っています」という `isError` を返す。観測を伴わない `get_hardware`・`get_storage_health`・`get_check_history`・`get_parts_life` は止まらない |
+| 同時に走る観測 | 1 つ。観測を伴うツール（`get_system_summary`・`list_processes`・`get_process`・`diagnose`・`get_report`・`get_hardware_details`・`get_display_protection`・`get_hardware_history`、Windows の記録を読む `get_windows_crash_timeline`・`get_windows_reliability`・`get_windows_failures`・`get_windows_boot_durations`・`get_windows_startup`・`get_windows_defender`）を重ねて呼ぶと、後の呼び出しは「別の観測が走っています」という `isError` を返す。観測を伴わない `get_hardware`・`get_storage_health`・`get_check_history`・`get_parts_life`・`get_windows_admin_guidance` は止まらない |
+| ツールごとの時間 | 上の 45 秒とは別に、次のツールは自分の上限で打ち切り、時間切れの `isError` を返す。`get_hardware_details` 8 秒・`get_display_protection` 8 秒・`get_windows_boot_durations` 6 秒・`get_windows_admin_guidance` 1 秒・`get_windows_crash_timeline`／`get_windows_reliability`／`get_windows_failures`／`get_windows_startup`／`get_windows_defender` 9 秒。この 9 つのツール（`get_hardware_details`・`get_display_protection` と、`get_windows_` で始まる 7 つ）の結果とエラー文は、サーバを `--no-redact` で起動しても必ず伏せ字を通す。応答の包みが 256 KB を超えるときも `isError` |
+| `get_hardware` を 1 つの category で呼んだとき | 伏せ字が入っている間は、ほかの category の部品のシリアルも読み、答えの中に写しが残らないようにする。その読み取りは最長 8 秒（`SerialReadLimit`）待つ。読めない category があると、答えの文字列の値をすべて伏せ字にし、答えの `redactionNote` に、読めなかった category の名前と「もう一度呼ぶ」旨を英語の 1 文で入れる（数値・真偽値・キー・形は残る）。`category: all` と `--no-redact` では追加の読み取りをしない |
 | キャンセル | `notifications/cancelled`（`requestId`）で、走っている呼び出しを止める。止めた呼び出しには返事を返さない。キャンセルが呼び出しの直後の行でも取りこぼさない |
 | 終了 | クライアントが stdin を閉じると、走っている呼び出しの返事を書いてから終わる |
 | プロトコルの版 | `2025-06-18`・`2025-03-26`・`2024-11-05`。相手が挙げた版が対応表にあればそれを、無ければ `2025-06-18` を返す。`title`・`annotations`・`structuredContent` はそれを定義した版にだけ付ける |

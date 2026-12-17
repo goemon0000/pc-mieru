@@ -5,3 +5,6 @@ out/
 *.user
 .vs/
 TestResults/
+
+# a GUI --smoke run whose output file was left out writes to a file named after the next argument (e.g. --fakes); it holds this PC's paths
+/--fakes
