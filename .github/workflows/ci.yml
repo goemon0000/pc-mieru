@@ -285,6 +285,8 @@ jobs:
           }
 
           Write-Host "proof passed for the bases $($bases -join ', ')"
+          # The last native command was a negative control that is meant to fail: its exit code must not become the exit code of the step.
+          $global:LASTEXITCODE = 0
 
       # The composed folder is started the way an update starts the new version, as the shipped zip is above (its trx is composed-zip.trx).
       - name: Start the composed folder as an update does

@@ -452,6 +452,18 @@ public partial class WorkflowPolicyTests
         Assert.Equal(order.OrderBy(i => i).ToArray(), order);
     }
 
+    [Theory]
+    [InlineData("ci.yml")]
+    [InlineData("release.yml")]
+    public void The_proof_step_clears_the_exit_code_of_its_failing_negative_controls_as_its_last_line(string workflow)
+    {
+        // The proof runs a native command that is meant to fail (the negative controls). pwsh gives a step the exit code of the last native command, so a proof that passed ended red on the first CI run.
+        var code = CodeOf(StepById(Read(".github", "workflows", workflow), "proof")).TrimEnd();
+        var last = code.Split((char)10)[^1].Trim();
+        Assert.Equal("$global:LASTEXITCODE = 0", last);
+        Assert.True(code.LastIndexOf("proof passed for the bases", StringComparison.Ordinal) < code.LastIndexOf("$global:LASTEXITCODE = 0", StringComparison.Ordinal), "the reset comes after the last native command");
+    }
+
     [Fact]
     public void Ci_job_limit_covers_the_delta_steps_on_top_of_the_45_minutes_it_had()
     {
