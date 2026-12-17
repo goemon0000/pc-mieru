@@ -159,14 +159,14 @@ public class ServicesTests
     [Fact]
     public void Redactor_hides_user_pc_and_profile_in_text_and_blanks_sensitive_keys()
     {
-        var redactor = new SimpleRedactor(new RedactionContext("tatsuki", "DESKTOP-ABC", @"C:\Users\tatsuki"), enabled: true);
-        Assert.Equal(@"%USERPROFILE%\Documents", redactor.RedactText(@"C:\Users\tatsuki\Documents"));
+        var redactor = new SimpleRedactor(new RedactionContext("foobaro", "DESKTOP-ABC", @"C:\Users\foobaro"), enabled: true);
+        Assert.Equal(@"%USERPROFILE%\Documents", redactor.RedactText(@"C:\Users\foobaro\Documents"));
         Assert.Equal(@"\\<host>\share", redactor.RedactText(@"\\nas01\share"));
-        Assert.Equal("owner <user> on <host>", redactor.RedactText("owner tatsuki on desktop-abc"));
+        Assert.Equal("owner <user> on <host>", redactor.RedactText("owner foobaro on desktop-abc"));
         Assert.Equal("<mac>", redactor.RedactText("00-1A-2B-3C-4D-5E"));
 
         var node = JsonNode.Parse("""
-            {"name":"app.exe","commandLine":"app.exe --token abc","nested":{"macAddress":{"value":"00-1A-2B-3C-4D-5E","status":"ok","source":"x"}},"list":["C:\\Users\\tatsuki\\x"]}
+            {"name":"app.exe","commandLine":"app.exe --token abc","nested":{"macAddress":{"value":"00-1A-2B-3C-4D-5E","status":"ok","source":"x"}},"list":["C:\\Users\\foobaro\\x"]}
             """);
         redactor.RedactJson(node);
         Assert.Equal("app.exe", node!["name"]!.GetValue<string>());
@@ -178,8 +178,8 @@ public class ServicesTests
     [Fact]
     public void Disabled_redactor_leaves_everything_alone()
     {
-        var redactor = new SimpleRedactor(new RedactionContext("tatsuki", "PC", @"C:\Users\tatsuki"), enabled: false);
-        Assert.Equal(@"C:\Users\tatsuki", redactor.RedactText(@"C:\Users\tatsuki"));
+        var redactor = new SimpleRedactor(new RedactionContext("foobaro", "PC", @"C:\Users\foobaro"), enabled: false);
+        Assert.Equal(@"C:\Users\foobaro", redactor.RedactText(@"C:\Users\foobaro"));
     }
 
     [Fact]

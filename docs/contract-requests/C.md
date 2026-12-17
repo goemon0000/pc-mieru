@@ -113,12 +113,12 @@ A reflection test (`HardwareRedactionTests`) fails when someone adds a hardware 
 uuid / guid / ip / dns / hostname / address / owner and the redactor does not blank that key, and a second one pushes sentinels through a
 whole `HardwareInfo` JSON and `SimpleRedactor.RedactJson`.
 
-Request: a volume label is free text the owner typed ("Tatsuki's backup") and `label` is too generic a key to add to the
+Request: a volume label is free text the owner typed ("Foobaro's backup") and `label` is too generic a key to add to the
 global list. Either blank `label` only under `volumes` (a sensitivity flag on the value would be cleaner: for example
 `Value<T>` gets no change, but `SimpleRedactor` takes a set of "path suffixes" such as `volumes[].label`), or accept that only the
 text-level user / host name replacement applies to it. I did not change the model.
 
-Other places where personal text may show up and are NOT keyed: the audio endpoint friendly name ("Headphones (Tatsuki's AirPods)")
+Other places where personal text may show up and are NOT keyed: the audio endpoint friendly name ("Headphones (Foobaro's AirPods)")
 and the Bluetooth/USB product string. They are covered only by the text-level user-name replacement, which is the same as for
 process names.
 

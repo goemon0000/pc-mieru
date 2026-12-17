@@ -13,22 +13,27 @@ web-autoai.com が配布する（GitHub Releases・サイトに紹介ページ�
 - Windows 10 22H2 / Windows 11、x64。日本語 UI を先、英語を次。
 - 通常の利用者権限で起動する（asInvoker）。管理者が要る操作は補助 exe（§8）に閉じ込め、その都度 UAC。見るだけでは昇格しない。唯一の例外が、利用者が自分で入れる任意の「ネットワークメーター」（§4.1・§8。UAC 1 回、読み取り専用）。
 - **自前のカーネルドライバは配らない。** WinRing0 も使わない。ファン・クロック・電圧の制御はしない。
-- 通信しない。更新の確認は「サイトを開く」メニューだけ（v1）。
+- 計測・レポート・MCP・点検は通信しない。外へ出る通信は **更新の確認だけ**で、GitHub（`api.github.com` と `github.com` の Release）に https で行く。設定が「通知」か「自動」のときだけで、「オフ」と未選択では通信しない。送るのは `User-Agent: PCMieru/<版>` と `Accept` だけ。詳細は `docs/REDACTION.md` の「通信するもの（更新の確認）」。
 - 対象の利用者: 初心者（「何が重いのか知りたい」）〜上級者（列を足して詳細を見る・CLI・AI）。
 
 ## 2. 構成
 
 ```
 PCMieru.exe            GUI（WinForms・GUI サブシステム・通常権限）。AssemblyName=PCMieru
-pcmi.exe               CLI と MCP サーバ（コンソール サブシステム）。AssemblyName=pcmi
+pcmi.exe               CLI と MCP サーバ（`pcmi mcp`。コンソール サブシステム）。AssemblyName=pcmi
+PCMieru.Party.exe      パーツぐらし（WPF・net10.0-windows・asInvoker）。AssemblyName=PCMieru.Party
 PCMieru.Helper.exe     管理者の要る型付きの操作だけ。NativeAOT の単体 exe（隣の DLL に依存しない）。1 回の UAC で 1 要求
 PCMieru.NetMeter.exe   プロセスごとのネット送受信量だけ（任意・§4.1）。管理者で動く常駐の読み取り専用 exe。NativeAOT の単体 exe。Wire だけを参照
+PCMieru.Swap.exe       インストール先のファイルの入れ替えと巻き戻しだけ。NativeAOT の単体 exe・asInvoker。通信のコードには届かない（発行時に検査）
 PCMieru.SensorHost.exe ハングし得るメーカー API（NVML・ADLX）の隔離。stdout に JSON 行。AssemblyName=PCMieru.SensorHost
+PCMieru.gate.txt       起動の門のファイル（インストール先の直下・名前と中身が固定）。配布物の検証がハッシュを確かめ、更新の状態の識別子もこれから作る
 PcMieru.Core.dll       UI に依存しない計測・部品情報・操作・レポート・データの形
+PcMieru.Update.dll     更新の確認（フィード）・pcm-bundle/1 の manifest と検証・入れ替えの取引（journal）
+PcMieru.Party.Core.dll パーツぐらしの規則の層（物語・装備・セーブの形・盤の射影・取り込み）。WPF を参照しない
 ```
 
 - **Windows のファイル名は大文字小文字を区別しない。** `PCMieru.exe` と `pcmieru.exe` は同じ名前になるので、CLI は `pcmi.exe`。
-- .NET 10、WinForms＋通常 JIT。ReadyToRun で起動を速くする。トリミング・NativeAOT は GUI/CLI/SensorHost では使わない（WinForms は非対応）。管理者で動く 2 つの exe（Helper とネットワークメーター）だけ NativeAOT（パーツぐらしの PartsLife.Check と同じ形。発行時に「exe の隣を探す読み込み」が無いことを検査）。
+- .NET 10、WinForms＋通常 JIT。ReadyToRun で起動を速くする。トリミング・NativeAOT は GUI/CLI/SensorHost/Party では使わない（WinForms・WPF は非対応）。NativeAOT は Helper・ネットワークメーター・Swap の 3 つの exe だけ（Helper とネットワークメーターは管理者で動く。Swap は asInvoker）（パーツぐらしの PartsLife.Check と同じ形。発行時に「exe の隣を探す読み込み」が無いことを検査）。
 - 配布は自己完結（self-contained）のフォルダを ZIP 1 本に。GUI・CLI・SensorHost は同じランタイムを共有する（利用者に .NET の導入を求めない）。発行は各 exe を別フォルダに publish → 1 つに集める。同名のファイルは中身（sha256）が一致することを確かめ、不一致なら発行を止める（黙って上書きしない）。
 - GUI と CLI と MCP は **Core の同じ Snapshot だけ** を使う。計算を別々に持たない。
 - 再利用元: パーツぐらし（goemon0000/parts-life、同じ持ち主・MIT）の NVML・ADLX・GPU アダプタ・PDH・NVMe/SMART 解析。写した物はファイル頭に出典を書く。
@@ -103,7 +108,7 @@ Value<T> = { value?: T, status: "ok"|"unsupported"|"denied"|"timeout"|"error"|"g
   - **取得間隔が 100 ミリ秒より短いと、2 回の読みが同じタイムスタンプ（同じ区切り）になる。そのときは経過 0 秒で割らず 0 にもせず、直前の窓の B/s を繰り返し、detail に「前の値と同じ（メーターに新しいカウンタがまだ無い）」旨を残す。**直前の窓にいなかったプロセスは `notCollected`。（以前はまとまりが 1 秒ごとだったのでアプリの 0.5 秒の間隔で起きていたが、今は区切りが 100 ミリ秒なので、ほぼ起きない。）
 - **壊れ方**: 1 回のタイムアウト・切断では捨てず、1 回だけ再接続する。Failed の理由は、セッションの拒否・ETW の資源不足・セッションが外から止められた・パイプの喪失・応答なし・不正な応答・他者のパイプ・メーターの終了、のどれかを detail に出す。自分のフォルダに exe が無いときは Unsupported（理由つき）、自分の利用者 SID や作成時刻が読めない・起動できないときは Failed。
 - **配布**: `PCMieru.NetMeter.exe` は Wire だけを参照する NativeAOT の単体 exe（NuGet なし・P/Invoke だけ・manifest は `asInvoker`）。発行スクリプトが Helper と同じ検査（DependentLoadFlags に 0x800・静的 import が System32 の DLL だけ・大きさの上限）をかけ、引数なしで起動して終了コード 2 を確かめる。tdh.dll は遅延で読む（静的 import に出ない）ことを csproj の検査が保証する。開発ビルドでは、アプリとテストの隣に管理された（非 AOT の）メーターが置かれる。
-- **未確認**（README に書く）: UAC のプロンプトを通る起動（開発 PC のシェルは昇格済みで、普通の起動の経路だけ実機で確かめた）・別資格情報の UAC（メーターは別の利用者で動く）・Win10・メーターが動いたままの OS のスリープ復帰。
+- **未確認**（`docs/ADMIN.md` に書く）: UAC のプロンプトを通る起動（開発 PC のシェルは昇格済みで、普通の起動の経路だけ実機で確かめた）・別資格情報の UAC（メーターは別の利用者で動く）・Win10・メーターが動いたままの OS のスリープ復帰。
 
 ## 5. 画面（GUI）
 
@@ -131,7 +136,7 @@ Value<T> = { value?: T, status: "ok"|"unsupported"|"denied"|"timeout"|"error"|"g
 
 - テーマ: ライト／ダーク／Windows に従う。高 DPI（PerMonitorV2）。キーボードだけで全部操作できる（Del＝終了の確認、Ctrl+F＝検索、F5＝今すぐ読み直す、Space＝一時停止）。
 - 色だけに頼らない（「高負荷」「取得できません」を文字でも出す）。ゲーム中の GPU 100% を異常扱いしない。「高負荷」と「故障の兆候」を分ける。
-- 設定は `%APPDATA%\PCMieru\settings.json`（列幅・並び・タブ・間隔・テーマ・言語・ネットワークの単位・通信量の計測を起動時に始めるか）。
+- 設定は `%LOCALAPPDATA%\PCMieru\gui.ini`（列幅・並び・タブ・間隔・テーマ・言語・ネットワークの単位・通信量の計測を起動時に始めるか）。
 - ネットワークの単位（`net.unit`）: 4 つから選ぶ。「自動（bps）」（既定）・「Mbps 固定」・「自動（B/s）」・「MB/s 固定」（英語は Auto (bps)／Mbps (fixed)／Auto (B/s)／MB/s (fixed)）。10 進（1 kbps＝1000 bps、1 Mbps＝1,000,000 bps）で、バイトは 1 B＝8 bit、MB/s も 1,000,000 B/s。自動は有効数字 3 桁で bps→kbps→Mbps→Gbps（B/s→kB/s→MB/s→GB/s）と単位を替え、固定は小数 2 桁（0 でないのに 0.01 に満たない値は「<0.01 Mbps」）。ディスクとメモリの 1024 進の表記は変えない。変更は設定画面とプロセス画面の「表示する列」メニューのどちらでもでき、互いに同期し、開いている画面（プロセス・パフォーマンス・概要）はその場で書き直す。
 
 ## 6. 観察（「なぜ重い？」）と「これは何？」
@@ -181,7 +186,7 @@ Value<T> = { value?: T, status: "ok"|"unsupported"|"denied"|"timeout"|"error"|"g
 - Helper（パイプは使わない。パイプを使うのは上のネットワークメーターだけ）: GUI/CLI が `ShellExecuteEx("runas")` で **要求をコマンドライン引数に固定して** 起動する（例 `PCMieru.Helper.exe service-stop --name Spooler --result <path> --nonce <乱数>`）。起動後に別の要求へ差し替えられない。1 回の UAC で 1 要求、終わったら終了。結果は終了コードと、呼び出し元が作った `%LOCALAPPDATA%\PCMieru\helper\<nonce>.json` への JSON（呼び出し元は nonce と一致する物だけ読む。結果は表示に使うだけ）。
   - 受ける要求（固定の表）: service-start/stop/restart（ローカル SCM・サービス名だけ）・startup-hklm-set（provider と値名と enable/disable だけ。キーのパスは受けない）・process-terminate/priority/efficiency（pid＋作成時刻。Helper 側で開き直し・守る判定をやり直す）・smart-read（物理ドライブ番号だけ。固定の SMART 読み取りだけで任意の IOCTL・ATA コマンドは受けない）・nvme-health（物理ドライブ番号だけ）・disk-health-all（物理ドライブ番号の一覧 `--drives 0,2,3` だけ。0〜255 の小さな整数・昇順・重複なし・16 個まで。パスは受けない。バスは Helper が自分で見分け、1 回の昇格＝UAC 1 回で全ドライブを読む。結果は `drive.<n>.*` のキーで返り、各ドライブが自分の code を持つ）。
   - 別の資格情報の UAC（標準ユーザーが管理者のパスワードを入れる）だと Helper のユーザーは別人になる。結果ファイルは呼び出し元が先に作って Helper は上書きするだけ（ACL は呼び出し元のもの）。
-  - Helper とネットワークメーターは NativeAOT 単体で、system32 以外の DLL を読まない（発行時に検査）。ZIP の置き場所が利用者の書けるフォルダであることは残る危険として README に書く。
+  - Helper とネットワークメーターは NativeAOT 単体で、system32 以外の DLL を読まない（発行時に検査）。ZIP の置き場所が利用者の書けるフォルダであることは残る危険。
   - Explorer の再起動は Helper ではなく呼び出し元のユーザーで行う（昇格した Explorer を作らない）。
 - AI（MCP）に出さない物: 変更操作すべて（v1）、任意のシェル、メモリの読み取り・ダンプ、DLL の注入、ハンドルの強制クローズ、保護の迂回、ドライバ、電圧・クロック・ファン。
 - DLL は `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` で、メーカーの DLL は既知の場所から絶対パスで読む。
@@ -253,24 +258,16 @@ web-autoai.com の、ブラウザの中だけで動く道具（電力・互換�
 
 - 試験: 取りこぼしの検出は、シリアル・MAC・名前・パス・版・日時の全部の欄に固有の目印を入れた偽の PC から文書を作り、目印が 1 つも出ないことを見る（併せて、その目印が**全部入りの JSON には出る**ことと、検出器が漏れを本当に拾うことを確かめる）。許可した項目の中の**悪意ある値**（リビジョンの `KBC Version 08.4F.00`・USB メモリ・外付け SSD・VHD）も出ないことを見る。EDID は、0xFF と 0xFE に目印の文字を入れた作り物と実機の EDID を実際の `DisplayBuilder` に通して、その文字が出ないことを見る（実機の EDID の試験は、シリアル文字が実際にある EDID が 1 つ以上あることも確かめ、空振りで通らないようにする）。並びは、入力を入れ替えても出力が同じことで見る。CLI は Fake の PC で、GUI はダイアログの表示とコピーの一致・ボタン・文言・二重起動の防止・失敗の表示で。
 
-## 10. MCP（`pcmieru mcp`）
+## 10. MCP（`pcmi mcp`）
+
+仕様と設定例の正本は **`docs/MCP.md`**（ツール 19 本・すべて読み取りのみ、`annotations.readOnlyHint: true`。Claude Code・Claude Desktop・Codex の設定例もそこ）。ここには、設計の線だけを残す。
 
 - stdio の JSON-RPC 2.0。protocolVersion は相手の要求が対応表（2025-06-18・2025-03-26・2024-11-05）にあればそれ、無ければ 2025-06-18。
-- tools（すべて読み取りのみ。`annotations.readOnlyHint: true`）:
-  - `get_system_summary` — CPU/メモリ/GPU/ディスク/ネットの今の値と観察
-  - `list_processes` — sort・top・filter（名前の部分一致）
-  - `get_process` — pid → 詳細（コマンドラインは既定で出さない）
-  - `get_hardware` — 部品の種別 → §7
-  - `get_storage_health` — ドライブごとの健康
-  - `diagnose` — duration（最大 30 秒）観測して観察と上位を返す
-  - `get_report` — §5 の 8 と同じ物（伏せ字つき）
-  - `get_check_history` — 保存済みの点検結果を読む（点検は始めない。`docs/MCP.md`）
 - 返す文字列の中のプロセス名・ファイル名は**データ**として JSON に入れ、説明文に埋め込まない（指示の紛れ込み対策）。制御文字は escape。
-- MCP の dispatcher は **読み取り専用のインターフェース（`IReadOnlyInsights`）だけ** を参照する。CLI のサブコマンドを名前で実行する作りにしない。readOnlyHint は注釈であって権限の境界ではない。
+- MCP の dispatcher は **読み取り専用のインターフェース（`IReadOnlyInsights` など）だけ** を参照する（呼べる窓口の数と名前は `docs/MCP.md`）。CLI のサブコマンドを名前で実行する作りにしない。readOnlyHint は注釈であって権限の境界ではない。
 - 読み取りの裏で UAC を出さない（storage health の denied はそのまま返す）。
 - 伏せ字を外す引数を tool に持たせない（外すのは起動時の `pcmi mcp --no-redact` だけ）。出力の直前に共通の redactor を通す（パス・UNC・エラー文・デバイス ID も）。
-- 入力の schema・大きさの上限・観測は同時に 1 つ・stdin の EOF で終了・`notifications/cancelled` で観測を止める。
-- README に Claude Code・Claude Desktop・Codex の設定例を載せる。
+- 入力の schema・大きさの上限・観測は同時に 1 つ・stdin の EOF で終了・`notifications/cancelled` で観測を止める（ツールごとの時間と上限は `docs/MCP.md`）。
 - 変更操作（終了など）の MCP 化は v1.x で「承認待ちの札を返し、人が GUI で対象を見て実行する」形を検討。AI が付ける `confirmed: true` を人の確認とみなさない。
 
 ## 11. 軽さの合格条件（公開前に実測、サイトに書くのはこの数字だけ）
@@ -296,13 +293,14 @@ web-autoai.com の、ブラウザの中だけで動く道具（電力・互換�
 ## 13. 版の線
 
 - **v1.0**: §4〜§10 の全部（ただし「v1.x」と書いた物を除く）。プロセスごとのネット送受信量（§4.1 のネットワークメーター）を含む。任意で既定はオフ。メーターの UAC を通る起動と別資格情報の UAC は「未確認」に入れる。
-- 確かめていない環境（Win10・AMD/Intel GPU・ノートとバッテリー・論理 CPU 64 超・別資格情報の UAC）は README とページに「未確認」と書いて出す。
-- **v1.x**: 複数 group をまたぐ affinity・タスクスケジューラ/StartupTask の切り替え・プロセスごとのネット接続の一覧（GetExtendedTcpTable。§4.1 のメーターは量だけで接続は出さない）・ファイルを使っているプロセス（Restart Manager）・サービスの起動の種類の変更・ユーザーの切断・GUI と CLI のスナップショット共有・Intel IGCL・MCP の承認待ち操作・自動更新（パーツぐらしの方式）・LHM＋PawnIO を任意で。
+- 確かめていない環境（Win10・AMD/Intel GPU・ノートとバッテリー・論理 CPU 64 超・別資格情報の UAC）は、該当する文書（`docs/ADMIN.md` など）と紹介のページに「未確認」と書いて出す。
+- **v1.x**: 複数 group をまたぐ affinity・タスクスケジューラ/StartupTask の切り替え・プロセスごとのネット接続の一覧（GetExtendedTcpTable。§4.1 のメーターは量だけで接続は出さない）・ファイルを使っているプロセス（Restart Manager）・サービスの起動の種類の変更・ユーザーの切断・GUI と CLI のスナップショット共有・Intel IGCL・MCP の承認待ち操作・LHM＋PawnIO を任意で。
 - **v2**: アプリの履歴・ダンプ・ハンドル/モジュール・ETW でのプロセスごとのディスク帰属。（プロセスごとのネット帰属は v1.0 に前倒しした＝§4.1。1 回きりの Helper ではなく、長く動く別のメーターで。）
 
 ## 14. 配布
 
-- GitHub `goemon0000/pc-mieru`（公開）。タグ `v*` → Actions で試験・ビルド・Release（ZIP と SHA256）。
+- GitHub `goemon0000/pc-mieru`（公開）。タグ `v*` → Actions で試験・ビルド・Release。Release に付けるのは 3 つ: zip（`PCMieru-<版>-win-x64.zip`）・`PCMieru-<版>-win-x64.manifest.json`（pcm-bundle/1）・`SHA256.txt`（`.github/workflows/release.yml`）。
+- 更新（自動更新・パーツぐらしの方式を元にした）は実装済み。設定が「通知」か「自動」のときだけ上の Release を見に行く。何を送るか・いつ・どこへは `docs/REDACTION.md` の「通信するもの（更新の確認）」。
 - 未署名の間は SmartScreen の警告が出る。警告の無効化は案内しない（「詳細情報→実行」の説明と SHA256 だけ）。SignPath はパーツぐらしの申請が通ってから。
 - 依存物のライセンス表記（NOTICE）を同梱。
 - web-autoai.com に紹介ページ `/tools/pc-mieru`（内部 Git → 点検 → mark-reviewed → remote-build）。

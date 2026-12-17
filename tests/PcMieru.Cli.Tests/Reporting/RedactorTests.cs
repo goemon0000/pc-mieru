@@ -218,18 +218,18 @@ public class RedactorTests
             "value": [
               { "model": { "status": "ok", "source": "wmi", "value": "kept disk" },
                 "volumes": [
-                  { "letter": "C:", "label": "Tatsuki backup", "fileSystem": "NTFS" },
+                  { "letter": "C:", "label": "Foobaro backup", "fileSystem": "NTFS" },
                   { "letter": "D:", "label": "", "fileSystem": "NTFS" } ] } ] },
           "audio": {
             "status": "ok", "source": "mmdevice",
             "value": [
-              { "name": { "status": "ok", "source": "mmdevice", "value": "Headphones (Tatsuki's AirPods)" },
+              { "name": { "status": "ok", "source": "mmdevice", "value": "Headphones (Foobaro's AirPods)" },
                 "direction": { "status": "ok", "source": "mmdevice", "value": "output" } },
               { "name": { "status": "denied", "source": "mmdevice", "detail": "no access" } } ] },
           "usb": {
             "status": "ok", "source": "setupapi",
             "value": [
-              { "name": { "status": "ok", "source": "setupapi", "value": "Tatsuki's phone" },
+              { "name": { "status": "ok", "source": "setupapi", "value": "Foobaro's phone" },
                 "manufacturer": { "status": "ok", "source": "setupapi", "value": "kept vendor" } } ] }
         }
         """;
@@ -304,18 +304,18 @@ public class RedactorTests
         const string json = """
             {
               "network": { "status": "ok", "source": "iphlp", "value": [
-                { "name": { "status": "ok", "source": "iphlp", "value": "Tatsuki Wi-Fi" },
+                { "name": { "status": "ok", "source": "iphlp", "value": "Foobaro Wi-Fi" },
                   "driverVersion": { "status": "ok", "source": "iphlp", "value": "1.2.3.4" } } ] },
               "displays": { "status": "ok", "source": "edid", "value": [
                 { "model": { "status": "ok", "source": "edid", "value": "kept monitor model" },
                   "details": {
-                    "monitorName": { "status": "ok", "source": "edid", "value": "Tatsuki's Display" },
+                    "monitorName": { "status": "ok", "source": "edid", "value": "Foobaro's Display" },
                     "serialNumber": { "status": "ok", "source": "edid", "value": "SN-XYZ" },
                     "inputType": { "status": "ok", "source": "edid", "value": "digital" } } } ] },
               "audio": { "status": "ok", "source": "mmdevice", "value": [
                 { "name": { "status": "ok", "source": "mmdevice", "value": "Speakers" },
                   "details": {
-                    "adapter": { "status": "ok", "source": "mmdevice", "value": "Tatsuki's USB DAC" },
+                    "adapter": { "status": "ok", "source": "mmdevice", "value": "Foobaro's USB DAC" },
                     "channels": { "status": "ok", "source": "mmdevice", "value": 2 } } } ] }
             }
             """;

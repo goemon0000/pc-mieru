@@ -127,7 +127,7 @@ public class UsbTests
         // The parent text is the parent's NAME (plus VID/PID), so a renamed hub that usb[].name hides would come back through the child.
         const string Marker = "ZZ-HUB-QQ";
         var root = Root();
-        var hub = Device("Tatsuki's " + Marker, "05E3", "0608", root.InstanceId) with { DeviceDescription = "Tatsuki's " + Marker };
+        var hub = Device("Foobaro's " + Marker, "05E3", "0608", root.InstanceId) with { DeviceDescription = "Foobaro's " + Marker };
         var kid = Device("Test Mouse", "046D", "C52B", hub.InstanceId);
         var list = UsbBuilder.Build([root, hub, kid]);
         Assert.Contains(Marker, list.Single(d => d.Name.Data == "Test Mouse").ParentId.Data, StringComparison.Ordinal);
