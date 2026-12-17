@@ -212,7 +212,7 @@ public class CrashTimelineTests
     }
 
     [Fact]
-    public void A_wait_that_keeps_timing_out_ends_with_the_deadline_and_not_before_it()
+    public void A_wait_that_keeps_timing_out_is_given_up_at_the_deadline_and_not_before_it_as_an_incomplete_answer_and_not_a_timeout()
     {
         var clock = new ManualTimeProvider();
         var api = new FakeApi(new FakeEvent(SystemLog, Scm, 7045, 5, Now))
@@ -226,8 +226,43 @@ public class CrashTimelineTests
         var reading = new DiagnosticEventReader(api).Read(scan, window, true, TimelineCategory.All, new EventAliases(),
             QueryTest.Deadline(clock, seconds: 2), new LaneJob(), default);
 
-        Assert.Equal(CheckReason.Timeout, reading.Reason);
+        // The reader says what it got and that the rest is not known; it does not turn into a timeout of the whole read (the callers would then leave
+        // every channel after this one unread).
+        Assert.True(reading.HasValue);
+        Assert.True(scan.Finished);
         Assert.True(api.NextCalls >= 8, $"the read gave up after {api.NextCalls} waits of 250 ms, with two seconds to spend");
+        var result = scan.Progress.Seal(SystemLog, "context", window.StartUtc, null);
+        Assert.False(result.Complete);
+        Assert.Contains("deadlineExceeded", result.Reasons);
+        Assert.Null(result.CompleteFrom);
+        Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Fact]
+    public void A_wait_that_keeps_timing_out_is_still_a_timeout_when_the_user_stopped_it()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var clock = new ManualTimeProvider();
+        var api = new FakeApi(new FakeEvent(SystemLog, Scm, 7045, 5, Now))
+        {
+            LeadingTimeouts = int.MaxValue,
+            Clock = clock,
+            OnTimeout = calls =>
+            {
+                if (calls == 3)
+                {
+                    cancellation.Cancel();
+                }
+            },
+        };
+        var window = new EventWindow(Query.StartUtc, Query.EndUtc);
+        var scan = new EventScan(DiagnosticEventFields.Context.Single(source => source.Channel == SystemLog), 5);
+
+        var reading = new DiagnosticEventReader(api).Read(scan, window, true, TimelineCategory.All, new EventAliases(),
+            QueryTest.Deadline(clock, seconds: 2), new LaneJob(), cancellation.Token);
+
+        Assert.Equal(CheckReason.Timeout, reading.Reason);
+        Assert.False(scan.Finished);
         Assert.Equal(0, api.OpenHandles);
     }
 
@@ -436,6 +471,10 @@ public class CrashTimelineTests
         public Func<string, int>? NextErrorAtEnd { get; init; }
         /// <summary>The first this many waits of every query come back as ERROR_TIMEOUT, each taking its whole timeout on <see cref="Clock"/>.</summary>
         public int LeadingTimeouts { get; init; }
+        /// <summary>When set, <see cref="LeadingTimeouts"/> applies to the queries of this channel only.</summary>
+        public string? SlowChannel { get; init; }
+        /// <summary>Called with the number of the wait that is about to answer ERROR_TIMEOUT.</summary>
+        public Action<int>? OnTimeout { get; init; }
         public ManualTimeProvider? Clock { get; init; }
         public int NextCalls { get; private set; }
         public Action<FakeEvent>? BeforePayload { get; init; }
@@ -486,7 +525,7 @@ public class CrashTimelineTests
                     events = events.Where(row => row.Time >= start && row.Time < end);
                 }
             }
-            resultSet = Hold(new Cursor(channel, xpath, new Queue<FakeEvent>(events)) { TimeoutsLeft = LeadingTimeouts });
+            resultSet = Hold(new Cursor(channel, xpath, new Queue<FakeEvent>(events)) { TimeoutsLeft = SlowChannel is null || SlowChannel == channel ? LeadingTimeouts : 0 });
             return 0;
         }
 
@@ -500,6 +539,7 @@ public class CrashTimelineTests
             if (cursor.TimeoutsLeft > 0)
             {
                 cursor.TimeoutsLeft--;
+                OnTimeout?.Invoke(NextCalls);
                 Clock?.Advance(TimeSpan.FromMilliseconds(timeoutMs)); // the real call waits its whole timeout
                 return EventLogFlags.ErrorTimeout;
             }

@@ -390,6 +390,7 @@ public sealed class MemoryLoadTests
 
         Assert.True(r.Stopped);
         Assert.False(r.Pressure); // not being able to read is not a finding
+        Assert.True(r.StatusLost); // but the reason of the stop is kept, so that it is not taken for a stop by the caller
         MemoryEvents.AssertJoinedThenFreed(s);
     }
 

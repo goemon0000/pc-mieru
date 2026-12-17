@@ -328,7 +328,7 @@ WMI は固定の問い合わせごとに接続、実行、全件列挙・変換�
   - 確保の失敗（`NativeMemory.AlignedAlloc` は null を返さず `OutOfMemoryException` を投げる）は「そこで確保をやめる」で、失敗の回にしない。1 区画も借りられなかった回（計画が 64 MiB 未満を含む）は `completed`。`memory.borrowed` は 0、照合の行は `unavailable`・`partial`、note `memory.pressure` を付ける（空きが足りずに借りられなかったことを伝える。総合は `unavailable`）。
   - 書き込みと照合は専用スレッド（スレッドプールと `Parallel.For` は使わない）。本数は `clamp(論理 CPU 数 / 2, 1, 論理 CPU 数)`、`BelowNormal`。停止トークン・開始からの絶対の締め切り・空きの低下のどれでも 4 MiB の小区画の境で止まる。全スレッドを join してから解放し（解放後の書き込みを作らない）、作業スレッドから漏れた例外はメモリ不足を含めて `failed`。1 パス＝借りた全範囲の書き込みと照合を終えたもの。`memory.verified` は途中の照合も含めた照合済みバイトの合計。速度は転送量 0 なら欠測（0 にしない）。乱数の種は試験で固定できるようにする。試験では負荷のセッションを明示して渡し、本物のセッションを使えるのは RealMachine の試験だけ（CPU と同じ）。止めた回は §2 のとおり全行 `partial`。
   - 手順 7 の点検で決めた細則（2026-11-21）。期限はメモリ試験の開始から数え、確保の時間を含む。確保中に期限が来たら作業スレッドを起こさず `completed`、note なし、照合の行は `unavailable`・`partial`。確保中も進み具合を約 1 秒ごとに速度なしで出す。確保の後の空きの読み取りは、過ぎた刻みをまとめて読み直さず、今の時刻の次の刻みから始める。速度つきの進み具合は 0.5 秒以上の仕事から計算する。
-  - 空きが開始時に読めなければ `memory.total` と `memory.available_at_start` は欠測（`error`）で、何も借りず note なし。確保中に読めなくなったら確保をやめる（1 区画も借りていなければ開始時と同じ扱いで note なし）。実行中に読めなくなったら、空きが `floor / 2` を割ったときと同じく引く（`stopped`・`memory.pressure`）。
+  - 空きが開始時に読めなければ `memory.total` と `memory.available_at_start` は欠測（`error`）で、何も借りず note なし。確保中に読めなくなったら確保をやめる（1 区画も借りていなければ開始時と同じ扱いで note なし）。実行中に読めなくなったら、空きが `floor / 2` を割ったときと同じく引くが、メモリについて何かが分かったわけではないので `memory.pressure` ではなく `stopped`・note `memory.status_unreadable`（利用者が止めた回と見分けるため）。
   - `memory.passes` は借りた全範囲の書き込みと照合を終えた回数で、0 でも数として書く（止めた回と、照合はしたが 1 周も終えていない回は `partial`。何も借りなかった回は理由なしの 0）。`memory.verified` は途中の照合も含めた照合済みバイトで、何も照合していなければ 0・`partial`。
   - 解放できない区画があれば、ほかを全部解放してから `failed`・`internal_error`。作業スレッドの例外も `failed`・`internal_error` で、診断には例外の型名だけを残す。制御の繰り返しが固まったときのため、実時間で期限の 1 秒後に停止の旗を立てる歯止めを置く（試験では時計の差し込み口から渡す）。
   - 限界（記録だけ）: 借りた範囲が CPU のキャッシュに収まるほど小さいとき、または Windows が借りた範囲をページアウトしたときは、故障を見落とし得る。空きが減らずに他のアプリがページングを始めた場合も引く合図にならない。どちらも旧と同じで、点検は借りた範囲だけの検査（`memory.borrowed_region_only`）である。
@@ -513,7 +513,7 @@ MCP `get_check_history` に注入する履歴は、`CheckHistory.OpenReadOnly(ro
 |---|---|
 | `memory.mismatches` | 1 以上 → `check`（`pattern_mismatch`。停止しても消さない）。照合 0 バイト → `unavailable`。止まった回で 0 件 → `unavailable`・`reason: partial`・値 0 |
 
-他のメモリの項目は `info`（§3.0）。空きの低下で止めた回と、空きが足りず 1 区画も借りられなかった回は note `memory.pressure`（§6.2 の細則）。
+他のメモリの項目は `info`（§3.0）。空きの低下で止めた回と、空きが足りず 1 区画も借りられなかった回は note `memory.pressure`、実行中に空きが読めなくなって止めた回は note `memory.status_unreadable`（§6.2 の細則）。
 
 ### 14.4 記憶媒体（台ごと）
 

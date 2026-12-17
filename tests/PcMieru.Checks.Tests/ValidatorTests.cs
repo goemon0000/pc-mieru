@@ -538,6 +538,7 @@ public class ValidatorTests
     [InlineData("cpu.temperature_not_measured", true)]
     [InlineData("memory.borrowed_region_only", true)]
     [InlineData("memory.pressure", true)]
+    [InlineData("memory.status_unreadable", true)]
     [InlineData("storage.baseline_read_failed", true)]
     [InlineData("storage.legacy_import_abandoned", true)]
     [InlineData("a.b", true)]
@@ -557,9 +558,9 @@ public class ValidatorTests
         Assert.Equal(expected, CheckNotes.IsWellFormed(note));
 
     [Fact]
-    public void The_five_named_notes_are_well_formed_and_known()
+    public void The_six_named_notes_are_well_formed_and_known()
     {
-        foreach (var note in new[] { CheckNotes.CpuTemperatureNotMeasured, CheckNotes.MemoryBorrowedRegionOnly, CheckNotes.MemoryPressure, CheckNotes.StorageBaselineReadFailed, CheckNotes.StorageLegacyImportAbandoned })
+        foreach (var note in new[] { CheckNotes.CpuTemperatureNotMeasured, CheckNotes.MemoryBorrowedRegionOnly, CheckNotes.MemoryPressure, CheckNotes.MemoryStatusUnreadable, CheckNotes.StorageBaselineReadFailed, CheckNotes.StorageLegacyImportAbandoned })
         {
             Assert.True(CheckNotes.IsWellFormed(note), note);
             Assert.Empty(CheckResultValidator.Validate(Samples.MemoryCheck() with { Notes = [note] }));

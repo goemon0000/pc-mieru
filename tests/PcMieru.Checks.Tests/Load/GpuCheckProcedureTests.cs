@@ -440,7 +440,7 @@ public sealed class GpuCheckProcedureTests
         using var gate = new ManualResetEventSlim(false);
         using var cts = new CancellationTokenSource();
         var hung = new HungGpuTargets(gate);
-        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromMinutes(5), SelectStopGrace = TimeSpan.FromMilliseconds(50) };
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromMilliseconds(300) };
         try
         {
             var running = Go(rig, seams, cts.Token);
@@ -463,7 +463,7 @@ public sealed class GpuCheckProcedureTests
         using var gate = new ManualResetEventSlim(false);
         using var cts = new CancellationTokenSource();
         var hung = new HungGpuTargets(gate);
-        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromMinutes(5), SelectStopGrace = TimeSpan.FromSeconds(20) };
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(20) };
         var running = Go(rig, seams, cts.Token);
         Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, TimeSpan.FromSeconds(10)), "the selection began");
         cts.Cancel();
@@ -471,6 +471,30 @@ public sealed class GpuCheckProcedureTests
         var run = await running.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
         Assert.False(seams.Latch.Retired, "a stop that met a selection that was only slow is not a hung library");
+    }
+
+    [Fact]
+    public async Task A_stop_while_the_card_is_being_looked_for_does_not_retire_a_selection_that_is_slow_but_still_inside_the_bound()
+    {
+        using var rig = new RunRig();
+        using var gate = new ManualResetEventSlim(false);
+        using var cts = new CancellationTokenSource();
+        var hung = new HungGpuTargets(gate);
+
+        // The selection is "hung" only after the bound (from its own start): one that answers at 1.5 s of a 5 s bound is a slow library, not a hung one.
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(5) };
+        var running = Go(rig, seams, cts.Token);
+        Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, TimeSpan.FromSeconds(10)), "the selection began");
+        cts.Cancel();
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            gate.Set();
+        });
+        var run = await running.WaitAsync(TimeSpan.FromSeconds(15));
+        await release;
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.False(seams.Latch.Retired, "a selection that comes back inside the bound is only slow, however soon after the stop it does");
     }
 
     [Fact]

@@ -2,6 +2,8 @@ using PcMieru.Checks.SystemInfo;
 using PcMieru.Core;
 using PcMieru.Core.Hardware;
 using PcMieru.Core.Hardware.Model;
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 
 namespace PcMieru.Checks.Tests.SystemInfo;
 
@@ -377,10 +379,47 @@ public sealed class SystemFaultTests
         Assert.False(facts.Memory.HasValue);
         Assert.Equal(CheckReason.Timeout, facts.Memory.Reason);
         Assert.Equal(new[] { HardwareCategory.Os, HardwareCategory.Cpu, HardwareCategory.Memory, HardwareCategory.Gpu, HardwareCategory.Storage }.Order(), hardware.Asked.Order()); // no second call was made for it
+
+        // The call is over, so the next run starts a new one for the category (and is not told "an earlier call is still running"): the late answer
+        // is the one this second call is given, because the script hands out the same task.
+        var next = await QueryTest.Done(HardwareFacts.ReadAsync(() => hardware, calls, clock, CancellationToken.None));
+        Assert.Equal(2, hardware.Asked.Count(category => category == HardwareCategory.Memory));
+        Assert.True(next.Memory.HasValue);
     }
 
     [Fact]
-    public async Task A_category_that_fails_after_it_was_given_up_changes_nothing()
+    public void A_category_that_fails_after_it_was_given_up_changes_nothing_and_leaves_no_exception_nobody_took()
+    {
+        var unobserved = new ConcurrentQueue<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            foreach (var inner in e.Exception.Flatten().InnerExceptions)
+            {
+                unobserved.Enqueue(inner);
+            }
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            // Everything of the run is out of reach once the helper has returned, so that a task nobody took the exception of can be collected.
+            RunThatFailsAfterItWasGivenUp();
+            for (var round = 0; round < 3; round++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            Assert.DoesNotContain(unobserved, ex => ex.Message == "late and broken");
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RunThatFailsAfterItWasGivenUp()
     {
         var clock = new ManualTimeProvider();
         var late = new TaskCompletionSource<HardwareInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -388,8 +427,8 @@ public sealed class SystemFaultTests
 
         var calls = new HardwareCalls();
         var read = HardwareFacts.ReadAsync(() => hardware, calls, clock, CancellationToken.None);
-        await Settle(hardware);
-        var facts = await RunOutTheClock(read, clock);
+        Settle(hardware).GetAwaiter().GetResult();
+        var facts = RunOutTheClock(read, clock).GetAwaiter().GetResult();
         late.SetException(new InvalidOperationException("late and broken"));
         Assert.True(QueryTest.Eventually(() => !calls.IsRunning(HardwareCategory.Storage)), "the failed late call did not end");
 
@@ -409,16 +448,14 @@ public sealed class SystemFaultTests
         var read = HardwareFacts.ReadAsync(hardware, clock, CancellationToken.None);
         await Settle(hardware);
 
-        // The clock is moved a second at a time: the two that wait end together at ten seconds in all, not at ten each (twenty), and not before ten.
-        var moved = TimeSpan.Zero;
-        Assert.True(QueryTest.Eventually(() =>
-        {
-            clock.Advance(OneSecond);
-            moved += OneSecond;
-            return read.IsCompleted;
-        }), "the task did not end although the clock ran on");
+        // The two that wait end together at ten seconds in all, not at ten each (twenty), and not before ten: nine seconds are not enough, one more is,
+        // and after that the clock stands still while the task is waited for.
+        clock.Advance(HardwareFacts.Budget - OneSecond);
+        await Task.Delay(100);
+        Assert.False(read.IsCompleted, "nine seconds were enough");
+        clock.Advance(OneSecond);
+        Assert.True(QueryTest.Eventually(() => read.IsCompleted), "the task did not end at ten seconds");
         var facts = await read;
-        Assert.InRange(moved, HardwareFacts.Budget, 2 * HardwareFacts.Budget - OneSecond); // nine seconds were not enough, twenty were not needed
 
         Assert.Equal(CheckReason.Timeout, facts.Memory.Reason);
         Assert.Equal(CheckReason.Timeout, facts.Gpus.Reason);

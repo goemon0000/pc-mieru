@@ -11,7 +11,9 @@ namespace PcMieru.Checks.Load;
 /// rows found by then are kept, marked partial, and a mismatch that was already found stays a mismatch. The procedure returns then (it does not
 /// throw), so the runner saves the partial result as a stopped one.</item>
 /// <item>A fall of the free memory under half the floor stops the run the same way and adds the note <c>memory.pressure</c>; so does a run that
-/// could not borrow one block.</item>
+/// could not borrow one block. A free memory that can no longer be read during the run stops it too, with the note <c>memory.status_unreadable</c>
+/// (no finding about the memory, and not a stop by the caller). An unreadable start, or a reading that fails while the blocks are borrowed,
+/// stops nothing and adds no note.</item>
 /// <item>Progress goes through <see cref="CheckContext.Load"/>: about once a second (never two within 0.9 s), with the MiB/s of the last second (during the allocation of the memory: with no rate yet).</item>
 /// </list>
 /// </summary>
@@ -50,6 +52,11 @@ internal sealed class MemoryCheckProcedure : ICheckProcedure
         if (load.Pressure)
         {
             context.Collector.Note(CheckNotes.MemoryPressure);
+        }
+        else if (load.StatusLost)
+        {
+            // Not a finding about the memory, and not a stop by the caller either: the note says why the run ended.
+            context.Collector.Note(CheckNotes.MemoryStatusUnreadable);
         }
 
         context.Collector.AddRange(MemoryJudge.Judge(load));

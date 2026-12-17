@@ -342,6 +342,32 @@ public sealed class FailuresTests
     }
 
     [Fact]
+    public async Task A_channel_that_only_ever_times_out_is_incomplete_and_the_channel_after_it_is_still_read()
+    {
+        var clock = new ManualTimeProvider();
+        var api = new FakeApi(Oldest(), Oldest(UpdateLog), UpdateEvent(SystemLog, 20, 2), UpdateEvent(UpdateLog, 25, 3))
+        {
+            SlowChannel = SystemLog, // every wait of the first channel ends in ERROR_TIMEOUT, taking its whole 250 ms
+            LeadingTimeouts = int.MaxValue,
+            Clock = clock,
+        };
+        var worker = new QueryLane("failures-test", 1);
+        var wmi = new ReliabilityTests.Wmi((_, _) => throw new InvalidOperationException());
+        var reader = new FailuresReader(new(api), new(wmi, worker), new(worker), clock);
+
+        var report = (await QueryTest.Done(reader.ReadAsync(Request with { Category = "update" }, default)))!;
+
+        var slow = report.Coverage.Single(row => row.Source == "eventLog:" + SystemLog);
+        var fast = report.Coverage.Single(row => row.Source == "eventLog:" + UpdateLog);
+        Assert.False(slow.Complete);
+        Assert.Contains("deadlineExceeded", slow.Reasons);
+        Assert.True(fast.Complete, "the channel after a slow one is read in its own share of the time");
+        Assert.DoesNotContain("sourceNotReached", fast.Reasons);
+        Assert.Equal("updateSearchFailed", Assert.Single(report.Events.Data!).Kind);
+        Assert.Equal(0, api.OpenHandles);
+    }
+
+    [Fact]
     public async Task Denial_retention_and_large_payload_preserve_observed_rows_and_coverage()
     {
         var api = new FakeApi(UpdateEvent(SystemLog, 20, 1) with { PayloadError = 122 }) { Denied = UpdateLog };
