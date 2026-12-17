@@ -127,6 +127,8 @@ internal sealed class PerformancePage : PageBase
         _right.Controls.Add(_stats);
         _right.Controls.Add(bar);
         _right.SizeChanged += (_, _) => FitCpuLive();
+        _stats.SizeChanged += (_, _) => FitCpuLive();
+        _note.SizeChanged += (_, _) => FitCpuLive();
 
         Controls.Add(_right);
         Controls.Add(_list);
@@ -219,7 +221,10 @@ internal sealed class PerformancePage : PageBase
     {
         if (_cpuLive is { } live)
         {
-            live.Height = Math.Min(Px(230), _right.ClientSize.Height * 2 / 5);
+            // What the bar, the statistics and the notes leave is shared with the graph, which keeps its minimum height: the live panel gives way, it scrolls.
+            var taken = _right.Controls.Cast<Control>().Where(c => c != live && c.Visible && c.Dock is DockStyle.Top or DockStyle.Bottom).Sum(c => c.Height);
+            var room = _right.DisplayRectangle.Height - taken - Px(80);
+            live.Height = Math.Max(0, Math.Min(Math.Min(Px(230), _right.ClientSize.Height * 2 / 5), room));
         }
     }
 

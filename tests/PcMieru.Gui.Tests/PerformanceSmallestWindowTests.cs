@@ -22,6 +22,14 @@ public sealed class PerformanceSmallestWindowTests
             var stats = Assert.IsType<TableLayoutPanel>(Assert.Single(page.Controls.Find("perfStats", true)));
             Ui.Settle(() => string.Join("|", page.Graphs.Select(g => g.Bounds.ToString())) + "|" + stats.Bounds + "|" + right.Size + "|" + page.CpuLive!.Bounds);
 
+            var host = Assert.IsType<TableLayoutPanel>(Assert.Single(page.Controls.Find("perfGraphs", true)));
+            var head = Assert.Single(page.Controls.Find("perfHead", true));
+            var live = page.CpuLive!;
+            var hostReport = $"graphs host {host.Bounds}, head {head.Bounds}, cpuLive {live.Bounds}, page room {right.ClientSize}";
+            Assert.True(host.Height > 0, $"the container of the graphs collapsed ({hostReport})");
+            Assert.True(live.Top >= head.Bottom, $"the live CPU panel overlaps the header ({hostReport})");
+            Assert.True(live.Top >= host.Bottom, $"the live CPU panel overlaps the graphs ({hostReport})");
+
             var dpi = rig.Form.DeviceDpi;
             var minimumHeight = (int)Math.Round(80 * dpi / 96.0);
             var room = right.RectangleToScreen(right.ClientRectangle);
