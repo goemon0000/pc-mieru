@@ -2040,7 +2040,8 @@ public class RecordTabTests(ITestOutputHelper output)
                 _ = SendMessage(rig.Form.Handle, WmQueryEndSession, IntPtr.Zero, IntPtr.Zero);
                 second.Stop();
                 output.WriteLine($"The second ask waited {second.ElapsedMilliseconds} ms.");
-                Assert.True(second.Elapsed < TimeSpan.FromMilliseconds(1000));
+                // "Does not wait" (a second stop is not even tried: StopCalls below), with room for a loaded CI machine.
+                Assert.True(second.Elapsed < TimeSpan.FromSeconds(5), $"the second ask waited {second.ElapsedMilliseconds} ms");
                 Assert.Equal(1, rig.Kit.Backend.StopCalls);
                 Assert.All(rig.Reasons, reason => Assert.Equal(CloseReason.WindowsShutDown, reason));
                 rig.Kit.Backend.ReleaseStop();

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -30,13 +31,31 @@ internal static class CliRun
         CancellationToken ct = default,
         CliChecks? checks = null,
         IBuildCodeProvider? buildCodeProvider = null,
-        bool errorIsTerminal = false)
+        bool errorIsTerminal = false,
+        string? partyRoamingRoot = null,
+        LineSink? liveOutput = null)
     {
-        var output = new StringWriter { NewLine = "\n" };
+        // liveOutput: a test that has to act when the command has said something (cancel after the first line) reads it as it arrives, not after a guessed time.
+        TextWriter output = liveOutput is not null ? liveOutput : new StringWriter { NewLine = "\n" };
         var error = new StringWriter { NewLine = "\n" };
-        var env = new CliEnvironment(new StringReader(stdin), output, error, o => Services(o, configure), width, language, helperDirectory, checks, buildCodeProvider, errorIsTerminal);
+
+        // A test that gives no folders must not read this PC's: with checks null the CLI opens the real check history (%LOCALAPPDATA%) and with no party root
+        // the real Parts Life save (%APPDATA%). So the defaults are an empty temporary folder, as the check tests give.
+        using var scratch = new TempFolder();
+        var env = new CliEnvironment(
+            new StringReader(stdin),
+            output,
+            error,
+            o => Services(o, configure),
+            width,
+            language,
+            helperDirectory,
+            checks ?? new CliChecks(scratch.Path, LegacyDirectory: null),
+            buildCodeProvider,
+            errorIsTerminal,
+            partyRoamingRoot ?? scratch.Path);
         var code = await CliApp.RunAsync(args, env, ct);
-        return new CliResult(code, output.ToString(), error.ToString());
+        return new CliResult(code, output.ToString() ?? string.Empty, error.ToString());
     }
 
     /// <summary>
@@ -180,6 +199,8 @@ internal sealed class LineSink : TextWriter
 
     public override Encoding Encoding => Encoding.UTF8;
 
+    public override string ToString() => Text;
+
     public string Text
     {
         get
@@ -211,10 +232,10 @@ internal sealed class LineSink : TextWriter
 
     public async Task WaitForLinesAsync(int count)
     {
-        var until = DateTime.UtcNow.AddSeconds(15);
+        var waited = Stopwatch.StartNew();
         while (Text.Count(c => c == '\n') < count)
         {
-            Assert.True(DateTime.UtcNow < until, $"timed out waiting for {count} output lines; got: {Text}");
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(15), $"timed out waiting for {count} output lines; got: {Text}");
             await Task.Delay(10);
         }
     }

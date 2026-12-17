@@ -23,6 +23,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/BoundedProcess.cs" Link="Shared/BoundedProcess.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\PcMieru.Checks\PcMieru.Checks.csproj" />
   </ItemGroup>
 

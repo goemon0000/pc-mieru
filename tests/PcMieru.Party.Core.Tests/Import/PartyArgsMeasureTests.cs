@@ -149,15 +149,9 @@ public class PartyArgsMeasureTests
 
     private static void Junction(string link, string target)
     {
-        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-        })!;
-        p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
-        Assert.True(Directory.Exists(link), "the test junction was not made");
+        // Both streams are read as they arrive and the wait ends at the limit (the child is killed then): a console child that does not end cannot hold the run.
+        var made = PcMieru.TestSupport.BoundedProcess.Run(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\""));
+        Assert.True(Directory.Exists(link), "the test junction was not made: " + made.Output);
     }
 
     [Fact]

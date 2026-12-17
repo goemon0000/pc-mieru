@@ -428,25 +428,44 @@ public class McpServerTests
     [Fact]
     public async Task Only_one_observation_runs_at_a_time()
     {
+        // The first call is held inside the fake until the test lets it go, so "the first is still running" is a fact of the test, not a guess about a delay.
         using var services = McpRun.Services();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stub = new StubInsights(services.Insights)
         {
             OnList = async (query, ct) =>
             {
-                await Task.Delay(500, ct);
+                started.TrySetResult();
+                await release.Task.WaitAsync(ct);
                 return Samples.List(Samples.Process(1, "a.exe"));
             },
         };
-        var messages = await McpRun.RunAsync(
-            stub,
-            services.Redactor,
-            McpRun.Initialize,
-            McpRun.Call("one", "list_processes"),
-            McpRun.Call("two", "list_processes"));
-        var results = new[] { McpRun.Reply(messages, "one")["result"]!, McpRun.Reply(messages, "two")["result"]! };
-        Assert.Equal(1, results.Count(r => (bool)r["isError"]!));
-        var refused = results.Single(r => (bool)r["isError"]!);
-        Assert.Contains("another observation", (string)refused["content"]![0]!["text"]!, StringComparison.Ordinal);
+        var input = new LiveInput();
+        var sink = new LineSink();
+        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
+        try
+        {
+            input.Send(McpRun.Initialize);
+            input.Send(McpRun.Call("one", "list_processes"));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            input.Send(McpRun.Call("two", "list_processes"));
+
+            // The answer to the second call is written while the first still waits: initialize and "two" are the two lines.
+            await sink.WaitForLinesAsync(2);
+            var refused = McpRun.Reply(sink.Messages, "two")["result"]!;
+            Assert.True((bool)refused["isError"]!);
+            Assert.Contains("another observation", (string)refused["content"]![0]!["text"]!, StringComparison.Ordinal);
+            Assert.DoesNotContain(sink.Messages, m => m["id"]?.ToJsonString() == "\"one\"");
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        input.Finish();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.False((bool)McpRun.Reply(sink.Messages, "one")["result"]!["isError"]!);
     }
 
     [Fact]
@@ -578,7 +597,7 @@ public class McpServerTests
         };
         var input = new LiveInput();
         var sink = new LineSink();
-        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), TimeSpan.FromMilliseconds(200)).RunAsync(input, sink, CancellationToken.None);
+        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), TimeSpan.FromSeconds(2)).RunAsync(input, sink, CancellationToken.None);
         input.Send(McpRun.Initialize);
         input.Send(McpRun.Call("first", "list_processes"));
         await sink.WaitForLinesAsync(2);
