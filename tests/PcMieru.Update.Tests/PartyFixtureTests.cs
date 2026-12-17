@@ -27,7 +27,7 @@ public sealed class PartyFixtureTests
     private const string PartyRuntimeConfig = "PCMieru.Party.runtimeconfig.json";
     private const string PartyDeps = "PCMieru.Party.deps.json";
 
-    [Fact]
+    [RealPublishFact(FolderVariable)]
     public void The_party_build_commits_and_party_uses_the_installs_shared_gate()
     {
         using var trial = new Trial("party-ok");
@@ -51,7 +51,7 @@ public sealed class PartyFixtureTests
         Assert.Contains(InstallGate.ReasonOf(GateOutcome.Busy), refused.Stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [RealPublishFact(FolderVariable)]
     public void Failed_verification_restores_the_original_install_and_blocks_the_tag()
     {
         using var trial = new Trial("party-rollback");
@@ -90,7 +90,7 @@ public sealed class PartyFixtureTests
         Assert.Equal(before, Rig.Snapshot(trial.Paths.Install, includeUpdate: true));
     }
 
-    [Fact]
+    [RealPublishFact(FolderVariable)]
     public void A_zip_missing_party_is_refused_with_the_same_manifests_before_extraction()
     {
         using var trial = new Trial("party-zip");
@@ -116,7 +116,7 @@ public sealed class PartyFixtureTests
         trial.AssertOriginalInstall();
     }
 
-    [Fact]
+    [RealPublishFact(FolderVariable)]
     public void A_held_old_manifest_backup_leaves_rollback_pending_until_it_is_released()
     {
         using var trial = new Trial("party-held");

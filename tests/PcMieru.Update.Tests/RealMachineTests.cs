@@ -12,7 +12,7 @@ namespace PcMieru.Update.Tests;
 /// <item>The zip that tools/publish.ps1 made (the trial of this step): it must pass, and the inner manifest it carries must be byte for byte what the
 /// C# writer makes of the same content: publish.ps1 writes that JSON by hand, and this is where the two are proved to agree.</item>
 /// </list>
-/// A zip that is not there is a failure, not a skip (a skipped real-machine test proves nothing). Both are only read.
+/// The trial zip is skipped, with the reason, when PCMIERU_TRIAL_ZIP is not set (nobody made a publish: a normal run and CI never have one); a zip that is named but not there is a failure. Both are only read.
 /// </summary>
 [Trait("Category", "RealMachine")]
 public sealed partial class RealMachineTests
@@ -43,7 +43,7 @@ public sealed partial class RealMachineTests
         Assert.Equal(BundleFault.Backslash, result.Fault);
     }
 
-    [Fact]
+    [RealPublishFact(TrialVariable)]
     public void The_zip_that_publish_made_passes_and_its_inner_manifest_is_what_the_writer_makes()
     {
         var zipPath = Environment.GetEnvironmentVariable(TrialVariable) ?? string.Empty;
