@@ -638,6 +638,21 @@ internal static class TrialStage
 {
     public static async Task<StagedUpdate> StageAsync(FakeRelease release, TrialGeneration installed, TrialPaths paths, ISignatureInspector? inspector, CancellationToken ct, IDiskSpace? disk = null)
     {
+        var made = Service(release, installed, paths, inspector, disk);
+        var check = await CheckAsync(made.Service, ct);
+        var stage = await made.Service.StageAsync(UpdateMode.Automatic, check, ct);
+        Assert.True(stage.Kind == UpdateStageKind.Staged, "the stage did not happen: " + stage);
+        var staged = stage.Staged ?? throw new InvalidOperationException("the stage says it happened but names no folder");
+        paths.AssertAllUnderRoot(staged.Folder);
+        return staged;
+    }
+
+    /// <summary>
+    /// The service and the fake GitHub it asks, made but not yet used (the delta trial serves more assets, counts the requests and stages more than once). <paramref name="delta"/> null leaves the switch of the delta
+    /// at what the product ships (<see cref="UpdateService.DeltaEnabledByDefault"/>), so the hand-off trial stages exactly as before; true or false forces it.
+    /// </summary>
+    public static TrialService Service(FakeRelease release, TrialGeneration installed, TrialPaths paths, ISignatureInspector? inspector, IDiskSpace? disk, bool? delta = null)
+    {
         Assert.True(AppVersion.TryParse(installed.Version, out var running), "the installed version is not X.Y.Z: " + installed.Version);
         var state = InstallId.StateFolder(paths.Local, paths.ExePath) ?? throw new InvalidOperationException("the scratch install has no id (is its gate file there?)");
         paths.AssertAllUnderRoot(state);
@@ -655,15 +670,20 @@ internal static class TrialStage
             PlacementOf = _ => new Placement(PlacementKind.CanSwap, "trial"),
             SignatureInspector = inspector,
             DiskSpace = disk,
+            DeltaEnabled = delta ?? UpdateService.DeltaEnabledByDefault,
             TransportFactory = () => new UpdateHttp(running.ToString(), github, clock: clock),
         });
+        return new TrialService(service, state, github);
+    }
 
+    /// <summary>A manual check in Automatic mode; it must find the candidate.</summary>
+    public static async Task<UpdateCheck> CheckAsync(UpdateService service, CancellationToken ct)
+    {
         var check = await service.CheckAsync(UpdateMode.Automatic, manual: true, ct);
         Assert.True(check.Kind == UpdateCheckKind.Candidate, $"the check found no candidate: {check.Kind} {check.Refusal} ({check.Detail})");
-        var stage = await service.StageAsync(UpdateMode.Automatic, check, ct);
-        Assert.True(stage.Kind == UpdateStageKind.Staged, "the stage did not happen: " + stage);
-        var staged = stage.Staged ?? throw new InvalidOperationException("the stage says it happened but names no folder");
-        paths.AssertAllUnderRoot(staged.Folder);
-        return staged;
+        return check;
     }
 }
+
+/// <summary>A service of the trial with the state folder it keeps its files in (<c>L\update\&lt;id&gt;</c>) and the fake GitHub it asks.</summary>
+internal sealed record TrialService(UpdateService Service, string StateFolder, FakeGitHub Github);
