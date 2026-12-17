@@ -457,7 +457,7 @@ internal static class SettingsStrings
         new("gui.settings.about", "PCミエル {version}", "PC Mieru {version}"),
         // A quiet button under the version line. It opens the page in the default browser only when pressed; the app sends nothing.
         new("gui.settings.support", "開発を支援する（Ko-fi）", "Support development (Ko-fi)"),
-        new("gui.settings.support.tip", "押すと、Ko-fi のページを既定のブラウザで開きます。このアプリからは何も送りません", "Opens the Ko-fi page in your default browser when pressed. This app sends nothing"),
+        new("gui.settings.support.tip", "Ko-fi のページを既定のブラウザーで開きます。", "Opens the Ko-fi page in your default browser."),
         // The one exception to "sends nothing" is the update check (DESIGN-B 4): it asks GitHub whether a new version exists, and only when it is switched on.
         new(
             "gui.settings.privacy",
