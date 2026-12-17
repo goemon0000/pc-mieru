@@ -556,6 +556,9 @@ public sealed partial class UpdateService : IUpdateService
                             {
                                 state.DeltaBrokenTag = release.Tag;
                                 state.DeltaBrokenSha = delta.ZipSha256;
+                                // Written NOW: the full stage below can end with an exception nobody catches here (a signature checker that throws), which would lose the memory and the next stage would
+                                // download the same broken delta again. Staged is already null on disk (above), so this writes nothing that is not true; a failed write costs only that download.
+                                _ = _store.TryWrite(state);
                             }
                         }
                     }
