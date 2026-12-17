@@ -428,25 +428,49 @@ public class McpServerTests
     [Fact]
     public async Task Only_one_observation_runs_at_a_time()
     {
+        // No sleeping: the first observation says when it has begun and stays until the test lets it go; the second is sent only then.
         using var services = McpRun.Services();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = 0;
         var stub = new StubInsights(services.Insights)
         {
             OnList = async (query, ct) =>
             {
-                await Task.Delay(500, ct);
+                Interlocked.Increment(ref entered);
+                started.TrySetResult();
+                await release.Task.WaitAsync(ct);
                 return Samples.List(Samples.Process(1, "a.exe"));
             },
         };
-        var messages = await McpRun.RunAsync(
-            stub,
-            services.Redactor,
-            McpRun.Initialize,
-            McpRun.Call("one", "list_processes"),
-            McpRun.Call("two", "list_processes"));
-        var results = new[] { McpRun.Reply(messages, "one")["result"]!, McpRun.Reply(messages, "two")["result"]! };
-        Assert.Equal(1, results.Count(r => (bool)r["isError"]!));
-        var refused = results.Single(r => (bool)r["isError"]!);
-        Assert.Contains("another observation", (string)refused["content"]![0]!["text"]!, StringComparison.Ordinal);
+        var input = new LiveInput();
+        var sink = new LineSink();
+        var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
+        try
+        {
+            input.Send(McpRun.Initialize);
+            input.Send(McpRun.Call("one", "list_processes"));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            input.Send(McpRun.Call("two", "list_processes"));
+
+            // The second is refused while the first is still in its observation (initialize + the refusal = 2 lines).
+            await sink.WaitForLinesAsync(2);
+            var refused = McpRun.Reply(sink.Messages, "two")["result"]!;
+            Assert.True((bool)refused["isError"]!);
+            Assert.Contains("another observation", (string)refused["content"]![0]!["text"]!, StringComparison.Ordinal);
+            Assert.Equal(1, Volatile.Read(ref entered));
+            Assert.DoesNotContain(sink.Messages, m => m["id"]?.ToJsonString() == "\"one\"");
+
+            release.SetResult();
+            await sink.WaitForLinesAsync(3);
+            Assert.False((bool)McpRun.Reply(sink.Messages, "one")["result"]!["isError"]!);
+        }
+        finally
+        {
+            release.TrySetResult();
+            input.Finish();
+            await run.WaitAsync(TimeSpan.FromSeconds(15));
+        }
     }
 
     [Fact]
