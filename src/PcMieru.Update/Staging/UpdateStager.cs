@@ -220,8 +220,8 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
                 if (!result.Ok)
                 {
                     // A zip that could not be READ (the disk, a lock, a scanner holding it) says nothing about the release: it is not remembered as bad (StageFailed), so the next check tries again.
-                    // Anything else is a judgement of what the zip IS (BundleInvalid, remembered by tag and zip hash).
-                    return StageRun.Fail(result.Fault == BundleFault.ReadFailed ? UpdateRefusal.StageFailed : UpdateRefusal.BundleInvalid, $"{result.Fault}: {result.Detail}");
+                    // Anything else is a judgement of what the zip IS (BundleInvalid, remembered by tag and zip hash), a deflate stream that is broken included.
+                    return StageRun.Fail(result.Fault == BundleFault.ReadFailed && result.IoFailure ? UpdateRefusal.StageFailed : UpdateRefusal.BundleInvalid, $"{result.Fault}: {result.Detail}");
                 }
             }
 

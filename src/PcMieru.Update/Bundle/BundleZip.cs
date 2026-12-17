@@ -76,7 +76,7 @@ public static class BundleZip
             }
             catch (Exception ex) when (IsSourceReadError(ex))
             {
-                return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}");
+                return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}").FromCause(ex);
             }
 
             using (source)
@@ -93,7 +93,7 @@ public static class BundleZip
                     }
                     catch (Exception ex) when (IsSourceReadError(ex))
                     {
-                        return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}");
+                        return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}").FromCause(ex);
                     }
 
                     if (read <= 0)
@@ -156,7 +156,7 @@ public static class BundleZip
         // A bundle holds the files, the root folder and at most ja/ and en/ as explicit entries.
         if (!ZipDirectory.TryRead(zip, checked(limits.Files + 3), out var central, out var bodyLength, out var directoryFault, out var directoryDetail))
         {
-            return BundleResult.Refuse(directoryFault, directoryDetail);
+            return BundleResult.Refuse(directoryFault, directoryDetail) with { IoFailure = directoryFault == BundleFault.ReadFailed }; // by construction a ReadFailed of the directory is an I/O one (ZipDirectory.FaultOf)
         }
 
         var root = BundleFormat.RootFolder(expectedVersion);
@@ -169,7 +169,7 @@ public static class BundleZip
         // Each central record must point at a local header of its own name; the data starts after it.
         if (!ZipDirectory.TryReadLocalHeaders(zip, central, bodyLength, out var dataStarts, out var localFault, out var localDetail))
         {
-            return BundleResult.Refuse(localFault, localDetail);
+            return BundleResult.Refuse(localFault, localDetail) with { IoFailure = localFault == BundleFault.ReadFailed }; // likewise for the local headers (ZipDirectory.FaultOf)
         }
 
         var disagreement = CrossCheck(zip, central);
@@ -260,7 +260,7 @@ public static class BundleZip
         catch (InvalidDataException ex) when (ex.InnerException is { } inner && ZipDirectory.FaultOf(inner) == BundleFault.ReadFailed)
         {
             // The zip library reports a read that failed inside the central directory as "corrupt" with the I/O error as its cause: the cause says what it was.
-            return BundleResult.Refuse(BundleFault.ReadFailed, "the zip could not be read: " + inner.Message);
+            return BundleResult.Refuse(BundleFault.ReadFailed, "the zip could not be read: " + inner.Message).FromCause(inner);
         }
         catch (InvalidDataException ex)
         {
@@ -268,7 +268,7 @@ public static class BundleZip
         }
         catch (Exception ex) when (ex is IOException or NotSupportedException or ObjectDisposedException or UnauthorizedAccessException)
         {
-            return BundleResult.Refuse(BundleFault.ReadFailed, "the zip could not be read: " + ex.Message);
+            return BundleResult.Refuse(BundleFault.ReadFailed, "the zip could not be read: " + ex.Message).FromCause(ex);
         }
     }
 

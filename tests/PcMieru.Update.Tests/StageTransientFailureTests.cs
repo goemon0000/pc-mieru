@@ -79,6 +79,7 @@ public sealed class StageTransientFailureTests : IDisposable
 
             reached++;
             Assert.True(result.Fault == BundleFault.ReadFailed, $"read {failOn} ({kind}): {result}");
+            Assert.True(result.IoFailure, $"read {failOn} ({kind}): the stage must know it was the reading that failed: {result}");
         }
 
         Assert.Fail("the sweep never ended");
@@ -107,6 +108,48 @@ public sealed class StageTransientFailureTests : IDisposable
 
         Assert.Equal(UpdateRefusal.BundleInvalid, result.Reason);
         Assert.Equal("v0.5.0", _r.Feed.State().StageRefusedTag);
+    }
+
+    /// <summary>The zip with the first bytes of the deflate stream of one entry replaced by a block type that does not exist (the stream is broken; the zip is the same size and the hashes of the manifests are untouched).</summary>
+    private static byte[] WithABrokenDeflateStream(byte[] zip, string nameEnd)
+    {
+        Assert.True(ZipDirectory.TryRead(new MemoryStream(zip), 100, out var central, out _, out _, out _));
+        var entry = central.First(e => e.Method == 8 && e.CompressedSize >= 4 && e.Name.EndsWith(nameEnd, StringComparison.Ordinal));
+        var header = (int)entry.LocalHeaderOffset;
+        var data = header + 30 + BitConverter.ToUInt16(zip, header + 26) + BitConverter.ToUInt16(zip, header + 28);
+        var broken = (byte[])zip.Clone();
+        for (var i = 0; i < 4; i++)
+        {
+            broken[data + i] = 0xFF;
+        }
+
+        return broken;
+    }
+
+    [Fact]
+    public void A_deflate_stream_that_is_broken_is_ReadFailed_as_before_but_not_an_I_O_failure()
+    {
+        // What the CLI shows is unchanged (FAIL ReadFailed), but it is a judgement of the zip, not a failure of this PC: IoFailure is what tells the stage.
+        var bundle = new TestBundle();
+        var result = bundle.Validate(WithABrokenDeflateStream(bundle.Zip(), "/NOTICE.txt"));
+
+        Assert.Equal(BundleFault.ReadFailed, result.Fault);
+        Assert.False(result.IoFailure, result.ToString());
+    }
+
+    [Fact]
+    public async Task A_zip_whose_deflate_stream_is_broken_is_a_bad_zip_and_is_remembered_by_tag_and_hash()
+    {
+        // The other side of the line of the sweep above: the same bytes every time, so downloading it again can only give the same answer.
+        var (release, check) = await _r.Found(edit: r => r.ZipBytes = WithABrokenDeflateStream(r.Bundle.Zip(), "/NOTICE.txt"));
+
+        var result = await _r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Refused, result.Kind);
+        Assert.Equal(UpdateRefusal.BundleInvalid, result.Reason);
+        Assert.Equal("v0.5.0", _r.Feed.State().StageRefusedTag);
+        Assert.NotNull(_r.Feed.State().StageRefusedZipSha256);
+        Assert.Equal(1, _r.ZipRequests(release));
     }
 
     // ---------------------------------------------------------------------------------------------------------------- a signature check that cannot finish
