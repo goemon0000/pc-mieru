@@ -286,8 +286,8 @@ public class McpPartyLifeTests
     [Fact]
     public async Task The_reader_lets_go_of_the_file_at_once_so_the_window_can_replace_it_between_reads()
     {
-        // Windows refuses to replace a file while it is open anywhere, however it was shared (measured on this machine), so the one thing
-        // the reader can promise is that it holds nothing after it has answered: every replace between two reads succeeds.
+        // The replace is POSIX-semantics and passes a handle opened with FileShare.Delete, so what the reader promises is no handle at all:
+        // it holds nothing after it has answered, and every replace between two reads succeeds.
         // The replace is the window's own: PartySaveWriter runs the shipped PartyState.WriteAtomic (POSIX-semantics rename plus its short retries), so a stray handle from an antivirus or the indexer does not count against the reader.
         // Because that replace goes through even a file still open with FileShare.Delete, each round also opens the save exclusively right after the read, which is what fails if the reader kept a handle.
         // A bare File.Move measured the machine's scanners as well; a failure here means this process held the file or the shipped save path failed, and the message names the round, the side, the error and the holders.
@@ -347,12 +347,15 @@ public class McpPartyLifeTests
                 using var exclusive = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
                 return null;
             }
-            catch (IOException e)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 last = $"{e.GetType().FullName} (HResult 0x{e.HResult:X8}): {e.Message}";
             }
 
-            Thread.Sleep(20);
+            if (attempt < 5)
+            {
+                Thread.Sleep(20);
+            }
         }
 
         return last;
