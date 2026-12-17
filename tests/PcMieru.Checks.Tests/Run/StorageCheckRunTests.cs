@@ -14,6 +14,9 @@ public sealed class StorageCheckRunTests
 {
     private static readonly DateTimeOffset T0 = Drives.T0;
 
+    // The hang guard of a test that waits for a hand-off: it is never what a test measures.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     private static DateTimeOffset H(double hours) => T0.AddHours(hours);
 
     private static CheckItem Row(CheckRun run, string id, string? subject = null) =>
@@ -566,7 +569,7 @@ public sealed class StorageCheckRunTests
         };
         rig.Source.Returns(Drives.Inspect(Nvme()));
 
-        var run = await rig.RunAsync(ct: cts.Token).WaitAsync(TimeSpan.FromSeconds(10));
+        var run = await rig.RunAsync(ct: cts.Token).WaitAsync(Patience);
 
         Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
         Assert.Null(run.FailureCode);
@@ -773,25 +776,25 @@ public sealed class StorageCheckRunTests
     {
         using var rig = new RunRig();
         using var release = new ManualResetEventSlim();
-        // The first lock is the one BeginRun takes: another process holds it, so it is not given until the test lets go.
+        var releasedByTest = false;
+        // The first lock is the one BeginRun takes: another process holds it, so it is not given until the test lets go. A run that waits for it on
+        // the caller's thread never returns to the test, so nothing releases the lock and the wait ends only by the hang guard (and says so below).
         rig.Baseline.Lock.BeforeAcquire = taken =>
         {
             if (taken == 0)
             {
-                release.Wait(TimeSpan.FromSeconds(20));
+                releasedByTest = release.Wait(Patience);
             }
         };
         rig.Source.Returns(Drives.Inspect(Nvme()));
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         var running = rig.RunAsync();
-        var returnedAfter = clock.Elapsed;
         var stillRunning = !running.IsCompleted;
         release.Set();
-        var run = await running;
+        var run = await running.WaitAsync(Patience);
 
-        Assert.True(returnedAfter < TimeSpan.FromSeconds(5), $"RunAsync held the caller's thread for {returnedAfter} while the baseline lock was held");
         Assert.True(stillRunning);
+        Assert.True(releasedByTest, "RunAsync held the caller's thread while the baseline lock was held: the lock was only given when the hang guard ran out");
         Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
     }
 

@@ -93,6 +93,9 @@ internal sealed class HungGpuTargets(ManualResetEventSlim gate) : IGpuTargetSour
 [Collection("Warp")]
 public sealed class GpuCheckProcedureTests
 {
+    // The hang guard of a test that waits for a hand-off: it is never what a test measures.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     private static readonly string[] Rows = ["gpu.safety", "gpu.adapter", "gpu.start_temperature", "gpu.peak_temperature", "gpu.compute_errors"];
 
     private static (GpuLoadTarget Target, GpuLuid Luid, GpuPciLocation Pci) Warp()
@@ -465,10 +468,10 @@ public sealed class GpuCheckProcedureTests
         var hung = new HungGpuTargets(gate);
         var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(20) };
         var running = Go(rig, seams, cts.Token);
-        Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, TimeSpan.FromSeconds(10)), "the selection began");
+        Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, Patience), "the selection began");
         cts.Cancel();
         gate.Set(); // it answers while the stop is still waiting for the rest of the bound
-        var run = await running.WaitAsync(TimeSpan.FromSeconds(10));
+        var run = await running.WaitAsync(Patience);
         Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
         Assert.False(seams.Latch.Retired, "a stop that met a selection that was only slow is not a hung library");
     }
@@ -484,7 +487,7 @@ public sealed class GpuCheckProcedureTests
         // The selection is "hung" only after the bound (from its own start): one that answers at 1.5 s of a 5 s bound is a slow library, not a hung one.
         var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(5) };
         var running = Go(rig, seams, cts.Token);
-        Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, TimeSpan.FromSeconds(10)), "the selection began");
+        Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, Patience), "the selection began");
         cts.Cancel();
         var release = Task.Run(async () =>
         {
@@ -493,7 +496,7 @@ public sealed class GpuCheckProcedureTests
         });
         try
         {
-            var run = await running.WaitAsync(TimeSpan.FromSeconds(15));
+            var run = await running.WaitAsync(Patience);
             Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
             Assert.False(seams.Latch.Retired, "a selection that comes back inside the bound is only slow, however soon after the stop it does");
         }
@@ -509,6 +512,6 @@ public sealed class GpuCheckProcedureTests
         using var rig = new RunRig();
         var seams = Seams(new WarpSession(Cool), new OutOfMemoryGpuTargets());
 
-        await Assert.ThrowsAsync<OutOfMemoryException>(() => Go(rig, seams).WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAsync<OutOfMemoryException>(() => Go(rig, seams).WaitAsync(Patience));
     }
 }

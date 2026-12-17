@@ -462,12 +462,13 @@ public sealed class GpuTemperatureTests
             Assert.Equal(1, reader.AbandonedReads);
 
             // The watch then runs on its own thread, as in a run: the read is still inside the source, so every poll is refused as busy and three
-            // missing readings in a row end the run as "unavailable" in a bounded time (about three polls), without waiting for the source.
-            var clock = Stopwatch.StartNew();
+            // missing readings in a row end the run as "unavailable", without waiting for the source. "Bounded" is counted in polls, not in seconds:
+            // the start check and exactly three polls were all missing (the source is still shut, so only the missing-reading rule can have ended the run).
             await Task.Run(watch.Run).WaitAsync(ReaderGuard);
 
             Assert.Equal(GpuRunEnd.TemperatureUnavailable, state.End);
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"the run took {clock.Elapsed} to end");
+            Assert.Equal(4, watch.Reads); // the start check and three polls
+            Assert.Equal(4, watch.MissedReads);
             Assert.False(source.Gate.IsSet);
             Assert.Equal(1, source.Calls); // never a second thread in the library
             Assert.True(reader.HungRead);
