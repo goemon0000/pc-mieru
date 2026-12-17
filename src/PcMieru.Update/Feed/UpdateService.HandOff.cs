@@ -48,7 +48,11 @@ public sealed partial class UpdateService
     /// <inheritdoc />
     public HandOffDecision InspectHandOff(bool userPressed)
     {
-        var read = _store.Read();
+        if (_store.TryRead(out var read) == StateRead.Unavailable)
+        {
+            return new HandOffDecision(false); // what the file says is not known now: nothing may start on a guess
+        }
+
         if (read.Staged is null && read.HandOffAttempts is not { Count: > 0 })
         {
             return new HandOffDecision(true);
@@ -61,7 +65,7 @@ public sealed partial class UpdateService
 
         using (held)
         {
-            return Reconcile(_store.Read(), userPressed);
+            return _store.TryRead(out var state) == StateRead.Unavailable ? new HandOffDecision(false) : Reconcile(state, userPressed);
         }
     }
 
@@ -78,7 +82,11 @@ public sealed partial class UpdateService
 
         try
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return null; // the attempts that are counted in the file are not known: a hand-off that cannot be counted does not start
+            }
+
             if (state.ToStatus(_options.StateFolder).Staged != stage || !Reconcile(state, userPressed).MayStart)
             {
                 return null;
@@ -209,7 +217,11 @@ public sealed partial class UpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return;
+            }
+
             if (state.HandOffAttempts?.Find(attempt => attempt.Id == attemptId && attempt.Permanent && !attempt.Shown) is { } attempt)
             {
                 Remember(state, attempt with { Shown = true });

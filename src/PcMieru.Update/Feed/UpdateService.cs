@@ -182,7 +182,12 @@ public sealed partial class UpdateService : IUpdateService
         using (held)
         {
             var now = _options.Clock.GetUtcNow();
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                // The file may be good and only held at this moment: a fresh state written over it would lose the record, and a check without a record to write is a check that cannot stop itself looping.
+                return UpdateCheck.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be read", fetched: false);
+            }
+
             if (UpdateSchedule.InBackoff(state, now))
             {
                 return UpdateCheck.Wait(state.BackoffUntilUtc!.Value, fetched: false);
@@ -387,7 +392,10 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return UpdateStageResult.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be read");
+            }
 
             if (IsBlocked(release.Version))
             {
@@ -498,7 +506,11 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return; // the file is there and cannot be read now: nothing is written and no stage is cleared (the stage it names may be a good one); the next start tidies
+            }
+
             var changed = false;
             if (AppVersion.TryParse(state.LatestVersion, out var candidate) && candidate <= installed)
             {
@@ -536,7 +548,11 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            var state = _store.Read();
+            if (_store.TryRead(out var state) == StateRead.Unavailable)
+            {
+                return; // not marked: the person is shown the result once more, and nothing else in the file is lost
+            }
+
             if (state.ShownResultTx != tx)
             {
                 state.ShownResultTx = tx;
@@ -555,7 +571,10 @@ public sealed partial class UpdateService : IUpdateService
 
         using (held)
         {
-            DiscardStage(_store.Read());
+            if (_store.TryRead(out var state) != StateRead.Unavailable)
+            {
+                DiscardStage(state);
+            }
         }
     }
 
@@ -571,7 +590,11 @@ public sealed partial class UpdateService : IUpdateService
 
             using (held)
             {
-                var state = _store.Read();
+                if (_store.TryRead(out var state) == StateRead.Unavailable)
+                {
+                    return; // a sentence that cannot be kept is only not shown
+                }
+
                 var next = reason is null ? null : new UserUpdateRefusal(reason, version, _options.Clock.GetUtcNow());
                 if (state.LastUserUpdateRefusal is null && next is null)
                 {
