@@ -132,6 +132,25 @@ public static class GpuSlotKeys
     }
 
     /// <summary>
+    /// <see cref="ForgetSlot"/> for the window's "let it go" button, which asks first: the answer to the question can come a while after the button was drawn,
+    /// and the card may be plugged in again by then. <paramref name="current"/> is the frame as it is NOW (not the one the button was drawn from); a number a
+    /// card holds in it is not let go (false, nothing changes), because a card that is in use would lose its number and start again under a new one.
+    /// </summary>
+    public static bool ForgetSlotIfAbsent(this GpuSlotMap map, PartyState state, int slot, GpuSlotFrame current)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(current);
+
+        if (current.Adapters.Any(a => a.Slot == slot))
+        {
+            return false;
+        }
+
+        return map.ForgetSlot(state, slot);
+    }
+
+    /// <summary>
     /// The one way to take a card's progress away and free its number, in one step: removes the experience and the equipment stored under the slot's key
     /// AND the retired record, so the number may go to a new card, which starts from nothing. The equipment is removed, not returned to the bag (the bag is the
     /// adventure engine's; a UI that wants the gear back must take it out before it calls this).
