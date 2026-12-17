@@ -313,24 +313,138 @@ public sealed class StageDeltaReviewTests : IDisposable
         Assert.Null(state.StageRefusedTag);
     }
 
-    [Fact]
-    public async Task A_cancel_that_raced_a_delta_that_failed_in_the_zip_remembers_nothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_real_Broken_zip_is_remembered_and_the_same_zip_met_by_a_cancel_remembers_nothing(bool cancel)
     {
+        // The zip's bytes are a corrupt deflate body whose hash is right (a verdict that is Broken by itself, see the test of that above): without a cancel it is remembered, with one it is not.
+        _r.DeltaZip = CorruptDeflate(_r.DeltaZip, "/System.Runtime.dll");
         var check = await _r.Found();
         using var cts = new CancellationTokenSource();
         _r.Seams(openZip: path =>
         {
-            cts.Cancel();
-            File.WriteAllBytes(path, new byte[_r.DeltaZip.Length]);
+            if (cancel)
+            {
+                cts.Cancel();
+            }
+
             return OpenRead(path);
         });
 
         var result = await _r.Stage(check, ct: cts.Token);
 
+        if (cancel)
+        {
+            Assert.Equal(UpdateStageKind.Cancelled, result.Kind);
+            Assert.Equal(0, _r.Requests(_r.FullZipUrl));
+            Assert.Null(_r.State().DeltaBrokenTag);
+            Assert.Null(_r.State().DeltaBrokenSha);
+            Assert.Null(_r.State().LastDeltaSkip);
+            Assert.Null(_r.State().Staged);
+        }
+        else
+        {
+            _r.AssertFellBack(result, "Broken", remembered: true);
+            Assert.Equal(check.Validated!.Delta!.ZipSha256, _r.State().DeltaBrokenSha);
+        }
+
+        Assert.Empty(_r.S.CacheFolders());
+    }
+
+    [Fact]
+    public async Task A_cancel_that_races_a_rate_limit_of_the_delta_is_a_cancel_and_the_backoff_is_not_set()
+    {
+        var check = await _r.Found();
+        using var cts = new CancellationTokenSource();
+        _r.Gh.Status(_r.DeltaZipUrl, System.Net.HttpStatusCode.TooManyRequests);
+        _r.Gh.OnRequest = seen =>
+        {
+            if (seen.Url == _r.DeltaZipUrl)
+            {
+                cts.Cancel();
+            }
+        };
+
+        var result = await _r.Stage(check, ct: cts.Token);
+
         Assert.Equal(UpdateStageKind.Cancelled, result.Kind);
         Assert.Equal(0, _r.Requests(_r.FullZipUrl));
-        Assert.Null(_r.State().DeltaBrokenTag);
+        Assert.Null(_r.State().BackoffUntilUtc);
         Assert.Null(_r.State().LastDeltaSkip);
+    }
+
+    [Fact]
+    public async Task The_same_rate_limit_without_a_cancel_sets_the_backoff_and_asks_for_nothing_more()
+    {
+        var check = await _r.Found();
+        _r.Gh.Status(_r.DeltaZipUrl, System.Net.HttpStatusCode.TooManyRequests);
+
+        var result = await _r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Refused, result.Kind);
+        Assert.NotNull(_r.State().BackoffUntilUtc);
+        Assert.Equal(0, _r.Requests(_r.FullZipUrl));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ the re-hash that is asked before Broken is said
+
+    private sealed class Held : IDisposable
+    {
+        private readonly List<IDisposable> _holds = [];
+
+        public void Add(IDisposable hold) => _holds.Add(hold);
+
+        public void Dispose()
+        {
+            foreach (var hold in _holds)
+            {
+                hold.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("locked")]
+    [InlineData("a-folder")]
+    public async Task A_Broken_verdict_whose_re_hash_cannot_open_the_file_is_Transient_and_nothing_is_remembered(string how)
+    {
+        // The bytes are a corrupt deflate body (Broken by themselves), but the file cannot be read again to prove they are the download: IOException (another handle holds it) or UnauthorizedAccess (a folder is where it was).
+        _r.DeltaZip = CorruptDeflate(_r.DeltaZip, "/System.Runtime.dll");
+        var check = await _r.Found();
+        using var held = new Held();
+        _r.Seams(openZip: path => new FaultStream(OpenRead(path), _ => false, afterClose: () =>
+        {
+            if (how == "locked")
+            {
+                held.Add(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None));
+            }
+            else
+            {
+                File.Delete(path);
+                Directory.CreateDirectory(path);
+            }
+        }));
+
+        var (run, _) = await RunDelta(check);
+
+        Assert.Equal(DeltaReason.Transient, run.Reason);
+        Assert.Contains("no longer the downloaded bytes", run.Detail);
+        Assert.Empty(_r.LogLines);
+    }
+
+    [Fact]
+    public async Task A_Broken_verdict_whose_re_hash_cannot_open_the_file_is_not_remembered_by_the_service()
+    {
+        _r.DeltaZip = CorruptDeflate(_r.DeltaZip, "/System.Runtime.dll");
+        var check = await _r.Found();
+        using var held = new Held();
+        _r.Seams(openZip: path => new FaultStream(OpenRead(path), _ => false, afterClose: () => held.Add(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))));
+
+        var result = await _r.Stage(check);
+
+        _r.AssertFellBack(result, "Transient", remembered: false);
+        Assert.Null(_r.State().DeltaBrokenTag);
     }
 
     // ------------------------------------------------------------------------------------------------------------------ LastDeltaSkipDetail

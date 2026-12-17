@@ -57,7 +57,7 @@ internal sealed class DropStream(byte[] body, int deliver) : Stream
 /// A seekable stream over a file that fails as a disk does: a read that STARTS where <c>fails</c> says (by position) throws <c>failure</c>. With <c>partial</c> above 0 the first failing read delivers that many bytes
 /// first (a header cut in the middle), and the next read throws.
 /// </summary>
-internal sealed class FaultStream(Stream inner, Func<long, bool> fails, Func<Exception>? failure = null, int partial = 0) : Stream
+internal sealed class FaultStream(Stream inner, Func<long, bool> fails, Func<Exception>? failure = null, int partial = 0, Action? afterClose = null) : Stream
 {
     private bool _partialDone;
 
@@ -111,6 +111,7 @@ internal sealed class FaultStream(Stream inner, Func<long, bool> fails, Func<Exc
         if (disposing)
         {
             inner.Dispose();
+            afterClose?.Invoke(); // what a test does to the file the moment the stager has let go of it
         }
 
         base.Dispose(disposing);

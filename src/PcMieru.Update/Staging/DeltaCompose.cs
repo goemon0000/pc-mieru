@@ -340,12 +340,6 @@ internal static class DeltaCompose
         };
     }
 
-    /// <summary>A refusal of the subset extraction is a fault of the delta's bytes (<see cref="DeltaReason.Broken"/>: a container, descriptor or subset fault, or an entry whose length or hash is not the outer manifest's), except <see cref="BundleFault.ReadFailed"/>: the bundle code raises that from an IOException or UnauthorizedAccessException while reading, which is the file system and not the delta (I9: <see cref="DeltaReason.Transient"/>, not remembered).</summary>
-    public static DeltaStep FromExtraction(BundleResult result) =>
-        result.Ok ? DeltaStep.Pass
-        : result.Fault == BundleFault.ReadFailed ? DeltaStep.Fail(DeltaReason.Transient, $"{result.Fault}: {result.Detail}")
-        : DeltaStep.Fail(DeltaReason.Broken, $"{result.Fault}: {result.Detail}");
-
     /// <summary>
     /// The decision the stager makes, which knows what the file system did (<paramref name="ioFailureSeen"/>: the stream the zip was read through raised an <see cref="IOException"/> or an
     /// <see cref="UnauthorizedAccessException"/> at any point). The fault kind alone cannot say: the bundle code turns an I/O failure of the directory or a local header into <see cref="BundleFault.NotZip"/>

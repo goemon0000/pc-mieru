@@ -359,7 +359,8 @@ public static class Cli
 
             using (var zip = new FileStream(deltaZip, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16))
             {
-                var extracted = DeltaCompose.FromExtraction(BundleZip.ExtractSubset(zip, version, outer, descriptor.Files, limits, DeltaCompose.CreateInto(outFolder, ct)));
+                // No watcher here (a build-time check of a file the person just made): a refusal is the zip's (an I/O failure of the file propagates as an exception, below).
+                var extracted = DeltaCompose.FromExtraction(BundleZip.ExtractSubset(zip, version, outer, descriptor.Files, limits, DeltaCompose.CreateInto(outFolder, ct)), ioFailureSeen: false);
                 if (!extracted.Ok)
                 {
                     return FailDelta(error, extracted);

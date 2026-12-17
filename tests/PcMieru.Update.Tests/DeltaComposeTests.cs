@@ -271,7 +271,8 @@ public class DeltaComposeTests
 
         var extracted = rig.Extract();
         Assert.True(extracted.Ok, extracted.ToString());
-        Assert.True(DeltaCompose.FromExtraction(extracted).Ok);
+        Assert.True(DeltaCompose.FromExtraction(extracted, ioFailureSeen: false).Ok);
+        Assert.True(DeltaCompose.FromExtraction(extracted, ioFailureSeen: true).Ok); // a pass is a pass whatever the stream did
 
         var progress = new Counter();
         var copied = DeltaCompose.CopyForward(plan.CopyForward, rig.Installed, rig.Stage, CancellationToken.None, progress);
@@ -310,9 +311,10 @@ public class DeltaComposeTests
 
         var extracted = rig.Extract(stored);
         Assert.False(extracted.Ok);
-        var step = DeltaCompose.FromExtraction(extracted);
+        var step = DeltaCompose.FromExtraction(extracted, ioFailureSeen: false);
         Assert.Equal(DeltaReason.Broken, step.Reason);
         Assert.Contains("NOTICE.txt", step.Detail);
+        Assert.Equal(DeltaReason.Transient, DeltaCompose.FromExtraction(extracted, ioFailureSeen: true).Reason); // the same refusal after an I/O failure is not the delta's
     }
 
     // -------------------------------------------------------------------------------------------------------------- the create callback
@@ -493,6 +495,79 @@ public class DeltaComposeTests
         Assert.Contains("outside the stage", step.Detail);
         Assert.Empty(opened);
         Assert.False(Directory.Exists(escaped));
+    }
+
+    /// <summary>The folder as the extended-length UNC form of the same place (<c>\\?\UNC\localhost\C$\...</c>): the prefix the containment check strips is a different one.</summary>
+    private static string ExtendedUnc(string folder) => @"\\?\UNC\localhost\" + folder[0] + "$" + folder[2..];
+
+    [Theory]
+    [InlineData("..\\x.dll")]
+    [InlineData("a\\..\\..\\x.dll")]
+    public void On_an_extended_length_UNC_stage_a_dot_dot_cannot_pass_as_inside_either(string name)
+    {
+        using var mini = new Mini();
+        var create = DeltaCompose.CreateInto(ExtendedUnc(mini.Stage), CancellationToken.None);
+
+        var raised = Assert.Throws<StageContainmentException>(() => create(name));
+
+        Assert.Contains("outside the stage", raised.Message);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(mini.Stage));
+    }
+
+    [Fact]
+    public void On_extended_length_UNC_roots_a_dot_dot_source_and_a_dot_dot_destination_are_outside()
+    {
+        using var mini = new Mini();
+        var item = mini.Add("a.dll", Pattern(10, 12));
+        var opened = new List<string>();
+        Func<string, Stream> open = path =>
+        {
+            opened.Add(path);
+            return new MemoryStream();
+        };
+
+        var source = DeltaCompose.CopyForward([new DeltaCopy("..\\x.dll", 1, new string('0', 64))], ExtendedUnc(mini.Installed), ExtendedUnc(mini.Stage), CancellationToken.None, null, open);
+        Assert.Equal(DeltaReason.NotApplicable, source.Reason);
+        Assert.Contains("outside the installed folder", source.Detail);
+
+        var stage = ExtendedUnc(mini.Stage);
+        var destination = DeltaCompose.CopyForward([item], ExtendedUnc(mini.Installed), stage, CancellationToken.None, null, open, _ => Path.Combine(stage, "..", "escaped", "a.dll"));
+        Assert.Equal(DeltaReason.Internal, destination.Reason);
+        Assert.Contains("outside the stage", destination.Detail);
+
+        Assert.Empty(opened);
+        Assert.Empty(TreeOf(mini.Stage));
+    }
+
+    [Fact]
+    public void A_name_with_a_NUL_is_a_containment_failure_of_the_zip_and_Broken_in_the_create_callback()
+    {
+        // Path.GetFullPath refuses a NUL with an ArgumentException: it must come out as the delta's own fault (the zip named it), not as a bug of ours.
+        using var mini = new Mini();
+        var create = DeltaCompose.CreateInto(mini.Stage, CancellationToken.None);
+
+        var raised = Assert.Throws<StageContainmentException>(() => create("a\0b.dll"));
+
+        Assert.Equal(DeltaReason.Broken, DeltaCompose.Classify(raised, CancellationToken.None));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(mini.Stage));
+    }
+
+    [Fact]
+    public void A_copy_item_with_a_NUL_in_its_name_is_Internal_before_anything_is_opened()
+    {
+        using var mini = new Mini();
+        var opened = new List<string>();
+
+        var step = mini.Copy([new DeltaCopy("a\0b.dll", 1, new string('0', 64))], open: path =>
+        {
+            opened.Add(path);
+            return new MemoryStream();
+        });
+
+        Assert.Equal(DeltaReason.Internal, step.Reason);
+        Assert.Contains("is not a path", step.Detail);
+        Assert.Empty(opened);
+        Assert.Empty(TreeOf(mini.Stage));
     }
 
     [Fact]
@@ -1030,18 +1105,22 @@ public class DeltaComposeTests
     [Fact]
     public void A_pass_of_the_subset_extraction_is_a_pass()
     {
-        var step = DeltaCompose.FromExtraction(BundleResult.Pass(3, 10));
-        Assert.True(step.Ok);
-        Assert.Equal(DeltaReason.None, step.Reason);
+        foreach (var ioFailureSeen in new[] { false, true })
+        {
+            var step = DeltaCompose.FromExtraction(BundleResult.Pass(3, 10), ioFailureSeen);
+            Assert.True(step.Ok);
+            Assert.Equal(DeltaReason.None, step.Reason);
+        }
     }
 
     /// <summary>
-    /// The decision for every fault the bundle code can raise (I9). Everything is Broken (the delta's bytes are bad) except ReadFailed: it is raised from an IOException or an UnauthorizedAccessException
-    /// while reading, which is the disk and not the delta, so it is Transient and never remembered. None is not a refusal. A new BundleFault value has no entry here, so the test below fails until someone decides.
+    /// The decision for every fault the bundle code can raise when the stream the zip was read through raised no I/O failure (I9, design I9-2): everything is Broken, ReadFailed included (the bundle code raises it
+    /// for a deflate body that does not inflate, a fault of the delta's own bytes). With an I/O failure seen, every fault is Transient (the next test). None is not a refusal. A new BundleFault value has no entry
+    /// here, so the test below fails until someone decides.
     /// </summary>
     private static readonly Dictionary<BundleFault, DeltaReason> ExtractionDecision = new()
     {
-        [BundleFault.ReadFailed] = DeltaReason.Transient,
+        [BundleFault.ReadFailed] = DeltaReason.Broken,
         [BundleFault.EmptyName] = DeltaReason.Broken,
         [BundleFault.Backslash] = DeltaReason.Broken,
         [BundleFault.LeadingSlash] = DeltaReason.Broken,
@@ -1105,7 +1184,7 @@ public class DeltaComposeTests
         Assert.Equal(all.OrderBy(f => f).ToList(), ExtractionDecision.Keys.OrderBy(f => f).ToList());
         foreach (var fault in all)
         {
-            var step = DeltaCompose.FromExtraction(BundleResult.Refuse(fault, "why"));
+            var step = DeltaCompose.FromExtraction(BundleResult.Refuse(fault, "why"), ioFailureSeen: false);
             Assert.False(step.Ok);
             Assert.True(ExtractionDecision[fault] == step.Reason, $"{fault}: expected {ExtractionDecision[fault]}, got {step.Reason}");
             Assert.Contains(fault.ToString(), step.Detail);
@@ -1113,11 +1192,25 @@ public class DeltaComposeTests
     }
 
     [Fact]
-    public void A_read_failure_in_the_subset_extraction_is_transient_and_not_broken()
+    public void Every_refusal_that_came_with_an_io_failure_is_transient_whatever_its_fault_and_never_broken()
     {
-        var step = DeltaCompose.FromExtraction(BundleResult.Refuse(BundleFault.ReadFailed, "disk"));
-        Assert.Equal(DeltaReason.Transient, step.Reason);
-        Assert.NotEqual(DeltaReason.Broken, step.Reason);
+        foreach (var fault in Enum.GetValues<BundleFault>().Where(f => f != BundleFault.None))
+        {
+            var step = DeltaCompose.FromExtraction(BundleResult.Refuse(fault, "why"), ioFailureSeen: true);
+            Assert.False(step.Ok);
+            Assert.True(step.Reason == DeltaReason.Transient, $"{fault}: expected Transient, got {step.Reason}");
+            Assert.Contains(fault.ToString(), step.Detail);
+            Assert.Contains("I/O failure", step.Detail);
+        }
+    }
+
+    [Fact]
+    public void A_read_failure_without_an_io_failure_is_the_deltas_own_bytes_and_with_one_it_is_the_disk()
+    {
+        var own = DeltaCompose.FromExtraction(BundleResult.Refuse(BundleFault.ReadFailed, "inflate"), ioFailureSeen: false);
+        Assert.Equal(DeltaReason.Broken, own.Reason);
+        var disk = DeltaCompose.FromExtraction(BundleResult.Refuse(BundleFault.ReadFailed, "disk"), ioFailureSeen: true);
+        Assert.Equal(DeltaReason.Transient, disk.Reason);
     }
 
     [Fact]
