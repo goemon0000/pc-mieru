@@ -246,7 +246,7 @@ public sealed partial class UpdateService : IUpdateService
 
             // A release that is no longer offered (withdrawn, blocked, replaced by "nothing newer") is not applied: its stage goes. An operational failure learned nothing, so a stage stays.
             // state.json stops naming it FIRST, but the folder is cleared whether or not that write succeeded: a withdrawn release (possibly one pulled for safety) must fail CLOSED. If the write failed
-            // the file still names it, but the folder is gone, so nothing can be handed off (the status is not "prepared" and the apply finds no stage); the next start's tidy drops the record (a recorded stage whose folder is missing).
+            // the file still names it (the status may still say "prepared"), but the folder is gone, so the apply finds no stage and nothing is installed; the next start's tidy drops the record (a recorded stage whose folder is missing).
             var dropStage = !operational && state.Staged is { } stale && !(result.Kind == UpdateCheckKind.Candidate && result.Version is { } offered && stale.Tag == offered.Tag);
             if (dropStage)
             {
