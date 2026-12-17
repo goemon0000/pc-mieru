@@ -70,6 +70,20 @@ public class ValueAndKeyTests
         Assert.Equal("odd", node["detail"]!.GetValue<string>());
     }
 
+    [Fact]
+    public void The_hardware_detail_status_name_agrees_with_the_wire_name_and_writes_an_unknown_status_as_error()
+    {
+        foreach (var status in Enum.GetValues<ValueStatus>())
+        {
+            var wire = PcMieruJson.ToNode(Value.Missing<long>(status == ValueStatus.Ok ? ValueStatus.Error : status, "test"))!.AsObject()["status"]!.GetValue<string>();
+            var expected = status == ValueStatus.Ok ? "ok" : wire;
+            Assert.Equal(expected, PcMieru.Core.Hardware.HardwareDetailFields.StatusName(status));
+        }
+
+        Assert.Equal("error", PcMieru.Core.Hardware.HardwareDetailFields.StatusName((ValueStatus)7));
+        Assert.Equal("error", PcMieru.Core.Hardware.HardwareDetailFields.StatusName((ValueStatus)(-1)));
+    }
+
     [Theory]
     [InlineData("""{"status":1,"source":"x"}""")]
     [InlineData("""{"status":true,"source":"x"}""")]
