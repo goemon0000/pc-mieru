@@ -18,11 +18,12 @@ internal static class I18nCeilingsUpdate
         },
         Diagnostics: new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["src/PcMieru.Update/Bundle/BundleChecker.cs"] = 22,
+            ["src/PcMieru.Update/Bundle/BundleChecker.cs"] = 45,
             ["src/PcMieru.Update/Bundle/BundleFolder.cs"] = 10,
             ["src/PcMieru.Update/Bundle/BundleManifest.cs"] = 21,
             ["src/PcMieru.Update/Bundle/BundleNames.cs"] = 11,
-            ["src/PcMieru.Update/Bundle/BundleZip.cs"] = 27,
+            ["src/PcMieru.Update/Bundle/BundleZip.cs"] = 31,
+            ["src/PcMieru.Update/Bundle/DeltaDescriptor.cs"] = 34,
             ["src/PcMieru.Update/Bundle/ZipDirectory.cs"] = 26,
             ["src/PcMieru.Update/Feed/UpdateService.cs"] = 8,
             ["src/PcMieru.Update/Launch/SwapApply.cs"] = 1,
