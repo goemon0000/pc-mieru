@@ -113,10 +113,20 @@ public static class I18nCli
         var json = Exporter.Export(catalog, language, file, flags.Contains("--todo"));
         if (options.TryGetValue("--out", out var target))
         {
+            if (OutTarget.DeviceRefusal(target) is { } device)
+            {
+                return Fail(error, device);
+            }
+
             // The export is a work order, the file in the folder is the result: writing the one over the other would throw the translations away.
             if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(PathOf(directory, language)), StringComparison.OrdinalIgnoreCase))
             {
                 return Fail(error, $"--out points at {PathOf(directory, language)}, the translation file itself; give another file name.");
+            }
+
+            if (OutTarget.Refusal(target, directory) is { } refusal)
+            {
+                return Fail(error, refusal);
             }
 
             TranslationFile.WriteAtomic(target, json);

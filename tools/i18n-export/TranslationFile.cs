@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using PcMieru.Core;
 
 namespace PcMieru.I18nExport;
 
@@ -22,6 +23,12 @@ public sealed class TranslationFile
     public bool Exists { get; init; }
 
     public string? Lang { get; init; }
+
+    /// <summary>
+    /// True when the file's <c>_lang</c> names <paramref name="language"/> the way the app reads it (<see cref="LanguageTags.TryParse"/>: case, surrounding spaces and "pt_BR" are all fine). A raw string
+    /// compare would call "DE" or "pt_br" a file of another language while the app shows it, and would pass a value the app does not understand if it happened to be spelled like the tag.
+    /// </summary>
+    public static bool NamesLanguage(string? declared, Language language) => LanguageTags.TryParse(declared, out var parsed) && parsed == language;
 
     public string? SrcVersion { get; init; }
 

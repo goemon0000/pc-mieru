@@ -123,7 +123,8 @@ internal sealed partial class SettingsPage : PageBase
         };
         _language.SelectedIndexChanged += (_, _) =>
         {
-            if (!_filling && _language.SelectedIndex >= 0)
+            // Only the two choices of the list change the language; the extra entry that names a language the list does not offer (--lang qps) is a display, picking it again changes nothing.
+            if (!_filling && _language.SelectedIndex is 0 or 1)
             {
                 Context.SetLanguage((Language)_language.SelectedIndex);
             }
@@ -356,13 +357,35 @@ internal sealed partial class SettingsPage : PageBase
         }
     }
 
+    /// <summary>
+    /// The language box shows the language the app really uses. A language the list does not offer (<c>--lang qps</c> leaves qps-ploc in gui.ini) gets one more entry with its tag instead of being
+    /// shown as "English"; nothing is written back to the settings by showing it.
+    /// </summary>
+    private void ShowLanguage()
+    {
+        while (_language.Items.Count > 2)
+        {
+            _language.Items.RemoveAt(2);
+        }
+
+        var current = Strings.Current;
+        if (current is Language.Ja or Language.En)
+        {
+            _language.SelectedIndex = current == Language.Ja ? 0 : 1;
+            return;
+        }
+
+        _language.Items.Add(LanguageTags.TagOrNull(current) ?? current.ToString());
+        _language.SelectedIndex = 2;
+    }
+
     /// <summary>Puts every control on the value the app has now. The caller holds <c>_filling</c>.</summary>
     private void ShowCurrent()
     {
         _interval.SelectedIndex = Math.Max(0, Array.IndexOf(GuiSettings.IntervalChoices, Context.Settings.IntervalMs));
         _pause.Checked = Context.Pump.Paused;
         _theme.SelectedIndex = (int)Context.Theme.Mode;
-        _language.SelectedIndex = Strings.Current == Language.Ja ? 0 : 1;
+        ShowLanguage();
         _textSize.SelectedIndex = (int)Context.Settings.TextSize;
         _onTop.Checked = Context.Settings.AlwaysOnTop;
         _netUnit.SelectedIndex = Math.Max(0, Array.IndexOf(NetworkUnits.All, Context.Settings.NetworkUnit));

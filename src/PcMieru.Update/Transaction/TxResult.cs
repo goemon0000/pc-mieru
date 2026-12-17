@@ -164,11 +164,11 @@ public static class TxReasonText
     {
         TxReason.None => string.Empty,
         TxReason.JournalPresent => "前回の更新が途中で止まっています。先にその回復が必要です。",
-        TxReason.GateLost => "PCミエルの起動の門を確かめられなかったため、更新しませんでした。",
+        TxReason.GateLost => "PCミエルの起動の門を確認できなかったため、更新しませんでした。",
         TxReason.UpdateFolderUnsafe => "更新用のフォルダー（update）が使えないため、更新しませんでした。",
         TxReason.NotNtfs => "このフォルダーのあるドライブは NTFS ではないため、自動では更新しません。ZIP を新しいフォルダーに展開してください。",
         TxReason.Elevated => "管理者として実行されているため、更新も回復も行いません。ふつうの権限で、もう一度開いてください。",
-        TxReason.StagedUnreadable or TxReason.StagedMismatch => "ダウンロードした内容を確かめられなかったため、更新しませんでした。もう一度試してください。",
+        TxReason.StagedUnreadable or TxReason.StagedMismatch => "ダウンロードした内容を確認できなかったため、更新しませんでした。もう一度試してください。",
         TxReason.UpdateNotAllowed => "この更新は、いまの設定や版では入れないことになっているため、何も変えずにやめました。",
         TxReason.SameBuild => "すでに同じ版です。",
         TxReason.NoRecord or TxReason.InstalledRecordUnreadable or TxReason.InstalledFilesChanged =>

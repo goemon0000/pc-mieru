@@ -626,13 +626,16 @@ public sealed class GpuTabTests
         Assert.Equal("Current rate: 5,300 MiB/s", CheckFormat.RateText(new CheckProgress(Guid.NewGuid(), CheckStage.Loading, 5, 30, 5300, "MiB/s")));
     }
 
+    // This is a picture-taking tool, not a check: with the test switch unset it did nothing and was counted as a pass. There is no run-time skip in this suite, so it is kept out
+    // of the normal run (CI and the release filter Category!=RealMachine) the way the other on-purpose runs are, and is run by name with the switch set.
     [Fact]
+    [Trait("Category", "RealMachine")]
     public void Writes_the_off_screen_pictures_only_when_the_test_switch_is_set()
     {
         var folder = Environment.GetEnvironmentVariable(ShotsFolderVariableSecond) is { Length: > 0 } second ? second : Environment.GetEnvironmentVariable(ShotsFolderVariable);
         if (string.IsNullOrWhiteSpace(folder))
         {
-            return; // A test switch, named in this project only. The product has none.
+            Assert.Fail($"set {ShotsFolderVariable} (or {ShotsFolderVariableSecond}) to a folder to take the pictures; this test is not part of the normal run"); // A test switch, named in this project only. The product has none.
         }
 
         Directory.CreateDirectory(folder);

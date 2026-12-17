@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PcMieru.Core;
 
 namespace PcMieru.I18nExport;
@@ -72,7 +73,7 @@ public static class EntryCheck
 
         if (HiddenCharacters(text, english) is { Length: > 0 } hidden)
         {
-            findings.Add(new Finding(Severity.Error, "control", key, "the translation contains " + hidden + " that the English does not have; control characters and invisible direction marks change how the text is laid out or compared. Remove them."));
+            findings.Add(new Finding(Severity.Error, "control", key, "the translation contains " + hidden + " that the English does not have; control characters, invisible marks (direction marks, zero width space, fillers, tag characters) and unpaired surrogates change how the text is laid out or compared. Remove them."));
             return findings;
         }
 
@@ -101,6 +102,13 @@ public static class EntryCheck
             return findings;
         }
 
+        // "--lang ja|en" lists the values the option really takes; a translation that writes "--lang de|fr" would tell the user to type something the program refuses.
+        if (ProtectedLiterals(english).FirstOrDefault(literal => !text.Contains(literal, StringComparison.Ordinal)) is { } lost)
+        {
+            findings.Add(new Finding(Severity.Error, "literal", key, $"the command line text '{lost}' must stay exactly as in the English (an option and the values it takes are not translated)."));
+            return findings;
+        }
+
         if (IsFileFilter(english) && FilterProblem(english, text) is { } filter)
         {
             findings.Add(new Finding(Severity.Error, "structure", key, filter));
@@ -119,6 +127,15 @@ public static class EntryCheck
 
         return findings;
     }
+
+    private static readonly Regex OptionChoices = new(@"--[A-Za-z][A-Za-z0-9-]*[ =][A-Za-z0-9_-]+(?:\|[A-Za-z0-9_-]+)+", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The pieces of an English text that a translation must carry unchanged: an option together with the list of values it takes ("--lang ja|en"). Recognised by shape (a "--name" followed by
+    /// words joined with '|'), so one added later is covered without a list of keys.
+    /// </summary>
+    public static IReadOnlyList<string> ProtectedLiterals(string english) =>
+        OptionChoices.Matches(english).Select(m => m.Value).Distinct(StringComparer.Ordinal).ToArray();
 
     /// <summary>The text is the English, apart from case and surrounding spaces, and the English is a real word or sentence (not an acronym or a symbol: "GPU", "{n}%").</summary>
     public static bool IsEnglishCopy(string english, string text)
@@ -206,26 +223,62 @@ public static class EntryCheck
     }
 
     /// <summary>
-    /// The characters of <paramref name="text"/> a translation must not bring in, as "U+000D, U+200F", or "" when there are none: the C0 control characters other than the line break (a carriage return,
-    /// a tab or a NUL does not belong in a label) and the invisible direction marks and embeddings (U+200E/200F, U+202A-202E, U+2066-2069: they reorder what is shown and make two equal-looking texts differ),
-    /// except those the English itself has.
+    /// The code points of <paramref name="text"/> a translation must not bring in, as "U+000D, U+200F" (U+E0041 for a code point outside the BMP), or "" when there are none (<see cref="IsHidden(int)"/>):
+    /// the control characters other than the line break, the invisible marks and fillers, tag characters and unpaired surrogates, except those the English itself has.
+    /// The text is read by code point (a surrogate pair is one emoji, not two characters); a half of a pair that has no partner is reported as the surrogate it is.
     /// </summary>
     public static string HiddenCharacters(string text, string english)
     {
+        var inEnglish = new HashSet<int>(CodePoints(english));
         var bad = new SortedSet<int>();
-        foreach (var c in text)
+        foreach (var cp in CodePoints(text))
         {
-            if (IsHidden(c) && !english.Contains(c))
+            if (IsHidden(cp) && !inEnglish.Contains(cp))
             {
-                bad.Add(c);
+                bad.Add(cp);
             }
         }
 
         return string.Join(", ", bad.Select(c => "U+" + c.ToString("X4", System.Globalization.CultureInfo.InvariantCulture)));
     }
 
-    private static bool IsHidden(char c) =>
-        (c < 0x20 && c != 0x0A) || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+    /// <summary>The code points of a string; an unpaired surrogate is returned as its own value (U+D800-DFFF) and the scan goes on, so a broken string cannot stop it or hide what follows.</summary>
+    private static IEnumerable<int> CodePoints(string text)
+    {
+        var index = 0;
+        while (index < text.Length)
+        {
+            var status = System.Text.Rune.DecodeFromUtf16(text.AsSpan(index), out var rune, out var consumed);
+            if (status == System.Buffers.OperationStatus.Done)
+            {
+                yield return rune.Value;
+            }
+            else
+            {
+                yield return text[index];
+            }
+
+            index += Math.Max(consumed, 1);
+        }
+    }
+
+    /// <summary>
+    /// True for a code point a translation must not bring in: the C0 controls except the line break, DEL and the C1 controls (U+007F-009F), the Arabic letter mark U+061C, the Mongolian vowel separator U+180E,
+    /// the zero width space U+200B, the direction marks and embeddings (U+200E/200F, U+202A-202E, U+2066-2069), the line and paragraph separators U+2028/2029, the invisible operators and the deprecated
+    /// format characters (U+2060-2064, U+206A-206F), the byte order mark / zero width no-break space U+FEFF, the interlinear annotation marks U+FFF9-FFFB, the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0:
+    /// they draw nothing), the tag characters U+E0000-E007F (text that cannot be seen) and an unpaired surrogate (U+D800-DFFF, not text at all).
+    /// Deliberately NOT hidden: the zero width joiner and non-joiner (U+200D, U+200C: Persian, Indic and emoji text needs them), the variation selectors U+FE00-FE0F, the no-break space U+00A0,
+    /// the ideographic space U+3000 and the soft hyphen U+00AD.
+    /// </summary>
+    public static bool IsHidden(int c) =>
+        (c < 0x20 && c != 0x0A) || (c >= 0x7F && c <= 0x9F) || c == 0x061C || c == 0x115F || c == 0x1160 || c == 0x180E
+        || c == 0x200B || c == 0x200E || c == 0x200F || c == 0x2028 || c == 0x2029 || (c >= 0x202A && c <= 0x202E)
+        || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069) || (c >= 0x206A && c <= 0x206F)
+        || c == 0x3164 || (c >= 0xD800 && c <= 0xDFFF) || c == 0xFEFF || c == 0xFFA0 || (c >= 0xFFF9 && c <= 0xFFFB)
+        || (c >= 0xE0000 && c <= 0xE007F);
+
+    /// <summary>The same for one UTF-16 character; a surrogate half alone is never text, so it counts as hidden.</summary>
+    public static bool IsHidden(char c) => IsHidden((int)c);
 
     private static int Count(string text, char c) => text.Count(ch => ch == c);
 
