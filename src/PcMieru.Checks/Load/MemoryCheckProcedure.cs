@@ -43,7 +43,8 @@ internal sealed class MemoryCheckProcedure : ICheckProcedure
 
         // A cancel that came while the run was ending (after the last reading, during the join and the release) is a stop too: the rows are then
         // partial and the run is stopped, never stopped with whole rows. A cancel after this line is after the rows are built: the runner's seal point.
-        if (ct.IsCancellationRequested)
+        var stoppedByCaller = ct.IsCancellationRequested;
+        if (stoppedByCaller)
         {
             load.Stopped = true;
         }
@@ -53,9 +54,10 @@ internal sealed class MemoryCheckProcedure : ICheckProcedure
         {
             context.Collector.Note(CheckNotes.MemoryPressure);
         }
-        else if (load.StatusLost)
+        else if (load.StatusLost && !stoppedByCaller)
         {
-            // Not a finding about the memory, and not a stop by the caller either: the note says why the run ended.
+            // Not a finding about the memory, and not a stop by the caller either: the note says why the run ended. When the caller's stop came
+            // after the status was lost (during the join), the caller's stop wins and there is no note: "not stopped by the caller" would be untrue.
             context.Collector.Note(CheckNotes.MemoryStatusUnreadable);
         }
 

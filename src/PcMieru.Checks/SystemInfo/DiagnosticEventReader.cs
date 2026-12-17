@@ -195,12 +195,12 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
             if (scan.Remaining is null)
             {
                 var oldestIssue = ReadOldest(selection.Channel, Context, deadline, Stopped, progress, out var oldest, out var oldestCharge,
-                    out var oldestOnlyTimedOut);
-                if (Dropped() || Stopped() && !oldestOnlyTimedOut)
+                    out var oldestLastWaitHitDeadline);
+                if (Dropped() || Stopped() && !oldestLastWaitHitDeadline)
                 {
                     return CheckReading<bool>.TimedOut();
                 }
-                if (oldestOnlyTimedOut)
+                if (oldestLastWaitHitDeadline)
                 {
                     GiveUp(scan, progress);
                     return CheckReading<bool>.Ok(true);
@@ -260,7 +260,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 spare = 0;
                 DateTime? oldestScanned = null;
                 var timestampMissing = false;
-                var onlyTimedOut = false;
+                var lastWaitHitDeadline = false;
                 var error = api.Query(selection.Channel, BuildXPath(group, narrowed, category), EventLogFlags.QueryChannelPath | Reverse, out var cursor);
                 try
                 {
@@ -282,7 +282,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                                 }
                                 if (error != 0 || count == 0)
                                 {
-                                    onlyTimedOut = error == EventLogFlags.ErrorTimeout && count == 0 && !Dropped();
+                                    lastWaitHitDeadline = error == EventLogFlags.ErrorTimeout && count == 0 && !Dropped();
                                     error = error == 0 ? -1 : error;
                                     break;
                                 }
@@ -317,11 +317,11 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
                 {
                     api.Close(cursor);
                 }
-                if (Dropped() || Stopped() && !onlyTimedOut)
+                if (Dropped() || Stopped() && !lastWaitHitDeadline)
                 {
                     return CheckReading<bool>.TimedOut();
                 }
-                if (onlyTimedOut)
+                if (lastWaitHitDeadline)
                 {
                     // Every wait of this channel ended in ERROR_TIMEOUT until its time was up: what was read stands, the rest of it is not known.
                     GiveUp(scan, progress);
@@ -405,11 +405,11 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
     private delegate int OpenContext(string[] paths, out nint context);
 
     private string? ReadOldest(string channel, OpenContext getContext, QueryDeadline deadline, Func<bool> stopped,
-        EventReadProgress progress, out DateTime? oldest, out int charged, out bool onlyTimedOut)
+        EventReadProgress progress, out DateTime? oldest, out int charged, out bool lastWaitHitDeadline)
     {
         oldest = null;
         charged = 0;
-        onlyTimedOut = false;
+        lastWaitHitDeadline = false;
         var error = api.Query(channel, "*", EventLogFlags.QueryChannelPath | Forward, out var cursor);
         try
         {
@@ -426,7 +426,7 @@ internal sealed class DiagnosticEventReader(IDiagnosticEventApi api)
             while (error == EventLogFlags.ErrorTimeout && count == 0 && !stopped() && !NearDeadline(deadline)); // a quiet 250 ms is not the end of the time
             try
             {
-                onlyTimedOut = error == EventLogFlags.ErrorTimeout && count == 0;
+                lastWaitHitDeadline = error == EventLogFlags.ErrorTimeout && count == 0;
                 if (error != 0 || count != 1)
                 {
                     return error == EventLogFlags.ErrorNoMoreItems ? "logEmpty" : Reason(error);

@@ -457,6 +457,25 @@ public sealed class MemoryCheckProcedureTests
     }
 
     [Fact]
+    public async Task A_stop_by_the_caller_while_the_threads_are_joined_after_the_memory_became_unreadable_is_a_stop_by_the_caller_without_the_unreadable_note()
+    {
+        // The status was lost, so the load ended on its own; the caller's stop then comes during the join. The run is a stop the caller asked for:
+        // the note "not stopped by the caller" would say what is not true, so it is not written.
+        using var cts = new CancellationTokenSource();
+        var session = FakeMemorySession.Planned(4);
+        session.StatusUnreadable = static n => n == 8;
+        session.OnJoin = _ => cts.Cancel();
+        using var rig = new RunRig(memorySessionFactory: () => session);
+
+        var run = await Run(rig, ct: cts.Token);
+
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.Equal([CheckNotes.MemoryBorrowedRegionOnly], run.Result.Notes);
+        Assert.Empty(CheckResultValidator.Validate(run.Result));
+        MemoryEvents.AssertJoinedThenFreed(session);
+    }
+
+    [Fact]
     public async Task An_allocation_that_runs_out_of_memory_at_the_third_block_borrows_two_and_the_run_is_whole()
     {
         var session = FakeMemorySession.Planned(4);

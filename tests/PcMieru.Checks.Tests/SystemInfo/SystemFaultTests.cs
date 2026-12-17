@@ -403,13 +403,15 @@ public sealed class SystemFaultTests
         try
         {
             // Everything of the run is out of reach once the helper has returned, so that a task nobody took the exception of can be collected.
-            RunThatFailsAfterItWasGivenUp();
-            for (var round = 0; round < 3; round++)
+            var abandoned = RunThatFailsAfterItWasGivenUp();
+            for (var round = 0; round < 5 && abandoned.IsAlive; round++)
             {
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
             }
 
+            // A task that was not collected could not have told: without this the test would pass whenever the GC did not get to it.
+            Assert.False(abandoned.IsAlive, "the abandoned task was not collected, so its finalizer could not have reported an exception nobody took");
             Assert.DoesNotContain(unobserved, ex => ex.Message == "late and broken");
         }
         finally
@@ -419,7 +421,7 @@ public sealed class SystemFaultTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void RunThatFailsAfterItWasGivenUp()
+    private static WeakReference RunThatFailsAfterItWasGivenUp()
     {
         var clock = new ManualTimeProvider();
         var late = new TaskCompletionSource<HardwareInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -434,6 +436,7 @@ public sealed class SystemFaultTests
 
         Assert.Equal(CheckReason.Timeout, facts.Storage.Reason);
         Assert.True(facts.Os.HasValue);
+        return new WeakReference(late.Task);
     }
 
     [Fact]

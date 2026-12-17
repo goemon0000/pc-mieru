@@ -72,7 +72,7 @@ public sealed class CheckCommand : ICliCommand
         new("cli.check.noteLine", "注記: {text}", "Note: {text}"),
         new("cli.check.note.cpu.temperature_not_measured", "CPU の温度は測れていません", "The CPU temperature was not measured"),
         new("cli.check.note.memory.borrowed_region_only", "メモリは、借りられた範囲だけを調べています", "Only the memory that could be borrowed was tested"),
-        new("cli.check.note.memory.status_unreadable", "メモリの空き状況を読み取れなくなったため、途中で止めました（操作による停止ではありません）", "Stopped early because the free memory could not be read any more (not stopped by you)"),
+        new("cli.check.note.memory.status_unreadable", "空きメモリの量を確認できなくなったため、途中で自動的に止めました", "Stopped early automatically because the amount of free memory could no longer be read"),
         new("cli.check.note.memory.pressure", "ほかの処理がメモリを使っていたため、調べた範囲が狭くなっています", "Other programs were using memory, so the tested range is narrower"),
         new("cli.check.note.storage.baseline_read_failed", "ストレージの前回の記録を読めなかったため、前回との比べは出していません", "The earlier storage record could not be read, so there is no comparison with last time"),
         new("cli.check.note.storage.legacy_import_abandoned", "旧版の記録の取り込みを途中でやめました", "Importing the old version's record was given up"),

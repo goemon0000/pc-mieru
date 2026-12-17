@@ -126,7 +126,8 @@ internal sealed class GpuCheckProcedure(Func<GpuCheckSeams> seams) : ICheckProce
     private static GpuLoadResult Synthetic(GpuLoadResult result) => result with { EndConfirmed = true };
 
     // The selection asks NVML and DXGI, which may never answer: it runs on a thread of its own and the run waits at most the bound. Past it the run is
-    // a refusal (the target is unavailable) and the process is retired, so a hung library is not asked again; a stop ends the wait at once.
+    // a refusal (the target is unavailable) and the process is retired, so a hung library is not asked again. A stop does not cut the wait short:
+    // it waits until the selection has finished or the rest of the bound is used up, and retires the process if it has not come back by then.
     private static (GpuTargetResult Result, bool TimedOut) SelectBounded(GpuCheckSeams made, string? adapter, CancellationToken ct)
     {
         var answer = new StrongBox<GpuTargetResult>();

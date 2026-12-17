@@ -434,13 +434,13 @@ public sealed class GpuCheckProcedureTests
     }
 
     [Fact]
-    public async Task A_stop_while_the_card_is_being_looked_for_ends_the_wait_at_once_and_retires_a_selection_that_is_still_inside_the_library()
+    public async Task A_stop_while_the_card_is_being_looked_for_waits_for_the_selection_until_the_bound_runs_out_and_retires_one_that_is_still_inside_the_library()
     {
         using var rig = new RunRig();
         using var gate = new ManualResetEventSlim(false);
         using var cts = new CancellationTokenSource();
         var hung = new HungGpuTargets(gate);
-        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromMilliseconds(300) };
+        var seams = Seams(new WarpSession(Cool), hung) with { SelectBound = TimeSpan.FromSeconds(2) };
         try
         {
             var running = Go(rig, seams, cts.Token);
@@ -448,7 +448,7 @@ public sealed class GpuCheckProcedureTests
             cts.Cancel();
             var run = await running.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
-            Assert.True(seams.Latch.Retired, "the stop only ended the wait: the selection thread is still in the library, so no second one may enter it");
+            Assert.True(seams.Latch.Retired, "the stop waited out the bound and the selection thread is still in the library, so no second one may enter it");
         }
         finally
         {
@@ -467,7 +467,7 @@ public sealed class GpuCheckProcedureTests
         var running = Go(rig, seams, cts.Token);
         Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, TimeSpan.FromSeconds(10)), "the selection began");
         cts.Cancel();
-        gate.Set(); // it answers inside the grace
+        gate.Set(); // it answers while the stop is still waiting for the rest of the bound
         var run = await running.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
         Assert.False(seams.Latch.Retired, "a stop that met a selection that was only slow is not a hung library");
@@ -491,10 +491,16 @@ public sealed class GpuCheckProcedureTests
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             gate.Set();
         });
-        var run = await running.WaitAsync(TimeSpan.FromSeconds(15));
-        await release;
-        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
-        Assert.False(seams.Latch.Retired, "a selection that comes back inside the bound is only slow, however soon after the stop it does");
+        try
+        {
+            var run = await running.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+            Assert.False(seams.Latch.Retired, "a selection that comes back inside the bound is only slow, however soon after the stop it does");
+        }
+        finally
+        {
+            await release; // the release task touches the gate: it ends before the gate is disposed
+        }
     }
 
     [Fact]

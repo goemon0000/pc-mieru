@@ -212,7 +212,7 @@ internal static class CheckStrings
         new("gui.chk.note.cpu.temperature_not_measured", "CPU の温度は測っていません（温度を読むドライバを入れていないため）", "CPU temperature is not measured (no sensor driver is installed)"),
         new("gui.chk.note.memory.borrowed_region_only", "借りた範囲だけを調べています。メモリ全体の検査ではありません", "Only the borrowed range was checked, not all of the memory"),
         new("gui.chk.note.memory.pressure", "空きメモリが減ったため、途中で止めました", "Stopped early because free memory fell"),
-        new("gui.chk.note.memory.status_unreadable", "メモリの空き状況を読み取れなくなったため、途中で止めました（操作による停止ではありません）", "Stopped early because the free memory could not be read any more (not stopped by you)"),
+        new("gui.chk.note.memory.status_unreadable", "空きメモリの量を確認できなくなったため、途中で自動的に止めました", "Stopped early automatically because the amount of free memory could no longer be read"),
         new("gui.chk.note.storage.baseline_read_failed", "前回の記録を読めなかったため、前回からの増減は比べていません", "The previous record could not be read, so the change since the previous check was not compared"),
         new("gui.chk.note.storage.legacy_import_abandoned", "旧版（パーツぐらし）の記録は信頼できず、取り込みませんでした。この版の記録から比べます", "The records of the older version could not be trusted and were not imported. Changes are compared from this version's own records"),
         new("gui.chk.note.gpu.shutdown_unconfirmed", "GPU の終了を確認できませんでした", "The GPU could not be confirmed to have stopped"),
