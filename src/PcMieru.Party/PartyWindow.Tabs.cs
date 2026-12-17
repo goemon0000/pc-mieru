@@ -330,7 +330,7 @@ internal sealed partial class PartyWindow
         {
             int slot = r.Slot;
             // 一覧が読めない・標本が止まっている間は、使用中か不在か言えない（「見当たらない」と言うと「手放す」が出ない行と食い違う）
-            string state = r.Retired ? Strings.GpuStateRetired : seen.ListUnknown ? "—" : present.Contains(slot) ? Strings.GpuStateInUse : Strings.GpuStateAbsent; // i18n-ok: symbol
+            string state = r.Retired ? Strings.GpuStateRetired : seen.ListUnknown ? "—" : present.Contains(slot) ? Strings.GpuStateInUse : Strings.GpuStateAbsent;
             string memory = r.VramBytes > 0 ? $"{r.VramBytes / 1073741824.0:0.#} GB" : "—";
             string name = string.IsNullOrEmpty(r.Name) ? "—" : r.Name;
             var row = Row();
@@ -354,7 +354,7 @@ internal sealed partial class PartyWindow
     }
 
     /// <summary>
-    /// 「手放す」: 確認に OK が来たあとの最新の盤（<c>_gpuFrame</c>。確認の最中も標本は進む）で、まだ不在のときだけ手放す。
+    /// 「手放す」: 確認に OK が来たあとの最新の盤（<c>SeenGpuFrame()</c>。確認の最中も標本は進む。止まった盤は不明として扱う）で、まだ不在と分かっているときだけ手放す。
     /// 順序（確認 → 盤を読む）は Core の <see cref="GpuSlotKeys.ForgetSlotAfterConfirm"/> が持つ。
     /// </summary>
     private void ForgetSlotAsked(int slot)
