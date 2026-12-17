@@ -436,9 +436,19 @@ public sealed partial class UpdateService : IUpdateService
                 return UpdateStageResult.Refuse(before, "refused by an earlier stage of this release");
             }
 
-            // Old stage folders go before a new one is made (and a stage that is not wanted any more with them).
+            // Old stage folders go before a new one is made (and a stage that is not wanted any more with them). state.json stops naming the old stage FIRST and on disk: a stage that then ends with an
+            // exception that nobody catches here (the inspector, a disk, anything unexpected) must not leave state.json pointing at a folder that is gone, which the status would report as "prepared".
+            // If the record cannot be written, nothing is cleared: the record and the folder still agree.
+            if (state.Staged is not null)
+            {
+                state.Staged = null;
+                if (!_store.TryWrite(state))
+                {
+                    return UpdateStageResult.Refuse(UpdateRefusal.StateUnavailable, "state.json cannot be written");
+                }
+            }
+
             StageCache.Clear(_options.StateFolder, localFolder: _options.LocalFolder);
-            state.Staged = null;
 
             using var transport = _options.TransportFactory?.Invoke() ?? new UpdateHttp(_options.Running.ToString(), clock: _options.Clock);
             var stager = new UpdateStager(
