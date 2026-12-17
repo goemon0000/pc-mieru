@@ -848,28 +848,31 @@ public class NetworkUiTests
     [Fact]
     public void The_performance_graph_axis_follows_the_unit_and_a_change_applies_at_once()
     {
-        using var _ = Harness.Locale(Language.En);
-        using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
-        using var pump = new SnapshotPump(services);
-        using var theme = new ThemeService(ThemeMode.Light);
-        var context = new GuiContext(services, pump, theme, new GuiSettings());
-        using var performance = new PerformancePage(context);
-        Assert.NotEqual(IntPtr.Zero, performance.Handle);
-        performance.OnActivated();
-        pump.Start();
-        Wait(() => performance.List.Items.Count >= 3);
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale(Language.En);
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            using var performance = new PerformancePage(context);
+            Assert.NotEqual(IntPtr.Zero, performance.Handle);
+            performance.OnActivated();
+            pump.Start();
+            Assert.True(Ui.PumpUntil(() => performance.List.Items.Count >= 3), "the page did not get there");
 
-        performance.Select("network");
-        Assert.True(performance.Current is { Kind: PerfKind.Network }, "the network panel was not selected");
-        var graph = performance.Graphs[0];
-        Assert.Equal(0.125, graph.AxisStep);
-        Assert.EndsWith("Mbps", graph.AxisFormatter!(1_250_000), StringComparison.Ordinal);
+            performance.Select("network");
+            Assert.True(performance.Current is { Kind: PerfKind.Network }, "the network panel was not selected");
+            var graph = performance.Graphs[0];
+            Assert.Equal(0.125, graph.AxisStep);
+            Assert.EndsWith("Mbps", graph.AxisFormatter!(1_250_000), StringComparison.Ordinal);
 
-        context.SetNetworkUnit(NetworkUnit.AutoBytes);
-        Assert.Equal(1.0, performance.Graphs[0].AxisStep);
-        Assert.Equal("1.25 MB/s", performance.Graphs[0].AxisFormatter!(1_250_000));
-        context.SetNetworkUnit(NetworkUnit.FixedMegabits);
-        Assert.Equal(0.125, performance.Graphs[0].AxisStep);
-        Assert.Equal("10.00 Mbps", performance.Graphs[0].AxisFormatter!(1_250_000));
+            context.SetNetworkUnit(NetworkUnit.AutoBytes);
+            Assert.Equal(1.0, performance.Graphs[0].AxisStep);
+            Assert.Equal("1.25 MB/s", performance.Graphs[0].AxisFormatter!(1_250_000));
+            context.SetNetworkUnit(NetworkUnit.FixedMegabits);
+            Assert.Equal(0.125, performance.Graphs[0].AxisStep);
+            Assert.Equal("10.00 Mbps", performance.Graphs[0].AxisFormatter!(1_250_000));
+        });
     }
 }
