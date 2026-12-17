@@ -12,7 +12,7 @@ English: draft release checklist for PC Mieru 0.9.0 (multi-language). 0.9.0 is n
 
 - [ ] 0.8.x の直近の 2 つの版が、上の修正を含んでいない（版ごとの `docs/RELEASE-NOTES.md` の変更の節で見る）。
 - 2026-12-16 時点の `docs/RELEASE-NOTES.md` の最新は 0.8.4 です。0.8.3 は一部の PC で起動できず自動で 0.8.2 に戻った版で、0.8.4 はその原因を特定していません（起動の失敗の理由を記録する版）。「続けて 2 回」をどの版から数えるかは、この文書では決めません。オーナーに確かめてください。
-- 条件が満たされていなければ、以下の手順は「準備」までにして、タグ（`vX.Y.Z`）は打たない。
+- 条件が満たされていなければ、以下の手順は「準備」までにして、タグ（`vX.Y.Z`）は打たない。ここでいう「準備」は、**0.9.0 用の枝を作ること、2 節の確認の段取りをすること、までです。1 節の `ProvidedSet` の変更は含みません**（1 節は 0 節を満たした後。次の項目）。
 - **条件（0.8 系が続けて 2 回、落ちる・消える・画面が真っ白になる、のどれかの修正を含まない）を満たすまで、`Strings.ProvidedSet` は `[Language.Ja, Language.En]` のままにします。** 次の 1 節の変更は、条件を満たすまで、`main` にも、0.8.x のタグを打つ枝にも入れません（入れると 0.8.x の版が 10 言語を有効にして出てしまい、0.8 系の安定の条件そのものが崩れます）。**1 節は、この 0 節を満たした後に行います。**「準備として先に `main` へ入れてよい」とは読まないでください。1 節の変更は、0.9.0 を出すための枝の上でだけ行い、その枝を `main` へ入れるのは公開の直前です。
 
 ## 1. 言語を有効にする（コードの変更。docs の担当外）
@@ -23,18 +23,20 @@ English: draft release checklist for PC Mieru 0.9.0 (multi-language). 0.9.0 is n
 
 - [ ] `src/PcMieru.Core/Localization/Strings.cs` の `ProvidedSet` を、`[Language.Ja, Language.En]` から、10 言語（ja・en・zh-Hans・zh-Hant・ko・es・pt-BR・de・fr・ru）に変える。`Language.Qps`（擬似ロケール）は入れない。
 - [ ] 試験 `Only_japanese_and_english_are_switched_on_in_this_release`（`tests/PcMieru.Core.Tests/Localization/TranslationOverlayTests.cs`）を、同じ変更の中で、意図して書き換える。今の中身は「8 言語は有効でない・OS の言語でも英語になる・選べない・コマンドラインが断る」を確かめているので、反対の内容（8 言語が有効で、OS の言語から既定になる）に置き換える。試験を消さない。
-- [ ] ほかにも、`ja と en だけ` を前提にした確認がある。`ProvidedSet` を変えると赤くなるので、1 つずつ意図を見て直す。行番号は 2026-12-17 時点の `area/pcm-090-docs` のもので、ずれます。**一覧に頼らず、次のコマンドで洗い出してください**（結果を 1 つずつ見る）:
+- [ ] ほかにも、`ja と en だけ` を前提にした確認がある。`ProvidedSet` を変えると赤くなるので、1 つずつ意図を見て直す。行番号は 2026-12-17 時点の `area/pcm-090-docs` のもので、ずれます。次のコマンドは、下の一覧のほとんどを拾います（流して、2026-12-17 時点で、下の一覧のファイルと `TranslationOverlayTests.cs` の合わせて 10 ファイルが出ることを確かめた。`Items.Count` は、10・11 項目を前提にした新しい試験の行も拾う）:
 
-    `git grep -nE "ProvidedLanguages|not available yet|must be ja or en|IsProvided\(" -- tests`
+    `git grep -nE 'ProvidedLanguages|not available yet|must be ja or en|IsProvided\(|\["ja", "en"\]|"--lang", "de"|Items\.Count' -- 'tests/*Language*Tests.cs' 'tests/*TranslationOverlayTests.cs'`
+
+  **ただし、このコマンドも一部しか拾えません**（別の書き方の確認や、試験名・変数名で言語を決めている確認は出ない）。**一覧と、`ProvidedSet` を変えた後の全試験の結果（赤になった試験）を合わせて見てください。** 全試験が緑になるまで、1 節は終わりません。
 
   - `tests/PcMieru.Core.Tests/Localization/DefaultLanguageTests.cs`（78 行目付近）
   - `tests/PcMieru.Core.Tests/Localization/LanguagePickerTests.cs`（62・80 行目の `Assert.False(Strings.IsProvided(Language.De))`。今の `ProvidedSet` では de が無い前提。126・127 行目の `klingon` と `qps` が「must be ja or en」）
   - `tests/PcMieru.Core.Tests/Localization/LanguageTagsTests.cs`（131 行目と 161 行目付近。`de` が「まだ提供されていません」になる前提。161 行目は `klingon` が「must be ja or en」）
-  - `tests/PcMieru.Cli.Tests/CliLanguageTests.cs`（51・73・137・138・139・172 行目付近。`de`・`pt_br` を断る前提。73 行目は「option '--lang' must be ja or en」、139 行目は `qps`）
-  - `tests/PcMieru.Gui.Tests/GuiLanguageTests.cs`（114 行目付近）
-  - `tests/PcMieru.Cli.Tests/McpAdminGuidanceLanguageTests.cs`（`Assert.Equal(["ja", "en"], ...)` と、8 言語が今は `IsError` の前提）
+  - `tests/PcMieru.Cli.Tests/CliLanguageTests.cs`（51・73・137・138・139・172 行目付近。`de`・`pt_br` を断る前提。73 行目は「option '--lang' must be ja or en」、139 行目は `qps`。111 行目は MCP の入力の定義の `enum` が `["ja", "en"]` の前提）
+  - `tests/PcMieru.Gui.Tests/GuiLanguageTests.cs`（106 行目の `"--lang", "de"` を断る前提、114 行目付近）
+  - `tests/PcMieru.Cli.Tests/McpAdminGuidanceLanguageTests.cs`（32 行目の `Assert.Equal(["ja", "en"], ...)` と、8 言語が今は `IsError` の前提）
   - `tests/PcMieru.Party.Core.Tests/Import/PartyArgsLanguageTests.cs`（31・38 行目「--lang must be ja or en」、56 行目「is not available yet」、75 行目 `de` を断る前提）
-  - `tests/PcMieru.Gui.Tests/SettingsLanguagePickerTests.cs`（61〜90 行目。今の 2 項目・`de` が余分の 1 項目になる前提）
+  - `tests/PcMieru.Gui.Tests/SettingsLanguagePickerTests.cs`（61〜90 行目。今の 2 項目・`de` が余分の 1 項目になる前提。73・90 行目の `Items.Count`）
   - `tests/PcMieru.Gui.Tests/SettingsLanguageBoxTests.cs`（44・60・130 行目。項目数 2・3 の前提）
 
 ### 1.1 `ProvidedSet` を変えるだけでは足りないところ（コードを読んで分かったこと）
@@ -58,6 +60,7 @@ MCP の `get_windows_admin_guidance` の `language`（**サーバー側は**、�
 | `de` / `fr` / `pt-BR` など 8 言語 | 断る: `language 'de' is not available yet (この言語はまだ提供されていません); use ja or en`（`isError`） | 受け付ける。ただし 1.1 のとおり、返す案内文は英語 |
 | `qps` / `qps-ploc` | 断る: `language must be ja or en` | 断る: `language must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru`（文の最後の列は `ProvidedSet` の並び順） |
 | 知らない語（`klingon` など、3〜16 文字） | 断る: `language must be ja or en` | 断る: 上と同じ、10 個の列の文 |
+| 1〜2 文字の語（`ja`・`en` 以外。`x`・`xx` など）、空文字、空白だけ | 断る: `language must be ja or en`（知らない語と同じ。`McpTools.cs` の `Text` は長さの上限しか見ず、`LanguageTags.TryParse` が空・空白だけ・知らない語を同じく false にする） | 断る: 上と同じ、10 個の列の文 |
 | 17 文字以上 | 断る: `argument 'language' is longer than 16 characters`（長さの検査が先） | 変わらない |
 
 - 「まだ提供されていません」の文（`core.lang.notavailable`）は、全部の言語を有効にした後は、実際の使い方では出なくなります（`qps` は `must be ...` になる）。文と試験は残しておいてよい（`Strings.UseOverlay` を使う試験や、将来の言語の追加のため）。
@@ -93,9 +96,9 @@ MCP の `get_windows_admin_guidance` の `language`（**サーバー側は**、�
 ## 5. 既知の限界（公開のときに、そのまま知らせること）
 
 - **訳は AI が作っています。誤りを含むことがあります。** ネイティブの話者による確認はしていません。画面の文字が長くて切れる箇所が残っているかもしれません（3 の es の件）。
-- **すでに言語が保存されている人は、その言語のままです。** 0.8.x は、設定を変えたときと画面を閉じるたび（`MainForm.OnFormClosing` の `Settings.Save()`）に `gui.ini` へ `language=` を書きます。なので、ドイツ語などの OS で 0.8.x を一度でも起動して閉じた人は、0.9.0 にしても英語のままです（設定ページで変えるまで）。OS の言語が既定になるのは `gui.ini` が無い人だけです。`gui.ini` が無いのは「0.8 系を使ったことがない人」とは限りません: 0.6.1 以降の版（0.6.1 のタグで確かめた）も `language=` を書くので、**以前の版（0.6.1 以降）を一度でも使って閉じた人**は、保存された言語のままです。
+- **すでに言語が保存されている人は、その言語のままです。** 0.8.x は、設定を変えたときと画面を閉じるたび（`MainForm.OnFormClosing` の `Settings.Save()`）に `gui.ini` へ `language=` を書きます。なので、ドイツ語などの OS で 0.8.x を一度でも起動して閉じた人は、0.9.0 にしても英語のままです（設定ページで変えるまで）。OS の言語が既定になるのは `gui.ini` が無い人だけです。`gui.ini` が無いのは「0.8 系を使ったことがない人」とは限りません: これまでに公開したどの版も `language=` を書き、閉じるときに保存します（`GuiSettings.cs` の `language=` の行と `MainForm.OnFormClosing` の `Settings.Save()` を、v0.1.0・v0.2.0・v0.4.0・v0.5.0・v0.6.0 の各タグで確かめた。v0.3.0 のタグは無い。0.6.1 以降は v0.6.1・v0.7.0・v0.8.0 のタグと今のコードで確かめた）。なので、**以前の版を一度でも使って閉じた人**は、保存された言語のままです。
 - `pcmi`（CLI と MCP）は `gui.ini` を読みません。`--lang` が無ければ OS の言語で決まる（MCP の `get_windows_admin_guidance` の `language` は除く。省略したときの既定は `ja` で、OS の言語は見ない）ので、GUI の保存した言語と、CLI の言語が違うことがあります（0.8.x の ja・en でも同じ作り）。
 - パーツぐらしの窓（`PartyLanguage`）、`get_windows_admin_guidance` の案内文、`pcmi` の一部の表示（`CliLabels.cs`・`ProcCommand.cs` の ja か英語かの 2 択）は日本語と英語しか無く、新しい言語では英語になります。
-- 擬似ロケール `qps`（`qps-ploc`）は開発者と smoke のための物です。**既定になることはなく、選択欄の選択肢にも入りません**。ただし、`--lang qps` で起動すると `gui.ini` に `qps-ploc` が残り、次の起動以降も、設定ページで別の言語を選び直すまで擬似ロケールのままです（`SettingsPage.ShowLanguage` が、選択欄にタグを表示用に 1 つ足します）。`--lang qps` は CLI と GUI の起動引数だけで使えます（MCP は断ります）。
+- 擬似ロケール `qps`（`qps-ploc`）は開発者と smoke のための物です。**既定になることはなく、選択欄の選択肢にも入りません**。ただし、`--lang qps` で通常に起動して閉じると `gui.ini` に `qps-ploc` が残り（`--smoke`・`--measure`・`--fakes` の起動は設定ファイルを書きません。`Program.cs` 114 行目付近）、次の起動以降も、設定ページで別の言語を選び直すまで擬似ロケールのままです（`SettingsPage.ShowLanguage` が、選択欄にタグを表示用に 1 つ足します）。`--lang qps` は CLI と GUI の起動引数だけで使えます（MCP は断ります）。
 - OS の言語から既定を決める対応は `LanguageTags.FromCultureName`: `zh` の 2 つ目以降の部分に `hans`・`chs` があれば zh-Hans（先に見る。なので `zh-Hans-HK` は zh-Hans）、なければ `hant`・`cht`・`tw`・`hk`・`mo` のどれかがあれば zh-Hant（`zh-TW` `zh-HK` `zh-MO` `zh-Hant*` `zh-CHT`）、どれも無ければ zh-Hans（地域のない `zh`、`zh-CN` `zh-SG`、`zh-MY` など他の `zh-*`、`zh-CHS`）、`pt-*` は全部 pt-BR、`ja` `ko` `es` `de` `fr` `ru` は最初の語で決まる。それ以外の言語は英語。ある言語が `ProvidedSet` に無いときは、近い言語にならず英語になる（例: zh-Hant が無ければ zh-TW は英語）。
 - 訳の長さ・語の選びは、実機の目視でまだ全部は見ていない（3）。

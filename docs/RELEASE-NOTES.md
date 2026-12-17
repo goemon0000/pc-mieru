@@ -23,7 +23,7 @@ A section marked "(draft, not released)" is a draft of a version that has not be
 **言語の初期値と、すでに設定している人**
 
 - 言語をまだ選んでいないとき、初期値は OS の表示言語で決まります。対応は次のとおりです。`ja-*` は日本語、`ko-*` は韓国語、`es-*` はスペイン語、`de-*` はドイツ語、`fr-*` はフランス語、`ru-*` はロシア語、`pt-*` はすべてポルトガル語（ブラジル）、中国語は、`zh-TW`・`zh-HK`・`zh-MO`・繁体字（`zh-Hant`、`zh-CHT`）は繁体字中国語、それ以外の `zh`（地域の無い `zh`、`zh-CN`・`zh-SG`・`zh-MY` などの `zh-*`、簡体字の `zh-Hans`・`zh-CHS`）は簡体字中国語です。文字の種類（`Hans`・`Hant`・`CHS`・`CHT`）が地域より先に効くので、`zh-Hans-HK` は簡体字です。中国語以外で上に無い言語の OS は英語です。
-- **すでに言語が保存されている人は、その言語のままです。** 0.8 系は、設定を変えたときと、画面を閉じるたびに、`gui.ini` へ `language=` を書きます。そのため、ドイツ語などの OS で 0.8 系を一度でも起動して閉じた人は、0.9.0 に更新しても英語のままです。OS の言語に変えるには、設定ページで言語を選んでください。以前の版（0.6.1 以降）を一度も使ったことがない人（`gui.ini` が無い人）だけが、OS の言語が初期値になります。0.6.1 以降の版も `language=` を書くので、0.8 系より前の版を使って閉じた人も、保存された言語のままです。
+- **すでに言語が保存されている人は、その言語のままです。** 0.8 系は、設定を変えたときと、画面を閉じるたびに、`gui.ini` へ `language=` を書きます。そのため、ドイツ語などの OS で 0.8 系を一度でも起動して閉じた人は、0.9.0 に更新しても英語のままです。OS の言語に変えるには、設定ページで言語を選んでください。以前の版を一度も使ったことがない人（`gui.ini` が無い人）だけが、OS の言語が初期値になります。これまでに公開したどの版も `language=` を書くので（v0.1.0 のタグでも確かめました）、0.8 系より前の版を使って閉じた人も、保存された言語のままです。
 - `pcmi`（コマンドと MCP）は、画面の設定ファイルを読みません。`--lang` が無ければ OS の言語で決まるので、画面の言語と `pcmi` の言語が違うことがあります。ただし、`get_windows_admin_guidance` の `language` は除きます（省略したときの既定は `ja` で、OS の言語は見ません。下の MCP の項）。
 
 **MCP の `language`（`get_windows_admin_guidance`）**
@@ -40,7 +40,7 @@ AI から PC ミエルを操作する人（MCP を使う人）に関わる変更
 
 - 訳は AI が作ったもので、母語とする人による確認はしていません。
 - 実際のロケールで目で見る確認が、まだ残っています: 簡体字中国語の CPUID の表記、韓国語の「보통 초과」「보통 미만」、フランス語の「Mode efficacité」、スペイン語の長い表示（英語の 2 倍より長い物が残っている可能性があります。数え直してはいません）。
-- 擬似ロケール（`qps`）は開発用です。初期値にはならず、選択肢の一覧にも入りません。ただし、`--lang qps` で起動すると `gui.ini` に残り、次の起動以降も、設定ページで別の言語を選び直すまで続きます（そのあいだ、選択欄にタグが表示用に 1 つ足されます）。
+- 擬似ロケール（`qps`）は開発用です。初期値にはならず、選択肢の一覧にも入りません。ただし、`--lang qps` で通常に起動して閉じると `gui.ini` に残り（開発用の `--smoke` などの起動は書きません）、次の起動以降も、設定ページで別の言語を選び直すまで続きます（そのあいだ、選択欄にタグが表示用に 1 つ足されます）。
 - パーツぐらしの窓と、`get_windows_admin_guidance` の案内文、`pcmi` の一部の表示（`proc` など）は日本語と英語しかなく、新しい言語では英語になります。
 - 自動の試験と画面写しでの確認が中心で、実際の PC の画面で全部の言語を見たわけではありません。
 
@@ -59,7 +59,7 @@ Includes the changes of the last 0.8.x (planned). Besides Japanese and English, 
 **The default language, and people who have already set one**
 
 - When no language has been chosen, the default follows the display language of Windows: `ja-*` Japanese, `ko-*` Korean, `es-*` Spanish, `de-*` German, `fr-*` French, `ru-*` Russian, every `pt-*` Portuguese (Brazil), for Chinese, `zh-TW`, `zh-HK`, `zh-MO` and Traditional (`zh-Hant`, `zh-CHT`) give Traditional Chinese, and every other `zh` (a bare `zh`, `zh-*` such as `zh-CN`, `zh-SG` and `zh-MY`, and the Simplified `zh-Hans` and `zh-CHS`) gives Simplified Chinese. The script wins over the region, so `zh-Hans-HK` is Simplified. Any other, non-Chinese language of Windows gets English.
-- **A saved language is kept.** 0.8.x writes `language=` to `gui.ini` whenever a setting changes and every time the window is closed. So a person on a German Windows who has started and closed 0.8.x even once stays on English after updating to 0.9.0. Choose the language on the Settings page to change it. Only a person who never used an earlier version (0.6.1 or later; no `gui.ini`) gets the language of Windows as the default. Versions from 0.6.1 on also write `language=`, so someone who used and closed a version older than 0.8 keeps the saved language too.
+- **A saved language is kept.** 0.8.x writes `language=` to `gui.ini` whenever a setting changes and every time the window is closed. So a person on a German Windows who has started and closed 0.8.x even once stays on English after updating to 0.9.0. Choose the language on the Settings page to change it. Only a person who never used an earlier version (no `gui.ini`) gets the language of Windows as the default. Every version published so far writes `language=` (checked on the v0.1.0 tag too), so someone who used and closed a version older than 0.8 keeps the saved language as well.
 - `pcmi` (the command and MCP) does not read the settings file of the app. Without `--lang` it follows the language of Windows, so the app and `pcmi` can show different languages. The exception is the `language` argument of `get_windows_admin_guidance`: when left out it is `ja` and the language of Windows is not looked at (see the MCP section below).
 
 **MCP `language` (`get_windows_admin_guidance`)**
@@ -76,7 +76,7 @@ This concerns people who drive PC Mieru from an AI over MCP. Only the `language`
 
 - The translations are made by AI and have not been checked by native speakers.
 - Checks in the real locales are still open: the CPUID wording in Simplified Chinese, "보통 초과" and "보통 미만" in Korean, "Mode efficacité" in French, and long labels in Spanish (some may still be longer than twice the English; they have not been counted again).
-- The pseudo-locale (`qps`) is for development. It is never the default and never offered as a choice. But a start with `--lang qps` leaves it in `gui.ini`, so it stays on in later starts until another language is chosen on the Settings page (meanwhile the box shows its tag as one extra display entry).
+- The pseudo-locale (`qps`) is for development. It is never the default and never offered as a choice. But a normal start with `--lang qps`, once closed, leaves it in `gui.ini` (the development-only `--smoke` and similar starts write nothing), so it stays on in later starts until another language is chosen on the Settings page (meanwhile the box shows its tag as one extra display entry).
 - The Parts Life window, the guidance text of `get_windows_admin_guidance` and some `pcmi` output (such as `proc`) exist in Japanese and English only and are shown in English for the new languages.
 - What was checked is mainly automated tests and screenshots; not every language was looked at on a real PC screen.
 
