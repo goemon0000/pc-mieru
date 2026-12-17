@@ -107,6 +107,35 @@ foreach ($name in @($pathAllow.Keys)) {
     if ($textCount -gt 0 -and -not $hitFiles.ContainsKey($name)) { Add-Problem "tools/hygiene-userpath-allow.txt lists '$name' but it has no such path now (stale entry)" }
 }
 
+# ---- (c) optional private word list, kept OUTSIDE the repository (never committed, never printed)
+# One fixed string per line in <home>/.claude/local-name-check.txt. When the file exists, any tracked text file containing one of them (any case) fails the check.
+# Only the file name and line number are shown. When the file is absent this step does nothing, so CI and other machines are unaffected.
+$localList = $null
+foreach ($base in @($env:USERPROFILE, $env:HOME)) {
+    if ($base -and -not $localList) {
+        $cand = Join-Path (Join-Path $base '.claude') 'local-name-check.txt'
+        if (Test-Path -LiteralPath $cand) { $localList = $cand }
+    }
+}
+$localCount = 0
+if ($localList) {
+    $words = @([System.IO.File]::ReadAllLines($localList) | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and -not $_.StartsWith('#') })
+    $localCount = $words.Count
+    if ($localCount -gt 0) {
+        $gargs = @('grep', '-I', '-i', '-n', '-F')
+        foreach ($w in $words) { $gargs += @('-e', $w) }
+        $lh = Invoke-Git $gargs
+        if ($lh.Code -gt 1) { Write-Host ("git grep failed (exit {0})" -f $lh.Code); exit 1 }
+        foreach ($h in $lh.Lines) {
+            if ($h -eq '') { continue }
+            $m = [regex]::Match($h, '^(?<file>.+?):(?<line>\d+):')
+            if ($m.Success) { Add-Problem ("private word list hit: {0}:{1}   (the word is not shown)" -f $m.Groups['file'].Value, $m.Groups['line'].Value) }
+            else { Add-Problem 'private word list hit (unreadable git grep line)' }
+        }
+    }
+}
+Write-Host ("hygiene: private word list: {0}" -f $(if ($localList) { "$localCount word(s) checked" } else { 'not present (skipped)' }))
+
 # ---- the check must see its targets
 Write-Host ("hygiene: tracked files {0}, text files scanned {1}, root files {2}, files with a user-profile path {3} (allowed {4})" -f `
     $trackedCount, $textCount, $rootFiles.Count, $hitFiles.Count, ($hitFiles.Count - $reported))

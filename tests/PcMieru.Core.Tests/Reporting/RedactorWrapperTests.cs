@@ -10,25 +10,25 @@ namespace PcMieru.Core.Tests;
 public class RedactorWrapperTests
 {
     private static SimpleRedactor Create() =>
-        new(new RedactionContext("Tatsuki", "TATSUKI-PC", @"C:\Users\Tatsuki"), enabled: true);
+        new(new RedactionContext("Foobaro", "FOOBARO-PC", @"C:\Users\Foobaro"), enabled: true);
 
     /// <summary>A record with an object "status" at a blanked place is not a wrapper: all of it goes, not only its "value".</summary>
     [Fact]
     public void A_record_with_a_status_member_at_a_blanked_place_is_blanked_whole()
     {
-        var node = JsonNode.Parse("""{"usb":[{"name":{"status":{"status":"ok","source":"s","value":"Tatsuki's key"},"value":"Tatsuki's key 2","other":"Tatsuki's key 3"}}]}""")!;
+        var node = JsonNode.Parse("""{"usb":[{"name":{"status":{"status":"ok","source":"s","value":"Foobaro's key"},"value":"Foobaro's key 2","other":"Foobaro's key 3"}}]}""")!;
 
         Create().RedactJson(node);
 
         Assert.Equal(SimpleRedactor.Placeholder, node["usb"]![0]!["name"]!.GetValue<string>());
-        Assert.DoesNotContain("Tatsuki", node.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Foobaro", node.ToJsonString(), StringComparison.Ordinal);
     }
 
     /// <summary>A record with a "status" member and a "value" member side by side: its "value" is a place of its own (path not folded).</summary>
     [Fact]
     public void A_record_with_status_and_value_members_keeps_the_path_of_its_value_member()
     {
-        var node = JsonNode.Parse("""{"volumes":[{"status":{"status":"ok","source":"s","value":"x"},"value":{"label":"Tatsuki backup"}}]}""")!;
+        var node = JsonNode.Parse("""{"volumes":[{"status":{"status":"ok","source":"s","value":"x"},"value":{"label":"Foobaro backup"}}]}""")!;
 
         Create().RedactJson(node);
 
@@ -40,7 +40,7 @@ public class RedactorWrapperTests
     [Fact]
     public void A_real_wrapper_around_a_volume_label_is_still_blanked()
     {
-        var node = JsonNode.Parse("""{"volumes":[{"label":{"status":"ok","source":"s","value":"Tatsuki backup"}}]}""")!;
+        var node = JsonNode.Parse("""{"volumes":[{"label":{"status":"ok","source":"s","value":"Foobaro backup"}}]}""")!;
 
         Create().RedactJson(node);
 
@@ -51,7 +51,7 @@ public class RedactorWrapperTests
     [Fact]
     public void A_wrapper_at_a_blanked_key_has_its_source_and_detail_cleaned_by_content()
     {
-        var node = JsonNode.Parse("""{"disk":{"serialNumber":{"status":"error","source":"C:\\Users\\Tatsuki\\probe","detail":"open failed for Tatsuki on TATSUKI-PC"}}}""")!;
+        var node = JsonNode.Parse("""{"disk":{"serialNumber":{"status":"error","source":"C:\\Users\\Foobaro\\probe","detail":"open failed for Foobaro on FOOBARO-PC"}}}""")!;
 
         Create().RedactJson(node);
 

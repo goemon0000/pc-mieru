@@ -44,9 +44,9 @@ public sealed partial class SimpleRedactor : IRedactor
     /// Blanked only at this place in the tree. A path is the dotted key names from the root; an array adds "[]" and a
     /// Value&lt;T&gt; wrapper's own "value" is not a segment, so <c>audio[].name</c> is the friendly name of every audio
     /// endpoint however deep the hardware tree sits in a report. The match is on the end of the path.
-    /// These are names that a person, a pairing wizard or a monitor's own EDID carries: a drive label ("Tatsuki's backup"),
-    /// the endpoint name Windows builds from a Bluetooth device ("Headphones (Tatsuki's AirPods)"), a USB product string,
-    /// a network adapter the owner renamed ("Tatsuki Wi-Fi"), the monitor's EDID name descriptor (the same value as displays[].model, which is kept: hidden for continuity
+    /// These are names that a person, a pairing wizard or a monitor's own EDID carries: a drive label ("Foobaro's backup"),
+    /// the endpoint name Windows builds from a Bluetooth device ("Headphones (Foobaro's AirPods)"), a USB product string,
+    /// a network adapter the owner renamed ("Foobaro Wi-Fi"), the monitor's EDID name descriptor (the same value as displays[].model, which is kept: hidden for continuity
     /// with 0.7.6, not for protection), and the audio
     /// device's adapter name. "label", "name" and "adapter" mean other things elsewhere, so each is blanked by its place.
     /// </summary>
@@ -58,7 +58,7 @@ public sealed partial class SimpleRedactor : IRedactor
         // "<hub name> on <controller name>"), and a root hub's own parentId is just the host controller's name. It carries the same renameable
         // text as the parent's own usb[].name, so it is hidden too.
         "usb[].parentId",
-        // The connection name ("Tatsuki's Wi-Fi", "Ethernet 2"): the part of a network adapter that its owner renames most often.
+        // The connection name ("Foobaro's Wi-Fi", "Ethernet 2"): the part of a network adapter that its owner renames most often.
         "network[].details.description",
         // The live summary's adapter name is the same renameable InterfaceAlias; the MCP path never goes through ReportBuilder.Prepare.
         "system.nics[].name",
@@ -73,7 +73,7 @@ public sealed partial class SimpleRedactor : IRedactor
     /// Free text that is usually made by Windows or an installer but that a person can also make (a custom power plan, another
     /// account's name, a folder the person created). Such a field keeps its value only when it is one of the known shapes below and
     /// is replaced by the placeholder otherwise, so the report still says "High performance" or "SYSTEM" or "C:\Windows\..." and never
-    /// says "Tatsuki's plan". The test is made on the text after the content pass (so the user name is already &lt;user&gt;).
+    /// says "Foobaro's plan". The test is made on the text after the content pass (so the user name is already &lt;user&gt;).
     /// Same path syntax as <see cref="BlankedPaths"/>; see docs/REDACTION.md.
     /// </summary>
     private static readonly (string Path, Func<string, bool> IsKnown)[] KeptWhenKnown =

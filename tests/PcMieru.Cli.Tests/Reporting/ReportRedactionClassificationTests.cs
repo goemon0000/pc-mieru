@@ -47,7 +47,7 @@ public class ReportRedactionClassificationTests
         void Kept(string reason, string prefix, params string[] tails) => Add(Fate.Kept, reason, null, prefix, tails);
 
         // ---- hidden: a person names it --------------------------------------------------------------------------------
-        Hidden("The connection name (\"Tatsuki's Wi-Fi\"): Windows lets the owner rename it, and the adapter's own description is not what this holds.",
+        Hidden("The connection name (\"Foobaro's Wi-Fi\"): Windows lets the owner rename it, and the adapter's own description is not what this holds.",
             "hardware.network[].details.description");
         Hidden("network[].name is the setupapi device name (the adapter's model name); the live nics[].name is the InterfaceAlias a person renames. Both are hidden (the setupapi name is the adapter model and is conservative, the alias is the part a person renames).",
             "hardware.network[].name", "summary.system.nics[].name", "system.nics[].name");
@@ -56,7 +56,7 @@ public class ReportRedactionClassificationTests
         Hidden("A drive label a person typed.", "hardware.storage[].volumes[].label");
         Hidden("The endpoint name Windows builds from a Bluetooth or USB device name, and the audio adapter name.",
             "hardware.audio[].name", "hardware.audio[].details.adapter");
-        Hidden("A USB product string (an iPhone is \"Tatsuki's iPhone\"), and the name of the device a USB device hangs from: parentId is that parent's name "
+        Hidden("A USB product string (an iPhone is \"Foobaro's iPhone\"), and the name of the device a USB device hangs from: parentId is that parent's name "
             + "(FriendlyName, else DeviceDesc, else BusReportedName, else \"USB device\"), plus its VID/PID when it has them or \"on <controller name>\" when it has not; it is not an instance id.",
             "hardware.usb[].name", "hardware.usb[].parentId");
         Hidden("The monitor's EDID name descriptor (0xFC). It is the same value as displays[].model, which stays, so hiding it is meaningless as protection but harmless (kept hidden: it was hidden in 0.7.6).",

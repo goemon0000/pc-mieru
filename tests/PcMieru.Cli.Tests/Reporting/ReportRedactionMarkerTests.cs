@@ -12,16 +12,16 @@ namespace PcMieru.Cli.Tests.Reporting;
 /// </summary>
 public class ReportRedactionMarkerTests
 {
-    private const string NetDescription = "ZZ-NETDESC-QQ Tatsuki's Wi-Fi";
-    private const string NetName = "ZZ-NETNAME-QQ Tatsuki Ethernet";
+    private const string NetDescription = "ZZ-NETDESC-QQ Foobaro's Wi-Fi";
+    private const string NetName = "ZZ-NETNAME-QQ Foobaro Ethernet";
     private const string Ssid = "ZZ-SSID-QQ";
-    private const string VolumeLabel = "ZZ-LABEL-QQ Tatsuki's backup";
-    private const string AudioName = "ZZ-AUDIO-QQ Headphones (Tatsuki's AirPods)";
+    private const string VolumeLabel = "ZZ-LABEL-QQ Foobaro's backup";
+    private const string AudioName = "ZZ-AUDIO-QQ Headphones (Foobaro's AirPods)";
     private const string AudioAdapter = "ZZ-ADAPTER-QQ";
-    private const string UsbName = "ZZ-USB-QQ Tatsuki's iPhone";
+    private const string UsbName = "ZZ-USB-QQ Foobaro's iPhone";
     private const string MonitorName = "ZZ-MONITOR-QQ";
-    private const string LiveNic = "ZZ-LIVENIC-QQ Tatsuki Wi-Fi";
-    private const string CustomPlan = "ZZ-PLAN-QQ Tatsuki's plan";
+    private const string LiveNic = "ZZ-LIVENIC-QQ Foobaro Wi-Fi";
+    private const string CustomPlan = "ZZ-PLAN-QQ Foobaro's plan";
     private const string OwnerMarker = "ZZ-OWNER-NAME-QQ";
 
     // Machine identifiers (0.7.8): nobody names them, but each one tells this PC from another. The GUID, MAC and LUID are in the real form of the field
@@ -526,8 +526,8 @@ public class ReportRedactionMarkerTests
     [Theory]
     [InlineData(@"C:\Windows\..\Users\bob\x.exe")]
     [InlineData(@"C:\Windows\System32\drivers\..\..\..\Users\bob\x.exe")]
-    [InlineData(@"C:\Users\alice\AppData\..\Desktop\Tatsuki\x.exe")]
-    [InlineData(@"C:\ProgramData\Microsoft\..\Tatsuki\x.exe")]
+    [InlineData(@"C:\Users\alice\AppData\..\Desktop\Foobaro\x.exe")]
+    [InlineData(@"C:\ProgramData\Microsoft\..\Foobaro\x.exe")]
     [InlineData(@"C:\Windows\System32\..")]
     [InlineData(@"C:\Program Files\App/../../Users/bob/x.exe")]
     public void A_path_that_climbs_out_of_a_stock_folder_with_dot_dot_is_not_stock(string path)
@@ -535,7 +535,7 @@ public class ReportRedactionMarkerTests
         var hidden = RedactedWithPath(path);
         Assert.DoesNotContain(JsonEscape(path), hidden, StringComparison.Ordinal);
         Assert.Contains("\"path\":{\"value\":\"" + JsonEscape(SimpleRedactor.Placeholder), hidden, StringComparison.Ordinal);
-        Assert.DoesNotContain("Tatsuki", hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("Foobaro", hidden, StringComparison.Ordinal);
         Assert.DoesNotContain("bob", hidden, StringComparison.Ordinal);
         Assert.DoesNotContain("Desktop", hidden, StringComparison.Ordinal);
         Assert.DoesNotContain("drivers", hidden, StringComparison.Ordinal);
