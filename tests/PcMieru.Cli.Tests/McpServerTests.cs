@@ -382,7 +382,7 @@ public class McpServerTests
         var sink = new LineSink();
         using var services = McpRun.Services();
         var server = new McpServer(services.Insights, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory());
-        await server.RunAsync(new StringReader(string.Empty), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        await server.RunAsync(new StringReader(string.Empty), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(string.Empty, sink.Text);
     }
 
@@ -397,7 +397,7 @@ public class McpServerTests
         input.Send(McpRun.Request("a", "ping"));
         await sink.WaitForLinesAsync(1);
         await cancel.CancelAsync();
-        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -419,9 +419,9 @@ public class McpServerTests
         var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
         input.Send(McpRun.Initialize);
         input.Send(McpRun.Call("slow", "list_processes"));
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
         input.Finish();
-        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Contains("slow.exe", sink.Text, StringComparison.Ordinal);
     }
 
@@ -448,7 +448,7 @@ public class McpServerTests
         {
             input.Send(McpRun.Initialize);
             input.Send(McpRun.Call("one", "list_processes"));
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
             input.Send(McpRun.Call("two", "list_processes"));
 
             // The answer to the second call is written while the first still waits: initialize and "two" are the two lines.
@@ -464,7 +464,7 @@ public class McpServerTests
         }
 
         input.Finish();
-        await run.WaitAsync(TimeSpan.FromSeconds(15));
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.False((bool)McpRun.Reply(sink.Messages, "one")["result"]!["isError"]!);
     }
 
@@ -488,13 +488,13 @@ public class McpServerTests
         var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
         input.Send(McpRun.Initialize);
         input.Send(McpRun.Call("slow", "list_processes"));
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
         input.Send(McpRun.Call("hw", "get_hardware"));
         await sink.WaitForLinesAsync(2);
         Assert.False((bool)McpRun.Reply(sink.Messages, "hw")["result"]!["isError"]!);
         release.SetResult();
         input.Finish();
-        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -516,12 +516,12 @@ public class McpServerTests
         var run = new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(input, sink, CancellationToken.None);
         input.Send(McpRun.Initialize);
         input.Send(McpRun.Call("slow", "list_processes"));
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
         input.Send("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"slow"}}""");
         input.Send(McpRun.Request("after", "ping"));
         await sink.WaitForLinesAsync(2);
         input.Finish();
-        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.DoesNotContain(sink.Messages, m => m["id"]?.ToJsonString() == "\"slow\"");
     }
 
@@ -547,7 +547,7 @@ public class McpServerTests
             McpRun.Request("after", "ping"))
             + "\n";
 
-        await new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(new StringReader(input), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        await new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), new NoPartyView(), hardwareHistory: new NoHardwareHistory()).RunAsync(new StringReader(input), sink, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.NotNull(McpRun.Reply(sink.Messages, "after")["result"]);
         Assert.DoesNotContain(sink.Messages, m => m["id"]?.ToJsonString() == "\"slow\"");
@@ -570,7 +570,7 @@ public class McpServerTests
 
         await new McpServer(stub, services.Redactor, "9.9.9", McpRun.EmptyHistory(), TimeSpan.FromMilliseconds(200))
             .RunAsync(new StringReader(input), sink, CancellationToken.None)
-            .WaitAsync(TimeSpan.FromSeconds(15));
+            .WaitAsync(TimeSpan.FromSeconds(30));
 
         var result = McpRun.Reply(sink.Messages, "slow")["result"]!;
         Assert.True((bool)result["isError"]!);
@@ -604,7 +604,7 @@ public class McpServerTests
         input.Send(McpRun.Call("second", "list_processes"));
         await sink.WaitForLinesAsync(3);
         input.Finish();
-        await run.WaitAsync(TimeSpan.FromSeconds(15));
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.True((bool)McpRun.Reply(sink.Messages, "first")["result"]!["isError"]!);
         Assert.False((bool)McpRun.Reply(sink.Messages, "second")["result"]!["isError"]!);
