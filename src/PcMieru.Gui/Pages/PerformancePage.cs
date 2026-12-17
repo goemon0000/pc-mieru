@@ -76,7 +76,10 @@ internal sealed class PerformancePage : PageBase
         _listNote.SetTone(CellTone.Dim);
         _listNote.Padding = new Padding(pad, Px(6), pad, 0);
         _perCoreWanted = context.Settings.GetBool(PerCoreSetting, false);
-        _perCore.Checked = _perCoreWanted;
+        // Nothing has been sampled yet, so there are no per-core values: start unchecked and disabled and let the first
+        // RefreshView (SyncPerCoreBox) show the saved choice. The handler is not attached yet, so this saves nothing.
+        _perCore.Checked = false;
+        _perCore.Enabled = false;
         _perCore.CheckedChanged += (_, _) =>
         {
             if (_syncingPerCore)
@@ -154,6 +157,12 @@ internal sealed class PerformancePage : PageBase
     internal ToneLabel ListNote => _listNote;
 
     internal CheckBox PerCoreBox => _perCore;
+
+    /// <summary>True while the per-logical-CPU graphs (not the single total graph) are what is on screen.</summary>
+    internal bool CoresShown => _coreHost.Visible;
+
+    /// <summary>Hands the page a sample as if the pump had produced it. For tests; the page's own path is <see cref="OnSampled"/>.</summary>
+    internal void FeedForTest(Snapshot snapshot) => OnSampled(snapshot);
 
     internal PerfPanel? Current => _current;
 

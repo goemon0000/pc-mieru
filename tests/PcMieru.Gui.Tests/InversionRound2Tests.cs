@@ -72,4 +72,61 @@ public sealed class InversionRound2Tests
     {
         Assert.Equal(expected, PerformancePage.ShownPerCoreChecked(saved, available));
     }
+
+    [Fact]
+    public async Task PerCore_box_follows_the_values_without_touching_the_saved_choice()
+    {
+        using var _ = Harness.Locale(Language.En);
+        var full = await Harness.FakeSnapshotAsync();
+        Assert.True(full.System.Cpu.PerLogicalPercent.Count > 0, "the fake snapshot has no per-core values");
+        var empty = full with { System = full.System with { Cpu = full.System.Cpu with { PerLogicalPercent = [] } } };
+
+        using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+        using var pump = new SnapshotPump(services);
+        using var theme = new ThemeService(ThemeMode.Light);
+        var settings = new GuiSettings();
+        settings.SetBool("perf.percore", true);
+        var context = new GuiContext(services, pump, theme, settings);
+        using var performance = new PerformancePage(context);
+        Assert.NotEqual(IntPtr.Zero, performance.Handle);
+        performance.OnActivated();
+
+        // Before any sample: no values, so unchecked and disabled, and the saved choice is untouched.
+        Assert.False(performance.PerCoreBox.Checked);
+        Assert.False(performance.PerCoreBox.Enabled);
+        Assert.True(settings.GetBool("perf.percore", false));
+
+        performance.FeedForTest(empty);
+        Assert.True(performance.Current is { Kind: PerfKind.Cpu }, "the first panel is not the CPU");
+        Assert.False(performance.PerCoreBox.Checked);
+        Assert.False(performance.PerCoreBox.Enabled);
+        Assert.False(performance.CoresShown);
+        Assert.True(settings.GetBool("perf.percore", false));
+
+        // The values come back: the saved choice shows again and the per-core graphs are on screen.
+        performance.FeedForTest(full);
+        Assert.True(performance.PerCoreBox.Enabled);
+        Assert.True(performance.PerCoreBox.Checked);
+        Assert.True(performance.CoresShown);
+        Assert.True(settings.GetBool("perf.percore", false));
+
+        // Gone again: back to the total, still saved as on.
+        performance.FeedForTest(empty);
+        Assert.False(performance.PerCoreBox.Checked);
+        Assert.False(performance.CoresShown);
+        Assert.True(settings.GetBool("perf.percore", false));
+
+        // A click by the user is the only thing that changes the saved choice.
+        performance.FeedForTest(full);
+        performance.PerCoreBox.Checked = false;
+        Assert.False(settings.GetBool("perf.percore", true));
+        Assert.False(performance.CoresShown);
+        performance.FeedForTest(empty);
+        performance.FeedForTest(full);
+        Assert.False(performance.PerCoreBox.Checked);
+        Assert.False(settings.GetBool("perf.percore", true));
+        performance.PerCoreBox.Checked = true;
+        Assert.True(settings.GetBool("perf.percore", false));
+        Assert.True(performance.CoresShown);
+    }
 }
