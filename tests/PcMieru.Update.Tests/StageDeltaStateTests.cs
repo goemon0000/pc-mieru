@@ -355,6 +355,28 @@ public sealed class StageDeltaStateTests : IDisposable
         Assert.DoesNotContain("DeltaBroken", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_delta_stage_whose_state_cannot_be_written_afterwards_leaves_no_folder_and_no_record_of_the_stage()
+    {
+        // The first state has no stage, so no write is made in the middle of the stage: the first write is the one after it, and it fails (the temporary file of the write is held open).
+        using var r = new DeltaRig();
+        var check = await r.Found();
+        var tmp = Path.Combine(r.Feed.StateFolder, UpdateStateStore.StateFileName + ".tmp");
+        UpdateStageResult result;
+        using (File.Create(tmp))
+        {
+            result = await r.Stage(check);
+        }
+
+        Assert.Equal(UpdateStageKind.Refused, result.Kind);
+        Assert.Equal(UpdateRefusal.StateUnavailable, result.Reason);
+        Assert.Equal(1, r.Requests(r.DeltaZipUrl)); // the delta path ran
+        Assert.Equal(0, r.Requests(r.FullZipUrl));
+        Assert.Null(r.State().Staged);
+        Assert.Null(r.State().LastStageSource);
+        Assert.Empty(r.S.CacheFolders());
+    }
+
     // ---- 5h: what the update page may read of the stage diagnostics (UpdateState.ToStatus) ----
 
     [Fact]
