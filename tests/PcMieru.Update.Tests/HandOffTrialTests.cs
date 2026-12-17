@@ -120,7 +120,7 @@ public sealed class HandOffTrialTests
     }
 
     /// <summary>What a run left behind and what the processes said: everything the two tests look at, taken once the chain has ended.</summary>
-    private sealed record Run(
+    internal sealed record Run(
         TrialGeneration Installed,
         TrialGeneration Target,
         StagedUpdate Staged,
@@ -132,7 +132,7 @@ public sealed class HandOffTrialTests
         IReadOnlyList<string> StillRunning);
 
     /// <summary>The findings of a run: every expectation that did not hold, collected so that one failure message says all of them (the run takes minutes).</summary>
-    private sealed class Findings
+    internal sealed class Findings
     {
         private readonly List<string> _lines = [];
 
@@ -152,8 +152,8 @@ public sealed class HandOffTrialTests
         public override string ToString() => string.Join(Environment.NewLine, _lines.Select(line => "  - " + line));
     }
 
-    /// <summary>One run of the trial: its publishes, its scratch root, the owner's planted files, and the steps of the chain.</summary>
-    private sealed class Trial
+    /// <summary>One run of the trial: its publishes, its scratch root, the owner's planted files, and the steps of the chain. The delta trial (HandOffTrialDeltaTests) uses the same steps with another stage.</summary>
+    internal sealed class Trial
     {
         public Trial(string label)
         {
@@ -187,12 +187,7 @@ public sealed class HandOffTrialTests
         /// <summary>A is installed, B (or B') is staged, the hand-off is driven and the chain is waited for; what is left is read. Nothing is judged here except what the next step cannot do without.</summary>
         public async Task<Run> RunAsync(bool broken, CancellationToken ct)
         {
-            var installed = TrialInstall.InstallA(A, Paths, Planted);
-            var prepared = RunnerHandOff.Prepare(Paths.Install);
-            Assert.True(prepared.IsReady, "the launcher's own check (RunnerHandOff.Prepare) does not accept the runner the trial placed: " + prepared);
-            var checkedAgain = RunnerHandOff.Check(Paths.Install);
-            Assert.True(checkedAgain.IsReady, "the launcher's own check (RunnerHandOff.Check) does not accept the runner the trial placed: " + checkedAgain);
-
+            var installed = InstallAndPrepare();
             if (!broken)
             {
                 Assert.True(B.ReleaseProblem() is null, B.ReleaseProblem());
@@ -201,7 +196,23 @@ public sealed class HandOffTrialTests
             var (release, target) = broken ? TrialRelease.Broken(B, BrokenBuildId) : TrialRelease.Real(B);
             var staged = await TrialStage.StageAsync(release, installed, Paths, inspector: null, ct);
             Paths.AssertAllUnderRoot(staged.Folder);
+            return HandOff(installed, target, staged);
+        }
 
+        /// <summary>A is installed with the owner's files planted, and the launcher's own checks of the runner (Prepare and Check) accept what the trial placed.</summary>
+        public TrialGeneration InstallAndPrepare()
+        {
+            var installed = TrialInstall.InstallA(A, Paths, Planted);
+            var prepared = RunnerHandOff.Prepare(Paths.Install);
+            Assert.True(prepared.IsReady, "the launcher's own check (RunnerHandOff.Prepare) does not accept the runner the trial placed: " + prepared);
+            var checkedAgain = RunnerHandOff.Check(Paths.Install);
+            Assert.True(checkedAgain.IsReady, "the launcher's own check (RunnerHandOff.Check) does not accept the runner the trial placed: " + checkedAgain);
+            return installed;
+        }
+
+        /// <summary>The hand-off of a stage to the runner, and the wait for the chain to end (the GUI double, the smoke report); what is left is read.</summary>
+        public Run HandOff(TrialGeneration installed, TrialGeneration target, StagedUpdate staged)
+        {
             var chain = RunGuiDouble(staged);
             if (chain.ExitCode != 0 || !chain.Output.Contains("handoff accepted", StringComparison.Ordinal))
             {
