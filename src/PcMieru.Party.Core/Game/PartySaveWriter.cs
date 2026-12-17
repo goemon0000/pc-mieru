@@ -4,8 +4,10 @@ namespace PcMieru.Party.Game;
 /// 保存の最後の結果。<see cref="Ok"/> が偽なら <see cref="Message"/> に例外の文。
 /// <see cref="Blocked"/> は「書けなかった」ではなく「書かないと決めてある」（読めなかった保存を空の進みで潰さないため）。
 /// 成功ではない: 閉じるときに「この回の進みは保存されない」と伝えるのに使う。
+/// <see cref="ExceptionType"/> と <see cref="HResult"/> は、書き込みが例外で失敗したときだけ埋まる診断用の項目
+/// （例外を <see cref="Message"/> の文に畳むと型と HResult が落ちるため）。成功・時間切れ・保存停止では null。
 /// </summary>
-public readonly record struct SaveResult(bool Ok, string? Message = null, bool Blocked = false)
+public readonly record struct SaveResult(bool Ok, string? Message = null, bool Blocked = false, string? ExceptionType = null, int? HResult = null)
 {
     public static SaveResult Success { get; } = new(true);
 
@@ -103,7 +105,7 @@ public sealed class PartySaveWriter
             }
             catch (Exception e)
             {
-                result = new SaveResult(false, e.Message);
+                result = new SaveResult(false, e.Message, ExceptionType: e.GetType().FullName, HResult: e.HResult);
             }
 
             lock (_gate)

@@ -319,7 +319,7 @@ public class McpPartyLifeTests
             var saved = submitted.Ok ? writer.Flush(TimeSpan.FromSeconds(30)) : submitted;
             if (!saved.Ok)
             {
-                throw new Xunit.Sdk.XunitException($"Round {i}/40, REPLACE side (PartySaveWriter/PartyState.WriteAtomic) failed after its own retries: {saved.Message}. Holders: {FileHolders.Describe(roaming.State, tmp)}");
+                throw new Xunit.Sdk.XunitException($"Round {i}/40, REPLACE side (PartySaveWriter/PartyState.WriteAtomic) failed after its own retries with {saved.ExceptionType ?? "unknown type"} (HResult {(saved.HResult is { } hr ? $"0x{hr:X8}" : "unknown")}): {saved.Message}. Holders: {FileHolders.Describe(roaming.State, tmp)}");
             }
         }
 
