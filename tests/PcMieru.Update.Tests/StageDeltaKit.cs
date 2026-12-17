@@ -358,7 +358,7 @@ internal sealed class DeltaRig : IDisposable
     }
 
     /// <summary>The stage was made by the full zip after the delta did not work: the state says why, nothing is refused, and the tree is the release.</summary>
-    public void AssertFellBack(UpdateStageResult result, string skip, bool remembered, int fullRequests = 1)
+    public void AssertFellBack(UpdateStageResult result, string skip, bool remembered, int fullRequests = 1, int cacheFolders = 1)
     {
         Assert.Equal(UpdateStageKind.Staged, result.Kind);
         var state = State();
@@ -370,7 +370,7 @@ internal sealed class DeltaRig : IDisposable
         Assert.Equal(remembered, state.DeltaBrokenTag is not null);
         Assert.Equal(remembered, state.DeltaBrokenSha is not null);
         Assert.Equal(fullRequests, Requests(FullZipUrl));
-        Assert.Single(S.CacheFolders());
+        Assert.Equal(cacheFolders, S.CacheFolders().Count());
         Assert.Equal(ExpectedTree(), Tree(FilesOf(result.Staged!)));
     }
 

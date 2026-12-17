@@ -342,14 +342,13 @@ public sealed class StageDeltaReviewTests : IDisposable
             Assert.Null(_r.State().DeltaBrokenSha);
             Assert.Null(_r.State().LastDeltaSkip);
             Assert.Null(_r.State().Staged);
+            Assert.Empty(_r.S.CacheFolders());
         }
         else
         {
             _r.AssertFellBack(result, "Broken", remembered: true);
             Assert.Equal(check.Validated!.Delta!.ZipSha256, _r.State().DeltaBrokenSha);
         }
-
-        Assert.Empty(_r.S.CacheFolders());
     }
 
     [Fact]
@@ -443,7 +442,8 @@ public sealed class StageDeltaReviewTests : IDisposable
 
         var result = await _r.Stage(check);
 
-        _r.AssertFellBack(result, "Transient", remembered: false);
+        // The delta's download folder cannot be removed while the other handle holds its file: it stays beside the one the full zip staged.
+        _r.AssertFellBack(result, "Transient", remembered: false, cacheFolders: 2);
         Assert.Null(_r.State().DeltaBrokenTag);
     }
 

@@ -113,10 +113,10 @@ public sealed class WatchingStreamTests
                 stream.Seek(1, SeekOrigin.Begin);
                 break;
             case "Read(byte[])":
-                stream.Read(new byte[4], 0, 4);
+                _ = stream.Read(new byte[4], 0, 4);
                 break;
             case "Read(Span)":
-                stream.Read(new byte[4].AsSpan());
+                _ = stream.Read(new byte[4].AsSpan());
                 break;
             case "ReadByte":
                 stream.ReadByte();
