@@ -107,7 +107,7 @@ internal static class BundleChecker
         }
         catch (Exception ex) when (IsReadError(ex))
         {
-            return BundleResult.Refuse(BundleFault.ReadFailed, $"'{inner.Name}' could not be read: {ex.Message}");
+            return BundleResult.Refuse(BundleFault.ReadFailed, $"'{inner.Name}' could not be read: {ex.Message}").FromCause(ex);
         }
 
         if (innerBytes.Length != inner.DeclaredBytes)
@@ -204,7 +204,7 @@ internal static class BundleChecker
             }
             catch (Exception ex) when (IsReadError(ex))
             {
-                return BundleResult.Refuse(BundleFault.ReadFailed, $"'{file.Name}' could not be read: {ex.Message}");
+                return BundleResult.Refuse(BundleFault.ReadFailed, $"'{file.Name}' could not be read: {ex.Message}").FromCause(ex);
             }
 
             if (digest.Exceeded)

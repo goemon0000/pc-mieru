@@ -1,11 +1,15 @@
+using System.Diagnostics;
+
 namespace PcMieru.Party.Game;
 
 /// <summary>
 /// 保存の最後の結果。<see cref="Ok"/> が偽なら <see cref="Message"/> に例外の文。
 /// <see cref="Blocked"/> は「書けなかった」ではなく「書かないと決めてある」（読めなかった保存を空の進みで潰さないため）。
 /// 成功ではない: 閉じるときに「この回の進みは保存されない」と伝えるのに使う。
+/// <see cref="ExceptionType"/> と <see cref="HResult"/> は、書き込みが例外で失敗したときだけ埋まる診断用の項目
+/// （例外を <see cref="Message"/> の文に畳むと型と HResult が落ちるため）。成功・時間切れ・保存停止では null。
 /// </summary>
-public readonly record struct SaveResult(bool Ok, string? Message = null, bool Blocked = false)
+public readonly record struct SaveResult(bool Ok, string? Message = null, bool Blocked = false, string? ExceptionType = null, int? HResult = null)
 {
     public static SaveResult Success { get; } = new(true);
 
@@ -103,7 +107,7 @@ public sealed class PartySaveWriter
             }
             catch (Exception e)
             {
-                result = new SaveResult(false, e.Message);
+                result = new SaveResult(false, e.Message, ExceptionType: e.GetType().FullName, HResult: e.HResult);
             }
 
             lock (_gate)
@@ -121,12 +125,13 @@ public sealed class PartySaveWriter
     public SaveResult Flush(TimeSpan timeout)
     {
         if (_blocked) return SaveResult.Refused;
-        var deadline = DateTime.UtcNow + timeout;
+        // 期限は単調な時計（Stopwatch）で数える。壁時計（DateTime.UtcNow）だと、待っている間に時計が跳ぶ（NTP・手で直す）と期限が伸び縮みする
+        long startedAt = Stopwatch.GetTimestamp();
         lock (_gate)
         {
             while (_running || _pending is not null)
             {
-                var left = deadline - DateTime.UtcNow;
+                var left = timeout - Stopwatch.GetElapsedTime(startedAt);
                 if (left <= TimeSpan.Zero) return new SaveResult(false, "timed out while writing");
                 Monitor.Wait(_gate, left);
             }

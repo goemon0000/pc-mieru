@@ -63,7 +63,7 @@ internal sealed class DeltaSeams
 ///
 /// This class is the only code of the feed that writes files; the transaction (<c>Transaction/</c>) is the only code that changes the install, and does not live here.
 /// </summary>
-internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector inspector, Limits limits, IDiskSpace disk, DeltaSeams? seams = null)
+internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector inspector, Limits limits, IDiskSpace disk, DeltaSeams? seams = null, Func<Stream, Stream>? wrapZip = null)
 {
     /// <summary>Room that is asked for beyond the zip and the unpacked files (the state file, the small files, the zip's rename).</summary>
     internal const long SpaceMargin = 32L * 1024 * 1024;
@@ -530,8 +530,9 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
 
             var root = Path.GetFullPath(files) + Path.DirectorySeparatorChar;
 
-            using (var source = new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var file = new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
+                var source = wrapZip is null ? file : wrapZip(file); // the test seam (a read that fails part-way); the product reads the file itself
                 var result = BundleZip.Extract(source, release.Version.ToString(), release.Manifest, limits, name =>
                 {
                     ct.ThrowIfCancellationRequested();
@@ -546,7 +547,9 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
                 }, BundleFloor.ForThisBuild);
                 if (!result.Ok)
                 {
-                    return StageRun.Fail(UpdateRefusal.BundleInvalid, $"{result.Fault}: {result.Detail}");
+                    // A zip that could not be READ (the disk, a lock, a scanner holding it) says nothing about the release: it is not remembered as bad (StageFailed), so the next check tries again.
+                    // Anything else is a judgement of what the zip IS (BundleInvalid, remembered by tag and zip hash), a deflate stream that is broken included.
+                    return StageRun.Fail(result.Fault == BundleFault.ReadFailed && result.IoFailure ? UpdateRefusal.StageFailed : UpdateRefusal.BundleInvalid, $"{result.Fault}: {result.Detail}");
                 }
             }
 
@@ -580,9 +583,11 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
                 continue;
             }
 
-            if (SignaturePolicy.Check(file.Path, inspector.Inspect(TxPaths.Under(files, file.Path))) is { } why)
+            var signature = inspector.Inspect(TxPaths.Under(files, file.Path));
+            if (SignaturePolicy.Check(file.Path, signature) is { } why)
             {
-                return StageRun.Fail(UpdateRefusal.SignatureInvalid, why);
+                // A check that did not finish stops the candidate too, but is not remembered against the release.
+                return StageRun.Fail(SignaturePolicy.IsUnverifiable(signature) ? UpdateRefusal.StageFailed : UpdateRefusal.SignatureInvalid, why);
             }
         }
 

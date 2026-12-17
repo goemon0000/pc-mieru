@@ -51,6 +51,9 @@ internal sealed unsafe class AdlxReader
     // checked against a pinned ADLX SDK tag, and a wrong slot is an access violation that ends this process. Before re-enabling: pin the SDK tag,
     // check the order of IADLXGPU (and the argument lists of VRAMType and BIOSInfo) in its header, then add the calls with a test of the layout.
 
+    private const int CallWaitMs = 100;
+
+    private readonly VendorCallGate _calls = new();
     private readonly IntPtr _perf;
     private readonly List<IntPtr> _gpus;
 
@@ -145,7 +148,22 @@ internal sealed unsafe class AdlxReader
         return new AdlxReader(perf, gpus, described, path);
     }
 
+    /// <summary>How many times a caller was turned away at the gate so far (see <see cref="StuckFrameWatch"/>).</summary>
+    public long GateRefusals => _calls.Refusals;
+
+    /// <summary>One thread at a time in ADLX (its manual does not promise two threads are safe); a caller that cannot get in within a short wait gets this app's own "previous read not finished" code (not an ADLX result) and the frame goes on.</summary>
     public AdlxLive ReadLive(int index)
+    {
+        if (_calls.TryRun(CallWaitMs, () => ReadLiveInGate(index), out var live))
+        {
+            return live;
+        }
+
+        var busy = VendorNumber.Failed(SensorMapping.AdlxPreviousReadPending);
+        return new AdlxLive(busy, busy, busy, busy, busy, false, busy);
+    }
+
+    private AdlxLive ReadLiveInGate(int index)
     {
         if (index < 0 || index >= _gpus.Count)
         {
@@ -186,6 +204,17 @@ internal sealed unsafe class AdlxReader
     /// board power and "GPU power" apart). The VRAM type and BIOS version are not read (see the note at the top of this class).
     /// </summary>
     public AdlxDetailRaw ReadDetail(int index)
+    {
+        if (_calls.TryRun(CallWaitMs, () => ReadDetailInGate(index), out var detail))
+        {
+            return detail;
+        }
+
+        var busy = VendorNumber.Failed(SensorMapping.AdlxPreviousReadPending);
+        return new AdlxDetailRaw(busy, busy, busy, busy, busy, busy, busy);
+    }
+
+    private AdlxDetailRaw ReadDetailInGate(int index)
     {
         if (index < 0 || index >= _gpus.Count)
         {

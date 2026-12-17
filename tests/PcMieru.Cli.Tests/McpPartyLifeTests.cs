@@ -286,26 +286,79 @@ public class McpPartyLifeTests
     [Fact]
     public async Task The_reader_lets_go_of_the_file_at_once_so_the_window_can_replace_it_between_reads()
     {
-        // Windows refuses to replace a file while it is open anywhere, however it was shared (measured on this machine), so the one thing
-        // the reader can promise is that it holds nothing after it has answered: every replace between two reads succeeds.
+        // The replace is POSIX-semantics and passes a handle opened with FileShare.Delete, so what the reader promises is no handle at all:
+        // it holds nothing after it has answered, and every replace between two reads succeeds.
+        // The replace is the window's own: PartySaveWriter runs the shipped PartyState.WriteAtomic (POSIX-semantics rename plus its short retries), so a stray handle from an antivirus or the indexer does not count against the reader.
+        // Because that replace goes through even a file still open with FileShare.Delete, each round also opens the save exclusively right after the read, which is what fails if the reader kept a handle.
+        // A bare File.Move measured the machine's scanners as well; a failure here means this process held the file or the shipped save path failed, and the message names the round, the side, the error and the holders.
         using var roaming = new Roaming();
         roaming.WriteState(NormalSave());
         var text = NormalSave();
         var reader = roaming.Reader();
-        for (var i = 0; i < 40; i++)
+        var writer = new PartySaveWriter(saveBlocked: false);
+        var tmp = roaming.State + ".tmp";
+        for (var i = 1; i <= 40; i++)
         {
-            var view = await reader.ReadAsync(CancellationToken.None);
-            Assert.True(view.Readable);
-            Assert.Equal(2, view.Story!.Chapter);
+            PartyViewResult view;
+            try
+            {
+                view = await reader.ReadAsync(CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                throw new Xunit.Sdk.XunitException($"Round {i}/40, READ side threw {e.GetType().FullName} (HResult 0x{e.HResult:X8}): {e.Message}. Holders: {FileHolders.Describe(roaming.State, tmp)}", e);
+            }
 
-            // The window's way of saving: write a temp file beside it, then replace the save with it.
-            var tmp = roaming.State + ".tmp";
-            File.WriteAllText(tmp, text);
-            File.Move(tmp, roaming.State, overwrite: true);
+            if (!view.Readable || view.Story!.Chapter != 2)
+            {
+                var warnings = string.Join(", ", view.Warnings.Select(w => w.Code));
+                throw new Xunit.Sdk.XunitException($"Round {i}/40, READ side: readable={view.Readable}, chapter={view.Story?.Chapter.ToString() ?? "none"}, warnings=[{warnings}]. Holders: {FileHolders.Describe(roaming.State, tmp)}");
+            }
+
+            // The shipped replace is POSIX-semantics and goes through even a file that is open with FileShare.Delete, so it cannot see a handle the reader forgot to close.
+            // Opening the save exclusively can: it fails while any handle is open. A few short retries tolerate a scanner's brief hold; a handle of the reader's own never lets go.
+            var exclusiveError = TryOpenExclusively(roaming.State);
+            if (exclusiveError is not null)
+            {
+                throw new Xunit.Sdk.XunitException($"Round {i}/40, READ side kept the save open after it had answered: {exclusiveError}. Holders: {FileHolders.Describe(roaming.State, tmp)}");
+            }
+
+            // The window's way of saving (its own writer, its own atomic replace); Flush waits for the background write and reports a failure by message.
+            var submitted = writer.Submit(text, roaming.State);
+            var saved = submitted.Ok ? writer.Flush(TimeSpan.FromSeconds(30)) : submitted;
+            if (!saved.Ok)
+            {
+                throw new Xunit.Sdk.XunitException($"Round {i}/40, REPLACE side (PartySaveWriter/PartyState.WriteAtomic) failed after its own retries with {saved.ExceptionType ?? "unknown type"} (HResult {(saved.HResult is { } hr ? $"0x{hr:X8}" : "unknown")}): {saved.Message}. Holders: {FileHolders.Describe(roaming.State, tmp)}");
+            }
         }
 
         Assert.Equal(text, File.ReadAllText(roaming.State));
         Assert.DoesNotContain(roaming.Take(), e => e.Contains(".bad-", StringComparison.Ordinal) || e.Contains(".tmp", StringComparison.Ordinal));
+    }
+
+    /// <summary>Opens the file with no sharing at all (it fails while anything holds it open); about 5 tries 20 ms apart, then the last error. Null when it opened.</summary>
+    private static string? TryOpenExclusively(string path)
+    {
+        string? last = null;
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                using var exclusive = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                return null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                last = $"{e.GetType().FullName} (HResult 0x{e.HResult:X8}): {e.Message}";
+            }
+
+            if (attempt < 5)
+            {
+                Thread.Sleep(20);
+            }
+        }
+
+        return last;
     }
 
     [Fact]

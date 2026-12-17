@@ -113,22 +113,70 @@ internal sealed unsafe class PipeServer : IDisposable
         }
     }
 
-    /// <summary>Waits for a client to connect, until <paramref name="deadline"/> (a <see cref="MeterClock"/> time).</summary>
+    /// <summary>
+    /// Waits for a client to connect, until <paramref name="deadline"/> (a <see cref="MeterClock"/> time). A client that connected AND closed again
+    /// before this call (ERROR_NO_DATA: a restarting front end, or any process of the same user) is not the end of the meter: its end of the pipe is
+    /// dropped and the wait starts again, for as long as the deadline allows.
+    /// </summary>
     public PipeOutcome Connect(long deadline)
     {
-        Begin();
-        if (Native.ConnectNamedPipe(_pipe, _overlapped))
+        while (true)
         {
-            return PipeOutcome.Done;
-        }
+            Begin();
+            if (Native.ConnectNamedPipe(_pipe, _overlapped))
+            {
+                return PipeOutcome.Done;
+            }
 
-        var error = (uint)Marshal.GetLastWin32Error();
-        if (error == Native.ERROR_PIPE_CONNECTED)
+            var error = (uint)Marshal.GetLastWin32Error();
+            if (error == Native.ERROR_PIPE_CONNECTED)
+            {
+                return PipeOutcome.Done;
+            }
+
+            if (error == Native.ERROR_NO_DATA)
+            {
+                Disconnect();
+                if (deadline != 0 && MeterClock.Now() >= deadline)
+                {
+                    return PipeOutcome.TimedOut;
+                }
+
+                if (PauseBeforeRetry() is { } ended)
+                {
+                    return ended;
+                }
+
+                continue;
+            }
+
+            return error == Native.ERROR_IO_PENDING ? Finish(deadline, out _) : PipeOutcome.Broken;
+        }
+    }
+
+    private int _retryPauses;
+
+    /// <summary>How many times <see cref="Connect"/> went through <see cref="PauseBeforeRetry"/> (for the test that the wait really uses it).</summary>
+    internal int RetryPauses => Volatile.Read(ref _retryPauses);
+
+    /// <summary>
+    /// The pause between two tries after ERROR_NO_DATA: 1 ms (a client that keeps connecting and closing must not make the wait a busy loop), ended at once when the parent has exited or a stop was requested
+    /// (the parent first, as in <see cref="Finish"/>). Null when nothing happened and the wait goes on.
+    /// </summary>
+    internal PipeOutcome? PauseBeforeRetry()
+    {
+        Interlocked.Increment(ref _retryPauses);
+        var handles = stackalloc nint[2];
+        handles[0] = _parent.DangerousGetHandle();
+        handles[1] = _stop.DangerousGetHandle();
+        var result = Native.WaitForMultipleObjects(2, handles, false, 1);
+        return result switch
         {
-            return PipeOutcome.Done;
-        }
-
-        return error == Native.ERROR_IO_PENDING ? Finish(deadline, out _) : PipeOutcome.Broken;
+            Native.WAIT_OBJECT_0 => PipeOutcome.ParentGone,
+            Native.WAIT_OBJECT_0 + 1 => PipeOutcome.StopRequested,
+            Native.WAIT_TIMEOUT => null,
+            _ => PipeOutcome.Broken,
+        };
     }
 
     /// <summary>The process id of the connected client, or 0.</summary>

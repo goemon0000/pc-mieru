@@ -290,7 +290,8 @@ internal sealed partial class HardwareDetailReader
         var interval = detail?.IntervalMs;
         var fields = new HardwareDetailFields();
 
-        Value<T> Vendor<T>(Value<T>? value) => value ?? Value.Missing<T>(reading.Status, "sensorhost");
+        // A GPU whose detail the breaker switched off says so (a fixed word), instead of the generic "unavailableFromSource".
+        Value<T> Vendor<T>(Value<T>? value) => value ?? Value.Missing<T>(reading.Status, "sensorhost", reading.IsDetailDisabled ? "detailDisabled" : null);
         void AddVendor<T>(string key, Value<T>? value) => fields.Add(key, Vendor(value), taken, interval);
         void AddLink(string key, Value<int> windows, Value<int>? vendor)
         {
@@ -300,7 +301,7 @@ internal sealed partial class HardwareDetailReader
             }
             else
             {
-                AddVendor(key, vendor ?? (reading.Status == ValueStatus.Unsupported ? windows : null));
+                AddVendor(key, vendor ?? (reading.Status == ValueStatus.Unsupported && !reading.IsDetailDisabled ? windows : null));
             }
         }
 

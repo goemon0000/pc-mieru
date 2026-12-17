@@ -25,10 +25,14 @@ internal sealed class ProcessIconCache : IDisposable
 
     private readonly record struct Entry(Image? Image, long RetryAtMs);
 
-    public ProcessIconCache(IProcessIconSource source, Control owner, Func<long>? nowMs = null)
+    private readonly Action<Action> _post;
+
+    /// <param name="post">How an answer is handed to the owner's UI thread (default: the owner's BeginInvoke). A test seam: it lets a test make the post fail the way a window going away does.</param>
+    public ProcessIconCache(IProcessIconSource source, Control owner, Func<long>? nowMs = null, Action<Action>? post = null)
     {
         _source = source;
         _owner = owner;
+        _post = post ?? (a => owner.BeginInvoke(a));
         _nowMs = nowMs ?? (static () => Environment.TickCount64);
     }
 
@@ -52,7 +56,13 @@ internal sealed class ProcessIconCache : IDisposable
             }
         }
 
-        if (_pending.Add(path))
+        bool added;
+        lock (_pending)
+        {
+            added = _pending.Add(path);
+        }
+
+        if (added)
         {
             _ = Fetch(path);
         }
@@ -108,7 +118,11 @@ internal sealed class ProcessIconCache : IDisposable
 
         void Done()
         {
-            _pending.Remove(path);
+            lock (_pending)
+            {
+                _pending.Remove(path);
+            }
+
             if (_disposed || _owner.IsDisposed || _owner.Disposing)
             {
                 image?.Dispose();
@@ -125,27 +139,31 @@ internal sealed class ProcessIconCache : IDisposable
             Loaded?.Invoke();
         }
 
-        // Answers come back on the owner's UI thread. Without a window yet (a test), they are applied where they arrive.
-        if (_owner.IsDisposed)
+        // Answers come back on the owner's UI thread. Without a window handle there is no UI thread to hand them to: applying them here would change the caches and fire Loaded off the UI thread, so the answer is
+        // dropped (the path is only taken off the pending set, under its lock, so a later TryGet asks again once the window exists).
+        if (_owner.IsDisposed || !_owner.IsHandleCreated)
         {
             image?.Dispose();
+            lock (_pending)
+            {
+                _pending.Remove(path);
+            }
+
             return;
         }
 
-        if (_owner.IsHandleCreated)
+        try
         {
-            try
-            {
-                _owner.BeginInvoke(Done);
-            }
-            catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
-            {
-                image?.Dispose();
-            }
+            _post(Done);
         }
-        else
+        catch (InvalidOperationException)
         {
-            Done();
+            // The page was released before the answer could be posted (or its handle went away between the check and the post): the path leaves the pending set, or a later ask would never fetch it again.
+            image?.Dispose();
+            lock (_pending)
+            {
+                _pending.Remove(path);
+            }
         }
     }
 }

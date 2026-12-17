@@ -309,6 +309,8 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
         private double _lastTickSeconds;
         private double _lastTickWork;
 
+        private static readonly TimeSpan ReadStopGrace = TimeSpan.FromMilliseconds(500);
+
         public GpuLoadResult Go(CancellationToken userStop, GpuRetryLatch latch)
         {
             using var registration = userStop.Register(() => _state.TryFinish(GpuRunEnd.UserStopped, "stopped by the user"));
@@ -339,7 +341,8 @@ internal sealed class GpuLoadTest(IGpuSession session, ILoadClock clock, GpuRetr
 
             // A temperature read that missed its deadline and is still inside the library: nothing more is asked of it in this process, so a hung NVML
             // is never fed another thread (a retry would make one per run).
-            if (_reader is { HungRead: true })
+            // A read that a stop cut short counts the same once it has not come back within a short grace: the stop only ended the wait.
+            if (_reader is { } reader && (reader.HungRead || reader.StillInside(ReadStopGrace)))
             {
                 latch.Retire();
             }

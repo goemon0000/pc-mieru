@@ -106,9 +106,9 @@ public static class Strings
     // 保存を止めてある回（前回の保存が読めなかった・控えを作れなかった）。閉じるとき、その旨を一度だけ伝える（はい／いいえは要らない）
     public static string SaveBlockedTitle => T("この回の進みは保存されません", "This session's progress is not saved");
     public static string SaveBlockedNote => T(
-        "前回の保存を読めなかった（他のプログラムが開いている・保存先に入れない・壊れている等）ため、この回の進みは保存されません。\n\n" +
+        "前回の保存を読めなかった（他のプログラムが開いている・保存先に入れない・壊れている・新しい版で作られている等）ため、この回の進みは保存されません。\n\n" +
         "空の進みで前回の保存を上書きしないよう、保存を止めています。前回の保存はそのまま残っています。原因を取り除いてから、もう一度起動してください。",
-        "The previous save could not be read (another program has it open, the folder is not reachable, or the file is damaged), so this session's progress is not saved.\n\n" +
+        "The previous save could not be read (another program has it open, the folder is not reachable, the file is damaged, or a newer version made it), so this session's progress is not saved.\n\n" +
         "Saving is off so that an empty state never overwrites it. The previous save is left as it was. Fix the cause and start again.");
 
     public static string Disclaimer => T(
@@ -171,6 +171,7 @@ public static class Strings
         ImportReason.AlreadyHave         => T("すでに保存があります。", "A save is already there."),
         ImportReason.NoCandidate         => T("旧版の続きは見つかりませんでした。", "No old progress was found."),
         ImportReason.DestinationBroken   => T("新しい保存が読み取れません。そのまま残してあります。", "The new save cannot be read. It was left as it is."),
+        ImportReason.DestinationFuture   => T("新しい保存は、この版より新しい版で作られています。そのまま残してあります。", "The new save was made by a newer version than this one. It was left as it is."),
         ImportReason.DestinationTooLarge => T("新しい保存が大きすぎて読み取れません。そのまま残してあります。", "The new save is too large to read. It was left as it is."),
         ImportReason.DestinationDenied   => T("新しい保存の場所にアクセスできません（拒否されました）。", "The place of the new save cannot be accessed (denied)."),
         ImportReason.DestinationSharing  => T("新しい保存がほかで使われています。少し待ってから、もう一度お試しください。", "The new save is in use elsewhere. Wait a moment, then try again."),

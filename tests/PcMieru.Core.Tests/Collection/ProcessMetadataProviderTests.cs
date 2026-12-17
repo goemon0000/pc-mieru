@@ -117,22 +117,65 @@ public sealed class ProcessMetadataProviderTests(ITestOutputHelper output)
     [Fact]
     public async Task Reads_never_run_more_than_three_at_a_time()
     {
+        // The first Max reads are held until the test lets them go, so Max are provably inside at once (a gate that had fallen back to one at a time
+        // would never reach that) and the next one has every chance to get in beside them (a gate that let Max + 1 in would show it). Nothing here
+        // depends on how fast the machine runs: the waits are hang guards with a limit, never a measurement.
+        const int Max = ProcessMetadataProvider.MaxConcurrentReads;
+        var running = 0;
+        var peak = 0;
+        var started = 0;
+        using var maxInside = new CountdownEvent(Max);
+        using var extraInside = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
         var reader = new FakeReader
         {
             Stable = key =>
             {
-                Thread.Sleep(40);
+                var n = Interlocked.Increment(ref started);
+                var now = Interlocked.Increment(ref running);
+                int seen;
+                while (now > (seen = Volatile.Read(ref peak)) && Interlocked.CompareExchange(ref peak, now, seen) != seen)
+                {
+                }
+
+                if (n <= Max)
+                {
+                    _ = maxInside.Signal();
+                    _ = release.Wait(TimeSpan.FromSeconds(30));
+                }
+                else if (n == Max + 1)
+                {
+                    extraInside.Set();
+                }
+
+                _ = Interlocked.Decrement(ref running);
                 return Facts($@"C:\Test\p{key.Pid}.exe");
             },
         };
         var provider = Make(reader);
 
-        var results = await Task.WhenAll(Enumerable.Range(1, 24).Select(i => provider.GetAsync(Key((uint)i))));
+        try
+        {
+            var all = Enumerable.Range(1, 24).Select(i => provider.GetAsync(Key((uint)i))).ToList();
 
-        output.WriteLine($"peak concurrent reads: {provider.PeakConcurrentReads}");
-        Assert.Equal(24, reader.Reads);
-        Assert.InRange(provider.PeakConcurrentReads, 1, ProcessMetadataProvider.MaxConcurrentReads);
-        Assert.Equal(24, results.Select(r => r.Path.Data).Distinct().Count());
+            Assert.True(maxInside.Wait(TimeSpan.FromSeconds(30)), "the reads never ran Max at once");
+
+            // A slow machine only makes this pass without having tested much; it can never make it fail.
+            Assert.False(extraInside.Wait(TimeSpan.FromMilliseconds(200)), "a read beyond the limit ran while Max were held");
+
+            release.Set();
+            var results = await Task.WhenAll(all);
+
+            output.WriteLine($"peak concurrent reads: {provider.PeakConcurrentReads} (test saw {peak})");
+            Assert.Equal(24, reader.Reads);
+            Assert.Equal(Max, peak);
+            Assert.Equal(Max, provider.PeakConcurrentReads);
+            Assert.Equal(24, results.Select(r => r.Path.Data).Distinct().Count());
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Fact]

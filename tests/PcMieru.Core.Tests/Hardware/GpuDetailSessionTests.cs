@@ -234,6 +234,25 @@ public class GpuDetailSessionTests
     }
 
     [Fact]
+    public async Task AnUnsupportedAnswerKeepsItsReasonAfterTheDeadlineInsteadOfBecomingATimeout()
+    {
+        _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));
+        _client.Detail = _ => new GpuDetailView(null, ValueStatus.Unsupported, "detail-disabled-after-host-restart: test", null);
+        using var session = NewSession();
+
+        var early = await session.PollAsync();
+        SetNowMs(10_000 + GpuDetailSession.DeadlineBudgetMs + 1);
+        var late = await session.PollAsync();
+
+        Assert.All(early.Items, i => Assert.Equal(ValueStatus.Unsupported, i.Status));
+        Assert.All(late.Items, i =>
+        {
+            Assert.Equal(ValueStatus.Unsupported, i.Status);
+            Assert.Contains("detail-disabled-after-host-restart", i.Detail);
+        });
+    }
+
+    [Fact]
     public async Task NoReadingBeforeTheDeadlineIsWaitingAndAfterItATimeout()
     {
         _client.Gpus = SensorFixtures.Readings(SensorFixtures.Reading(Luid));

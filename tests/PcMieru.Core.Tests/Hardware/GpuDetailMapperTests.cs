@@ -12,6 +12,22 @@ public class GpuDetailMapperTests
     private static GpuDetailReading Adlx(AdlxDetailRaw? raw = null) => GpuDetailMapper.FromAdlx("adlx:0", raw ?? OkAdlx(), 5_000_000, 2000);
 
     [Fact]
+    public void AnAdlxDetailThatWasTurnedAwayAtTheGateIsATimeoutEverywhereAndNeverAnError()
+    {
+        var busy = VendorNumber.Failed(SensorMapping.AdlxPreviousReadPending);
+        var r = Adlx(new AdlxDetailRaw(busy, busy, busy, busy, busy, busy, busy));
+
+        var items = GpuDetailFields.Items(r).Where(i => i.Status != ValueStatus.Unsupported && i.Status != ValueStatus.NotCollected).ToList();
+        Assert.NotEmpty(items);
+        Assert.All(items, i =>
+        {
+            Assert.Equal(ValueStatus.Timeout, i.Status);
+            Assert.DoesNotContain("result", i.Detail);
+        });
+        Assert.DoesNotContain(GpuDetailFields.Items(r), i => i.Status == ValueStatus.Error);
+    }
+
+    [Fact]
     public void NvmlNumbersGoIntoTheirOwnFieldsWithTheirSource()
     {
         var r = Nvml();

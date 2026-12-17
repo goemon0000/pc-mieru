@@ -82,6 +82,11 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
     // failure puts the target here for the rest of this client's life; it is not pushed to any later host and its detail says why.
     private readonly HashSet<string> _detailBlocked = new(StringComparer.Ordinal);
 
+    // Which GPU to blame when the host stops. Normally the one subscribed at that moment, but the target may have been switched while the old one
+    // was still being read, and the host says which GPU hung: its first "the detail read did not finish" detail (all values Timeout) names the GPU
+    // whose read it was. Per host process; cleared when a host starts and when it stops. Under _detailGate.
+    private string? _hungDetailGpu;
+
     /// <summary>The reason shown in place of the detail of a GPU whose detail was switched off after a host restart.</summary>
     internal const string DetailDisabledReason = "detail-disabled-after-host-restart: SensorHost stopped while the detail of this GPU was being read, so it is not asked again until the app is restarted";
 
@@ -255,7 +260,8 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
             if (_detailBlocked.Contains(gpuId))
             {
                 // Said before anything else: a host that is down because of this detail must not hide the reason behind "restarting".
-                return new GpuDetailView(null, ValueStatus.Error, DetailDisabledReason, view.Origin);
+                // Unsupported, not Error: the app has chosen not to ask (a standing state until restart), nothing is failing now and a retry is pointless.
+                return new GpuDetailView(null, ValueStatus.Unsupported, DetailDisabledReason, view.Origin);
             }
         }
 
@@ -280,7 +286,7 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
             if (_nowMs() - _detailAt > (long)_options.StaleAfter.TotalMilliseconds)
             {
                 // No detail for a while although frames come (the host stopped taking it): the old numbers are not shown as current.
-                return new GpuDetailView(null, ValueStatus.Timeout, "the GPU detail has not been updated for " + _options.StaleAfter.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " s", origin);
+                return new GpuDetailView(null, ValueStatus.Timeout, "the GPU detail has not been updated for " + DurationText.Seconds(_options.StaleAfter) + " s", origin);
             }
 
             return new GpuDetailView(detail, ValueStatus.Ok, string.Empty, origin);
@@ -315,6 +321,12 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
     {
         lock (_detailGate)
         {
+            if (_hungDetailGpu is null && frame.Detail is { } hung && IsHungMarker(hung) && GpuDetailTarget.IsValidId(hung.GpuId))
+            {
+                // Noted before the target check below: a hang on the GPU asked for before the last change still names the culprit.
+                _hungDetailGpu = hung.GpuId;
+            }
+
             var target = _detailTarget;
             if (frame.Detail is null && detailError is not null && target is not null)
             {
@@ -342,6 +354,14 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
             _detailProblem = null;
         }
     }
+
+    // What SensorHost writes when a detail read did not come back (GpuDetailMapper.Unavailable with Timeout): every value Timeout. A read that
+    // ends normally never gives Timeout on these, so this is the host saying "this GPU's read hung".
+    private static bool IsHungMarker(GpuDetailReading detail) =>
+        detail.Vbios.Status == ValueStatus.Timeout
+        && detail.PcieGeneration.Status == ValueStatus.Timeout
+        && detail.GpuClockMhz.Status == ValueStatus.Timeout
+        && detail.TemperatureC.Status == ValueStatus.Timeout;
 
     private GpuSensorView Missing(Value<IReadOnlyList<GpuSensorReading>> value, SourceGap gap) =>
         new(value, SourceOrigin.Missing(gap, RequestedPeriod()));
@@ -484,7 +504,7 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
                 var reference = _lastFrameAt >= 0 ? _lastFrameAt : _startedAt;
                 if (now - reference > (long)_options.StaleAfter.TotalMilliseconds)
                 {
-                    FailLocked(now, $"SensorHost gave no reading for {_options.StaleAfter.TotalSeconds:0.#} s and was restarted");
+                    FailLocked(now, $"SensorHost gave no reading for {DurationText.Seconds(_options.StaleAfter)} s and was restarted");
                 }
             }
         }
@@ -551,7 +571,7 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
     private Value<IReadOnlyList<GpuSensorReading>> NotRunning(long now)
     {
         var wait = Math.Max(0, _nextStartAt - now);
-        var retry = wait > 0 ? $"; trying again in {Math.Ceiling(wait / 1000.0):0} s" : string.Empty;
+        var retry = wait > 0 ? $"; trying again in {DurationText.WholeSecondsUp(wait / 1000.0)} s" : string.Empty;
         return Value.Failed<IReadOnlyList<GpuSensorReading>>(Src, _problem + retry);
     }
 
@@ -603,6 +623,7 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
         lock (_detailGate)
         {
             ClearDetailLocked();
+            _hungDetailGpu = null;
             if (_detailTarget is { } wanted && !_detailBlocked.Contains(wanted))
             {
                 PushDetailLocked();
@@ -719,11 +740,14 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
         {
             // A child that was told a detail target and then failed (exit, silence) is taken to have failed because of it: the first time, that
             // target is switched off for good. A standing version mismatch and a polite idle stop are not failures of the detail.
-            if (failure && process is not null && _incompatible is null && _detailTarget is { } active)
+            // The GPU the host itself reported as hung is the one to blame; only without that report is it the one subscribed now (the host may
+            // have stopped before it could say, and the target may be a different GPU than the one the stuck read was on: see _hungDetailGpu).
+            if (failure && process is not null && _incompatible is null && (_hungDetailGpu ?? _detailTarget) is { } active)
             {
                 _detailBlocked.Add(active);
             }
 
+            _hungDetailGpu = null;
             ClearDetailLocked(); // the subscription stays; what the stopped child gave does not
         }
 

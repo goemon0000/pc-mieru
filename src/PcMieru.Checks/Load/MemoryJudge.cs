@@ -10,7 +10,7 @@ namespace PcMieru.Checks.Load;
 /// is therefore never ok.</item>
 /// <item>A value that was not measured is a missing value with a reason, never 0: a rate over no bytes, a mismatch count over no verified byte.</item>
 /// </list>
-/// The notes (<c>memory.borrowed_region_only</c> first, <c>memory.pressure</c> when the machine needed its memory) are the procedure's.
+/// The notes (<c>memory.borrowed_region_only</c> first, <c>memory.pressure</c> when the machine needed its memory, <c>memory.status_unreadable</c> when the free memory could not be read during the run) are the procedure's.
 /// </summary>
 internal static class MemoryJudge
 {

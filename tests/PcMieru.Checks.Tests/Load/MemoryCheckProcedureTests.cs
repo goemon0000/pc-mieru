@@ -442,7 +442,7 @@ public sealed class MemoryCheckProcedureTests
     }
 
     [Fact]
-    public async Task A_free_memory_that_cannot_be_read_during_the_run_still_stops_it_with_the_pressure_note()
+    public async Task A_free_memory_that_cannot_be_read_during_the_run_stops_it_with_the_unreadable_note_and_not_the_pressure_note()
     {
         var (run, session) = await RunPlanned(static s => s.StatusUnreadable = static n => n == 8); // after the four blocks: the loop's third reading
 
@@ -450,8 +450,29 @@ public sealed class MemoryCheckProcedureTests
         Assert.Null(run.FailureCode);
         Assert.True(run.IsSaved);
         Assert.Empty(CheckResultValidator.Validate(run.Result));
-        Assert.Equal([CheckNotes.MemoryBorrowedRegionOnly, CheckNotes.MemoryPressure], run.Result.Notes);
+        // Not being able to read is not a finding (no pressure note), but the run did stop and the caller did not ask for it: the reason is told.
+        Assert.Equal([CheckNotes.MemoryBorrowedRegionOnly, CheckNotes.MemoryStatusUnreadable], run.Result.Notes);
         Assert.DoesNotContain(run.Result.Items, static i => i.Verdict == ItemVerdict.Ok);
+        MemoryEvents.AssertJoinedThenFreed(session);
+    }
+
+    [Fact]
+    public async Task A_stop_by_the_caller_while_the_threads_are_joined_after_the_memory_became_unreadable_is_a_stop_by_the_caller_without_the_unreadable_note()
+    {
+        // The status was lost, so the load ended on its own; the caller's stop then comes during the join. The run is a stop the caller asked for:
+        // the note "not stopped by the caller" would say what is not true, so it is not written.
+        using var cts = new CancellationTokenSource();
+        var session = FakeMemorySession.Planned(4);
+        session.StatusUnreadable = static n => n == 8;
+        session.OnJoin = _ => cts.Cancel();
+        using var rig = new RunRig(memorySessionFactory: () => session);
+
+        var run = await Run(rig, ct: cts.Token);
+
+        Assert.Equal(8, session.StatusReads); // the free memory really became unreadable (the loop's third reading after the four blocks), so the note was there to be written
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.Equal([CheckNotes.MemoryBorrowedRegionOnly], run.Result.Notes);
+        Assert.Empty(CheckResultValidator.Validate(run.Result));
         MemoryEvents.AssertJoinedThenFreed(session);
     }
 

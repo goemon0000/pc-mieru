@@ -14,6 +14,9 @@ public sealed class StorageCheckRunTests
 {
     private static readonly DateTimeOffset T0 = Drives.T0;
 
+    // The hang guard of a test that waits for a hand-off: it is never what a test measures.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     private static DateTimeOffset H(double hours) => T0.AddHours(hours);
 
     private static CheckItem Row(CheckRun run, string id, string? subject = null) =>
@@ -553,6 +556,31 @@ public sealed class StorageCheckRunTests
     }
 
     [Fact]
+    public async Task A_stop_while_the_baseline_lock_is_awaited_is_a_stop_that_samples_and_records_nothing_and_never_completes_the_baseline()
+    {
+        using var rig = new RunRig();
+        using var cts = new CancellationTokenSource();
+        var attempts = 0;
+        // Another process holds the lock the run starts with, and the user stops while it waits for it.
+        rig.Baseline.Lock.BeforeAcquire = _ =>
+        {
+            attempts++;
+            cts.Cancel();
+        };
+        rig.Source.Returns(Drives.Inspect(Nvme()));
+
+        var run = await rig.RunAsync(ct: cts.Token).WaitAsync(Patience);
+
+        Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
+        Assert.Null(run.FailureCode);
+        Assert.True(run.IsSaved);
+        Assert.Equal(1, attempts); // the lock of BeginRun only: Complete was never called, which would ask for it again
+        Assert.Equal(0, rig.Baseline.Lock.Taken);
+        Assert.Equal(0, rig.Source.Calls); // nothing was sampled
+        Assert.Empty(rig.Baseline.DiskFiles());
+    }
+
+    [Fact]
     public async Task A_token_that_is_cancelled_before_the_run_starts_makes_no_run_at_all()
     {
         using var rig = new RunRig();
@@ -741,6 +769,33 @@ public sealed class StorageCheckRunTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => rig.Runner.RunAsync(new CheckRequest(CheckKind.Storage, TimeSpan.FromSeconds(30)), null, CancellationToken.None));
         Assert.Equal(0, rig.Source.Calls);
+    }
+
+    [Fact]
+    public async Task Starting_a_run_does_not_wait_for_the_baseline_lock_on_the_callers_thread()
+    {
+        using var rig = new RunRig();
+        using var release = new ManualResetEventSlim();
+        var releasedByTest = false;
+        // The first lock is the one BeginRun takes: another process holds it, so it is not given until the test lets go. A run that waits for it on
+        // the caller's thread never returns to the test, so nothing releases the lock and the wait ends only by the hang guard (and says so below).
+        rig.Baseline.Lock.BeforeAcquire = taken =>
+        {
+            if (taken == 0)
+            {
+                releasedByTest = release.Wait(Patience);
+            }
+        };
+        rig.Source.Returns(Drives.Inspect(Nvme()));
+
+        var running = rig.RunAsync();
+        var stillRunning = !running.IsCompleted;
+        release.Set();
+        var run = await running.WaitAsync(Patience);
+
+        Assert.True(stillRunning);
+        Assert.True(releasedByTest, "RunAsync held the caller's thread while the baseline lock was held: the lock was only given when the hang guard ran out");
+        Assert.Equal(CheckOutcome.Completed, run.Result.Outcome);
     }
 
     [Fact]

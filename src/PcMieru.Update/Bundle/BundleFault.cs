@@ -198,5 +198,15 @@ public readonly record struct BundleResult(BundleFault Fault, string Detail, int
 
     public static BundleResult Refuse(BundleFault fault, string detail) => new(fault, detail, 0, 0);
 
+    /// <summary>
+    /// True when the refusal is <see cref="BundleFault.ReadFailed"/> AND what failed was the reading itself (an I/O error, no right to the file), which says nothing about the zip:
+    /// the stage does not remember such a release as bad. A read that ended in "the bytes make no sense" (a deflate stream that is broken) is also reported as ReadFailed (as it always was,
+    /// and the CLI shows it so), but it is a judgement of the zip: this stays false and the stage remembers it.
+    /// </summary>
+    public bool IoFailure { get; init; }
+
+    /// <summary>This refusal, marked with what made the read fail (see <see cref="IoFailure"/>).</summary>
+    internal BundleResult FromCause(Exception cause) => this with { IoFailure = Fault == BundleFault.ReadFailed && ZipDirectory.FaultOf(cause) == BundleFault.ReadFailed };
+
     public override string ToString() => Ok ? $"ok: {FileCount} files, {TotalBytes} bytes" : $"{Fault}: {Detail}";
 }

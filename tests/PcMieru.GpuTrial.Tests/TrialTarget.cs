@@ -5,6 +5,7 @@ using Microsoft.Win32;
 using PcMieru.Checks;
 using PcMieru.Checks.Load;
 using PcMieru.Core.Hardware.Sensors;
+using PcMieru.TestSupport;
 
 namespace PcMieru.GpuTrial.Tests;
 
@@ -64,9 +65,11 @@ internal sealed record TrialTarget(
             var driver = NvmlReader.OpenShared(out _)?.DriverVersion().Text ?? "unknown";
             return (new TrialTarget(target, CommitOfThisBuild(), OsBuildText(), driver, target.Name, target.NvmlName, target.Luid.Text, target.Pci.ToString()), string.Empty);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
-            return (null, $"looking at the machine failed ({ex.GetType().Name})");
+            // The native side (DXGI, the NVIDIA driver's NVML) is not there on this machine: that is "no usable GPU". Anything else (a NullReferenceException,
+            // an InvalidCastException ...) is a fault in the code under trial or in the trial and is thrown on, so it is never reported as a skip.
+            return (null, $"the GPU libraries are not usable on this machine ({ex.GetType().Name})");
         }
     }
 
@@ -93,24 +96,18 @@ internal sealed record TrialTarget(
                 var info = new ProcessStartInfo("git", "rev-parse HEAD")
                 {
                     WorkingDirectory = folder.FullName,
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
                 };
-                using var process = Process.Start(info);
-                if (process is not null)
+                var result = BoundedProcess.Run(info, TimeSpan.FromSeconds(10));
+                var text = result.Output.Split('\n')[0].Trim(); // the hash is the first line of stdout; a warning on stderr comes after it
+                if (result.ExitCode == 0 && text.Length >= 7)
                 {
-                    var text = process.StandardOutput.ReadToEnd().Trim();
-                    if (process.WaitForExit(5000) && process.ExitCode == 0 && text.Length >= 7)
-                    {
-                        return text;
-                    }
+                    return text;
                 }
             }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
-            // Falls through to the version the assembly carries.
+            // git is not installed or not runnable: falls through to the version the assembly carries.
         }
 
         return typeof(CheckServices).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";

@@ -40,6 +40,12 @@ internal sealed class MemoryLoadResult
     /// </summary>
     public bool Pressure { get; set; }
 
+    /// <summary>
+    /// The run was stopped because Windows stopped saying how much memory is free, after the run had started (<see cref="Stopped"/> too then). It is
+    /// not <see cref="Pressure"/>: nothing was found about the memory. It tells the reader that the caller did not stop this run.
+    /// </summary>
+    public bool StatusLost { get; set; }
+
     public long Passes { get; set; }
 
     /// <summary>Bytes written, in the write phases that finished and in the one that was cut short.</summary>
@@ -180,6 +186,7 @@ internal static class MemoryTest
         long faults = 0;
         var stopped = false;
         var pressure = false;
+        var statusLost = false;
         var deadlineInAllocation = false;
         var growthUnreadable = false;
         var freeFailed = false;
@@ -253,7 +260,7 @@ internal static class MemoryTest
                         }));
                 }
 
-                (stopped, pressure) = ControlLoop(session, passes, duration, floor, startStamp, onTick, ct, () => Interlocked.Read(ref faults) > 0);
+                (stopped, pressure, statusLost) = ControlLoop(session, passes, duration, floor, startStamp, onTick, ct, () => Interlocked.Read(ref faults) > 0);
             }
         }
         finally
@@ -297,6 +304,7 @@ internal static class MemoryTest
         result.Workers = workers.Count;
         result.Seconds = elapsedAtEnd.TotalSeconds;
         result.Stopped = stopped;
+        result.StatusLost = statusLost;
 
         // Nothing could be borrowed because the machine had no room: that is pressure. If it is because Windows stopped answering, it is the
         // same as not being able to read the memory at the start: not a finding, and no note. (With some blocks borrowed the run went on.)
@@ -317,7 +325,7 @@ internal static class MemoryTest
     // Every 0.25 s, on an absolute schedule from the start of the run: the stop, a fault, the end of the time, the free memory (read here and
     // nowhere else) and the progress. The schedule starts at the next reading after now, not at the first: the readings that fell due while
     // the blocks were being borrowed are not made up for (a burst of reads of the status at once, and a progress reading with no time in it).
-    private static (bool Stopped, bool Pressure) ControlLoop(
+    private static (bool Stopped, bool Pressure, bool StatusLost) ControlLoop(
         IMemoryTestSession session,
         MemoryPasses passes,
         TimeSpan duration,
@@ -338,29 +346,35 @@ internal static class MemoryTest
             var wait = due - clock.Elapsed(startStamp);
             if (wait > TimeSpan.Zero && clock.WaitCancelled(wait, ct))
             {
-                return (true, false);
+                return (true, false, false);
             }
 
             if (ct.IsCancellationRequested)
             {
-                return (true, false);
+                return (true, false, false);
             }
 
             if (faulted())
             {
-                return (false, false); // the check itself is broken: the run fails after the join
+                return (false, false, false); // the check itself is broken: the run fails after the join
             }
 
             var now = clock.Elapsed(startStamp);
             if (now >= duration)
             {
-                return (false, false); // the time is up: the normal end
+                return (false, false, false); // the time is up: the normal end
             }
 
-            // Under half the floor (or no answer at all): the machine needs its memory, and the test pulls back.
-            if (session.ReadStatus() is not { } status || ToLong(status.AvailableBytes) < floor / 2)
+            // No answer at all: the run ends, but a reading that cannot be made is not a finding (as while the blocks are borrowed): no pressure.
+            if (session.ReadStatus() is not { } status)
             {
-                return (true, true);
+                return (true, false, true); // told apart from a stop by the caller: the result says the free memory could not be read
+            }
+
+            // Under half the floor: the machine needs its memory, and the test pulls back.
+            if (ToLong(status.AvailableBytes) < floor / 2)
+            {
+                return (true, true, false);
             }
 
             if (tick % ReportEveryReadings == 0 && now - lastReport >= MinReportWindow)

@@ -57,8 +57,16 @@ public sealed class NetMeterRealMachineTests : IDisposable
 
     public void Dispose()
     {
+        // The meters this test started: the PID each control still holds, taken before the control is disposed. The constructor has made sure that no
+        // meter was running when the test began, so these are the only ones that are ours; a meter of anyone else is never touched.
+        var ownMeterPids = new List<int>();
         foreach (var control in _controls)
         {
+            if (control.LivePid is { } pid)
+            {
+                ownMeterPids.Add(pid);
+            }
+
             control.Dispose();
         }
 
@@ -69,15 +77,42 @@ public sealed class NetMeterRealMachineTests : IDisposable
             child.Dispose();
         }
 
-        foreach (var meter in Process.GetProcessesByName(MeterProcessName))
+        foreach (var pid in ownMeterPids)
         {
-            Kill(meter);
-            meter.Dispose();
+            KillOwnMeter(pid);
         }
 
         if (EtwProbe.Exists(_sessionName))
         {
             _ = EtwProbe.Stop(_sessionName);
+        }
+
+        // A meter that is still there now was not ended by anything above (it was started, but the test fell before its PID was seen). It is not killed here, since
+        // a process that is not ours must never be; its PID goes into the failure instead, so the next test's constructor ("a network meter is already running")
+        // is not the first place anyone hears of it.
+        _ = WaitFor(() => MeterPids().Count == 0, TimeSpan.FromSeconds(5)); // a meter that is on its way out is not a leftover
+        var left = MeterPids();
+        if (left.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"{MeterProcessName} is still running after this test (pid {string.Join(", ", left)}); the test left it behind before its pid was known, "
+                + "so it was not ended. End it by hand, or the next real-machine test fails in its constructor.");
+        }
+    }
+
+    private static List<int> MeterPids()
+    {
+        var processes = Process.GetProcessesByName(MeterProcessName);
+        try
+        {
+            return [.. processes.Select(p => p.Id)];
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                process.Dispose();
+            }
         }
     }
 
@@ -264,11 +299,28 @@ public sealed class NetMeterRealMachineTests : IDisposable
 
     private static string Describe(NetMeterState state) => state.Status + (state.Detail is null ? string.Empty : ": " + state.Detail);
 
-    private static Process AliveMeter()
+    private static void KillOwnMeter(int pid)
+    {
+        try
+        {
+            using var meter = Process.GetProcessById(pid);
+            if (string.Equals(meter.ProcessName, MeterProcessName, StringComparison.OrdinalIgnoreCase))
+            {
+                Kill(meter);
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Already gone (no process has this id any more).
+        }
+    }
+
+    private Process AliveMeter()
     {
         Process[] meters = [];
         Assert.True(WaitFor(() => (meters = Process.GetProcessesByName(MeterProcessName)).Length > 0, TimeSpan.FromSeconds(10)), "no meter process is running");
         var meter = Assert.Single(meters);
+        _children.Add(meter); // the PID is kept from the moment the meter is seen, so Dispose ends this one and no other
         _ = meter.SafeHandle; // opened now, while it is alive, so its exit code can still be read after it ended
         return meter;
     }
