@@ -14,10 +14,14 @@ internal sealed class DetailsCache
     private readonly Dictionary<ProcessKey, ProcessDetails> _done = [];
     private readonly HashSet<ProcessKey> _pending = [];
 
-    public DetailsCache(IProcessDetailsProvider provider, Control owner)
+    private readonly Action<Action> _post;
+
+    /// <param name="post">How an answer is handed to the owner's UI thread (default: the owner's BeginInvoke). A test seam: it lets a test make the post fail the way a window going away does.</param>
+    public DetailsCache(IProcessDetailsProvider provider, Control owner, Action<Action>? post = null)
     {
         _provider = provider;
         _owner = owner;
+        _post = post ?? (a => owner.BeginInvoke(a));
     }
 
     public event Action<ProcessKey>? Loaded;
@@ -92,11 +96,15 @@ internal sealed class DetailsCache
 
         try
         {
-            _owner.BeginInvoke(Done);
+            _post(Done);
         }
-        catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
+        catch (InvalidOperationException)
         {
-            // The page was released before the answer could be posted.
+            // The page was released before the answer could be posted (or its handle went away between the check and the post): the key leaves the pending set, or a later ask would never fetch it again.
+            lock (_pending)
+            {
+                _pending.Remove(key);
+            }
         }
     }
 }

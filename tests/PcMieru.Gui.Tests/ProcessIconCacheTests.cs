@@ -179,6 +179,38 @@ public class ProcessIconCacheTests
     }
 
     [Fact]
+    public void An_answer_whose_post_fails_because_the_window_went_away_does_not_stay_pending_forever()
+    {
+        Ui.Run(_ =>
+        {
+            var png = Png();
+            var source = new StubIcons(_ => Value.Ok(png, "stub"));
+            using var owner = Window();
+            var posts = 0;
+            using var cache = new ProcessIconCache(source, owner, post: done =>
+            {
+                if (Interlocked.Increment(ref posts) == 1)
+                {
+                    throw new InvalidOperationException("the handle went away between the check and the post");
+                }
+
+                owner.BeginInvoke(done);
+            });
+            var loaded = Loaded(cache);
+
+            Assert.Null(cache.TryGet(@"C:\app\a.exe"));
+            // The path must leave the pending set after the failed post: only then does a later ask fetch again (the polling here is that later ask).
+            Assert.True(Ui.PumpUntil(() =>
+            {
+                GC.KeepAlive(cache.TryGet(@"C:\app\a.exe"));
+                return loaded();
+            }, 5000), "the path stayed pending after the failed post: nobody asks again");
+            Assert.Equal(2, source.Calls);
+            Assert.NotNull(cache.TryGet(@"C:\app\a.exe"));
+        });
+    }
+
+    [Fact]
     public void An_answer_that_arrives_while_the_owner_has_no_handle_is_dropped_off_the_UI_thread_and_a_later_ask_works()
     {
         Ui.Run(_ =>

@@ -25,10 +25,14 @@ internal sealed class ProcessIconCache : IDisposable
 
     private readonly record struct Entry(Image? Image, long RetryAtMs);
 
-    public ProcessIconCache(IProcessIconSource source, Control owner, Func<long>? nowMs = null)
+    private readonly Action<Action> _post;
+
+    /// <param name="post">How an answer is handed to the owner's UI thread (default: the owner's BeginInvoke). A test seam: it lets a test make the post fail the way a window going away does.</param>
+    public ProcessIconCache(IProcessIconSource source, Control owner, Func<long>? nowMs = null, Action<Action>? post = null)
     {
         _source = source;
         _owner = owner;
+        _post = post ?? (a => owner.BeginInvoke(a));
         _nowMs = nowMs ?? (static () => Environment.TickCount64);
     }
 
@@ -150,11 +154,16 @@ internal sealed class ProcessIconCache : IDisposable
 
         try
         {
-            _owner.BeginInvoke(Done);
+            _post(Done);
         }
-        catch (InvalidOperationException) when (_owner.IsDisposed || _owner.Disposing || !_owner.IsHandleCreated)
+        catch (InvalidOperationException)
         {
+            // The page was released before the answer could be posted (or its handle went away between the check and the post): the path leaves the pending set, or a later ask would never fetch it again.
             image?.Dispose();
+            lock (_pending)
+            {
+                _pending.Remove(path);
+            }
         }
     }
 }

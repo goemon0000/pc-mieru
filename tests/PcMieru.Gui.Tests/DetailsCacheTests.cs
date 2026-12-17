@@ -62,6 +62,33 @@ public class DetailsCacheTests
     }
 
     [Fact]
+    public void An_answer_whose_post_fails_because_the_window_went_away_does_not_stay_pending_forever()
+    {
+        Ui.Run(_ =>
+        {
+            using var owner = new Control();
+            GC.KeepAlive(owner.Handle);
+            var provider = new Provider(null);
+            var posts = 0;
+            var cache = new DetailsCache(provider, owner, done =>
+            {
+                if (Interlocked.Increment(ref posts) == 1)
+                {
+                    throw new InvalidOperationException("the handle went away between the check and the post");
+                }
+
+                owner.BeginInvoke(done);
+            });
+
+            Assert.Null(cache.TryGet(Key));
+            // The key must leave the pending set after the failed post: only then does a later ask fetch again (the polling here is that later ask).
+            Assert.True(Ui.PumpUntil(() => cache.TryGet(Key) is not null, 5000), "the key stayed pending after the failed post: nobody asks again");
+            Assert.Equal(2, provider.Calls);
+            Assert.Equal(2, Volatile.Read(ref posts));
+        });
+    }
+
+    [Fact]
     public void An_answer_that_arrives_while_the_owner_has_no_handle_is_dropped_off_the_UI_thread_and_a_later_ask_works()
     {
         Ui.Run(_ =>
