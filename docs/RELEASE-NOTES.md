@@ -4,6 +4,100 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.5
+
+0.8.4 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。**更新の差分配信（delta。変わったファイルだけを配る仕組み）は入っていますが、既定で無効です。この版では配りません。** 利用者に見える変更は小さく、多くは更新・検査・保存まわりの「失敗したときの扱い」を直したものです。
+
+**差分配信（delta）について**
+
+- 配る側（`tools/publish.ps1`、CI、リリースの手順、確認用の `BundleCheck`）と、更新する側（差分の選び方・ダウンロード・手元での組み立て・検証・全体への切り替え）の仕組みを入れました。
+- 更新する側の差分の switch は **既定で切れています**（`UpdateService.DeltaEnabledByDefault = false`）。切れている間は、これまでと同じ全体の zip だけで更新します。状態ファイル（`state.json`）に足した新しい項目にも触りません。
+- リリースの手順の既定は「report」で、差分を作って確認するところまでです。リリースのページには付けません。そのため、この版の更新で差分が使われることはありません。
+- 設定ページの更新の節に、「前回の準備」という行を足しました。差分で準備したとき、または差分の switch が入っていたのに全体で準備したときだけ出ます。この版の既定では、出ません。
+- 壊れていると分かった差分は、版（タグ）と差分 zip の SHA-256 で覚えます（`DeltaBrokenTag`・`DeltaBrokenSha`）。同じ差分を何度も取り直さないためです。全体の zip には影響しません。この記録は、全体の準備が途中で例外を出しても消えないよう、壊れていると分かった時点で書きます。switch が切れている間は使いません。
+
+**変えたこと（利用者に見えるもの）**
+
+- 設定の About（バージョンの行）の下に、控えめな「開発を支援する（Ko-fi）」ボタンを足しました。押したときだけ、既定のブラウザーで Ko-fi のページを開きます。アプリからは何も送りません。起動時には何も開きません。
+- 最小のウィンドウで「パフォーマンス」の CPU のページを開くと、グラフの高さが 0 になり、見出しに重なる不具合を直しました。CPU の「いま」の欄が、グラフの最小の高さを残して譲ります。
+- 概要の一覧で、1 行が 256 px 以上になると、画面部品が行の高さを 1 バイトでしか持てないため、行が 256 で割った余りの高さで描かれて欠ける不具合と、長いリンクが端で切れる不具合を直しました。収まらない分は削り、リンクは折り返します。
+- GPU の詳細で、遮断器（応答しない GPU の詳細を、次の起動まで読まないようにする仕組み）が切った GPU は、「エラー」ではなく「非対応（Unsupported）」と答えます。アプリが選んで読んでいない状態で、いま壊れているわけではないためです。MCP の詳細では `unsupported` / `detailDisabled` になります。また、SensorHost が「この GPU の読み取りが止まった」と報告してから終わったときは、止まった側の GPU を切ります（これまでは、そのとき購読していた GPU を切ることがありました）。
+- メモリの検査の途中で、Windows が空きメモリの量を答えなくなったときは、検査を止めて「空きメモリの量を確認できなくなったため、途中で自動的に止めました」と注記します。メモリの不具合の指摘ではありません。
+- 保存が新しい版で作られていたとき（パーツぐらし機能の保存の `SaveVersion` が、この版の知っているものより新しいとき）は、読むだけで書き戻さなくなりました。書き戻すと、新しい版にしかない形が平らに戻るためです。引き継ぎの確認でも「新しい版で作られています。そのまま残してあります」と言います。
+- 設定の、ログオン時にパーツぐらしを起動する欄が、確認の途中で例外が出ると灰色のまま戻らなくなることがあるのを直しました。例外のあとも、いまの状態を読み直して見せ、押せる状態に戻します。
+- 設定の言語欄に、`--lang qps`（試験用の言語）で起動したとき、「English」と偽らず、その言語のタグを出すようにしました。
+
+**変えたこと（更新の失敗の扱い）**
+
+- 更新の状態ファイル `state.json` が、ほかのプログラムに開かれているなどで「今は読めない」とき、壊れたものとして新しい状態で上書きすることをやめました。何も書かず、何も消さず、次の機会に読み直します。壊れている・無い場合の動きは変えていません。
+- 準備（stage）のフォルダーを消す前に、`state.json` から「準備した」の記録を先に外すようにしました。記録を書けなかったときは、フォルダーも消しません。取り下げられた版のフォルダーは、記録が書けなくても消します。これまでは、途中で失敗すると、記録だけがなくなったフォルダーを指すことがありました。
+- ダウンロードした zip を、この PC が読めなかったとき、または署名の確認がこの PC の都合（ウイルス対策ソフトがファイルを持っている、メモリ不足、失効の確認ができない、など）で終わらなかったときは、その版を永久に拒否した記録にはしないようにしました。次の確認でもう一度試します。zip の中身の壊れや、署名そのものの不正は、これまでどおり記録して拒否します。
+
+**見えない変更（動作の裏側・点検・試験）**
+
+- 更新・検査・保存・MCP・計測の各部分を点検して直した分があります。例: 検査の停止で、基準の記録のロック待ち（最大 15 秒）が中断できる／GPU 検査の停止で、読み取り中のものを待ってから止める／システム情報で、署名済みドライバが多い PC を「読み切れなかった」としない／イベントログの待ちが 250 ms 何も来なくても、全体の期限までは待つ／MCP で、実行中の id と同じ id の呼び出しをすぐ断る・45 秒で打ち切った道具の後始末／ネットワーク計測の ETW の後始末と、接続してすぐ閉じる相手がいたときの待ち直し／SensorHost の GPU の取得で、2 つのスレッドが触る状態を保護（AMD の ADLX は一度に 1 本ずつ読む）／パーティの保存の期限の数え方を、壁時計から単調な時計へ。
+- 失敗の文に書く秒数を、PC の地域設定によらず小数点（`1.5 s`）で書くようにしました。
+- 文書（`SPEC`・`MCP`・`REDACTION` など）を、実際の動作に合わせて直しました。コメントと試験の例にあった実名を、架空の名前に置き換えました。リポジトリに不要なファイルや、個人のパスが入っていないかを見る検査（`tools/check-repo-hygiene.ps1`）を足しました。
+- 翻訳の道具（`tools/i18n-export`）の、書き出し先の確認や、見えない文字の扱いなどを直しました。アプリの言語は増えていません。
+- 試験を多く足し、時間や環境に左右されやすい試験を直しました。
+
+**確かめていないこと・限界**
+
+- **差分配信は、この版では使われません。** 実際に配る・利用者の PC で差分から更新する、という流れは、この版では起きません。実機で確かめたのは、この PC の隔離した場所での試験 3 本（合格）だけです。利用者の PC・GitHub の実際の配信を通した確認は、していません。
+- **実機（実際の PC の画面）での目視確認はしていません。** 例外は、上の差分配信の隔離した場所での試験と、最小ウィンドウの CPU ページの修正の局所の試験です。そのほかは、自動の試験で確かめています。Ko-fi のボタンの見え方、DPI や文字サイズを変えた PC での見え方は、見ていません。
+- 概要の一覧の、高すぎる行の修正は、長い文のときに文を削る（見出しを残して本文を落とす）作りです。どのくらいの長さから削られるかは、測っていません。
+- GPU の遮断器・メモリ検査・保存の扱いなどの直しは、自動の試験で確かめたものです。実際の GPU が応答しなくなる場面や、実際に空きメモリが読めなくなる場面は、再現していません。
+- 0.8.3 の PC で起動できなかった原因は、この版でも分かっていません（0.8.4 の記載のままです）。
+- この版の配布物には、署名が付いていません。
+- 伏せ字・言語の下準備の限りは、0.8.0 の記載のままです。
+
+### English
+
+Includes the changes of 0.8.4. **No new language ships in this version** (Japanese and English only). **The changes-only update (delta: shipping only the files that changed) is in the code but switched off by default, and this version does not ship one.** The changes you can see are small; most of this version fixes how updates, checks and saves behave when something fails.
+
+**About the changes-only update (delta)**
+
+- The publishing side (`tools/publish.ps1`, CI, the release steps and the `BundleCheck` tool) and the updating side (choosing a delta, downloading it, composing the new folder from the installed one, verifying it, and falling back to the full package) are in.
+- The switch on the updating side is **off by default** (`UpdateService.DeltaEnabledByDefault = false`). While it is off, an update uses only the full zip, as before, and the new fields added to `state.json` are not touched.
+- The default mode of the release steps is "report": the delta is built and checked, and not attached to the release page. So no update in this version uses a delta.
+- The "Last prepared update" row in the Updates section of the settings is new. It is shown only when the last update was prepared from a delta, or prepared from the full package although the delta switch was on. With the default of this version it does not appear.
+- A delta that is found to be bad is remembered by the version (tag) and the SHA-256 of the delta zip (`DeltaBrokenTag`, `DeltaBrokenSha`), so the same delta is not downloaded again. The full zip is not affected. The record is written as soon as the delta is found bad, so it is not lost if the preparation of the full package then ends with an exception. It is not used while the switch is off.
+
+**What changed (visible)**
+
+- A quiet "Support development (Ko-fi)" button was added under the version line in the settings. It opens the Ko-fi page in the default browser only when pressed. The app sends nothing and opens nothing at start.
+- In the smallest window, the CPU page of "Performance" no longer shrinks its graph area to height 0 and overlaps the header. The live CPU panel now gives way and leaves the graph its minimum height.
+- In the Overview list, a row that grew too tall (a list box keeps a row height in one byte, so a row of 256 px or more came out as the height modulo 256) was drawn cut off, and a long link was cut at the edge. What does not fit is now cut, and the link wraps.
+- In the GPU detail, a GPU whose detail the breaker switched off (the breaker stops reading a GPU that does not answer, until restart) now answers "unsupported" instead of "error": it is a state the app chose, not something failing now. The MCP detail says `unsupported` / `detailDisabled`. When SensorHost reports that the read of one GPU hung and then ends, the breaker switches off that GPU (before, it could switch off the one subscribed at that moment).
+- When Windows stops saying how much memory is free during the memory check, the check stops and notes "Stopped early automatically because the amount of free memory could no longer be read". It is not a finding about the memory.
+- A Parts Life save made by a newer version (its `SaveVersion` is newer than this version knows) is read but no longer written back, because writing it back would flatten what only the newer version understands. The import check also says that the new save was made by a newer version and was left as it is.
+- The sign-in (startup) box in the settings could stay grey when an exception came during its check. It now reads the current state again, shows it, and becomes usable again.
+- The language box in the settings now shows the tag of the language in use when the app was started with `--lang qps` (a test language), instead of showing "English".
+
+**What changed (how a failed update is handled)**
+
+- When `state.json` of the update cannot be read right now (another program holds it, and so on), it is no longer replaced by a fresh state as if it were corrupt. Nothing is written or cleared, and it is read again next time. A missing or corrupt file behaves as before.
+- Before the folder of a prepared update is cleared, the "prepared" record is first taken out of `state.json`. When the record cannot be written, the folder is not cleared (the folder of a withdrawn release is cleared even then). Before, a failure in between could leave a record naming a folder that was gone.
+- When the downloaded zip cannot be read on this PC, or the signature check cannot finish for a reason of this PC (a virus scanner holds the file, out of memory, revocation cannot be checked, and so on), the release is no longer recorded as refused for good. The next check tries again. A zip whose content is broken, and a signature that is itself invalid, are recorded and refused as before.
+
+**Not visible (behind the scenes, review and tests)**
+
+- Several parts of the updates, checks, saves, MCP and the meters were reviewed and fixed. Examples: a stop ends the wait for the baseline record's lock (up to 15 s); the GPU check waits for a read that is in progress before it stops; the system information no longer reports an incomplete read on a PC with many signed drivers; a quiet 250 ms in the event log read is not the end, the deadline of the whole read is; in MCP, a second call under an id that is still running is refused at once, and a tool that was cut off at 45 s is cleaned up; the network meter's ETW cleanup, and its wait that starts again when a client connects and closes at once; the shared state of the SensorHost GPU caches (AMD's ADLX is read by one thread at a time); the deadline of the Party save is counted with a monotonic clock instead of the wall clock.
+- The seconds written in failure sentences always use a decimal point (`1.5 s`), whatever the PC's regional setting.
+- The documents (`SPEC`, `MCP`, `REDACTION` and others) were brought in line with the code. A real name in comments and test examples was replaced by a fictional one. A check that looks for stray files and personal paths in the repository (`tools/check-repo-hygiene.ps1`) was added.
+- The translation tool (`tools/i18n-export`) got fixes (checks on where an export is written, handling of invisible characters, and so on). The app has no new language.
+- Many tests were added, and tests that depended on time or on the machine were fixed.
+
+**What was not checked, and limits**
+
+- **The changes-only update is not used in this version.** Shipping one, and updating from one on a user's PC, does not happen in this version. What was checked on a real machine is only 3 tests in an isolated place on the development PC (all passed). No check was made on a user's PC or through a real GitHub download.
+- **No check was made by eye on a real PC screen.** The exceptions are the isolated tests of the changes-only update above and a local test of the smallest-window CPU page fix. Everything else was checked with automated tests. How the Ko-fi button looks, and how things look on a PC with another DPI or text size, was not looked at.
+- The fix for too-tall rows in the Overview list cuts text when a row is too long (the headline stays and the body goes). From what length text is cut was not measured.
+- The fixes for the GPU breaker, the memory check, the saves and similar were checked with automated tests. The situations of a real GPU that stops answering, or of free memory that really becomes unreadable, were not reproduced.
+- The cause of the 0.8.3 failure to start on one PC is still unknown in this version (as stated in 0.8.4).
+- The files of this version are not signed.
+- The limits of redaction and of the language groundwork are as written for 0.8.0.
+
 ## 0.8.4
 
 0.8.3 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。更新の「新しい版が起動できたかの確認」と、更新の状態の文を直した版です。
