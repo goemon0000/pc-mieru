@@ -324,6 +324,9 @@ public sealed partial class UpdateService : IUpdateService
             return RefusedV(UpdateRefusal.ManifestVersionMismatch, $"the manifest is for {manifest.Version}, the tag for {version}");
         }
 
+        // The delta assets, if the release has them and every rule holds. Never a refusal: without them the full zip below is the way (WP5 I6). No request: it reads what is already here.
+        var delta = ReleaseParser.TrySelectDelta(release, list, out var deltaSkip);
+
         // Everything the stage needs and nothing it must take on trust: the two small files as they were read and the numbers the zip is checked against. Only this code makes one.
         var validated = new ValidatedRelease
         {
@@ -338,6 +341,8 @@ public sealed partial class UpdateService : IUpdateService
             ManifestBytes = manifestBytes,
             ManifestSha256 = manifestHash,
             Manifest = manifest,
+            Delta = delta,
+            DeltaSkip = deltaSkip,
         };
         return UpdateCheck.FoundValidated(validated, release.PageUrl);
     }
