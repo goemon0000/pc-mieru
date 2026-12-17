@@ -22,6 +22,9 @@ internal sealed record GpuCheckSeams(IGpuSession Session, ILoadClock Clock, IGpu
     /// <summary>The most the target selection may take (NVML and DXGI calls that may never return). Past it the run is a refusal and the process is retired.</summary>
     public TimeSpan SelectBound { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long a stop waits for a selection that is still inside the library before it counts as hung too (the process is then retired like past the bound).</summary>
+    public TimeSpan SelectStopGrace { get; init; } = TimeSpan.FromMilliseconds(500);
+
     /// <summary>The product's: NVML and DXGI of this machine, the real clock, and the latch of this process.</summary>
     public static GpuCheckSeams Live() => new(new RealGpuSession(), new RealLoadClock(), GpuTargetResolver.CreateDefault(), GpuRetryLatch.Process);
 }
@@ -130,11 +133,23 @@ internal sealed class GpuCheckProcedure(Func<GpuCheckSeams> seams) : ICheckProce
     private static (GpuTargetResult Result, bool TimedOut) SelectBounded(GpuCheckSeams made, string? adapter, CancellationToken ct)
     {
         var answer = new StrongBox<GpuTargetResult>();
+        var failure = new StrongBox<Exception>();
         var done = new ManualResetEventSlim(false); // not disposed: a worker that comes back late still sets it
         new Thread(() =>
         {
-            answer.Value = Select(made.Targets, adapter);
-            done.Set();
+            try
+            {
+                answer.Value = Select(made.Targets, adapter);
+            }
+            catch (Exception ex)
+            {
+                // Nothing may escape a thread nobody awaits (an out-of-memory would end the whole process): the caller throws it again.
+                failure.Value = ex;
+            }
+            finally
+            {
+                done.Set();
+            }
         })
         { IsBackground = true, Name = "PCMieru.GpuSelect" }.Start();
 
@@ -148,7 +163,18 @@ internal sealed class GpuCheckProcedure(Func<GpuCheckSeams> seams) : ICheckProce
         }
         catch (OperationCanceledException)
         {
+            // A stop ends the wait, not the selection: one that is still inside the library after a short grace is as hung as one past the bound.
+            if (!done.Wait(made.SelectStopGrace))
+            {
+                made.Latch.Retire();
+            }
+
             return (GpuTargetResult.Refuse(GpuTargetRefusal.EnumerationIncomplete, "stopped while the card was being looked for"), false);
+        }
+
+        if (failure.Value is { } thrown)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(thrown).Throw();
         }
 
         return (answer.Value!, false);
