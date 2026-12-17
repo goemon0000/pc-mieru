@@ -469,6 +469,7 @@ public sealed class MemoryCheckProcedureTests
 
         var run = await Run(rig, ct: cts.Token);
 
+        Assert.Equal(8, session.StatusReads); // the free memory really became unreadable (the loop's third reading after the four blocks), so the note was there to be written
         Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
         Assert.Equal([CheckNotes.MemoryBorrowedRegionOnly], run.Result.Notes);
         Assert.Empty(CheckResultValidator.Validate(run.Result));

@@ -12,7 +12,8 @@ namespace PcMieru.Checks.Load;
 /// throw), so the runner saves the partial result as a stopped one.</item>
 /// <item>A fall of the free memory under half the floor stops the run the same way and adds the note <c>memory.pressure</c>; so does a run that
 /// could not borrow one block. A free memory that can no longer be read during the run stops it too, with the note <c>memory.status_unreadable</c>
-/// (no finding about the memory, and not a stop by the caller). An unreadable start, or a reading that fails while the blocks are borrowed,
+/// (no finding about the memory, and not a stop by the caller; a stop by the caller that comes during the cleanup wins and the note is not
+/// written). An unreadable start, or a reading that fails while the blocks are borrowed,
 /// stops nothing and adds no note.</item>
 /// <item>Progress goes through <see cref="CheckContext.Load"/>: about once a second (never two within 0.9 s), with the MiB/s of the last second (during the allocation of the memory: with no rate yet).</item>
 /// </list>

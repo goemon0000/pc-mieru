@@ -404,7 +404,7 @@ public sealed class SystemFaultTests
         {
             // Everything of the run is out of reach once the helper has returned, so that a task nobody took the exception of can be collected.
             var abandoned = RunThatFailsAfterItWasGivenUp();
-            for (var round = 0; round < 5 && abandoned.IsAlive; round++)
+            for (var round = 0; round < 10 && abandoned.IsAlive; round++)
             {
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
