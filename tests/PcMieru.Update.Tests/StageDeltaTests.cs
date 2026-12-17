@@ -223,6 +223,23 @@ public sealed class StageDeltaTests : IDisposable
     }
 
     [Fact]
+    public async Task S11_a_delta_judged_broken_is_remembered_even_when_the_full_stage_then_ends_with_an_unexpected_exception()
+    {
+        var check = await _r.Found();
+        _r.Gh.Bytes(_r.DeltaZipUrl, Flipped(_r.DeltaZip));
+        _r.S.Inspector.Answer = _ => _r.Requests(_r.FullZipUrl) > 0 ? throw new InvalidOperationException("the signature checker broke") : SignatureInfo.Unsigned;
+
+        var thrown = await Record.ExceptionAsync(() => _r.Stage(check));
+
+        Assert.IsType<InvalidOperationException>(thrown); // nobody catches it: that is the case, and it is not turned into a refusal
+        var state = _r.State();
+        Assert.Equal(check.Validated!.Tag, state.DeltaBrokenTag);
+        Assert.Equal(check.Validated.Delta!.ZipSha256, state.DeltaBrokenSha);
+        Assert.Null(state.Staged);
+        Assert.Empty(_r.S.CacheFolders());
+    }
+
+    [Fact]
     public async Task S11_not_enough_room_for_the_delta_is_NoSpace_and_neither_zip_is_asked_for()
     {
         var check = await _r.Found();
