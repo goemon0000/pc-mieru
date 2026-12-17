@@ -38,6 +38,7 @@ public sealed class StageDeltaStateTests : IDisposable
         Assert.Null(state.DeltaBrokenSha);
         Assert.Null(state.LastStageSource);
         Assert.Null(state.LastDeltaSkip);
+        Assert.Null(state.LastDeltaSkipDetail);
         Assert.False(state.DeltaBroken("v0.5.0", new string('a', 64)));
     }
 
@@ -50,7 +51,8 @@ public sealed class StageDeltaStateTests : IDisposable
             DeltaBrokenTag = "v0.5.0",
             DeltaBrokenSha = new string('a', 64),
             LastStageSource = "full",
-            LastDeltaSkip = "Broken",
+            LastDeltaSkip = "Internal",
+            LastDeltaSkipDetail = "an internal line",
         }));
 
         var read = store.Read();
@@ -58,7 +60,26 @@ public sealed class StageDeltaStateTests : IDisposable
         Assert.Equal("v0.5.0", read.DeltaBrokenTag);
         Assert.Equal(new string('a', 64), read.DeltaBrokenSha);
         Assert.Equal("full", read.LastStageSource);
-        Assert.Equal("Broken", read.LastDeltaSkip);
+        Assert.Equal("Internal", read.LastDeltaSkip);
+        Assert.Equal("an internal line", read.LastDeltaSkipDetail);
+    }
+
+    [Fact]
+    public void A_detail_line_is_cut_to_200_characters_never_in_the_middle_of_a_pair_and_a_null_line_is_not_written()
+    {
+        Assert.Equal(200, UpdateState.DetailLimit);
+        Assert.Equal(new string('x', 200), UpdateState.CutDetail(new string('x', 200)));
+        Assert.Equal(new string('x', 200), UpdateState.CutDetail(new string('x', 201)));
+        Assert.Equal("short", UpdateState.CutDetail("short"));
+        Assert.Equal(string.Empty, UpdateState.CutDetail(null));
+
+        var pair = new string('x', 199) + "\U0001F600" + "tail"; // the pair starts at 199: cutting at 200 would split it
+        var cut = UpdateState.CutDetail(pair);
+        Assert.Equal(new string('x', 199), cut);
+
+        var store = Store();
+        Assert.True(store.TryWrite(new UpdateState { LastDeltaSkip = "Transient" }));
+        Assert.DoesNotContain("LastDeltaSkipDetail", File.ReadAllText(store.StatePath), StringComparison.Ordinal);
     }
 
     [Theory]

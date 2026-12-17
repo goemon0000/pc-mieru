@@ -486,10 +486,12 @@ public sealed partial class UpdateService : IUpdateService
                     if (release.Delta is not { } delta)
                     {
                         state.LastDeltaSkip = nameof(DeltaReason.None);
+                        state.LastDeltaSkipDetail = null;
                     }
                     else if (state.DeltaBroken(release.Tag, delta.ZipSha256))
                     {
                         state.LastDeltaSkip = nameof(DeltaReason.Broken);
+                        state.LastDeltaSkipDetail = null;
                     }
                     else
                     {
@@ -499,9 +501,11 @@ public sealed partial class UpdateService : IUpdateService
                             run = StageRun.Done(deltaStaged);
                             viaDelta = true;
                             state.LastDeltaSkip = null;
+                            state.LastDeltaSkipDetail = null;
                         }
-                        else if (attempt.Reason == DeltaReason.Cancelled)
+                        else if (attempt.Reason == DeltaReason.Cancelled || ct.IsCancellationRequested)
                         {
+                            // The person cancelled: whatever the delta ended with (a failure that raced the cancel is not a reason to download the full zip the person no longer wants), nothing is recorded about it.
                             return StageCancelled(state, release);
                         }
                         else if (attempt.Reason == DeltaReason.RateLimited && attempt.Limited is { } limitedDelta)
@@ -512,6 +516,9 @@ public sealed partial class UpdateService : IUpdateService
                         {
                             // Diagnostics, and the ONE thing that is remembered: a delta that is proven bad (I9). Not a StageRefused*: the release is not refused, its delta is not used.
                             state.LastDeltaSkip = attempt.Reason.ToString();
+
+                            // An Internal failure is our own bug and the only record of it a user can send is here: what the stage said, cut short (diagnostics only, never read by a decision).
+                            state.LastDeltaSkipDetail = attempt.Reason == DeltaReason.Internal ? UpdateState.CutDetail(attempt.Detail) : null;
                             if (attempt.Reason == DeltaReason.Broken)
                             {
                                 state.DeltaBrokenTag = release.Tag;

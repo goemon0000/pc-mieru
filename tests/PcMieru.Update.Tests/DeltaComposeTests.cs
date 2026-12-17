@@ -374,6 +374,127 @@ public class DeltaComposeTests
         }
     }
 
+    [Theory]
+    [InlineData("..\\x.dll")]
+    [InlineData("a\\..\\..\\x.dll")]
+    [InlineData("a/../../x.dll")]
+    public void On_an_extended_length_stage_a_dot_dot_is_folded_before_the_text_is_compared_so_it_cannot_pass_as_inside(string name)
+    {
+        // A stage folder is an extended-length path (\\?\ ...), where the OS does not fold "..": a plain text comparison of the unfolded path would call "stage\..\x.dll" inside.
+        var parent = NewFolder("parent");
+        try
+        {
+            var stage = Path.Combine(parent, "stage");
+            Directory.CreateDirectory(stage);
+            var create = DeltaCompose.CreateInto(@"\\?\" + stage, CancellationToken.None);
+            var raised = Assert.Throws<StageContainmentException>(() => create(name));
+            Assert.Contains("outside the stage", raised.Message);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(stage));
+            Assert.Equal([stage], Directory.EnumerateFileSystemEntries(parent));
+        }
+        finally
+        {
+            Delete(parent);
+        }
+    }
+
+    [Theory]
+    [InlineData("x.dll:stream")]
+    [InlineData("x.")]
+    [InlineData("x.dll.")]
+    [InlineData("CON")]
+    [InlineData("nul.dll")]
+    [InlineData("a b.dll")]
+    public void A_name_the_text_check_passes_but_a_bundle_may_not_have_is_refused_and_writes_nothing(string name)
+    {
+        using var mini = new Mini();
+        var create = DeltaCompose.CreateInto(mini.Stage, CancellationToken.None);
+
+        var raised = Assert.Throws<StageContainmentException>(() => create(name));
+
+        Assert.Contains("is not a name a bundle may have", raised.Message);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(mini.Stage));
+        Assert.Equal(DeltaReason.Broken, DeltaCompose.Classify(raised, CancellationToken.None));
+    }
+
+    [Fact]
+    public void A_drive_relative_name_is_refused_by_both_steps_whichever_check_sees_it_first()
+    {
+        // Path.GetFullPath reads "f:ads" as a drive-relative path, so the text comparison already calls it outside; the name check is behind it.
+        using var mini = new Mini();
+        var create = DeltaCompose.CreateInto(mini.Stage, CancellationToken.None);
+        Assert.Throws<StageContainmentException>(() => create("f:ads"));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(mini.Stage));
+
+        var step = mini.Copy([new DeltaCopy("f:ads", 1, new string('0', 64))]);
+        Assert.False(step.Ok);
+        Assert.Empty(TreeOf(mini.Stage));
+    }
+
+    [Theory]
+    [InlineData("x.dll:stream")]
+    [InlineData("x.")]
+    [InlineData("CON")]
+    [InlineData("nul.dll")]
+    public void A_copy_item_with_a_name_a_bundle_may_not_have_is_Internal_before_anything_is_opened(string name)
+    {
+        using var mini = new Mini();
+        var good = mini.Add("ok.dll", Pattern(10, 8));
+        var opened = new List<string>();
+
+        var step = mini.Copy([good, new DeltaCopy(name, 1, new string('0', 64))], open: path =>
+        {
+            opened.Add(path);
+            return new MemoryStream();
+        });
+
+        Assert.Equal(DeltaReason.Internal, step.Reason);
+        Assert.Contains("is not a name a bundle may have", step.Detail);
+        Assert.Empty(opened);
+        Assert.Empty(TreeOf(mini.Stage));
+    }
+
+    [Theory]
+    [InlineData("..\\x.dll")]
+    [InlineData("a\\..\\..\\x.dll")]
+    public void On_extended_length_roots_a_dot_dot_source_is_outside_the_installed_folder(string name)
+    {
+        using var mini = new Mini();
+        var opened = new List<string>();
+
+        var step = DeltaCompose.CopyForward([new DeltaCopy(name, 1, new string('0', 64))], @"\\?\" + mini.Installed, @"\\?\" + mini.Stage, CancellationToken.None, null, path =>
+        {
+            opened.Add(path);
+            return new MemoryStream();
+        });
+
+        Assert.Equal(DeltaReason.NotApplicable, step.Reason);
+        Assert.Contains("outside the installed folder", step.Detail);
+        Assert.Empty(opened);
+        Assert.Empty(TreeOf(mini.Stage));
+    }
+
+    [Fact]
+    public void On_an_extended_length_stage_a_dot_dot_destination_is_outside_the_stage()
+    {
+        using var mini = new Mini();
+        var item = mini.Add("a.dll", Pattern(10, 11));
+        var stage = @"\\?\" + mini.Stage;
+        var escaped = Path.Combine(Path.GetDirectoryName(mini.Stage)!, "pcmieru-update-tests-escaped-" + Guid.NewGuid().ToString("N"));
+        var opened = new List<string>();
+
+        var step = DeltaCompose.CopyForward([item], mini.Installed, stage, CancellationToken.None, null, path =>
+        {
+            opened.Add(path);
+            return new MemoryStream(Read(mini.Installed, "a.dll"));
+        }, _ => Path.Combine(stage, "..", Path.GetFileName(escaped), "a.dll"));
+
+        Assert.Equal(DeltaReason.Internal, step.Reason);
+        Assert.Contains("outside the stage", step.Detail);
+        Assert.Empty(opened);
+        Assert.False(Directory.Exists(escaped));
+    }
+
     [Fact]
     public void The_create_callback_refuses_a_file_that_exists_and_a_cancelled_token()
     {
@@ -457,7 +578,7 @@ public class DeltaComposeTests
         Assert.Equal(DeltaReason.NotApplicable, missing.Reason);
         Assert.Contains("a.dll", missing.Detail);
 
-        Assert.Equal(DeltaReason.NotApplicable, mini.Copy([Mini.Item("nowhere/b.dll", good)]).Reason);
+        Assert.Equal(DeltaReason.NotApplicable, mini.Copy([Mini.Item("en/b.resources.dll", good)]).Reason);
     }
 
     [Fact]
@@ -562,7 +683,7 @@ public class DeltaComposeTests
         using var mini = new Mini();
         using var elsewhere = new Mini();
         var good = Pattern(5000, 6);
-        var item = elsewhere.Add("a.dll", good); // the real bytes, so only the link can be the reason
+        var item = elsewhere.Add("a.resources.dll", good); // the real bytes, so only the link can be the reason
         var folder = Path.Combine(mini.Installed, "ja");
         if (!MakeJunction(folder, elsewhere.Installed))
         {
@@ -571,7 +692,7 @@ public class DeltaComposeTests
 
         try
         {
-            var step = mini.Copy([new DeltaCopy("ja/a.dll", item.Bytes, item.Sha256)]);
+            var step = mini.Copy([new DeltaCopy("ja/a.resources.dll", item.Bytes, item.Sha256)]);
             Assert.Equal(DeltaReason.NotApplicable, step.Reason);
             Assert.Contains("link", step.Detail);
             Assert.Empty(TreeOf(mini.Stage));
@@ -581,7 +702,7 @@ public class DeltaComposeTests
             Directory.Delete(folder, recursive: false); // the junction itself first, so nothing is ever deleted through it
         }
 
-        Assert.True(File.Exists(Path.Combine(elsewhere.Installed, "a.dll")), "the real folder must be untouched");
+        Assert.True(File.Exists(Path.Combine(elsewhere.Installed, "a.resources.dll")), "the real folder must be untouched");
     }
 
     [Fact]

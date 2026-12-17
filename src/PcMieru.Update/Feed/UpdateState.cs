@@ -73,6 +73,27 @@ public sealed class UpdateState
     /// </summary>
     public string? LastDeltaSkip { get; set; }
 
+    /// <summary>
+    /// What the delta stage said when it ended <c>Internal</c> (our own bug: a line of at most <see cref="DetailLimit"/> characters; diagnostics only, never read by a decision). Written only with
+    /// <see cref="LastDeltaSkip"/> = "Internal" when the delta path is switched on; null for every other outcome and after a stage that used the delta.
+    /// </summary>
+    public string? LastDeltaSkipDetail { get; set; }
+
+    /// <summary>The longest <see cref="LastDeltaSkipDetail"/>.</summary>
+    internal const int DetailLimit = 200;
+
+    /// <summary>A detail line cut to <see cref="DetailLimit"/> characters (never in the middle of a surrogate pair).</summary>
+    internal static string CutDetail(string? detail)
+    {
+        if (string.IsNullOrEmpty(detail) || detail.Length <= DetailLimit)
+        {
+            return detail ?? string.Empty;
+        }
+
+        var length = char.IsHighSurrogate(detail[DetailLimit - 1]) ? DetailLimit - 1 : DetailLimit;
+        return detail[..length];
+    }
+
     /// <summary>Whether the delta of this release is remembered as bad (<see cref="DeltaBrokenTag"/>, <see cref="DeltaBrokenSha"/>): the same tag AND the same delta zip.</summary>
     internal bool DeltaBroken(string tag, string deltaZipSha256) =>
         DeltaBrokenTag is not null && DeltaBrokenSha is not null

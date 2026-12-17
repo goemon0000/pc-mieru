@@ -53,6 +53,70 @@ internal sealed class DropStream(byte[] body, int deliver) : Stream
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
+/// <summary>
+/// A seekable stream over a file that fails as a disk does: a read that STARTS where <c>fails</c> says (by position) throws <c>failure</c>. With <c>partial</c> above 0 the first failing read delivers that many bytes
+/// first (a header cut in the middle), and the next read throws.
+/// </summary>
+internal sealed class FaultStream(Stream inner, Func<long, bool> fails, Func<Exception>? failure = null, int partial = 0) : Stream
+{
+    private bool _partialDone;
+
+    public int Reads { get; private set; }
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => true;
+
+    public override bool CanWrite => false;
+
+    public override long Length => inner.Length;
+
+    public override long Position
+    {
+        get => inner.Position;
+        set => inner.Position = value;
+    }
+
+    public override int Read(Span<byte> buffer)
+    {
+        Reads++;
+        if (fails(inner.Position))
+        {
+            if (partial > 0 && !_partialDone)
+            {
+                _partialDone = true;
+                return inner.Read(buffer[..Math.Min(partial, buffer.Length)]);
+            }
+
+            throw failure?.Invoke() ?? new IOException("the disk failed");
+        }
+
+        return inner.Read(buffer);
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+
+    public override void Flush()
+    {
+    }
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            inner.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+}
+
 /// <summary>A progress listener that records the reports and runs <c>then</c> once, on the first report that <c>when</c> accepts (a test acts at an exact moment of the stage).</summary>
 internal sealed class ProgressHook(Func<StageProgress, bool> when, Action then) : IProgress<StageProgress>
 {
@@ -191,7 +255,7 @@ internal sealed class DeltaRig : IDisposable
     public long CopyTotal => Release.Bundle.Outer().Files.Where(f => !Carried.Contains(f.Path)).Sum(f => f.Bytes);
 
     /// <summary>The seams of the stage (the log goes to <see cref="LogLines"/>); a test passes the ones it forces.</summary>
-    public DeltaSeams Seams(Func<string, Stream>? open = null, Func<string, string>? destination = null, Func<string, string>? extract = null) =>
+    public DeltaSeams Seams(Func<string, Stream>? open = null, Func<string, string>? destination = null, Func<string, string>? extract = null, Func<string, Stream>? openZip = null) =>
         Feed.DeltaSeams = new DeltaSeams
         {
             Log = line =>
@@ -204,6 +268,7 @@ internal sealed class DeltaRig : IDisposable
             OpenSource = open,
             DestinationOf = destination,
             ExtractTargetOf = extract,
+            OpenZip = openZip,
         };
 
     public string PathOf(string name) => TxPaths.Under(S.Install, name);

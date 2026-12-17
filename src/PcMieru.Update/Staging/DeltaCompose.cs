@@ -110,13 +110,33 @@ internal static class DeltaCompose
     {
         ArgumentException.ThrowIfNullOrEmpty(files);
         var root = Root(files);
+        var plainRoot = Root(Plain(files));
         return name =>
         {
             ct.ThrowIfCancellationRequested();
-            var target = Path.GetFullPath(TxPaths.Under(files, name));
-            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            string target;
+            string plainTarget;
+            try
+            {
+                var joined = TxPaths.Under(files, name);
+                target = Path.GetFullPath(joined);
+                plainTarget = Path.GetFullPath(Plain(joined)); // ".." is folded here; on an extended-length path (what a stage folder is) the OS would not fold it
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+            {
+                throw new StageContainmentException($"'{BundleNames.Show(name)}' is not a path under the stage");
+            }
+
+            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !plainTarget.StartsWith(plainRoot, StringComparison.OrdinalIgnoreCase))
             {
                 throw new StageContainmentException($"'{BundleNames.Show(name)}' would be written outside the stage");
+            }
+
+            // Whatever a zip entry is called, only a name a bundle may have is written (a drive, a stream, a device, a trailing dot or a dot segment is not): the check of the paths above is textual.
+            var named = BundleNames.Check(name);
+            if (!named.Ok)
+            {
+                throw new StageContainmentException($"'{BundleNames.Show(name)}' is not a name a bundle may have: {named}");
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -149,19 +169,44 @@ internal static class DeltaCompose
 
         var sourceRoot = Root(installedRoot);
         var destinationRoot = Root(files);
+        var plainSourceRoot = Root(Plain(installedRoot));
+        var plainDestinationRoot = Root(Plain(files));
         var targets = new List<(DeltaCopy Item, string Source, string Destination)>(items.Count);
         foreach (var item in items)
         {
-            var source = Path.GetFullPath(TxPaths.Under(installedRoot, item.Path));
-            if (!source.StartsWith(sourceRoot, StringComparison.OrdinalIgnoreCase))
+            string source;
+            string plainSource;
+            string destination;
+            string plainDestination;
+            try
             {
-                return DeltaStep.Fail(DeltaReason.NotApplicable, $"'{BundleNames.Show(item.Path)}' is outside the installed folder");
+                var sourcePath = TxPaths.Under(installedRoot, item.Path);
+                source = Path.GetFullPath(sourcePath);
+                plainSource = Path.GetFullPath(Plain(sourcePath)); // ".." is folded here even where the root is an extended-length path (the OS does not fold it there)
+                if (!source.StartsWith(sourceRoot, StringComparison.OrdinalIgnoreCase) || !plainSource.StartsWith(plainSourceRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    return DeltaStep.Fail(DeltaReason.NotApplicable, $"'{BundleNames.Show(item.Path)}' is outside the installed folder");
+                }
+
+                var destinationPath = destinationOf is null ? TxPaths.Under(files, item.Path) : destinationOf(item.Path);
+                destination = Path.GetFullPath(destinationPath);
+                plainDestination = Path.GetFullPath(Plain(destinationPath));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+            {
+                return DeltaStep.Fail(DeltaReason.Internal, $"'{BundleNames.Show(item.Path)}' is not a path: {ex.GetType().Name}");
             }
 
-            var destination = Path.GetFullPath(destinationOf is null ? TxPaths.Under(files, item.Path) : destinationOf(item.Path));
-            if (!destination.StartsWith(destinationRoot, StringComparison.OrdinalIgnoreCase))
+            if (!destination.StartsWith(destinationRoot, StringComparison.OrdinalIgnoreCase) || !plainDestination.StartsWith(plainDestinationRoot, StringComparison.OrdinalIgnoreCase))
             {
                 return DeltaStep.Fail(DeltaReason.Internal, $"'{BundleNames.Show(item.Path)}' would be copied outside the stage");
+            }
+
+            // The paths above are compared as text; a name that a bundle may not have (a stream, a device, a trailing dot, a dot segment) is our own bug whatever the text says.
+            var named = BundleNames.Check(item.Path);
+            if (!named.Ok)
+            {
+                return DeltaStep.Fail(DeltaReason.Internal, $"'{BundleNames.Show(item.Path)}' is not a name a bundle may have: {named}");
             }
 
             targets.Add((item, source, destination));
@@ -300,6 +345,23 @@ internal static class DeltaCompose
         result.Ok ? DeltaStep.Pass
         : result.Fault == BundleFault.ReadFailed ? DeltaStep.Fail(DeltaReason.Transient, $"{result.Fault}: {result.Detail}")
         : DeltaStep.Fail(DeltaReason.Broken, $"{result.Fault}: {result.Detail}");
+
+    /// <summary>
+    /// The decision the stager makes, which knows what the file system did (<paramref name="ioFailureSeen"/>: the stream the zip was read through raised an <see cref="IOException"/> or an
+    /// <see cref="UnauthorizedAccessException"/> at any point). The fault kind alone cannot say: the bundle code turns an I/O failure of the directory or a local header into <see cref="BundleFault.NotZip"/>
+    /// as well as <see cref="BundleFault.ReadFailed"/>. So a refusal that came with an I/O failure is <see cref="DeltaReason.Transient"/> whatever its kind (I9: not remembered); a refusal without one is the
+    /// delta's own bytes, <see cref="DeltaReason.Broken"/>, and that includes <see cref="BundleFault.ReadFailed"/> (a corrupt deflate body of bytes whose hash was right is a container fault, design I9-2).
+    /// </summary>
+    public static DeltaStep FromExtraction(BundleResult result, bool ioFailureSeen) =>
+        result.Ok ? DeltaStep.Pass
+        : ioFailureSeen ? DeltaStep.Fail(DeltaReason.Transient, $"{result.Fault} after an I/O failure: {result.Detail}")
+        : DeltaStep.Fail(DeltaReason.Broken, $"{result.Fault}: {result.Detail}");
+
+    /// <summary>The path without the extended-length prefix (<c>\\?\</c>, and <c>\\?\UNC\</c> as <c>\\</c>), so that a text comparison and <see cref="Path.GetFullPath(string)"/> fold ".." as they do for any other path.</summary>
+    private static string Plain(string path) =>
+        path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + path[8..]
+        : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..]
+        : path;
 
     private static string Root(string folder) => Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 

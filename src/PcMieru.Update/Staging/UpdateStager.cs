@@ -42,6 +42,9 @@ internal sealed class DeltaSeams
     /// checked against the outer manifest first), so a test that must see the containment rule reach the classification of the stage forces one here.
     /// </summary>
     public Func<string, string>? ExtractTargetOf { get; init; }
+
+    /// <summary>Opens the delta zip (step 5) given its path. Null opens it for read with <see cref="FileShare.Read"/>. A test makes the file system fail at an exact byte of the read here.</summary>
+    public Func<string, Stream>? OpenZip { get; init; }
 }
 
 /// <summary>
@@ -153,27 +156,29 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
     /// <param name="progress">As <see cref="RunAsync"/>, with <see cref="StageProgress.Source"/> = <see cref="StageSource.Delta"/>; the copy of the unchanged files is reported as <see cref="StagePhase.Verifying"/> with the bytes copied.</param>
     public async Task<DeltaRun> RunDeltaAsync(ValidatedRelease release, string stateFolder, string localFolder, string installFolder, InstalledRecord? installed, string tx, CancellationToken ct, IProgress<StageProgress>? progress = null)
     {
-        ArgumentNullException.ThrowIfNull(release);
-        ArgumentException.ThrowIfNullOrEmpty(installFolder);
-        if (!TxPaths.IsValidTx(tx))
-        {
-            throw new ArgumentException("not a transaction id", nameof(tx));
-        }
-
-        if (release.Delta is not { } delta)
-        {
-            return DeltaRun.Fail(DeltaReason.NotApplicable, "the release carries no delta");
-        }
-
         progress = progress is null ? null : new GuardedProgress(progress);
         try
         {
+            // The guards are inside the try: a delta that cannot even start is Internal (logged), and the caller goes on with the full path, which judges; it must never throw out of an attempt that is only an optimisation.
+            ArgumentNullException.ThrowIfNull(release);
+            ArgumentException.ThrowIfNullOrEmpty(installFolder);
+            if (!TxPaths.IsValidTx(tx))
+            {
+                throw new ArgumentException("not a transaction id", nameof(tx));
+            }
+
+            if (release.Delta is not { } delta)
+            {
+                return DeltaRun.Fail(DeltaReason.NotApplicable, "the release carries no delta");
+            }
+
             return await RunDeltaInStage(release, delta, stateFolder, localFolder, installFolder, installed, tx, ct, progress).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             // The order that matters is in Classify; this is only what the reason is made into.
-            var reason = DeltaCompose.Classify(ex, ct);
+            // A failure that arrives after the caller said stop is the stop (what Classify says of an OperationCanceledException, and also of a StageContainmentException or an I/O failure that raced it): a cancel remembers nothing.
+            var reason = ct.IsCancellationRequested ? DeltaReason.Cancelled : DeltaCompose.Classify(ex, ct);
             return reason switch
             {
                 DeltaReason.Cancelled => DeltaRun.Fail(DeltaReason.Cancelled, "the stage was cancelled"),
@@ -358,12 +363,22 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
         var createInto = DeltaCompose.CreateInto(files, ct);
         Func<string, Stream> create = seams?.ExtractTargetOf is { } retarget ? name => createInto(retarget(name)) : createInto;
         BundleResult extracted;
-        using (var source = new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read))
+        bool ioFailureSeen;
+        using (var file = seams?.OpenZip is { } open ? open(zip) : new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var source = new WatchingStream(file))
         {
             extracted = BundleZip.ExtractSubset(source, version, release.Manifest, descriptor.Files, limits, create);
+            ioFailureSeen = source.Failure is not null;
         }
 
-        var step = DeltaCompose.FromExtraction(extracted);
+        // The bundle code turns an I/O failure of the directory or a local header into a fault of the zip, so the verdict is made here, from what the file system did (I9): a refusal that came with an I/O failure
+        // is Transient; one that did not is the delta's own bytes (Broken), unless the file is no longer the bytes whose hash was checked (a file that changed or was cut under us is not the delta's fault).
+        var step = DeltaCompose.FromExtraction(extracted, ioFailureSeen);
+        if (!step.Ok && step.Reason == DeltaReason.Broken && !IsStillTheDownload(zip, release.Delta!.ZipSha256))
+        {
+            step = DeltaStep.Fail(DeltaReason.Transient, $"the delta zip is no longer the downloaded bytes ({extracted.Fault})");
+        }
+
         if (!step.Ok)
         {
             return Lost(step.Reason, "the delta zip: " + step.Detail);
@@ -625,4 +640,18 @@ internal sealed class UpdateStager(IFeedTransport transport, ISignatureInspector
     }
 
     private static string Sha256Of(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    /// <summary>Whether the file on disk still has the hash the download had. A file that cannot be read now is not the download either.</summary>
+    private static bool IsStillTheDownload(string zip, string sha256)
+    {
+        try
+        {
+            using var stream = new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return string.Equals(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)), sha256, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
