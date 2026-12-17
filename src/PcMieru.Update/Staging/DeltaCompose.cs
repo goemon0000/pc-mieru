@@ -28,6 +28,9 @@ internal enum DeltaReason
 
     /// <summary>The network said wait (<see cref="RateLimitedException"/>): as today, no fallback to a full download.</summary>
     RateLimited,
+
+    /// <summary>The volume has not the room the delta stage needs (the delta zip, the whole unpacked release and the margin): not remembered, planned again.</summary>
+    NoSpace,
 }
 
 /// <summary>The result of one step of the delta path: it passed, or why it did not.</summary>
@@ -53,8 +56,8 @@ internal sealed class StageContainmentException(string message) : Exception(mess
 
 /// <summary>
 /// The library part of the delta stage (WP5 design 3.2, steps 1, 5, 6 and 7): the plan, the create callback of the subset extraction, the copy-forward of the unchanged files from the
-/// installed folder, the check of the composed tree, and the classification of what went wrong. It does not download, does not touch the feed state and is not called by
-/// <see cref="UpdateStager"/> yet (slice 2): the full path is unchanged. The delta path's code is its own on purpose, so that <see cref="UpdateStager.Unpack"/>'s create callback needs no change.
+/// installed folder, the check of the composed tree, and the classification of what went wrong. It does not download and does not touch the feed state; <see cref="UpdateStager.RunDeltaAsync"/>
+/// calls it (WP 5g). The delta path's code is its own on purpose, so that <see cref="UpdateStager.Unpack"/>'s create callback needs no change.
 /// </summary>
 internal static class DeltaCompose
 {

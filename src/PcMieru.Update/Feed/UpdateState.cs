@@ -55,6 +55,29 @@ public sealed class UpdateState
     /// <summary>The last update the person asked for that did not happen, and why (see <see cref="UserUpdateRefusal"/>). Cleared by the next press, and not reported once its release is no longer the candidate.</summary>
     public UserUpdateRefusal? LastUserUpdateRefusal { get; set; }
 
+    /// <summary>
+    /// The tag ("v1.2.3") whose delta zip was proven bad by the stage (WP5 I9: a complete download whose hash is not the named one, a container, descriptor or subset fault of bytes that hashed
+    /// correctly, or a name that left the stage). With <see cref="DeltaBrokenSha"/> it keeps the delta from being downloaded again; the full zip is not affected. The ONLY delta failure that is remembered.
+    /// </summary>
+    public string? DeltaBrokenTag { get; set; }
+
+    /// <summary>The SHA-256 of the delta zip that was proven bad: a release whose delta was uploaded again is tried again.</summary>
+    public string? DeltaBrokenSha { get; set; }
+
+    /// <summary>How the last stage got its files: "delta" or "full" (diagnostics only; written by the stage when the delta path is switched on, never read by a decision).</summary>
+    public string? LastStageSource { get; set; }
+
+    /// <summary>
+    /// Why the last stage did not use the delta: the name of a <c>DeltaReason</c> (Broken, Transient, NotApplicable, Internal, NoSpace), or "None" when the release had no delta (diagnostics only; free text in a file the
+    /// user can edit, so a reader maps it with Enum.TryParse and shows nothing for a name it does not know). Null after a stage that used the delta.
+    /// </summary>
+    public string? LastDeltaSkip { get; set; }
+
+    /// <summary>Whether the delta of this release is remembered as bad (<see cref="DeltaBrokenTag"/>, <see cref="DeltaBrokenSha"/>): the same tag AND the same delta zip.</summary>
+    internal bool DeltaBroken(string tag, string deltaZipSha256) =>
+        DeltaBrokenTag is not null && DeltaBrokenSha is not null
+        && string.Equals(DeltaBrokenTag, tag, StringComparison.Ordinal) && string.Equals(DeltaBrokenSha, deltaZipSha256, StringComparison.Ordinal);
+
     /// <param name="stateFolder">The folder of this install's state (<c>L\update\&lt;id&gt;</c>), to check <see cref="Staged"/> against. Null: a staged update is not reported.</param>
     internal UpdateStatus ToStatus(string? stateFolder = null)
     {
