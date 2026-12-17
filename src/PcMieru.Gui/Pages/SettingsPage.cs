@@ -24,6 +24,7 @@ internal sealed partial class SettingsPage : PageBase
     private readonly CheckBox _adminAlways = new() { AutoSize = true, Name = "settingsAdminAlways" };
     private readonly ToneLabel _adminList = new() { AutoSize = true, Name = "settingsAdminList" };
     private readonly Label _about = new() { AutoSize = true, Name = "settingsAbout" };
+    private readonly Button _support = new() { AutoSize = true, Name = "settingsSupportLink" };
     private readonly ToneLabel _privacy = new() { AutoSize = true, Name = "settingsPrivacy" };
     private readonly ToolTip _tips = new() { ShowAlways = true };
     private bool _filling;
@@ -80,12 +81,16 @@ internal sealed partial class SettingsPage : PageBase
         grid.SetColumnSpan(_adminList, 2);
         next += 2;
         _about.Margin = new Padding(0, Px(20), 0, Px(4));
+        _support.Margin = new Padding(0, 0, 0, Px(8));
+        _support.TabIndex = 13;
         _privacy.Margin = new Padding(0, 0, 0, 0);
         _privacy.SetTone(CellTone.Dim);
         _privacy.MaximumSize = new Size(Px(640), 0);
         grid.Controls.Add(_about, 0, next);
         grid.SetColumnSpan(_about, 2);
-        grid.Controls.Add(_privacy, 0, next + 1);
+        grid.Controls.Add(_support, 0, next + 1);
+        grid.SetColumnSpan(_support, 2);
+        grid.Controls.Add(_privacy, 0, next + 2);
         grid.SetColumnSpan(_privacy, 2);
         Controls.Add(grid);
         // The update section made the page taller than a small window: it scrolls instead of cutting rows off.
@@ -100,6 +105,8 @@ internal sealed partial class SettingsPage : PageBase
         _onTop.TabIndex = 6;
         _netAutostart.TabIndex = 7;
         _adminAlways.TabIndex = 12;
+        // The only way to the support page: a press opens it in the default browser; nothing is opened or sent before that.
+        _support.Click += (_, _) => Context.OpenSupportPage();
         _interval.SelectedIndexChanged += (_, _) =>
         {
             if (!_filling && _interval.SelectedIndex >= 0)
@@ -242,6 +249,9 @@ internal sealed partial class SettingsPage : PageBase
 
     internal ToneLabel AdminList => _adminList;
 
+    /// <summary>The quiet "Support development" button under the version line (for tests).</summary>
+    internal Button SupportButton => _support;
+
     /// <summary>The controls are brought back in line with the live state every time the page opens (the theme or language may have been changed by a switch, a command-line option or the status bar).</summary>
     public override void OnActivated()
     {
@@ -291,6 +301,8 @@ internal sealed partial class SettingsPage : PageBase
             ApplyUpdateLanguage();
             ShowCurrent();
             _about.Text = Strings.Format("gui.settings.about", Fmt.Dict(("version", AppInfo.Version)));
+            _support.Text = Strings.Get("gui.settings.support");
+            _tips.SetToolTip(_support, Strings.Get("gui.settings.support.tip"));
             _privacy.Text = Strings.Get("gui.settings.privacy");
             _interval.AccessibleName = _intervalLabel.Text;
             _theme.AccessibleName = _themeLabel.Text;
@@ -443,6 +455,9 @@ internal static class SettingsStrings
         new("gui.settings.partylogon.switched", "切り替えました。次のログオンから、旧パーツぐらしの代わりにこちらが起動します", "Switched: from your next sign-in, this one starts instead of the old Parts Life"),
         new("gui.settings.partylogon.notswitched", "切り替えられませんでした。ログオン時は旧パーツぐらしのままです。チェックを入れると、もう一度試します", "Could not switch; the old Parts Life still starts at sign-in. Tick the box to try again"),
         new("gui.settings.about", "PCミエル {version}", "PC Mieru {version}"),
+        // A quiet button under the version line. It opens the page in the default browser only when pressed; the app sends nothing.
+        new("gui.settings.support", "開発を支援する（Ko-fi）", "Support development (Ko-fi)"),
+        new("gui.settings.support.tip", "押すと、Ko-fi のページを既定のブラウザで開きます。このアプリからは何も送りません", "Opens the Ko-fi page in your default browser when pressed. This app sends nothing"),
         // The one exception to "sends nothing" is the update check (DESIGN-B 4): it asks GitHub whether a new version exists, and only when it is switched on.
         new(
             "gui.settings.privacy",
