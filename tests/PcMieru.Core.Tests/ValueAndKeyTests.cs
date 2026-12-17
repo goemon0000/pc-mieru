@@ -58,6 +58,63 @@ public class ValueAndKeyTests
         Assert.ThrowsAny<JsonException>(() => PcMieruJson.Deserialize<Value<long>>("""{"status":"ok","source":"x"}"""));
     }
 
+    [Theory]
+    [InlineData(7)]
+    [InlineData(-1)]
+    [InlineData(int.MaxValue)]
+    public void A_status_outside_the_enum_is_written_as_an_error_not_thrown_on(int number)
+    {
+        var node = PcMieruJson.ToNode(new Value<long>(0, (ValueStatus)number, "test", "odd"))!.AsObject();
+        Assert.Equal("error", node["status"]!.GetValue<string>());
+        Assert.False(node.ContainsKey("value"));
+        Assert.Equal("odd", node["detail"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("""{"status":1,"source":"x"}""")]
+    [InlineData("""{"status":true,"source":"x"}""")]
+    [InlineData("""{"status":null,"source":"x"}""")]
+    [InlineData("""{"status":["ok"],"source":"x"}""")]
+    public void A_status_that_is_not_a_string_is_a_json_error_not_an_invalid_operation(string json)
+    {
+        // The serializer would turn the converter's own InvalidOperationException into a JsonException too (with a message about the converter);
+        // the explicit check is what gives the reader a message that says what is wrong with the status.
+        var error = Assert.ThrowsAny<JsonException>(() => PcMieruJson.Deserialize<Value<long>>(json));
+        Assert.Contains("status of a value must be a string", error.Message);
+    }
+
+    [Fact]
+    public void Map_on_a_value_that_is_there_applies_the_function_and_keeps_the_source()
+    {
+        var mapped = Value.Ok(20L, "src").Map(n => n + 1);
+        Assert.Equal(ValueStatus.Ok, mapped.Status);
+        Assert.Equal(21L, mapped.Data);
+        Assert.Equal("src", mapped.Source);
+    }
+
+    [Fact]
+    public void Map_returning_null_is_refused_loudly_like_Value_Ok_not_turned_into_a_value()
+    {
+        // Decision of the 12-17 audit (4c): a null from the function is a bug in the caller. Value.Ok(null) already refuses it, and Map keeps that
+        // rule instead of quietly handing back an "error" the caller never asked for. This test pins the behaviour.
+        Assert.Throws<ArgumentNullException>(() => Value.Ok(1L, "src").Map<string>(static _ => null!));
+        Assert.Throws<ArgumentNullException>(() => Value.Ok("x", "src").Map<string>(static _ => null!));
+    }
+
+    [Fact]
+    public void Map_on_a_missing_value_does_not_call_the_function_and_keeps_status_and_detail()
+    {
+        var called = false;
+        var mapped = Value.Denied<long>("src", "no access").Map(n =>
+        {
+            called = true;
+            return n;
+        });
+        Assert.False(called);
+        Assert.Equal(ValueStatus.Denied, mapped.Status);
+        Assert.Equal("no access", mapped.Detail);
+    }
+
     [Fact]
     public void Value_of_an_unregistered_type_fails_loudly_not_silently()
     {
