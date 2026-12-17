@@ -33,7 +33,7 @@ internal sealed class GpuSampler
     private long? _displaysAt;
     private volatile HashSet<string> _intelIds = [];
 
-    /// <summary>How many reads of a vendor library were turned away so far because another thread was still inside it (see <see cref="StuckFrameWatch"/>).</summary>
+    /// <summary>How many ADLX reads were turned away so far because another thread was still inside it (see <see cref="StuckFrameWatch"/>). ADLX only: NVML and IGCL have no gate, so a hang in NVML is not counted here and only the six seconds of silence in the parent's watchdog catch it.</summary>
     public long VendorRefusals => _adlx?.GateRefusals ?? 0;
 
     public GpuSampler(Action<string> log)

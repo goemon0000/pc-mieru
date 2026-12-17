@@ -83,15 +83,15 @@ public sealed class MeterNativeUnitTests
     }
 
     [Fact]
-    public void The_pause_between_tries_after_a_client_that_came_and_went_is_ended_by_the_parent_exiting_or_a_stop_and_is_short_otherwise()
+    public async Task The_pause_between_tries_after_a_client_that_came_and_went_is_ended_by_the_parent_exiting_or_a_stop_and_is_short_otherwise()
     {
         var name = "pcm-test-" + Guid.NewGuid().ToString("N");
         using var parent = Native.CreateEventW(0, true, false, 0);
         using var stop = Native.CreateEventW(0, true, false, 0);
         using var server = NewServer(name, parent, stop);
 
-        // Nothing has happened: the pause ends by itself (its own 1 ms) with "go on". That it is short is not timed here: a test that waits on the clock is the kind the repo guard keeps out, and a pause that did not end would hang this very line.
-        Assert.Null(server.PauseBeforeRetry());
+        // Nothing has happened: the pause ends by itself (its own 1 ms) with "go on". That it is short is not timed here: a test that waits on the clock is the kind the repo guard keeps out, and a pause that did not end turns this red through WaitAsync(Patience) instead of hanging.
+        Assert.Null(await Task.Run(() => server.PauseBeforeRetry()).WaitAsync(Patience));
 
         Assert.True(Native.SetEvent(stop));
         Assert.Equal(PipeOutcome.StopRequested, server.PauseBeforeRetry());
