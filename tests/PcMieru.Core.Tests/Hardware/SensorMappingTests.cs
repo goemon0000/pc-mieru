@@ -26,8 +26,24 @@ public class SensorMappingTests
     [InlineData(14, ValueStatus.Unsupported)]
     [InlineData(4, ValueStatus.Error)]
     [InlineData(15, ValueStatus.Error)]
+    [InlineData(13, ValueStatus.Error)] // ADLX_PENDING_OPERATION is a result AMD's library returns; the app never uses it for its own "turned away"
+    [InlineData(-2, ValueStatus.Timeout)] // SensorMapping.AdlxPreviousReadPending: the app's own code
     public void AdlxResultCodesBecomeStatuses(int code, ValueStatus expected) =>
         Assert.Equal(expected, SensorMapping.StatusOf(VendorApi.Adlx, code));
+
+    [Fact]
+    public void AnAdlxReadThatWasNotMadeBecauseAnEarlierOneIsStillRunningIsATimeoutWithoutAnAmdResult()
+    {
+        Assert.Equal(-2, SensorMapping.AdlxPreviousReadPending);
+        var text = SensorMapping.Describe(VendorApi.Adlx, SensorMapping.AdlxPreviousReadPending);
+        Assert.Equal("ADLX: the previous AMD read has not finished yet", text);
+        Assert.DoesNotContain("result", text); // not written as a result the driver returned
+
+        var value = SensorMapping.Number(VendorApi.Adlx, double.NaN, SensorMapping.AdlxPreviousReadPending, "adlx:test", 0, 100);
+        Assert.Equal(ValueStatus.Timeout, value.Status);
+        Assert.NotEqual(ValueStatus.Error, value.Status);
+        Assert.Equal(text, value.Detail);
+    }
 
     [Fact]
     public void DescriptionsNameTheVendorAndTheCode()

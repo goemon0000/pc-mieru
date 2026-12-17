@@ -313,6 +313,60 @@ public class SensorHostClientDetailTests : IDisposable
         Assert.Contains("detail-disabled-after-host-restart", view.Reason);
     }
 
+    // SensorHost ends itself (exit code 4, StuckFrameWatch) when a hung detail worker keeps the vendor library shut. Here EVERY host that is told the
+    // detail target hangs on it again and ends itself; the app must not go round launch -> hang -> exit for ever: it is replaced once, the next host is
+    // never told the target, and the detail shows a stable "switched off" state.
+    [Fact]
+    public async Task HostsThatEndThemselvesOnTheDetailAreReplacedOnceAndThenTheDetailStaysSwitchedOff()
+    {
+        var client = NewClient();
+        await Start(client);
+        Framed(client).SetGpuDetail(Luid);
+        await Send(client, Reading());
+
+        for (var round = 0; round < 6; round++)
+        {
+            var host = _factory.Last;
+            var started = _factory.Started.Count;
+            var told = host.DetailTargets.ToArray().Contains(Luid);
+            if (told)
+            {
+                host.StderrTail = "sensorhost the vendor library is still held by the hung detail read";
+                host.ExitCode = 4;
+                host.HasExited = true; // this host was asked for the detail, hung on it and ended itself
+            }
+
+            Advance(0.5);
+            client.Tick();
+            Advance(1.1);
+            client.Tick();
+            if (told)
+            {
+                await WaitUntil(() => _factory.Started.Count > started, "the replacement host to be launched");
+            }
+
+            await Send(client, null); // a host that was not told the detail stays healthy and keeps giving frames
+        }
+
+        var launches = _factory.StartAttempts;
+        for (var i = 0; i < 20; i++)
+        {
+            Advance(2);
+            client.Tick();
+            await Send(client, null);
+        }
+
+        Assert.Equal(2, launches);
+        Assert.Equal(launches, _factory.StartAttempts); // no third launch: the loop stopped at the breaker
+        Assert.Equal(0, client.ConsecutiveFailures);
+        Assert.True(client.IsDetailDisabled(Luid));
+        Assert.DoesNotContain(Luid, _factory.Last.DetailTargets.ToArray());
+        var view = await Framed(client).ReadGpuDetailAsync(Luid);
+        Assert.Null(view.Reading);
+        Assert.Equal(ValueStatus.Error, view.Status);
+        Assert.Contains("detail-disabled-after-host-restart", view.Reason);
+    }
+
     [Fact]
     public async Task ASilentHostWhileADetailIsActiveTripsTheBreakerToo()
     {

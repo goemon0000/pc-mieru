@@ -42,6 +42,7 @@ internal static unsafe partial class Native
     internal const uint ERROR_SUCCESS = 0;
     internal const uint ERROR_ACCESS_DENIED = 5;
     internal const uint ERROR_BROKEN_PIPE = 109;
+    internal const uint ERROR_NO_DATA = 232;
     internal const uint ERROR_INSUFFICIENT_BUFFER = 122;
     internal const uint ERROR_ALREADY_EXISTS = 183;
     internal const uint ERROR_PIPE_CONNECTED = 535;

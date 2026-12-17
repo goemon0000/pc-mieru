@@ -27,6 +27,12 @@ internal static class SensorMapping
     /// <summary>The driver does not export the function at all (older driver). Not a vendor code.</summary>
     public const int FunctionMissing = -1;
 
+    /// <summary>
+    /// A code of THIS app for ADLX, not AMD's (ADLX results are 0 and up, so a negative number is never one of them; -1 is <see cref="FunctionMissing"/>): the app did not call ADLX because an
+    /// earlier AMD read had not come back yet (only one thread at a time goes into ADLX). Shown as a timeout, never as an error the driver returned.
+    /// </summary>
+    public const int AdlxPreviousReadPending = -2;
+
     // NVML_ERROR_*
     private const int NvmlNotSupported = 3;
     private const int NvmlNoPermission = 4;
@@ -70,6 +76,7 @@ internal static class SensorMapping
         _ => code switch
         {
             AdlxNotSupported or AdlxNotFound or AdlxGpuInactive => ValueStatus.Unsupported,
+            AdlxPreviousReadPending => ValueStatus.Timeout,
             _ => ValueStatus.Error,
         },
     };
@@ -125,6 +132,7 @@ internal static class SensorMapping
                 AdlxNotSupported => "not supported by this GPU",
                 AdlxNotFound => "not found",
                 AdlxGpuInactive => "the GPU is inactive",
+                AdlxPreviousReadPending => "the previous AMD read has not finished yet",
                 _ => null,
             },
         };
@@ -134,6 +142,12 @@ internal static class SensorMapping
         {
             // This app's own codes (IgclResult.NoneListed and the like) are not Intel's: no "result 0xfffffffe" for them.
             return $"IGCL: {name}";
+        }
+
+        if (api == VendorApi.Adlx && code == AdlxPreviousReadPending && name is not null)
+        {
+            // This app's own code, not AMD's: no "result -2" for it.
+            return $"ADLX: {name}";
         }
 
         var shown = api == VendorApi.Igcl ? "0x" + code.ToString("x8", CultureInfo.InvariantCulture) : code.ToString(CultureInfo.InvariantCulture);

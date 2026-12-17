@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using PcMieru.Update.Feed;
 using PcMieru.Update.Launch;
 using PcMieru.Update.Transaction;
@@ -25,23 +24,18 @@ internal static class ChildModes
     private static extern bool GetHandleInformation(nint handle, out uint flags);
 
     [DllImport("kernel32.dll")]
-    private static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, int processId);
-
-    [DllImport("kernel32.dll")]
-    private static extern nint GetCurrentProcess();
-
-    [DllImport("kernel32.dll")]
     private static extern nint GetStdHandle(int which);
 
     [DllImport("kernel32.dll")]
-    private static extern bool DuplicateHandle(SafeProcessHandle source, nint handle, nint target, out SafeFileHandle duplicate, uint access, bool inheritHandle, uint options);
+    private static extern uint GetFileType(nint handle);
 
-    [DllImport("kernelbase.dll")]
-    private static extern bool CompareObjectHandles(nint first, SafeFileHandle second);
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryObject(nint handle, int informationClass, nint buffer, uint length, out uint returned);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryEvent(nint handle, int informationClass, nint buffer, uint length, out uint returned);
 
     private const uint HandleFlagInherit = 1;
-    private const uint ProcessDuplicateHandle = 0x40;
-    private const uint DuplicateSameAccess = 2;
 
     public static int Verify(string[] args)
     {
@@ -52,10 +46,10 @@ internal static class ChildModes
         Report(report, "pid " + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
         if (args.Length > 6)
         {
-            var parentId = int.Parse(args[6], CultureInfo.InvariantCulture);
-            var gate = nint.Parse(args[2], CultureInfo.InvariantCulture);
-            var pipe = nint.Parse(args[3], CultureInfo.InvariantCulture);
-            Report(report, "inherited " + string.Join(',', InheritedHandles(parentId, gate, pipe)));
+            // The 7th argument (the parent's pid) only says "report the inheritance"; the report no longer depends on the parent still holding anything.
+            var inherited = InheritedHandles();
+            Report(report, "inherited " + string.Join(',', inherited.Select(h => h.Value.ToString(CultureInfo.InvariantCulture))));
+            Report(report, "inheritedkinds " + string.Join('|', inherited.Select(h => FormattableString.Invariant($"{h.Value}:{h.Kind}"))));
         }
 
         using var entry = VerifyAdmission.Admit([.. args.Take(4)], exe, out var code);
@@ -176,39 +170,115 @@ internal static class ChildModes
         }
     }
 
-    /// <summary>Inherited handles keep their numeric value and refer to the same kernel object. The CLR can also open inheritable handles before Main.</summary>
-    private static IEnumerable<ulong> InheritedHandles(int parentId, nint gate, nint pipe)
+    /// <summary>
+    /// EVERY inheritable handle of this process except the three standard ones, by value (sorted), with a word for what each is ("file", "char", "pipe" by GetFileType; "other" for an event, a mutex, a process...).
+    /// The gate and the pipe are reported like any other: a test says which two it expects. It does NOT ask the parent whether it still has a handle of that value: the parent closes its launch copies right after
+    /// CreateProcess, so a handle the product leaked and the parent has already closed (or that cannot be duplicated back) would otherwise go unseen.
+    /// </summary>
+    private static IReadOnlyList<(ulong Value, string Kind)> InheritedHandles()
     {
-        using var parent = OpenProcess(ProcessDuplicateHandle, false, parentId);
-        if (parent.IsInvalid)
-        {
-            throw new InvalidOperationException("Could not open the test parent process.");
-        }
-
         var standard = new HashSet<nint> { GetStdHandle(-10), GetStdHandle(-11), GetStdHandle(-12) };
+        var found = new List<(ulong, string)>();
         for (var value = 4L; value < 0x40000; value += 4)
         {
             var handle = (nint)value;
-            if (!GetHandleInformation(handle, out var flags) || (flags & HandleFlagInherit) == 0)
+            if (!GetHandleInformation(handle, out var flags) || (flags & HandleFlagInherit) == 0 || standard.Contains(handle))
             {
                 continue;
             }
 
-            // The parent closes its launch copies right after CreateProcess. VerifyAdmission checks the two received objects below.
-            if (handle == gate || handle == pipe)
+            found.Add(((ulong)value, KindOf(handle)));
+        }
+
+        return found;
+    }
+
+    private static string KindOf(nint handle) => GetFileType(handle) switch
+    {
+        1 => "file",
+        2 => "char",
+        3 => "pipe",
+        _ => "other-" + DescribeOther(handle),
+    };
+
+    /// <summary>
+    /// What is known of a handle that is neither a file, a pipe nor a console: its kernel type, its name ("unnamed" when it has none; a name is what a parent's object would show) and, for an Event, whether it is a
+    /// notification or a synchronization event, in the form "Event(unnamed,notification)". A part that cannot be asked is "?". A test pins this whole string, so an event that gets a name, or changes its kind, is seen.
+    /// </summary>
+    private static string DescribeOther(nint handle)
+    {
+        var type = TypeNameOf(handle);
+        var name = NameOf(handle);
+        return type == "Event" ? FormattableString.Invariant($"{type}({name},{EventKindOf(handle)})") : FormattableString.Invariant($"{type}({name})");
+    }
+
+    /// <summary>The object name by NtQueryObject(ObjectNameInformation): "unnamed" for an object without one, "?" when it cannot be asked.</summary>
+    private static string NameOf(nint handle)
+    {
+        const int objectNameInformation = 1;
+        var buffer = Marshal.AllocHGlobal(2048);
+        try
+        {
+            if (NtQueryObject(handle, objectNameInformation, buffer, 2048, out _) != 0)
             {
-                yield return (ulong)value;
+                return "?";
             }
-            else if (!standard.Contains(handle) && DuplicateHandle(parent, handle, GetCurrentProcess(), out var copy, 0, false, DuplicateSameAccess))
+
+            var length = Marshal.ReadInt16(buffer);
+            var characters = Marshal.ReadIntPtr(buffer, nint.Size);
+            return length == 0 ? "unnamed" : Marshal.PtrToStringUni(characters, length / 2).Replace('|', ';');
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>"notification" (manual reset) or "synchronization" (auto reset) by NtQueryEvent(EventBasicInformation: EventType, EventState); "?" when it cannot be asked. The state (signaled or not) is not reported: it changes.</summary>
+    private static string EventKindOf(nint handle)
+    {
+        const int eventBasicInformation = 0;
+        var buffer = Marshal.AllocHGlobal(16);
+        try
+        {
+            if (NtQueryEvent(handle, eventBasicInformation, buffer, 8, out _) != 0)
             {
-                using (copy)
-                {
-                    if (CompareObjectHandles(handle, copy))
-                    {
-                        yield return (ulong)value;
-                    }
-                }
+                return "?";
             }
+
+            return Marshal.ReadInt32(buffer) switch
+            {
+                0 => "notification",
+                1 => "synchronization",
+                _ => "?",
+            };
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>The kernel object type of a handle ("Event", "Mutant", "Process", ...), by NtQueryObject(ObjectTypeInformation); "unknown" when it cannot be asked.</summary>
+    private static string TypeNameOf(nint handle)
+    {
+        const int objectTypeInformation = 2;
+        var buffer = Marshal.AllocHGlobal(1024);
+        try
+        {
+            if (NtQueryObject(handle, objectTypeInformation, buffer, 1024, out _) != 0)
+            {
+                return "unknown";
+            }
+
+            // The buffer starts with a UNICODE_STRING (length, maximum length, then the pointer to the characters).
+            var length = Marshal.ReadInt16(buffer);
+            var characters = Marshal.ReadIntPtr(buffer, nint.Size);
+            return length == 0 ? "unknown" : Marshal.PtrToStringUni(characters, length / 2);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
         }
     }
 }
