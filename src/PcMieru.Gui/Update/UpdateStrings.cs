@@ -97,7 +97,7 @@ internal static class UpdateStrings
         new("gui.update.laststage.full", "全体。差分を使わなかった理由: {reason}", "full package. The changes-only update was not used: {reason}"),
         new("gui.update.laststage.reason.none", "この版では使える差分が見つからなかった", "no usable changes-only update was found for this version"),
         new("gui.update.laststage.reason.notapplicable", "入っているファイルが前の版と違う", "the installed files differ from the previous version"),
-        new("gui.update.laststage.reason.broken", "差分のファイルが壊れていた", "the changes-only file was damaged"),
+        new("gui.update.laststage.reason.broken", "差分のファイルが壊れていた", "the changes-only update was damaged"),
         new("gui.update.laststage.reason.transient", "差分の準備中にファイルや回線が使えなかった", "a file or the connection could not be used while preparing the changes-only update"),
         new("gui.update.laststage.reason.internal", "差分の準備で内部の問題が起きた（記録しました）", "an internal problem occurred while preparing the changes-only update (it was logged)"),
         new("gui.update.laststage.reason.nospace", "差分の準備に必要な空きが足りなかった", "there was not enough free space to prepare the changes-only update"),
@@ -677,7 +677,7 @@ internal static class UpdateText
     /// <summary>"MB" as Explorer counts it: 1,048,576 bytes, one decimal, a point (never the machine's separator).</summary>
     public static string Megabytes(long bytes) => (Math.Max(0, bytes) / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
 
-    /// <summary>The size in the delta sentences: as <see cref="Megabytes"/>, but a size that is something yet would round to 0.0 says "&lt;0.1" (a small delta must not read as nothing).</summary>
+    /// <summary>The size in the delta sentences: as <see cref="Megabytes"/>, but any size above 0 and under 0.1 MB (under 104,858 bytes; the upper part of that range, from 52,429, would otherwise round up to "0.1") says "&lt;0.1", so a small delta neither reads as nothing nor as exactly 0.1.</summary>
     internal static string DeltaSize(long bytes) => bytes > 0 && bytes < 104858 ? "<0.1" : Megabytes(bytes);
 
     /// <summary>The share done as a whole number between 0 and 100 (the size is always known once the first report came; 0 before).</summary>

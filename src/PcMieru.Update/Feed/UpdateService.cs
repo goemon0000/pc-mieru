@@ -560,11 +560,12 @@ public sealed partial class UpdateService : IUpdateService
                     state.LastDeltaSkip = skip;
                     state.LastDeltaSkipDetail = skipDetail;
                 }
-                else if (state.LastStageSource is not null || state.LastDeltaSkip is not null || state.LastStageDeltaBytes is not null)
+                else if (state.LastStageSource is not null || state.LastDeltaSkip is not null || state.LastDeltaSkipDetail is not null || state.LastStageDeltaBytes is not null)
                 {
                     // The delta is off: a record left by an earlier stage with it on does not describe this one (a state that never had the delta on is not touched, byte for byte).
                     state.LastStageSource = null;
                     state.LastDeltaSkip = null;
+                    state.LastDeltaSkipDetail = null;
                     state.LastStageDeltaBytes = null;
                 }
 

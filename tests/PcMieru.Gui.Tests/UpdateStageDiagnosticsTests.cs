@@ -15,7 +15,7 @@ public sealed class UpdateStageDiagnosticsTests
     {
         ["None"] = ("この版では使える差分が見つからなかった", "no usable changes-only update was found for this version"),
         ["NotApplicable"] = ("入っているファイルが前の版と違う", "the installed files differ from the previous version"),
-        ["Broken"] = ("差分のファイルが壊れていた", "the changes-only file was damaged"),
+        ["Broken"] = ("差分のファイルが壊れていた", "the changes-only update was damaged"),
         ["Transient"] = ("差分の準備中にファイルや回線が使えなかった", "a file or the connection could not be used while preparing the changes-only update"),
         ["Internal"] = ("差分の準備で内部の問題が起きた（記録しました）", "an internal problem occurred while preparing the changes-only update (it was logged)"),
         ["NoSpace"] = ("差分の準備に必要な空きが足りなかった", "there was not enough free space to prepare the changes-only update"),

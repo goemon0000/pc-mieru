@@ -302,20 +302,41 @@ public sealed class StageDeltaStateTests : IDisposable
         var before = r.State();
         before.LastStageSource = "delta";
         before.LastStageDeltaBytes = 4096;
-        before.LastDeltaSkip = "Transient";
+        before.LastDeltaSkip = "Internal";
+        before.LastDeltaSkipDetail = "x";
         Assert.True(r.Feed.Store.TryWrite(before));
 
         var result = await r.Stage(check);
 
         Assert.Equal(UpdateStageKind.Staged, result.Kind);
         var state = r.State();
+        Assert.Null(state.LastDeltaSkipDetail);
         Assert.Null(state.LastStageSource);
         Assert.Null(state.LastStageDeltaBytes);
         Assert.Null(state.LastDeltaSkip);
         var text = File.ReadAllText(r.Feed.Store.StatePath);
         Assert.DoesNotContain("LastStageSource", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("LastDeltaSkip", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("LastDeltaSkip", text, StringComparison.Ordinal); // also covers LastDeltaSkipDetail (same prefix)
+        Assert.DoesNotContain("LastDeltaSkipDetail", text, StringComparison.Ordinal);
         Assert.DoesNotContain("LastStageDeltaBytes", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_the_switch_off_a_detail_left_alone_is_cleared_too()
+    {
+        // The condition must look at the detail on its own (the other three being null), not only ride along with the reason.
+        using var r = new DeltaRig();
+        r.Feed.DeltaEnabled = false;
+        var check = await r.Found();
+        var before = r.State();
+        before.LastDeltaSkipDetail = "x";
+        Assert.True(r.Feed.Store.TryWrite(before));
+
+        var result = await r.Stage(check);
+
+        Assert.Equal(UpdateStageKind.Staged, result.Kind);
+        Assert.Null(r.State().LastDeltaSkipDetail);
+        Assert.DoesNotContain("LastDeltaSkipDetail", File.ReadAllText(r.Feed.Store.StatePath), StringComparison.Ordinal);
     }
 
     [Fact]
