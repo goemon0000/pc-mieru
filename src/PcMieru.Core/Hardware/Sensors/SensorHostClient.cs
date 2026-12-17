@@ -286,7 +286,7 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
             if (_nowMs() - _detailAt > (long)_options.StaleAfter.TotalMilliseconds)
             {
                 // No detail for a while although frames come (the host stopped taking it): the old numbers are not shown as current.
-                return new GpuDetailView(null, ValueStatus.Timeout, "the GPU detail has not been updated for " + _options.StaleAfter.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " s", origin);
+                return new GpuDetailView(null, ValueStatus.Timeout, "the GPU detail has not been updated for " + DurationText.Seconds(_options.StaleAfter) + " s", origin);
             }
 
             return new GpuDetailView(detail, ValueStatus.Ok, string.Empty, origin);
@@ -504,7 +504,7 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
                 var reference = _lastFrameAt >= 0 ? _lastFrameAt : _startedAt;
                 if (now - reference > (long)_options.StaleAfter.TotalMilliseconds)
                 {
-                    FailLocked(now, $"SensorHost gave no reading for {_options.StaleAfter.TotalSeconds:0.#} s and was restarted");
+                    FailLocked(now, $"SensorHost gave no reading for {DurationText.Seconds(_options.StaleAfter)} s and was restarted");
                 }
             }
         }
@@ -571,7 +571,7 @@ public sealed partial class SensorHostClient : ISensorClient, IFramedSensorClien
     private Value<IReadOnlyList<GpuSensorReading>> NotRunning(long now)
     {
         var wait = Math.Max(0, _nextStartAt - now);
-        var retry = wait > 0 ? $"; trying again in {Math.Ceiling(wait / 1000.0):0} s" : string.Empty;
+        var retry = wait > 0 ? $"; trying again in {DurationText.WholeSecondsUp(wait / 1000.0)} s" : string.Empty;
         return Value.Failed<IReadOnlyList<GpuSensorReading>>(Src, _problem + retry);
     }
 

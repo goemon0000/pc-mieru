@@ -202,11 +202,11 @@ public class SensorHostClientTests : IDisposable
         }
     }
 
-    private SensorHostClient NewClient(TimeSpan? firstReadingWait = null, TimeSpan? idleStopAfter = null)
+    private SensorHostClient NewClient(TimeSpan? firstReadingWait = null, TimeSpan? idleStopAfter = null, TimeSpan? staleAfter = null)
     {
         var options = new SensorHostOptions
         {
-            StaleAfter = TimeSpan.FromSeconds(6),
+            StaleAfter = staleAfter ?? TimeSpan.FromSeconds(6),
             FirstReadingWait = firstReadingWait ?? TimeSpan.FromSeconds(10),
             BackoffStart = TimeSpan.FromSeconds(1),
             BackoffMax = TimeSpan.FromSeconds(30),
@@ -294,6 +294,31 @@ public class SensorHostClientTests : IDisposable
         Assert.False(value.IsOk);
         Assert.Equal(ValueStatus.Timeout, value.Status);
         Assert.Contains("stopped answering", value.Detail);
+    }
+
+    [Fact]
+    public async Task TheWatchdogWritesItsWaitInSecondsTheSameUnderEveryRegion()
+    {
+        // 12-17 audit (3): "{1.5:0.#}" used the region of the PC, so a de-DE machine wrote "1,5 s" into a failure that goes to reports and logs.
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+            var client = NewClient(staleAfter: TimeSpan.FromSeconds(1.5));
+            await FirstFrame(client);
+
+            Advance(2);
+            client.Tick();
+            Assert.False(client.IsRunning);
+
+            var value = await client.ReadGpuAsync();
+            Assert.Equal(ValueStatus.Error, value.Status);
+            Assert.Contains("gave no reading for 1.5 s and was restarted", value.Detail);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
     }
 
     [Fact]

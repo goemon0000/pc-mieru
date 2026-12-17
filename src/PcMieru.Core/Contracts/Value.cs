@@ -110,7 +110,10 @@ internal sealed class ValueJsonConverter<T> : JsonConverter<Value<T>>
         }
 
         var status = value.Status == ValueStatus.Ok && value.Data is null ? ValueStatus.Error : value.Status;
-        writer.WriteString("status", StatusNames[(int)status]);
+
+        // A status outside the enum (a cast from a bad number) is written as an error, the way Strings.Status reads it; it must not throw.
+        var index = (int)status;
+        writer.WriteString("status", (uint)index < (uint)StatusNames.Length ? StatusNames[index] : StatusNames[(int)ValueStatus.Error]);
         writer.WriteString("source", value.Source ?? "");
         if (value.Detail is not null)
         {
@@ -143,9 +146,14 @@ internal sealed class ValueJsonConverter<T> : JsonConverter<Value<T>>
                     hasValue = data is not null;
                     break;
                 case "status":
+                    if (reader.TokenType != JsonTokenType.String)
+                    {
+                        throw new JsonException("The status of a value must be a string.");
+                    }
+
                     var text = reader.GetString();
-                    var index = Array.IndexOf(StatusNames, text);
-                    status = index >= 0 ? (ValueStatus)index : throw new JsonException($"Unknown status '{text}'.");
+                    var found = Array.IndexOf(StatusNames, text);
+                    status = found >= 0 ? (ValueStatus)found : throw new JsonException($"Unknown status '{text}'.");
                     break;
                 case "source":
                     source = reader.GetString() ?? "";

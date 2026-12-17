@@ -160,7 +160,9 @@ internal sealed partial class HardwareDetailFields
         Fields[key] = field;
     }
 
-    internal static string StatusName(ValueStatus status) => JsonNamingPolicy.CamelCase.ConvertName(status.ToString());
+    // A status outside the enum (a cast from a bad number) is "error", the same as Value<T> on the wire and Strings.Status; ToString() would give "7".
+    internal static string StatusName(ValueStatus status) =>
+        Enum.IsDefined(status) ? JsonNamingPolicy.CamelCase.ConvertName(status.ToString()) : JsonNamingPolicy.CamelCase.ConvertName(nameof(ValueStatus.Error));
 
     // Only fixed identifiers leave this boundary. Native messages and counter/registry paths are not output.
     private static string SourceName(string key, string source)

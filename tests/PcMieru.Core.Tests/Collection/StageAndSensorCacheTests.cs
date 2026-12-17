@@ -99,6 +99,50 @@ public sealed class GuardedStageTests
         Assert.Equal(ValueStatus.Error, status);
     }
 
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("fr-FR")]
+    [InlineData("ru-RU")]
+    public void The_timeout_text_writes_a_fractional_wait_the_same_under_every_region(string region)
+    {
+        // 12-17 audit (3): the wait was formatted with the region of the PC ("1,5 s" on de-DE); the text goes into reports and logs.
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(region);
+            var stage = new GuardedStage<string>(wait: static (_, _) => false);
+            Assert.True(stage.Start(static () => "x"));
+            Assert.False(stage.TryJoin(TimeSpan.FromSeconds(1.5), out _, out var failure, out var status));
+            Assert.Equal(ValueStatus.Timeout, status);
+            Assert.Equal("did not answer within 1.5 s", failure);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("fr-FR")]
+    public void Duration_text_is_invariant_for_a_wait_and_for_a_countdown(string region)
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(region);
+            Assert.Equal("1.5", DurationText.Seconds(TimeSpan.FromSeconds(1.5)));
+            Assert.Equal("3", DurationText.Seconds(TimeSpan.FromSeconds(3)));
+            Assert.Equal("0.3", DurationText.Seconds(TimeSpan.FromMilliseconds(300)));
+            Assert.Equal("2", DurationText.WholeSecondsUp(1.2));
+            Assert.Equal("0", DurationText.WholeSecondsUp(0));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+    }
+
     [Fact]
     public async Task A_stuck_call_times_out_and_blocks_a_second_call_until_it_finishes()
     {

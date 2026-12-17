@@ -258,7 +258,7 @@ public sealed class AggregateSnapshotSource : ISnapshotSource, IBeatAware
         var now = _nowMs();
         if (_pdhFailedAtMs is { } failedAt && now - failedAt < PdhRetryAfterMs)
         {
-            throw new InvalidOperationException($"PDH could not be opened; trying again in {Math.Ceiling((PdhRetryAfterMs - (now - failedAt)) / 1000.0):0} s");
+            throw new InvalidOperationException($"PDH could not be opened; trying again in {DurationText.WholeSecondsUp((PdhRetryAfterMs - (now - failedAt)) / 1000.0)} s");
         }
 
         _pdh?.Dispose();

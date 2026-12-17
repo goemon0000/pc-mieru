@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PcMieru.Core.Collection;
 using PcMieru.Core.Tests.Collection;
 using PcMieru.Wire;
@@ -145,6 +146,9 @@ internal sealed class FakeMeterChannels : INetMeterChannelFactory
     }
 }
 
+// The meter reads Strings.Current (the UI language of the PC) when it writes a detail, and this class pins that language for the length of each test.
+// Strings.Current is one static for the whole process, so these tests run alone: nothing else may read it while it is En (audit 12-17, finding 1).
+[Collection(NetMeterControlStringsCollection.Name)]
 public sealed class NetMeterControlTests : IDisposable
 {
     private const string Sid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
@@ -159,8 +163,11 @@ public sealed class NetMeterControlTests : IDisposable
     private bool _exeExists = true;
     private NetMeterIdentity _identity = new(MyPid, MyCreated, Sid);
 
+    private readonly Language _languageBefore = Strings.Current;
+
     public NetMeterControlTests()
     {
+        Strings.Current = Language.En;
         _control = new NetMeterControl(
             _launcher,
             _channels,
@@ -183,7 +190,11 @@ public sealed class NetMeterControlTests : IDisposable
         };
     }
 
-    public void Dispose() => _control.Dispose();
+    public void Dispose()
+    {
+        _control.Dispose();
+        Strings.Current = _languageBefore;
+    }
 
     private INetMeterReader Reader => _control;
 
@@ -209,18 +220,20 @@ public sealed class NetMeterControlTests : IDisposable
 
     private static void WaitFor(Func<bool> condition, string what)
     {
-        var deadline = DateTime.UtcNow + Pulse.SafetyNet;
+        var started = Stopwatch.GetTimestamp();
         while (!condition())
         {
-            Assert.True(DateTime.UtcNow < deadline, "timed out waiting for: " + what);
+            Assert.True(Stopwatch.GetElapsedTime(started) < Pulse.SafetyNet, "timed out waiting for: " + what);
             Thread.Sleep(5);
         }
     }
 
-    private static string Plain(string key) => Strings.Get(key);
+    // The expected text is written in English on purpose, not in whatever Strings.Current is: the class pins Current to En above, so a wrong
+    // key (or a language that slipped) gives a different text and the test goes red instead of comparing the code with itself.
+    private static string Plain(string key) => Strings.Get(key, Language.En);
 
     private static string Plain(string key, int code) =>
-        Strings.Format(key, new Dictionary<string, string> { ["code"] = code.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        Strings.Format(key, new Dictionary<string, string> { ["code"] = code.ToString(System.Globalization.CultureInfo.InvariantCulture) }, Language.En);
 
     // ---- starting ----
 
@@ -897,4 +910,10 @@ public sealed class NetMeterControlTests : IDisposable
         Assert.False(await read.WaitAsync(Pulse.SafetyNet));
         Assert.Equal(NetMeterStatus.Off, _control.State.Status);
     }
+}
+
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class NetMeterControlStringsCollection
+{
+    public const string Name = "NetMeter control (pins Strings.Current)";
 }
