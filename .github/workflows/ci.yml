@@ -19,6 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Repository hygiene (a few seconds, before anything is built): no absolute user-profile path in a tracked text file and no stray file in the repository root.
+      # A stray root file once shipped a GUI smoke output with this PC's paths. The step prints how many files it looked at and fails when that is 0.
+      - name: Repository hygiene
+        shell: pwsh
+        run: ./tools/check-repo-hygiene.ps1
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x

@@ -1,0 +1,123 @@
+<#
+.SYNOPSIS
+  Repository hygiene check. Fails (exit 1) on two things in the tracked files (git ls-files):
+    (a) an absolute user-profile path (drive C, the Users folder, either slash, any case) in a text file that is not in tools/hygiene-userpath-allow.txt;
+    (b) a file tracked directly in the repository root that is not in tools/hygiene-root-allow.txt.
+  It also fails when it looks at nothing (no tracked files, or no text files), and when an allow-list names a file that no longer needs it.
+
+  Why: a GUI smoke run once left its output (a 60 KB JSON with this PC's paths) in the root under the name of the next argument, and it was committed.
+
+  Output never shows the matched text: only the file name and line number.
+  Runs on Windows PowerShell 5.1 and PowerShell 7. ASCII only on purpose (no BOM needed).
+
+.PARAMETER Root
+  The repository to check. Default: the repository this script is in.
+#>
+[CmdletBinding()]
+param([string]$Root)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2
+
+# git prints UTF-8; PowerShell 5.1 would decode it with the console code page (file names with non-ASCII letters would stop matching the allow-lists).
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+
+$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Root) { $Root = Split-Path -Parent $toolsDir }
+$Root = (Resolve-Path -LiteralPath $Root).Path
+
+$script:problems = New-Object System.Collections.Generic.List[string]
+function Add-Problem([string]$text) { $script:problems.Add($text) }
+
+function Invoke-Git([string[]]$GitArgs) {
+    # Returns the lines of stdout. A git failure is a failure of the check (never a silent "nothing found").
+    $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 turns any stderr line of a native command into an error under 'Stop'
+    $out = & git -C $Root -c core.quotepath=off @GitArgs 2>&1
+    $code = $LASTEXITCODE
+    $lines = @($out | ForEach-Object { "$_" })
+    return [pscustomobject]@{ Code = $code; Lines = $lines }
+}
+
+function Read-AllowList([string]$file, [string]$what) {
+    # name | reason. Returns a hashtable name -> reason. A missing file, a missing reason or a duplicate is a problem.
+    $map = @{}
+    $path = Join-Path $toolsDir $file
+    if (-not (Test-Path -LiteralPath $path)) { Add-Problem "$what allow-list is missing: tools/$file"; return $map }
+    $n = 0
+    foreach ($raw in [System.IO.File]::ReadAllLines($path)) {
+        $n++
+        $line = $raw.Trim()
+        if ($line -eq '' -or $line.StartsWith('#')) { continue }
+        $bar = $line.IndexOf('|')
+        if ($bar -lt 1) { Add-Problem "tools/${file}:$n has no 'name | reason' form"; continue }
+        $name = $line.Substring(0, $bar).Trim()
+        $reason = $line.Substring($bar + 1).Trim()
+        if ($reason -eq '') { Add-Problem "tools/${file}:$n lists '$name' without a reason"; continue }
+        if ($map.ContainsKey($name)) { Add-Problem "tools/${file}:$n lists '$name' twice"; continue }
+        $map[$name] = $reason
+    }
+    return $map
+}
+
+# ---- what is tracked
+$ls = Invoke-Git @('ls-files')
+if ($ls.Code -ne 0) { Write-Host ("git ls-files failed (exit {0}): {1}" -f $ls.Code, ($ls.Lines -join ' ')); exit 1 }
+$tracked = @($ls.Lines | Where-Object { $_ -ne '' })
+$trackedCount = $tracked.Count
+
+# ---- (b) root files
+$rootAllow = Read-AllowList 'hygiene-root-allow.txt' 'root-file'
+$rootFiles = @($tracked | Where-Object { $_.IndexOf('/') -lt 0 })
+foreach ($f in $rootFiles) {
+    if (-not $rootAllow.ContainsKey($f)) {
+        Add-Problem "root file not allowed: $f   (move it under a folder, delete it, or add it to tools/hygiene-root-allow.txt with a reason)"
+    }
+}
+foreach ($name in @($rootAllow.Keys)) {
+    if ($trackedCount -gt 0 -and $rootFiles -cnotcontains $name) { Add-Problem "tools/hygiene-root-allow.txt lists '$name' but it is not a tracked root file (stale entry)" }
+}
+
+# ---- (a) absolute user-profile paths in text files
+# git grep -I skips binary files. -l '^' lists every text file that has at least one line: that is what the check looks at.
+$textList = Invoke-Git @('grep', '-I', '-l', '-e', '^')
+if ($textList.Code -gt 1) { Write-Host ("git grep failed (exit {0}): {1}" -f $textList.Code, ($textList.Lines -join ' ')); exit 1 }
+$textFiles = @($textList.Lines | Where-Object { $_ -ne '' })
+$textCount = $textFiles.Count
+
+# C:, then one or more slashes of either kind (a doubled backslash in source text counts), Users, slash(es), then anything but a placeholder opener.
+$pattern = 'C:[\\/]+Users[\\/]+([^<&]|$)'
+$hits = Invoke-Git @('grep', '-I', '-i', '-n', '-o', '-E', '-e', $pattern)
+if ($hits.Code -gt 1) { Write-Host ("git grep failed (exit {0}): {1}" -f $hits.Code, ($hits.Lines -join ' ')); exit 1 }
+
+$pathAllow = Read-AllowList 'hygiene-userpath-allow.txt' 'user-path'
+$hitFiles = @{}
+$reported = 0
+foreach ($h in $hits.Lines) {
+    if ($h -eq '') { continue }
+    $m = [regex]::Match($h, '^(?<file>.+?):(?<line>\d+):')
+    if (-not $m.Success) { Add-Problem 'could not read a git grep line (format changed?)'; continue }
+    $file = $m.Groups['file'].Value
+    $hitFiles[$file] = $true
+    if (-not $pathAllow.ContainsKey($file)) {
+        Add-Problem ("absolute user-profile path: {0}:{1}   (write <USER> instead, or add the file to tools/hygiene-userpath-allow.txt with a reason)" -f $file, $m.Groups['line'].Value)
+        $reported++
+    }
+}
+foreach ($name in @($pathAllow.Keys)) {
+    if ($textCount -gt 0 -and -not $hitFiles.ContainsKey($name)) { Add-Problem "tools/hygiene-userpath-allow.txt lists '$name' but it has no such path now (stale entry)" }
+}
+
+# ---- the check must see its targets
+Write-Host ("hygiene: tracked files {0}, text files scanned {1}, root files {2}, files with a user-profile path {3} (allowed {4})" -f `
+    $trackedCount, $textCount, $rootFiles.Count, $hitFiles.Count, ($hitFiles.Count - $reported))
+if ($trackedCount -eq 0) { Add-Problem 'no tracked files: the check looked at nothing' }
+if ($textCount -eq 0) { Add-Problem 'no text files scanned: the check looked at nothing' }
+if ($rootFiles.Count -eq 0 -and $trackedCount -gt 0) { Add-Problem 'no root files seen although files are tracked: the root check looked at nothing' }
+
+if ($script:problems.Count -gt 0) {
+    foreach ($p in $script:problems) { Write-Host "FAIL: $p" }
+    Write-Host ("hygiene: FAILED ({0} problem(s))" -f $script:problems.Count)
+    exit 1
+}
+Write-Host 'hygiene: OK'
+exit 0
