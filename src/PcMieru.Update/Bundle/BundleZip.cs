@@ -69,14 +69,33 @@ public static class BundleZip
 
             // The destination is opened before the source is read, so that an error of the destination is raised as itself, not as a read error.
             using var destination = create(entry.Name);
+            Stream source;
             try
             {
-                using var source = entry.Open();
+                source = entry.Open();
+            }
+            catch (Exception ex) when (IsSourceReadError(ex))
+            {
+                return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}");
+            }
+
+            using (source)
+            {
                 var chunk = new byte[80 * 1024];
                 while (true)
                 {
-                    var want = (int)Math.Min(chunk.Length, expected.Bytes - written + 1);
-                    var read = source.Read(chunk, 0, want);
+                    // Only the READ of the zip is inside the try: a write error of the destination is the caller's (see above), so it is not told apart from a read error here.
+                    int read;
+                    try
+                    {
+                        var want = (int)Math.Min(chunk.Length, expected.Bytes - written + 1);
+                        read = source.Read(chunk, 0, want);
+                    }
+                    catch (Exception ex) when (IsSourceReadError(ex))
+                    {
+                        return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}");
+                    }
+
                     if (read <= 0)
                     {
                         break;
@@ -91,10 +110,6 @@ public static class BundleZip
                     hash.AppendData(chunk, 0, read);
                     destination.Write(chunk, 0, read);
                 }
-            }
-            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ObjectDisposedException)
-            {
-                return BundleResult.Refuse(BundleFault.ReadFailed, $"'{entry.Name}' could not be read: {ex.Message}");
             }
 
             if (written != expected.Bytes)
@@ -242,6 +257,11 @@ public static class BundleZip
 
             return null;
         }
+        catch (InvalidDataException ex) when (ex.InnerException is { } inner && ZipDirectory.FaultOf(inner) == BundleFault.ReadFailed)
+        {
+            // The zip library reports a read that failed inside the central directory as "corrupt" with the I/O error as its cause: the cause says what it was.
+            return BundleResult.Refuse(BundleFault.ReadFailed, "the zip could not be read: " + inner.Message);
+        }
         catch (InvalidDataException ex)
         {
             return BundleResult.Refuse(BundleFault.NotZip, "the zip could not be read: " + ex.Message);
@@ -251,6 +271,10 @@ public static class BundleZip
             return BundleResult.Refuse(BundleFault.ReadFailed, "the zip could not be read: " + ex.Message);
         }
     }
+
+    /// <summary>What reading the zip (not writing the destination) can throw: the same set as <see cref="BundleChecker"/> maps to <see cref="BundleFault.ReadFailed"/>, and the same as <see cref="CrossCheck"/> does for the I/O ones.</summary>
+    private static bool IsSourceReadError(Exception ex) =>
+        ex is IOException or InvalidDataException or NotSupportedException or ObjectDisposedException or UnauthorizedAccessException;
 
     /// <summary>The bytes of one entry as they are in the zip: a window of the compressed bytes, inflated unless the entry is stored.</summary>
     private static Stream OpenData(Stream zip, ushort method, long start, uint compressedBytes)

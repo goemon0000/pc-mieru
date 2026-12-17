@@ -126,6 +126,9 @@ public sealed class UpdateServiceOptions
     /// <summary>What says how much room the volume has. Null: the real one.</summary>
     public IDiskSpace? DiskSpace { get; init; }
 
+    /// <summary>Test seam: wraps the stream of the downloaded zip that the stage reads (a read that fails part-way). Null in the product.</summary>
+    internal Func<Stream, Stream>? ZipStreamWrapper { get; init; }
+
     /// <summary>
     /// How long a MANUAL check waits for check.lock when another check holds it (the one that Off just cancelled has not let go yet, or another window is just
     /// finishing). A scheduled tick never waits: it gives way at once. Zero: do not wait.
@@ -434,7 +437,8 @@ public sealed partial class UpdateService : IUpdateService
                 transport,
                 _options.SignatureInspector ?? new WindowsSignatureInspector(),
                 Limits.Default,
-                _options.DiskSpace ?? SystemDiskSpace.Instance);
+                _options.DiskSpace ?? SystemDiskSpace.Instance,
+                _options.ZipStreamWrapper);
 
             StageRun run;
             try
