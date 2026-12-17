@@ -61,4 +61,15 @@ public sealed class InversionRound2Tests
     {
         Assert.Equal(expected, ProcessesPage.IsRaiseToConfirm(current, target));
     }
+
+    [Theory]
+    // saved choice, per-core values available, expected shown state of the box
+    [InlineData(true, false, false)] // the INV-08 case: saved on, values empty -> shown unchecked
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    public void PerCore_box_is_shown_checked_only_with_a_saved_choice_and_values(bool saved, bool available, bool expected)
+    {
+        Assert.Equal(expected, PerformancePage.ShownPerCoreChecked(saved, available));
+    }
 }
