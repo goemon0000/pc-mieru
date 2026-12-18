@@ -84,6 +84,14 @@ internal sealed class MainForm : Form
                 Activate(_nav.SelectedIndex);
             }
         };
+        _nav.MouseMove += (_, e) => OnNavHover(_nav.IndexFromPoint(e.Location));
+        _nav.MouseLeave += (_, _) => OnNavHover(-1);
+        Disposed += (_, _) =>
+        {
+            StopWarmUp();
+            _warmDwell?.Dispose();
+            _warmPump?.Dispose();
+        };
         _context.LanguageChanged += ApplyLanguage;
         _context.StatusMessage += message => _status.Text = message;
         _context.UpdateNoticeChanged += ShowNotice;
@@ -808,6 +816,95 @@ internal sealed class MainForm : Form
     /// <summary>Keys that mean something to the focused control itself (typing, activating a button) must not be taken as shortcuts.</summary>
     private static bool TypesText(Control? control) =>
         control is TextBoxBase or ComboBox or NumericUpDown or ButtonBase or TreeView or TabControl;
+
+    /// <summary>
+    /// The settings page is built (and its windows made, a few at a time) while the pointer rests on its entry in the list, so that the click only has to show it: made in the click it took most of a second
+    /// (about 75 windows, 2 ms or more each). Nothing is built at start-up and nothing for a pointer that only passes; the page is the same one the click would have made and stays after.
+    /// </summary>
+    private static bool WarmsOnHover(string id) => id == "settings";
+
+    private System.Windows.Forms.Timer? _warmDwell;
+    private System.Windows.Forms.Timer? _warmPump;
+    private Queue<Control>? _warmHandles;
+    private int _warmIndex = -1;
+
+    /// <summary>The pointer resting on the entry of this page, as a test makes it (the pointer itself cannot be moved there).</summary>
+    internal void RestPointerOn(string id) => OnNavHover(IndexOf(id));
+
+    private void OnNavHover(int index)
+    {
+        if (index == _warmIndex)
+        {
+            return;
+        }
+
+        _warmDwell?.Stop();
+        _warmIndex = index;
+        if (index < 0 || index >= _pages.Length || _pages[index] is not null || !WarmsOnHover(PageCatalog.All[index].Id))
+        {
+            return;
+        }
+
+        _warmDwell ??= new System.Windows.Forms.Timer { Interval = 120 };
+        _warmDwell.Tick -= OnWarmDwell;
+        _warmDwell.Tick += OnWarmDwell;
+        _warmDwell.Start();
+    }
+
+    private void OnWarmDwell(object? sender, EventArgs e)
+    {
+        _warmDwell?.Stop();
+        var index = _warmIndex;
+        if (IsDisposed || index < 0 || index >= _pages.Length || _pages[index] is not null)
+        {
+            return;
+        }
+
+        var page = _pages[index] = CreatePage(index);
+        _warmHandles = new Queue<Control>();
+        var pending = new Stack<Control>();
+        pending.Push(page);
+        while (pending.Count > 0)
+        {
+            var control = pending.Pop();
+            _warmHandles.Enqueue(control);
+            for (var i = control.Controls.Count - 1; i >= 0; i--)
+            {
+                pending.Push(control.Controls[i]);
+            }
+        }
+
+        _warmPump ??= new System.Windows.Forms.Timer { Interval = 1 };
+        _warmPump.Tick -= OnWarmPump;
+        _warmPump.Tick += OnWarmPump;
+        _warmPump.Start();
+    }
+
+    /// <summary>A slice of a few milliseconds per tick, so that the window keeps answering while the page's windows are made.</summary>
+    private void OnWarmPump(object? sender, EventArgs e)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (_warmHandles is { Count: > 0 } queue && watch.ElapsedMilliseconds < 8)
+        {
+            var control = queue.Dequeue();
+            if (!control.IsDisposed && !control.IsHandleCreated)
+            {
+                _ = control.Handle;
+            }
+        }
+
+        if (_warmHandles is not { Count: > 0 } || IsDisposed)
+        {
+            StopWarmUp();
+        }
+    }
+
+    private void StopWarmUp()
+    {
+        _warmDwell?.Stop();
+        _warmPump?.Stop();
+        _warmHandles = null;
+    }
 
     private PageBase CreatePage(int index)
     {

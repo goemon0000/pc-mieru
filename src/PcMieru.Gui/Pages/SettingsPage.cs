@@ -49,6 +49,11 @@ internal sealed partial class SettingsPage : PageBase
             Padding = new Padding(pad, pad, pad, Px(8)),
             Name = "settingsGrid",
         };
+        // Every control added and every text set below would lay the whole grid out again (about 60 cells with wrapping text): one layout, when the page is shown.
+        _batch++;
+        SuspendLayout();
+        grid.SuspendLayout();
+        grid.Layout += (_, _) => LayoutPasses++;
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         // Explicit cells: a hidden spacer would be skipped by the automatic flow and shift every control after it.
@@ -181,9 +186,53 @@ internal sealed partial class SettingsPage : PageBase
         ClientSizeChanged += (_, _) => FitWidths();
         FontChanged += (_, _) => FitWidths();
         ApplyLanguage();
+        grid.ResumeLayout(false);
+        ResumeLayout(false);
+        _batch--;
+        FitWidths();
     }
 
+    /// <summary>
+    /// Runs <paramref name="change"/> (a run of texts and states set one after the other) with the grid's layout held, then lays it out once: each text of an auto-sized label laid the whole grid out
+    /// again, which was most of the time the page took to open.
+    /// </summary>
+    private void Batched(Action change)
+    {
+        if (_grid is not { } grid)
+        {
+            change();
+            return;
+        }
+
+        _batch++;
+        grid.SuspendLayout();
+        try
+        {
+            change();
+        }
+        finally
+        {
+            _batch--;
+
+            // The last one out lays the grid out: once here, or in the fit of the widths when the change asked for it (that pass starts with a layout of its own).
+            var fit = _batch == 0 && _fitPending;
+            grid.ResumeLayout(!fit);
+            if (fit)
+            {
+                FitWidths();
+            }
+        }
+    }
+
+    /// <summary>Above 0 while a run of changes is going on (the constructor, <see cref="Batched"/>): the grid is not laid out and the widths are not fitted until it ends.</summary>
+    private int _batch;
+
+    private bool _fitPending;
+
     private TableLayoutPanel? _grid;
+
+    /// <summary>How many times the grid has laid itself out since the page was made (a test holds it to a few: it was dozens, and each one took tens of milliseconds).</summary>
+    internal int LayoutPasses { get; private set; }
 
     /// <summary>
     /// What wraps (the check boxes, the notes, the update buttons) never gets wider than the room the page has: the grid is as wide as the page, so a line that is longer was cut off at the page's
@@ -197,36 +246,48 @@ internal sealed partial class SettingsPage : PageBase
             return;
         }
 
+        // Not in the middle of a run of changes: the grid is not laid out then, and the width of the first column would be the old one.
+        if (_batch > 0)
+        {
+            _fitPending = true;
+            return;
+        }
+
         // One pass at a time: a limit that changes a size makes the grid lay itself out again, which can change the size of the page (a scroll bar) and ask for this pass again.
         if (_fitting)
         {
             return;
         }
 
+        _fitPending = false;
         _fitting = true;
-        grid.SuspendLayout();
         try
         {
-            FitWidthsIn(grid);
+            var room = ClientSize.Width - grid.Padding.Horizontal;
+            // The width of the first column as the grid has laid it out for the labels in it as they are now (not worked out again from the labels here, which could differ from what the grid did).
+            grid.PerformLayout();
+            var labels = grid.GetColumnWidths() is { Length: > 0 } columns ? columns[0] : 0;
+            grid.SuspendLayout();
+            try
+            {
+                FitWidthsIn(grid, room, labels);
+            }
+            finally
+            {
+                // One layout for all the limits together (each one alone laid the whole grid out again: this pass was the larger part of the time the page took to open).
+                grid.ResumeLayout(true);
+            }
         }
         finally
         {
             _fitting = false;
-
-            // One layout for all the limits together (each one alone laid the whole grid out again: this pass was the larger part of the time the page took to open).
-            grid.ResumeLayout(true);
         }
     }
 
     private bool _fitting;
 
-    private void FitWidthsIn(TableLayoutPanel grid)
+    private void FitWidthsIn(TableLayoutPanel grid, int room, int labels)
     {
-        var room = ClientSize.Width - grid.Padding.Horizontal;
-        // The width of the first column as the grid has laid it out for the labels in it as they are now (not worked out again from the labels here, which could differ from what the grid did).
-        grid.PerformLayout();
-        var labels = grid.GetColumnWidths() is { Length: > 0 } columns ? columns[0] : 0;
-
         void Limit(Control control, bool second, int old)
         {
             var width = Math.Max(Px(120), (second ? room - labels : room) - control.Margin.Horizontal);
@@ -297,7 +358,9 @@ internal sealed partial class SettingsPage : PageBase
 
     public override void OnDeactivated() => _active = false;
 
-    public override void ApplyLanguage()
+    public override void ApplyLanguage() => Batched(ApplyTexts);
+
+    private void ApplyTexts()
     {
         _filling = true;
         try
@@ -421,7 +484,9 @@ internal sealed partial class SettingsPage : PageBase
     }
 
     /// <summary>Puts every control on the value the app has now. The caller holds <c>_filling</c>.</summary>
-    private void ShowCurrent()
+    private void ShowCurrent() => Batched(ShowCurrentUnbatched);
+
+    private void ShowCurrentUnbatched()
     {
         _interval.SelectedIndex = Math.Max(0, Array.IndexOf(GuiSettings.IntervalChoices, Context.Settings.IntervalMs));
         _pause.Checked = Context.Pump.Paused;
