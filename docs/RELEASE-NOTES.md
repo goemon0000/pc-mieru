@@ -4,6 +4,24 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.8
+
+0.8.7 の変更を含みます。**この版で変えたのは、設定ページの開き方だけです。**新しい言語はありません。見た目と操作は同じです。
+
+- 設定ページが、段階的に組み変わりながらゆっくり開く問題を直しました。ページの表を、文字や項目を 1 つ変えるたびに全部組み直していたのが原因です（開くまでに 278 回）。まとめて設定して 1 回だけ組む形にしました（39 回）。
+- 左のメニューの「設定」にマウスを少し置くと、クリックの前にページを先に作ります。起動したときには何も作らないので、置かない限り使うメモリは変わりません。
+- 開く時間（試験用の仮の環境で測定）: 1.6〜2.0 秒から 0.6〜0.8 秒へ。「設定」にマウスを置いてからクリックした場合は約 0.27 秒です。先に作る分の費用は、メモリで 0〜2.5 MB、CPU で約 0.55 秒を 1 回だけです。
+- 限り: 目標にした約 0.15 秒には届いていません。実際のオーナーの PC での体感は確認していません。ComboBox や入れ子のパネルを減らす見直しはしていません。署名はありません。
+
+### English
+
+This release contains 0.8.7. **The only change is how the settings page opens.** No new language; what you see and do is the same.
+
+- Fixed the settings page opening slowly and in visible steps. Its table was laid out again from scratch each time a text or an item changed (278 times per open); the settings are now applied together and laid out once (39 times).
+- Resting the pointer on "Settings" in the left menu builds the page before the click. Nothing is built at start-up, so memory does not change unless the pointer rests there.
+- Open time (measured on a test setup with fake data): 1.6-2.0 s before, 0.6-0.8 s now; about 0.27 s when the pointer rested on "Settings" before the click. The cost of building ahead is 0-2.5 MB of memory and about 0.55 s of CPU, once.
+- Limits: the target of about 0.15 s is not reached. Not checked on the owner's own PC. Fewer ComboBoxes / nested panels was not done. Not code-signed.
+
 ## 0.8.7
 
 0.8.6 の変更を含みます。**この版のプログラムは 0.8.6 と同じで、変えたのは配り方だけです。リリースのページに、差分（変わったファイルだけの zip と、その内容を書いた `app.json`）を一緒に付けます。**新しい言語はありません。見た目と操作は同じです。
