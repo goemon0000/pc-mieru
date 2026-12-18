@@ -197,6 +197,31 @@ internal sealed partial class SettingsPage : PageBase
             return;
         }
 
+        // One pass at a time: a limit that changes a size makes the grid lay itself out again, which can change the size of the page (a scroll bar) and ask for this pass again.
+        if (_fitting)
+        {
+            return;
+        }
+
+        _fitting = true;
+        grid.SuspendLayout();
+        try
+        {
+            FitWidthsIn(grid);
+        }
+        finally
+        {
+            _fitting = false;
+
+            // One layout for all the limits together (each one alone laid the whole grid out again: this pass was the larger part of the time the page took to open).
+            grid.ResumeLayout(true);
+        }
+    }
+
+    private bool _fitting;
+
+    private void FitWidthsIn(TableLayoutPanel grid)
+    {
         var room = ClientSize.Width - grid.Padding.Horizontal;
         // The width of the first column as the grid has laid it out for the labels in it as they are now (not worked out again from the labels here, which could differ from what the grid did).
         grid.PerformLayout();
@@ -205,7 +230,11 @@ internal sealed partial class SettingsPage : PageBase
         void Limit(Control control, bool second, int old)
         {
             var width = Math.Max(Px(120), (second ? room - labels : room) - control.Margin.Horizontal);
-            control.MaximumSize = new Size(old > 0 ? Math.Min(width, old) : width, 0);
+            var limit = new Size(old > 0 ? Math.Min(width, old) : width, 0);
+            if (control.MaximumSize != limit)
+            {
+                control.MaximumSize = limit;
+            }
         }
 
         foreach (var box in new Control[] { _pause, _onTop, _netAutostart, _adminAlways, _partyLogon })
