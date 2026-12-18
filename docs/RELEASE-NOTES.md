@@ -4,6 +4,22 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.7
+
+0.8.6 の変更を含みます。**この版のプログラムは 0.8.6 と同じで、変えたのは配り方だけです。リリースのページに、差分（変わったファイルだけの zip と、その内容を書いた `app.json`）を一緒に付けます。**新しい言語はありません。見た目と操作は同じです。
+
+- 0.8.6 以降のアプリは、この版へ更新するとき、まず差分で準備します。差分の SHA-256 や中身が合わない、組み立てた結果が全体の zip と違う、などのときは、これまでと同じ全体の zip で準備します。全体の zip は全ての版で配ります。
+- 実機の確認: 公開されている本物の 0.8.6 から CI で作った 0.8.7 へ、差分（21 ファイル・約 11.5 MB）で準備して入れ替え・起動まで通る試験（3 本）と、差分を 1 バイト壊すと全体の zip に切り替わり壊れた差分を覚えて二度と求めない試験が通っています。`app.json` の `manifestSha256` は、この版の `manifest.json` の SHA-256 と一致しています。
+- 限り: 実際のオーナーの PC での確認はしていません。署名はありません。0.8.5 以前のアプリは差分を使わず、これまでどおり全体の zip で更新します。
+
+### English
+
+This release contains 0.8.6. **The program is the same as 0.8.6; only the way it is published changes: the release page now also carries the delta (a zip of only the changed files, and an `app.json` that describes it).** No new language; what you see and do is the same.
+
+- An app of 0.8.6 or later stages this update from the delta first. If a hash or content does not match, or the composed folder differs from the full zip, it is staged from the full zip as before. The full zip is published for every version.
+- Checked on a real pair: from the real published 0.8.6 to a CI build of 0.8.7 (21 files, about 11.5 MB) the delta trials pass: stage, swap, verify and start; and a delta with one byte changed falls back to the full zip, is remembered as bad and is not asked for again. The `manifestSha256` of `app.json` equals the SHA-256 of this release's `manifest.json`.
+- Limits: not checked on the owner's own PC. Not code-signed. An app of 0.8.5 or earlier does not use the delta and updates from the full zip as before.
+
 ## 0.8.6
 
 0.8.5 の変更を含みます。**この版で変えたのは 1 つだけです。更新する側の「差分で準備する」switch を入れました**（`UpdateService.DeltaEnabledByDefault` を `true` に）。新しい言語はありません。見た目と操作は 0.8.5 と同じです。
