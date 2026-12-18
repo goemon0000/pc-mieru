@@ -257,7 +257,8 @@ public sealed class ReliabilityTests
     private static ReliabilityReader Reader(Wmi source)
     {
         var worker = new QueryLane("reliability-test", 1);
-        return new(new(source, worker), new(worker), TimeProvider.System);
+        // A clock that never advances: the reader's deadline cannot pass on a slow machine (a CI run stalled for 11 s and the second query was skipped as "sourceNotReached").
+        return new(new(source, worker), new(worker), new ManualTimeProvider());
     }
 
     private static IWmiRow Row(string time, uint id, string source = "Application Error", string log = "Application") =>
