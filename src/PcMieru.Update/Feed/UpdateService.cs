@@ -137,7 +137,7 @@ public sealed class UpdateServiceOptions
 
     /// <summary>
     /// Whether <see cref="UpdateService.StageAsync"/> tries the delta of a release that has one before the full zip (WP5 3.2). Internal on purpose: the app cannot turn it on, a test can. It is
-    /// <see cref="UpdateService.DeltaEnabledByDefault"/>, which ships OFF: with it off a stage is exactly the full stage and no new field of the state is touched.
+    /// <see cref="UpdateService.DeltaEnabledByDefault"/>, which ships ON from 0.8.6: a release without a delta (or any delta failure) is staged from the full zip exactly as before.
     /// </summary>
     internal bool DeltaEnabled { get; init; } = UpdateService.DeltaEnabledByDefault;
 
@@ -153,10 +153,11 @@ public sealed class UpdateServiceOptions
 public sealed partial class UpdateService : IUpdateService
 {
     /// <summary>
-    /// The shipped state of the delta (WP5 5g): OFF. The stage code is here and tested, and stays unused until the slice-4 entry conditions are met (two published releases proven on every base, the Opus review, the
-    /// trials on the owner's PC); turning it on is this one value. A constant, not a setting: nothing a user or a file can change.
+    /// The shipped state of the delta (WP5 5g): ON from 0.8.6 (0.8.5 and earlier shipped OFF). The switch ships alone in its release, the full zip is published for every version, the client checks every
+    /// hash of the delta and any failure falls back to the full zip (proven on a real v0.8.4 to 0.8.5 pair). Turning it off again is this one value (false) in the next release. A constant, not a setting:
+    /// nothing a user or a file can change.
     /// </summary>
-    internal const bool DeltaEnabledByDefault = false;
+    internal const bool DeltaEnabledByDefault = true;
 
     private readonly UpdateServiceOptions _options;
     private readonly UpdateStateStore _store;
