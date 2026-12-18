@@ -17,10 +17,10 @@ public sealed class StageDeltaStateTests : IDisposable
     private UpdateStateStore Store() => new(_temp.Sub("update-state"));
 
     [Fact]
-    public void The_delta_ships_off_and_a_service_made_without_a_word_about_it_is_off()
+    public void The_delta_ships_on_from_0_8_6_and_a_service_made_without_a_word_about_it_is_on()
     {
-        Assert.False(UpdateService.DeltaEnabledByDefault);
-        Assert.False(new UpdateServiceOptions { Running = new AppVersion(0, 4, 0), StateFolder = _temp.Sub("s") }.DeltaEnabled);
+        Assert.True(UpdateService.DeltaEnabledByDefault);
+        Assert.True(new UpdateServiceOptions { Running = new AppVersion(0, 4, 0), StateFolder = _temp.Sub("s") }.DeltaEnabled);
     }
 
     [Fact]

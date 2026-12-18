@@ -4,6 +4,24 @@
 
 English: the changes per version, newest first. This file starts at 0.6.1; earlier versions are on the GitHub Releases page. The version number comes from the tag (`vX.Y.Z`), not from this file.
 
+## 0.8.6
+
+0.8.5 の変更を含みます。**この版で変えたのは 1 つだけです。更新する側の「差分で準備する」switch を入れました**（`UpdateService.DeltaEnabledByDefault` を `true` に）。新しい言語はありません。見た目と操作は 0.8.5 と同じです。
+
+- 入れたあとの動き: この版（0.8.6）が次の版へ更新するとき、リリースのページに差分（変わったファイルだけの zip）があれば、まず差分で準備します。差分が無い版、差分の SHA-256 や中身が合わない、組み立てた結果が全体の zip と違う、などのときは、これまでと同じ全体の zip で準備します。全体の zip は全ての版で配ります。
+- 実機の確認: 本物の v0.8.4 の配布物から CI で作った 0.8.5 へ、差分（21 ファイル・約 11.5 MB）で準備して入れ替え・起動まで通る試験（3 本）が通っています。差分を 1 バイト壊すと、全体の zip に切り替わり、壊れた差分を覚えて二度と求めない試験も通っています。
+- 切る方法: 次の版で `DeltaEnabledByDefault` を `false` に戻せば、全体の zip だけの動きに戻ります。
+- 限り: この版のリリースのページには、差分は付きません。署名はありません。
+
+### English
+
+This release contains 0.8.5. **The only change: the switch that lets the updater stage from a delta is on** (`UpdateService.DeltaEnabledByDefault` is `true`). No new language; what you see and do is the same as 0.8.5.
+
+- Behaviour: when 0.8.6 updates to a later version and that release page carries a delta (a zip of only the changed files), the update is staged from the delta first. If a release has no delta, or a hash or content does not match, or the composed folder differs from the full zip, it is staged from the full zip as before. The full zip is published for every version.
+- Checked on a real pair: the three delta trials pass from the real v0.8.4 files to a CI build of 0.8.5 (21 files, about 11.5 MB): stage, swap, verify and start. A delta with one byte changed falls back to the full zip, is remembered as bad and is not asked for again.
+- Turning it off: set `DeltaEnabledByDefault` back to `false` in the next release and an update uses only the full zip again.
+- Limits: this release page carries no delta. Not code-signed.
+
 ## 0.8.5
 
 0.8.4 の変更を含みます。**この版に新しい言語は入っていません**（日本語と英語のままです）。**更新の差分配信（delta。変わったファイルだけを配る仕組み）は入っていますが、既定で無効です。この版では配りません。** 利用者に見える変更は小さく、多くは更新・検査・保存まわりの「失敗したときの扱い」を直したものです。

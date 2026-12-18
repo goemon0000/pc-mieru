@@ -649,7 +649,7 @@ internal static class TrialStage
 
     /// <summary>
     /// The service and the fake GitHub it asks, made but not yet used (the delta trial serves more assets, counts the requests and stages more than once). <paramref name="delta"/> null leaves the switch of the delta
-    /// at what the product ships (<see cref="UpdateService.DeltaEnabledByDefault"/>), so the hand-off trial stages exactly as before; true or false forces it.
+    /// at what the product ships (<see cref="UpdateService.DeltaEnabledByDefault"/>); true or false forces it.
     /// </summary>
     public static TrialService Service(FakeRelease release, TrialGeneration installed, TrialPaths paths, ISignatureInspector? inspector, IDiskSpace? disk, bool? delta = null)
     {
