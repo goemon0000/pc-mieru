@@ -494,10 +494,10 @@ internal sealed partial class SettingsPage
 
         if (InvokeRequired && IsHandleCreated)
         {
-            BeginInvoke(SyncUpdate);
+            BeginInvoke(() => Batched(SyncUpdate));
             return;
         }
 
-        SyncUpdate();
+        Batched(SyncUpdate);
     }
 }
