@@ -182,7 +182,7 @@ internal static partial class SmokeRun
             Check("record: while the recording is saved nothing can be pressed but the list", hub.Phase == RecordingPhase.Stopping && !tab.StartButton.Enabled && !tab.StopButton.Enabled && !tab.MarkButton.Enabled, $"{hub.Phase} {tab.StartButton.Enabled}/{tab.StopButton.Enabled}/{tab.MarkButton.Enabled}");
             Check("record: the state line and the status bar say it is being saved", tab.StateLabel.Text == Strings.Get("gui.rtab.state.stopping") && form.RecordingIndicator.Text == Strings.Get("gui.rtab.saving"), tab.StateLabel.Text + " / " + form.RecordingIndicator.Text);
             var savingWords = Strings.Get("gui.rtab.status.stopping");
-            Check("record: while it is saved the row and the details of the run say it is being stopped and saved", tab.Runs.Count == 1 && tab.ListText(0, 2) == savingWords && tab.DetailHead.Text.Contains(savingWords, StringComparison.Ordinal), $"list [{tab.ListText(0, 2)}] details [{tab.DetailHead.Text}]");
+            Check("record: while it is saved the row and the details of the run say it is being stopped and saved", tab.Runs.Count == 1 && tab.ListText(0, 2) == savingWords && SaysSaving(tab.DetailHead.Text, savingWords), $"list [{tab.ListText(0, 2)}] details [{tab.DetailHead.Text}]");
             await ShootRecord(page, tab, "stopping", false).ConfigureAwait(true);
             kit.Backend.ReleaseStop();
             kit.Backend.HangStop = false;
@@ -249,6 +249,15 @@ internal static partial class SmokeRun
         }
 
         /// <summary>The row of the list that shows this run; -1 when it is not listed.</summary>
+        /// <summary>
+        /// The details of a run that is being saved say so. Ja and En: the details repeat the row's words. Another language words the two sentences on their own ("Wird gestoppt und gespeichert" /
+        /// "Aufzeichnung wird gestoppt und gespeichert. ..."), so there the details must be the translated saving sentence itself.
+        /// </summary>
+        private static bool SaysSaving(string details, string rowWords) =>
+            Strings.Current is Language.Ja or Language.En
+                ? details.Contains(rowWords, StringComparison.Ordinal)
+                : details.Length > 0 && details == Strings.Get("gui.rtab.detail.stopping");
+
         private static int RowOf(RecordTab tab, Guid runId)
         {
             for (var i = 0; i < tab.Runs.Count; i++)

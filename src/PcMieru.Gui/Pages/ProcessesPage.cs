@@ -248,6 +248,7 @@ internal sealed partial class ProcessesPage : PageBase
         BuildLayout();
         _split.Panel2Collapsed = !_detailShown;
         RebuildColumns();
+        _list.ColumnsRescaled += (_, _) => WidenToHeaders(); // the widths were scaled by the ratio of the new size; the words of a header do not scale exactly like that
         _split.SplitterMoved += (_, _) =>
         {
             if (_splitReady)
@@ -487,6 +488,8 @@ internal sealed partial class ProcessesPage : PageBase
             }
         }
 
+        WidenToHeaders();
+        _list.FitLastColumn();
         _pane.ApplyLanguage();
         UpdateFooter();
         ShowSelected();
@@ -717,6 +720,8 @@ internal sealed partial class ProcessesPage : PageBase
                     Tag = spec,
                 });
             }
+
+            WidenToHeaders();
         }
         finally
         {
@@ -725,6 +730,15 @@ internal sealed partial class ProcessesPage : PageBase
 
         SyncSortIndicator();
         _list.FitLastColumn();
+    }
+
+    /// <summary>A header is never narrower than its own words need, in any language: a long translation ("Arbeitsspeicher") widens its column past the width the code or the settings file gives it, instead of being cut off.</summary>
+    private void WidenToHeaders()
+    {
+        for (var i = 0; i < _list.Columns.Count; i++)
+        {
+            _list.Columns[i].Width = Math.Max(_list.Columns[i].Width, _list.HeaderNeed(i));
+        }
     }
 
     private void SyncSortIndicator()

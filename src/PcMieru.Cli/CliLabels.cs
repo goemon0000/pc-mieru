@@ -231,9 +231,9 @@ public static class CliLabels
 
     /// <summary>The translation of a word the model returns as text (case-insensitive), or null when it is not one we know.</summary>
     public static string? Word(string text, Language language) =>
-        ByWord.TryGetValue(text.ToLowerInvariant(), out var word) ? (language == Language.Ja ? word.Ja : word.En) : null;
+        ByWord.TryGetValue(text.ToLowerInvariant(), out var word) ? Strings.GetEntry(new StringEntry("cli.word." + text.ToLowerInvariant(), word.Ja, word.En), language) : null;
 
     /// <summary>The plain-language name, or the field's own name when none is registered.</summary>
     public static string Label(string field, Language language) =>
-        ByField.TryGetValue(field, out var text) ? (language == Language.Ja ? text.Ja : text.En) : field;
+        ByField.TryGetValue(field, out var text) ? Strings.GetEntry(new StringEntry("cli.field." + field, text.Ja, text.En), language) : field;
 }

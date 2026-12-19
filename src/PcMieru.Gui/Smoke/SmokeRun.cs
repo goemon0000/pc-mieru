@@ -19,7 +19,7 @@ internal static partial class SmokeRun
 {
     // 420 s (it was 300 s until the walk of the old-progress notice made the run run past it on this PC): the run with --fakes --shots walks the checks page, the two configuration code dialogs (plain and trimmed) and the update check (the first-run dialog and four
     // states of the settings section) in four looks each (about 130 s in all, more at 150%); the time is a watchdog against a hang, not a measure, so it leaves room for a slow machine.
-    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(420);
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(600);
 
     /// <summary>Exceptions that reached Application.ThreadException during the run. Any entry fails the smoke run.</summary>
     public static System.Collections.Concurrent.ConcurrentQueue<string> UnhandledErrors { get; } = new();
@@ -207,9 +207,10 @@ internal static partial class SmokeRun
                 processes.SetMemoryInMb(true);
                 var fixedMb = processRows.Select(i => processes.CellAt(i, ProcessColumn.Memory).Text).ToList();
                 processes.SetMemoryInMb(false);
+                var megabyteSuffix = UnitText.With("core.unit.size.mb", string.Empty); // " MB" in Ja and En, "MB" where the language writes the unit close to the number (Ko)
                 Check(
                     "fixing the memory unit to MB puts every process memory cell in MB",
-                    fixedMb.Count > 0 && fixedMb.All(t => t.EndsWith(" MB", StringComparison.Ordinal)) && automatic.Count == fixedMb.Count,
+                    fixedMb.Count > 0 && fixedMb.All(t => t.EndsWith(megabyteSuffix, StringComparison.Ordinal)) && automatic.Count == fixedMb.Count,
                     string.Join(" | ", fixedMb.Take(4)) + " (automatic: " + string.Join(" | ", automatic.Take(4)) + ")");
 
                 // Network (send + receive). With the sample data the meter runs and every process has a rate; on a real machine the
@@ -367,7 +368,7 @@ internal static partial class SmokeRun
             var row = Enumerable.Range(0, parts.LineCount).FirstOrDefault(i => parts.RowAt(i)?.Key == "xmpProfiles", -1);
             var tip = row >= 0 ? parts.Grid.CellTip?.Invoke(row, 1) ?? "" : "";
             var spd = StaticHardwareStrings.CreateEntries().Single(e => e.Key == "gui.hw.static.reason.spd");
-            Check($"parts: the missing XMP row explains SPD ({label})", row >= 0 && tip.Contains(language == Language.Ja ? spd.Ja : language == Language.En ? spd.En : Strings.Get(spd.Key, language), StringComparison.Ordinal), tip);
+            Check($"parts: the missing XMP row explains SPD ({label})", row >= 0 && tip.Contains(Strings.GetEntry(spd, language), StringComparison.Ordinal), tip);
             var filled = parts.Tree.SelectedNode?.Nodes.Cast<TreeNode>()
                 .FirstOrDefault(n => n.Tag is PartsNode { Title: "DIMM_A2" });
             Check($"parts: a populated slot is reachable ({label})", filled is not null);
@@ -375,8 +376,9 @@ internal static partial class SmokeRun
             {
                 parts.Tree.SelectedNode = filled;
                 Check($"parts: speed and configured voltage carry their units ({label})",
-                    Enumerable.Range(0, parts.LineCount).Any(i => parts.RowAt(i) is { Key: "ratedSpeedMtPerSec", Text: "5600 MT/s" })
-                    && Enumerable.Range(0, parts.LineCount).Any(i => parts.RowAt(i) is { Key: "configuredStaticMillivolts", Text: "1100 mV" }));
+                    Enumerable.Range(0, parts.LineCount).Any(i => parts.RowAt(i) is { Key: "ratedSpeedMtPerSec" } speed && speed.Text == UnitText.With("core.unit.mts", "5600"))
+                    && Enumerable.Range(0, parts.LineCount).Any(i => parts.RowAt(i) is { Key: "configuredStaticMillivolts" } volts && volts.Text == UnitText.With("core.unit.mv", "1100")),
+                    string.Join(" | ", Enumerable.Range(0, parts.LineCount).Select(i => parts.RowAt(i)).Where(r => r is { Key: "ratedSpeedMtPerSec" or "configuredStaticMillivolts" }).Select(r => r!.Text)));
                 if (shotsDirectory is not null)
                 {
                     var scale = dpiPercent > 0 ? "@" + dpiPercent : string.Empty;

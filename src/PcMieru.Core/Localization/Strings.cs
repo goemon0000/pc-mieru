@@ -181,14 +181,22 @@ public static class Strings
             return "[" + key + "]";
         }
 
-        return language switch
-        {
-            Language.Ja => entry.Ja,
-            Language.En => entry.En,
-            Language.Qps => Pseudo(entry.En),
-            _ => (overlay ?? ActiveOverlay).TryGet(language, key, entry.En, isVariant: false, out var translated) ? translated : entry.En,
-        };
+        return Resolve(entry, language, overlay);
     }
+
+    /// <summary>
+    /// The text of an entry that is not in the table (a side table loaded with its page, <c>StaticHardwareStrings</c>) in a language, by the same rule as <see cref="Get(string, Language)"/>:
+    /// Ja and En from the entry, Qps from En, any other language from its translation file with En as the fall-back.
+    /// </summary>
+    public static string GetEntry(StringEntry entry, Language? language = null) => Resolve(entry, language ?? Current, null);
+
+    private static string Resolve(StringEntry entry, Language language, TranslationOverlay? overlay) => language switch
+    {
+        Language.Ja => entry.Ja,
+        Language.En => entry.En,
+        Language.Qps => Pseudo(entry.En),
+        _ => (overlay ?? ActiveOverlay).TryGet(language, entry.Key, entry.En, isVariant: false, out var translated) ? translated : entry.En,
+    };
 
     private static string Pseudo(string english) => PseudoCache.GetOrAdd(english, PseudoLocale.Convert);
 
