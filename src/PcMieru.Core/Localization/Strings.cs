@@ -48,7 +48,7 @@ public static class Strings
     /// The languages that really have their text. Only these may become the DEFAULT language from the OS language (<see cref="DefaultFromCulture()"/>), so a machine set to German keeps
     /// getting English until German is translated. Add a language here in the same change that ships its translations, and in no other.
     /// </summary>
-    private static readonly Language[] ProvidedSet = [Language.Ja, Language.En];
+    private static readonly Language[] ProvidedSet = [Language.Ja, Language.En, Language.ZhHans, Language.ZhHant, Language.Ko, Language.Es, Language.PtBr, Language.De, Language.Fr, Language.Ru];
 
     /// <summary>The set a test installed for its own flow of execution (<see cref="UseProvided"/>), null in the product. Declared before <see cref="Current"/>, whose initializer reads it.</summary>
     private static readonly AsyncLocal<IReadOnlyList<Language>?> ScopedProvided = new();
