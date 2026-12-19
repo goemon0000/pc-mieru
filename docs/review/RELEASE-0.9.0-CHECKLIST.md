@@ -1,10 +1,10 @@
-# PCミエル 0.9.0（多言語）リリース手順書（草案・未公開）
+# PCミエル 0.9.0（多言語）リリース手順書（公開済み・記録として残す）
 
-**0.9.0 はまだ公開していません。この文書は、公開する人のための手順書の草案です。** ここに書いてあることは、ブランチ `area/pcm-090-docs`（`area/i18n-090` の 54812e8 で確かめた）のコードを読んで確かめた内容です。実機では確かめていません。
+**0.9.0 は 2026-12-19 に公開しました（タグ `v0.9.0`・main `fd4a612`）。この文書は公開前に書いた手順書の草案で、書いてある「まだ」は公開前の時点のものです。実際に確かめた結果は RELEASE-NOTES の 0.9.0 の節にあります。** ここに書いてあることは、ブランチ `area/pcm-090-docs`（`area/i18n-090` の 54812e8 で確かめた）のコードを読んで確かめた内容です。実機では確かめていません。
 
 **公開に使う枝と sha（公開する人が、公開の直前に書く）**: 枝 `__________`、sha `__________`。**2 節の確認は、ここに書いた sha で行います。** 54812e8 で確かめた結果は、その sha の確認の代わりにはなりません。`area/i18n-090` には、この枝（`area/pcm-090-docs`）に無いコミットが 6 つあります（2026-12-17 時点: 263163c の de・fr・ko・ru・zh-Hans・zh-Hant の訳の直し 60 キー、d7a1654 の pt-BR・es の訳の直し、c093425 と d9a6ad3 の UiFit 試験の下限の変更、a8297de の試験の追加、b37c36b の文書の枝の取り込み）。訳の中身とその試験は、この 6 つで変わっています。この枝のまま 2 節を流すと、直す前の訳を確かめることになります。
 
-English: draft release checklist for PC Mieru 0.9.0 (multi-language). 0.9.0 is not released. The statements about code below were checked by reading the branch `area/pcm-090-docs` (checked against `area/i18n-090` 54812e8), not by running the app. The branch and sha to publish from are written in the blank above; the checks in section 2 are run on that sha. `area/i18n-090` has six commits that this branch does not (263163c, d7a1654, c093425, d9a6ad3, a8297de, b37c36b).
+English: draft release checklist for PC Mieru 0.9.0 (multi-language). 0.9.0 was released on 2026-12-19 (tag v0.9.0, main fd4a612); this text was written before that and is kept as a record. The statements about code below were checked by reading the branch `area/pcm-090-docs` (checked against `area/i18n-090` 54812e8), not by running the app. The branch and sha to publish from are written in the blank above; the checks in section 2 are run on that sha. `area/i18n-090` has six commits that this branch does not (263163c, d7a1654, c093425, d9a6ad3, a8297de, b37c36b).
 
 ## 0. 公開してよい条件（これが満たされるまで何も出さない）
 
