@@ -6,7 +6,7 @@ namespace PcMieru.Core.Tests.Localization;
 
 /// <summary>
 /// The translation files of the languages that are not in the C# table. Every test injects its own file (a MemoryStream) into its own <see cref="TranslationOverlay"/>, so nothing here
-/// depends on a translation being shipped and nothing touches the embedded files except the last group, which pins that they are well-formed stubs.
+/// depends on a translation being shipped and nothing touches the embedded files except the last group, which pins that they are well-formed (an empty skeleton or a draft).
 /// </summary>
 public class TranslationOverlayTests
 {
@@ -657,7 +657,7 @@ public class TranslationOverlayTests
     }
 
     [Fact]
-    public void Exactly_the_eight_stub_files_are_embedded()
+    public void Exactly_the_eight_language_files_are_embedded()
     {
         var names = typeof(TranslationOverlay).Assembly.GetManifestResourceNames()
             .Where(n => n.StartsWith("PcMieru.Core.i18n.", StringComparison.Ordinal))
@@ -669,17 +669,82 @@ public class TranslationOverlayTests
         Assert.Equal(expected, names);
     }
 
-    [Theory]
-    [MemberData(nameof(ShippedLanguages))]
-    public void A_shipped_file_is_valid_json_for_its_own_language_and_has_no_entries_yet(Language language)
+    private static byte[] ShippedBytes(Language language)
     {
         using var stream = typeof(TranslationOverlay).Assembly.GetManifestResourceStream(TranslationOverlay.ResourceName(language)!);
         Assert.NotNull(stream);
-        using var document = JsonDocument.Parse(stream);
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    // A file is either an empty skeleton or a draft; whether a draft is complete against every string table of the product (the GUI and CLI keys are not visible from Core) is pinned by
+    // PcMieru.I18nExport.Tests (The_shipped_files_pass, A_shipped_file_is_an_empty_skeleton_or_complete). What Core can see, this test pins with the loader's own judgement.
+    [Theory]
+    [MemberData(nameof(ShippedLanguages))]
+    public void A_shipped_file_is_valid_json_for_its_own_language_and_every_entry_is_one_the_loader_accepts(Language language)
+    {
+        var bytes = ShippedBytes(language);
+        using var document = JsonDocument.Parse(bytes);
         var root = document.RootElement;
         Assert.Equal(LanguageTags.ToTag(language), root.GetProperty("_lang").GetString());
-        Assert.Equal(JsonValueKind.Object, root.GetProperty("entries").ValueKind);
-        Assert.Empty(root.GetProperty("entries").EnumerateObject());
+        var entries = root.GetProperty("entries");
+        Assert.Equal(JsonValueKind.Object, entries.ValueKind);
+
+        var registered = Strings.All.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
+        var count = 0;
+        foreach (var entry in entries.EnumerateObject())
+        {
+            count++;
+            Assert.Equal(JsonValueKind.Object, entry.Value.ValueKind);
+            var text = entry.Value.GetProperty("t").GetString();
+            var source = entry.Value.GetProperty("src").GetString();
+            Assert.False(string.IsNullOrEmpty(text), entry.Name + " has no text");
+            Assert.False(string.IsNullOrEmpty(source), entry.Name + " has no src");
+
+            // The keys of the Core table are all that is registered here: judge them with the function the app and the tooling both use (the hash, and the placeholders of the English).
+            var isForm = PluralRules.OfFormKey(entry.Name) is not null;
+            var group = isForm ? entry.Name[..entry.Name.LastIndexOf('#')] : entry.Name;
+            if (registered.Contains(entry.Name) || (isForm && registered.Contains(group + "#other")))
+            {
+                var english = Strings.EnglishOfForm(group, entry.Name);
+                Assert.NotNull(english);
+                Assert.Equal(TranslationProblem.None, TranslationOverlay.Check(language, entry.Name, english, text!, source!, isForm));
+            }
+        }
+
+        // The loader reads exactly what is in the file (no entry skipped as damaged) and has no complaint.
+        var overlay = Over(language, () => new MemoryStream(bytes));
+        Assert.Equal(count, overlay.EntryCount(language));
+        Assert.Empty(overlay.Diagnostics);
+    }
+
+    [Fact]
+    public void Only_japanese_and_english_are_switched_on_in_this_release()
+    {
+        // The files are shipped before the languages are switched on: 0.9.0 flips this on purpose (Strings.ProvidedSet), and whoever does it edits this test in the same change.
+        Assert.Equal([Language.Ja, Language.En], Strings.ProvidedLanguages);
+
+        var osCultures = new Dictionary<Language, string>
+        {
+            [Language.ZhHans] = "zh-CN", [Language.ZhHant] = "zh-TW", [Language.Ko] = "ko-KR", [Language.Es] = "es-ES",
+            [Language.PtBr] = "pt-BR", [Language.De] = "de-DE", [Language.Fr] = "fr-FR", [Language.Ru] = "ru-RU",
+        };
+        Assert.Equal(Shipped.Order().ToArray(), osCultures.Keys.Order().ToArray());
+        foreach (var (language, culture) in osCultures)
+        {
+            // A machine in that language still gets English, a person cannot choose the language, and a command line refuses it, although its file is embedded.
+            Assert.False(Strings.IsProvided(language), language.ToString());
+            Assert.False(Strings.CanSelect(language), language.ToString());
+            Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(culture)));
+            var refusal = Strings.CheckSelectable(LanguageTags.ToTag(language), allowPseudo: true, out _);
+            Assert.NotNull(refusal);
+            Assert.Contains("is not available yet", refusal, StringComparison.Ordinal);
+            Assert.Contains("'" + LanguageTags.ToTag(language) + "'", refusal, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(Language.Ja, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo("ja-JP")));
+        Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo("en-US")));
     }
 
     [Fact]
@@ -687,7 +752,10 @@ public class TranslationOverlayTests
     {
         foreach (var language in Shipped)
         {
-            Assert.Equal(0, TranslationOverlay.Default.EntryCount(language));
+            using var document = JsonDocument.Parse(ShippedBytes(language));
+            Assert.Equal(document.RootElement.GetProperty("entries").EnumerateObject().Count(), TranslationOverlay.Default.EntryCount(language));
+
+            // The test keys are registered by this class only, so no file has a text for them: English, whatever the file holds.
             Assert.Equal("Plain", Strings.Get(NoHolder, language));
             Assert.Equal(FileOneEn, Strings.GetPlural(Files, 1m, language));
         }

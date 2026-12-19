@@ -15,6 +15,10 @@ internal sealed partial class SettingsPage : PageBase
     private readonly ComboBox _theme = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "settingsTheme" };
     private readonly Label _languageLabel = new() { AutoSize = true };
     private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "settingsLanguage" };
+
+    /// <summary>What the language box lists, in its order: the provided languages with their endonyms. Refilled by <see cref="ApplyLanguage"/>; the entry at an index is what that index of the box means.</summary>
+    private IReadOnlyList<(Language Language, string Name)> _languageChoices = [];
+
     private readonly Label _textSizeLabel = new() { AutoSize = true };
     private readonly ComboBox _textSize = new() { DropDownStyle = ComboBoxStyle.DropDownList, Name = "settingsTextSize" };
     private readonly Label _netUnitLabel = new() { AutoSize = true };
@@ -135,10 +139,10 @@ internal sealed partial class SettingsPage : PageBase
         };
         _language.SelectedIndexChanged += (_, _) =>
         {
-            // Only the two choices of the list change the language; the extra entry that names a language the list does not offer (--lang qps) is a display, picking it again changes nothing.
-            if (!_filling && _language.SelectedIndex is 0 or 1)
+            // Only the choices of the list change the language; the extra entry that names a language the list does not offer (--lang qps) is a display, picking it again changes nothing.
+            if (!_filling && _language.SelectedIndex >= 0 && _language.SelectedIndex < _languageChoices.Count)
             {
-                Context.SetLanguage((Language)_language.SelectedIndex);
+                Context.SetLanguage(_languageChoices[_language.SelectedIndex].Language);
             }
         };
         _textSize.SelectedIndexChanged += (_, _) =>
@@ -379,7 +383,8 @@ internal sealed partial class SettingsPage : PageBase
             _theme.Items.AddRange([Strings.Get("gui.settings.theme.system"), Strings.Get("gui.settings.theme.light"), Strings.Get("gui.settings.theme.dark")]);
             _languageLabel.Text = Strings.Get("gui.settings.language");
             _language.Items.Clear();
-            _language.Items.AddRange(["日本語", "English"]); // i18n-ok: endonym
+            _languageChoices = LanguageTags.PickerEntries(Strings.ProvidedLanguages);
+            _language.Items.AddRange([.. _languageChoices.Select(choice => choice.Name).Cast<object>()]);
             _textSizeLabel.Text = Strings.Get("gui.settings.textsize");
             _textSize.Items.Clear();
             _textSize.Items.AddRange([Strings.Get("gui.settings.textsize.small"), Strings.Get("gui.settings.textsize.normal"), Strings.Get("gui.settings.textsize.large")]);
@@ -467,20 +472,23 @@ internal sealed partial class SettingsPage : PageBase
     /// </summary>
     private void ShowLanguage()
     {
-        while (_language.Items.Count > 2)
+        while (_language.Items.Count > _languageChoices.Count)
         {
-            _language.Items.RemoveAt(2);
+            _language.Items.RemoveAt(_languageChoices.Count);
         }
 
         var current = Strings.Current;
-        if (current is Language.Ja or Language.En)
+        for (var i = 0; i < _languageChoices.Count; i++)
         {
-            _language.SelectedIndex = current == Language.Ja ? 0 : 1;
-            return;
+            if (_languageChoices[i].Language == current)
+            {
+                _language.SelectedIndex = i;
+                return;
+            }
         }
 
         _language.Items.Add(LanguageTags.TagOrNull(current) ?? current.ToString());
-        _language.SelectedIndex = 2;
+        _language.SelectedIndex = _languageChoices.Count;
     }
 
     /// <summary>Puts every control on the value the app has now. The caller holds <c>_filling</c>.</summary>

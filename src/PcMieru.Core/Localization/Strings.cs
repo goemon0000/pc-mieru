@@ -50,6 +50,9 @@ public static class Strings
     /// </summary>
     private static readonly Language[] ProvidedSet = [Language.Ja, Language.En];
 
+    /// <summary>The set a test installed for its own flow of execution (<see cref="UseProvided"/>), null in the product. Declared before <see cref="Current"/>, whose initializer reads it.</summary>
+    private static readonly AsyncLocal<IReadOnlyList<Language>?> ScopedProvided = new();
+
     static Strings()
     {
         Register(CoreStrings.All);
@@ -65,7 +68,7 @@ public static class Strings
 
     /// <summary>
     /// Makes <see cref="Get(string, Language)"/> and the plural lookups read <paramref name="overlay"/> instead of the embedded files until the result is disposed, for the calling flow of
-    /// execution only. A test uses it to show a language that has its text (the shipped files are still empty stubs) without writing a file or touching what other tests see.
+    /// execution only. A test uses it to show a language with the text a test chooses (whatever the shipped file holds: a draft, or a skeleton for a language still being drafted) without writing a file or touching what other tests see.
     /// </summary>
     internal static IDisposable UseOverlay(TranslationOverlay overlay)
     {
@@ -82,10 +85,29 @@ public static class Strings
     public static IReadOnlyCollection<StringEntry> All => Table.Values.ToArray();
 
     /// <summary>The languages that have their text (today Ja and En). See <see cref="IsProvided"/>.</summary>
-    public static IReadOnlyList<Language> ProvidedLanguages => ProvidedSet;
+    public static IReadOnlyList<Language> ProvidedLanguages => Provided;
+
+    private static IReadOnlyList<Language> Provided => ScopedProvided.Value ?? ProvidedSet;
+
+    /// <summary>
+    /// Makes <see cref="ProvidedLanguages"/>, <see cref="IsProvided"/>, <see cref="CheckSelectable"/> and the default language read <paramref name="provided"/> instead of the switched-on set until the result is disposed,
+    /// for the calling flow of execution only. A test uses it to see what the language box and the command lines do once more languages are switched on, without switching them on for the product
+    /// (that is one line of <c>ProvidedSet</c> and has its own gate test).
+    /// </summary>
+    internal static IDisposable UseProvided(IReadOnlyList<Language> provided)
+    {
+        var previous = ScopedProvided.Value;
+        ScopedProvided.Value = provided;
+        return new ProvidedScopeEnd(previous);
+    }
+
+    private sealed class ProvidedScopeEnd(IReadOnlyList<Language>? previous) : IDisposable
+    {
+        public void Dispose() => ScopedProvided.Value = previous;
+    }
 
     /// <summary>True when the language has its text and may be chosen by a person or taken from the OS language.</summary>
-    public static bool IsProvided(Language language) => Array.IndexOf(ProvidedSet, language) >= 0;
+    public static bool IsProvided(Language language) => Provided.Contains(language);
 
     /// <summary>
     /// True when a language may be named explicitly on a command line (<c>--lang</c>, MCP): the provided ones, and the pseudo-locale <see cref="Language.Qps"/> that only developers and
@@ -97,10 +119,16 @@ public static class Strings
     public static Language DefaultFromCulture() => DefaultFromCulture(CultureInfo.CurrentUICulture);
 
     /// <summary>The same for a given culture (tests, and callers that hold their own).</summary>
-    public static Language DefaultFromCulture(CultureInfo culture)
+    public static Language DefaultFromCulture(CultureInfo culture) => DefaultFromCulture(culture, Provided);
+
+    /// <summary>
+    /// The same against a given set of available languages: the language <see cref="LanguageTags.FromCultureName"/> makes of the culture when the set has it, otherwise En (the default before
+    /// any translation shipped). A language is never taken from a near neighbour (zh-TW without zh-Hant is En, not zh-Hans). Used for the default only, so a saved choice is never looked at here.
+    /// </summary>
+    internal static Language DefaultFromCulture(CultureInfo culture, IReadOnlyCollection<Language> available)
     {
         var language = LanguageTags.FromCultureName(culture.Name.Length > 0 ? culture.Name : culture.TwoLetterISOLanguageName);
-        return IsProvided(language) ? language : Language.En;
+        return available.Contains(language) ? language : Language.En;
     }
 
     /// <summary>
@@ -111,7 +139,7 @@ public static class Strings
     /// </summary>
     public static string? CheckSelectable(string? text, bool allowPseudo, out Language language)
     {
-        var provided = string.Join(" or ", ProvidedSet.Select(LanguageTags.ToTag));
+        var provided = string.Join(" or ", Provided.Select(LanguageTags.ToTag));
         // The pseudo-locale is a developer's tool: where it is not allowed (the MCP tool) it is no more a language than any unknown word, and is refused the same way.
         if (!LanguageTags.TryParse(text, out language) || (language == Language.Qps && !allowPseudo))
         {

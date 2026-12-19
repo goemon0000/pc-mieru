@@ -73,7 +73,7 @@ public static class EntryCheck
 
         if (HiddenCharacters(text, english) is { Length: > 0 } hidden)
         {
-            findings.Add(new Finding(Severity.Error, "control", key, "the translation contains " + hidden + " that the English does not have; control characters, invisible marks (direction marks, zero width space, fillers, tag characters) and unpaired surrogates change how the text is laid out or compared. Remove them."));
+            findings.Add(new Finding(Severity.Error, "control", key, DescribeHidden(hidden)));
             return findings;
         }
 
@@ -241,6 +241,32 @@ public static class EntryCheck
 
         return string.Join(", ", bad.Select(c => "U+" + c.ToString("X4", System.Globalization.CultureInfo.InvariantCulture)));
     }
+
+    /// <summary>
+    /// The message for the code points <see cref="HiddenCharacters"/> found ("U+200F, U+D83D"). A lone surrogate is not an invisible character but half of a character that lost its other half
+    /// (usually a cut or a bad copy), so it is named as that and kept apart from the control and invisible characters.
+    /// </summary>
+    private static string DescribeHidden(string hidden)
+    {
+        var all = hidden.Split(", ");
+        var surrogates = all.Where(IsSurrogateCode).ToArray();
+        var others = all.Where(c => !IsSurrogateCode(c)).ToArray();
+        var parts = new List<string>();
+        if (others.Length > 0)
+        {
+            parts.Add("the translation contains " + string.Join(", ", others) + " that the English does not have; control characters and invisible marks (direction marks, zero width space, fillers, tag characters) change how the text is laid out or compared. Remove them.");
+        }
+
+        if (surrogates.Length > 0)
+        {
+            parts.Add((others.Length > 0 ? "It also" : "the translation") + " contains an unpaired UTF-16 surrogate (" + string.Join(", ", surrogates) + "): half of a character whose other half is missing, so the character is broken. Retype or paste the character again.");
+        }
+
+        return string.Join(" ", parts);
+    }
+
+    private static bool IsSurrogateCode(string code) =>
+        int.Parse(code.AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture) is >= 0xD800 and <= 0xDFFF;
 
     /// <summary>The code points of a string; an unpaired surrogate is returned as its own value (U+D800-DFFF) and the scan goes on, so a broken string cannot stop it or hide what follows.</summary>
     private static IEnumerable<int> CodePoints(string text)

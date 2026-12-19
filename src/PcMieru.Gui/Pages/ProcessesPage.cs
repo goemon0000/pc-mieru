@@ -26,7 +26,7 @@ internal sealed partial class ProcessesPage : PageBase
         new(ProcessColumn.NetSend, "gui.proc.col.netsend", 100, HorizontalAlignment.Right, false),
         new(ProcessColumn.NetReceive, "gui.proc.col.netreceive", 100, HorizontalAlignment.Right, false),
         new(ProcessColumn.Gpu, "gui.proc.col.gpu", 60, HorizontalAlignment.Right, true),
-        new(ProcessColumn.State, "gui.proc.col.state", 76, HorizontalAlignment.Left, true),
+        new(ProcessColumn.State, "gui.proc.col.state", 110, HorizontalAlignment.Left, true),
         new(ProcessColumn.Threads, "gui.proc.col.threads", 96, HorizontalAlignment.Right, false),
         new(ProcessColumn.Handles, "gui.proc.col.handles", 96, HorizontalAlignment.Right, false),
         new(ProcessColumn.WorkingSet, "gui.proc.col.workingset", 116, HorizontalAlignment.Right, false),
