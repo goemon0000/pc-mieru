@@ -115,20 +115,27 @@ public class LanguageTagsTests
     [Theory]
     [InlineData("ja-JP", Language.Ja)]
     [InlineData("en-US", Language.En)]
-    [InlineData("zh-TW", Language.En)]
-    [InlineData("zh-CN", Language.En)]
-    [InlineData("pt-BR", Language.En)]
-    [InlineData("ko-KR", Language.En)]
-    [InlineData("es-ES", Language.En)]
-    [InlineData("de-DE", Language.En)]
-    [InlineData("fr-FR", Language.En)]
-    [InlineData("ru-RU", Language.En)]
+    [InlineData("zh-TW", Language.ZhHant)]
+    [InlineData("zh-CN", Language.ZhHans)]
+    [InlineData("pt-BR", Language.PtBr)]
+    [InlineData("ko-KR", Language.Ko)]
+    [InlineData("es-ES", Language.Es)]
+    [InlineData("de-DE", Language.De)]
+    [InlineData("fr-FR", Language.Fr)]
+    [InlineData("ru-RU", Language.Ru)]
     [InlineData("it-IT", Language.En)]
     public void The_default_language_is_only_ever_one_that_is_provided(string cultureName, Language expected)
     {
-        // Pinned on purpose: 0.8.0 ships no translation, so a German or Chinese OS must still get English. When a language ships, it moves into ProvidedLanguages and this row changes with it.
+        // Pinned on purpose: 0.9.0 provides all ten real languages, so a German or Chinese OS gets its own language and an Italian one (no translation) still gets English.
         Assert.Equal(expected, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(cultureName)));
-        Assert.Equal([Language.Ja, Language.En], Strings.ProvidedLanguages);
+        Assert.Equal(LanguageTags.Real, Strings.ProvidedLanguages);
+
+        // With only Ja and En in the set (what 0.8.x provided) the same OS languages fall back to English, never to a neighbour.
+        using (Strings.UseProvided([Language.Ja, Language.En]))
+        {
+            var narrowed = expected is Language.Ja or Language.En ? expected : Language.En;
+            Assert.Equal(narrowed, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(cultureName)));
+        }
     }
 
     [Fact]
@@ -148,7 +155,25 @@ public class LanguageTagsTests
     {
         foreach (var language in LanguageTags.All)
         {
-            Assert.Equal(language is Language.Ja or Language.En or Language.Qps, Strings.CanSelect(language));
+            // Every real language is provided and so selectable; qps is selectable on a command line without being provided.
+            Assert.Equal(language != Language.Qps, Strings.IsProvided(language));
+            Assert.True(Strings.CanSelect(language));
+        }
+
+        // The same check against the set 0.8.x provided: only Ja, En and the pseudo-locale can be named.
+        using (Strings.UseProvided([Language.Ja, Language.En]))
+        {
+            foreach (var language in LanguageTags.All)
+            {
+                Assert.Equal(language is Language.Ja or Language.En or Language.Qps, Strings.CanSelect(language));
+            }
+
+            var notYetScoped = Strings.CheckSelectable("DE", true, out var deScoped);
+            Assert.Equal(Language.De, deScoped);
+            Assert.Contains("'de' is not available yet", notYetScoped, StringComparison.Ordinal);
+            Assert.Contains("まだ提供されていません", notYetScoped, StringComparison.Ordinal);
+            Assert.DoesNotContain("DE", notYetScoped, StringComparison.Ordinal);
+            Assert.Equal("must be ja or en", Strings.CheckSelectable("klingon", true, out _));
         }
 
         Assert.Null(Strings.CheckSelectable("ja", false, out var ja));
@@ -158,11 +183,10 @@ public class LanguageTagsTests
         Assert.Null(Strings.CheckSelectable("qps", true, out var qps));
         Assert.Equal(Language.Qps, qps);
         Assert.NotNull(Strings.CheckSelectable("qps", false, out _));
-        Assert.Equal("must be ja or en", Strings.CheckSelectable("klingon", true, out _));
-        var notYet = Strings.CheckSelectable("DE", true, out var de);
+        Assert.Equal("must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru", Strings.CheckSelectable("klingon", true, out _));
+        Assert.Null(Strings.CheckSelectable("DE", true, out var de));
         Assert.Equal(Language.De, de);
-        Assert.Contains("'de' is not available yet", notYet, StringComparison.Ordinal);
-        Assert.Contains("まだ提供されていません", notYet, StringComparison.Ordinal);
-        Assert.DoesNotContain("DE", notYet, StringComparison.Ordinal);
+        Assert.Null(Strings.CheckSelectable(" pt_br ", false, out var ptBr));
+        Assert.Equal(Language.PtBr, ptBr);
     }
 }

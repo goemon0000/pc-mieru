@@ -720,10 +720,15 @@ public class TranslationOverlayTests
     }
 
     [Fact]
-    public void Only_japanese_and_english_are_switched_on_in_this_release()
+    public void All_ten_real_languages_are_switched_on_in_this_release_and_the_pseudo_locale_is_not()
     {
-        // The files are shipped before the languages are switched on: 0.9.0 flips this on purpose (Strings.ProvidedSet), and whoever does it edits this test in the same change.
-        Assert.Equal([Language.Ja, Language.En], Strings.ProvidedLanguages);
+        // 0.9.0 switched the eight shipped files on (Strings.ProvidedSet = the ten real languages, in this order); qps stays a developer's tool and is never provided.
+        Assert.Equal(
+            [Language.Ja, Language.En, Language.ZhHans, Language.ZhHant, Language.Ko, Language.Es, Language.PtBr, Language.De, Language.Fr, Language.Ru],
+            Strings.ProvidedLanguages);
+        Assert.DoesNotContain(Language.Qps, Strings.ProvidedLanguages);
+        Assert.False(Strings.IsProvided(Language.Qps));
+        Assert.True(Strings.CanSelect(Language.Qps)); // nameable on a command line, but not provided
 
         var osCultures = new Dictionary<Language, string>
         {
@@ -733,18 +738,24 @@ public class TranslationOverlayTests
         Assert.Equal(Shipped.Order().ToArray(), osCultures.Keys.Order().ToArray());
         foreach (var (language, culture) in osCultures)
         {
-            // A machine in that language still gets English, a person cannot choose the language, and a command line refuses it, although its file is embedded.
-            Assert.False(Strings.IsProvided(language), language.ToString());
-            Assert.False(Strings.CanSelect(language), language.ToString());
-            Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(culture)));
-            var refusal = Strings.CheckSelectable(LanguageTags.ToTag(language), allowPseudo: true, out _);
-            Assert.NotNull(refusal);
-            Assert.Contains("is not available yet", refusal, StringComparison.Ordinal);
-            Assert.Contains("'" + LanguageTags.ToTag(language) + "'", refusal, StringComparison.Ordinal);
+            // A machine in that language gets that language, a person can choose it, and a command line accepts it, because its file is embedded and the language is switched on.
+            Assert.True(Strings.IsProvided(language), language.ToString());
+            Assert.True(Strings.CanSelect(language), language.ToString());
+            Assert.Equal(language, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo(culture)));
+            Assert.Null(Strings.CheckSelectable(LanguageTags.ToTag(language), allowPseudo: false, out var parsed));
+            Assert.Equal(language, parsed);
         }
 
         Assert.Equal(Language.Ja, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo("ja-JP")));
         Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo("en-US")));
+        Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo("it-IT"))); // a language with no file is still English
+
+        // The pseudo-locale is refused where it is not allowed, and an unknown word is refused, both with the list of the ten tags.
+        const string ten = "must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru";
+        Assert.Equal(ten, Strings.CheckSelectable("qps", allowPseudo: false, out _));
+        Assert.Equal(ten, Strings.CheckSelectable("klingon", allowPseudo: true, out _));
+        Assert.Null(Strings.CheckSelectable("qps", allowPseudo: true, out var qps));
+        Assert.Equal(Language.Qps, qps);
     }
 
     [Fact]

@@ -46,11 +46,11 @@ public class LanguagePickerTests
     }
 
     [Fact]
-    public void With_the_set_of_this_release_the_list_is_exactly_the_two_entries_it_always_was()
+    public void With_the_set_of_this_release_the_list_is_exactly_the_ten_entries_in_the_order_of_the_set_and_Ja_and_En_stay_first()
     {
-        // What the settings page filled in before there was a table: ["ja-endonym", "English"], Ja at 0 and En at 1 (the numbers older code used for the index).
+        // 0.9.0 switched on all ten: the settings page lists them in the order of the set; Ja at 0 and En at 1 (the numbers older code used for the index) still lead.
         var entries = LanguageTags.PickerEntries(Strings.ProvidedLanguages);
-        Assert.Equal([(Language.Ja, "日本語"), (Language.En, "English")], entries);
+        Assert.Equal(Ten, entries);
         Assert.Equal(0, (int)entries[0].Language);
         Assert.Equal(1, (int)entries[1].Language);
     }
@@ -58,27 +58,30 @@ public class LanguagePickerTests
     [Fact]
     public void The_scope_changes_what_the_provided_set_says_for_its_own_flow_and_gives_it_back()
     {
+        // The product has all ten switched on; the scope narrows the set to Ja and En (what 0.8.x shipped) for its own flow only.
         var before = Strings.ProvidedLanguages.ToArray();
-        Assert.False(Strings.IsProvided(Language.De));
-        using (Strings.UseProvided(LanguageTags.Real))
+        Assert.Equal(LanguageTags.Real, before);
+        Assert.True(Strings.IsProvided(Language.De));
+        using (Strings.UseProvided([Language.Ja, Language.En]))
         {
-            Assert.Equal(LanguageTags.Real, Strings.ProvidedLanguages);
-            Assert.True(Strings.IsProvided(Language.De));
-            Assert.True(Strings.CanSelect(Language.Ru));
-            Assert.Equal(Ten, LanguageTags.PickerEntries(Strings.ProvidedLanguages));
+            Assert.Equal([Language.Ja, Language.En], Strings.ProvidedLanguages);
+            Assert.False(Strings.IsProvided(Language.De));
+            Assert.False(Strings.CanSelect(Language.Ru));
+            Assert.Equal([(Language.Ja, "日本語"), (Language.En, "English")], LanguageTags.PickerEntries(Strings.ProvidedLanguages));
 
             using (Strings.UseProvided([Language.Fr]))
             {
                 Assert.Equal([Language.Fr], Strings.ProvidedLanguages);
             }
 
-            Assert.Equal(LanguageTags.Real, Strings.ProvidedLanguages);
-            Assert.Equal(Language.De, Strings.DefaultFromCulture(System.Globalization.CultureInfo.GetCultureInfo("de-DE")));
+            Assert.Equal([Language.Ja, Language.En], Strings.ProvidedLanguages);
+            Assert.Equal(Language.En, Strings.DefaultFromCulture(System.Globalization.CultureInfo.GetCultureInfo("de-DE")));
         }
 
         Assert.Equal(before, Strings.ProvidedLanguages);
-        Assert.False(Strings.IsProvided(Language.De));
-        Assert.Equal(Language.En, Strings.DefaultFromCulture(System.Globalization.CultureInfo.GetCultureInfo("de-DE")));
+        Assert.True(Strings.IsProvided(Language.De));
+        Assert.Equal(Ten, LanguageTags.PickerEntries(Strings.ProvidedLanguages));
+        Assert.Equal(Language.De, Strings.DefaultFromCulture(System.Globalization.CultureInfo.GetCultureInfo("de-DE")));
     }
 
     [Fact]
@@ -86,13 +89,13 @@ public class LanguagePickerTests
     {
         var outside = Task.Run(() => Strings.IsProvided(Language.De)); // started before the scope exists
         await outside;
-        using (Strings.UseProvided(LanguageTags.Real))
+        using (Strings.UseProvided([Language.Ja, Language.En]))
         {
-            Assert.True(await Task.Run(() => Strings.IsProvided(Language.De)));
+            Assert.False(await Task.Run(() => Strings.IsProvided(Language.De)));
         }
 
-        Assert.False(await outside);
-        Assert.False(await Task.Run(() => Strings.IsProvided(Language.De)));
+        Assert.True(await outside);
+        Assert.True(await Task.Run(() => Strings.IsProvided(Language.De)));
     }
 
     [Theory]
@@ -106,30 +109,36 @@ public class LanguagePickerTests
     [InlineData("de", Language.De)]
     [InlineData("fr", Language.Fr)]
     [InlineData("ru", Language.Ru)]
-    public void The_command_line_check_takes_every_language_once_it_is_switched_on_and_refuses_the_other_eight_before(string text, Language expected)
+    public void The_command_line_check_takes_every_language_that_is_switched_on_and_refuses_the_other_eight_when_only_Ja_and_En_are_in_the_set(string text, Language expected)
     {
-        if (expected is not (Language.Ja or Language.En))
-        {
-            Assert.Contains("is not available yet", Strings.CheckSelectable(text, allowPseudo: true, out _), StringComparison.Ordinal);
-        }
+        // All ten are switched on in the product ...
+        Assert.Null(Strings.CheckSelectable(text, allowPseudo: false, out var chosen));
+        Assert.Equal(expected, chosen);
 
-        using (Strings.UseProvided(LanguageTags.Real))
+        // ... and a language that is not in the set in force is "not available yet" (the scope stands in for a release that has not switched it on).
+        using (Strings.UseProvided([Language.Ja, Language.En]))
         {
-            Assert.Null(Strings.CheckSelectable(text, allowPseudo: false, out var chosen));
-            Assert.Equal(expected, chosen);
+            if (expected is Language.Ja or Language.En)
+            {
+                Assert.Null(Strings.CheckSelectable(text, allowPseudo: false, out _));
+            }
+            else
+            {
+                Assert.Contains("is not available yet", Strings.CheckSelectable(text, allowPseudo: true, out _), StringComparison.Ordinal);
+            }
         }
     }
 
     [Fact]
     public void The_reasons_name_the_provided_tags_of_the_set_in_force()
     {
-        Assert.Equal("must be ja or en", Strings.CheckSelectable("klingon", allowPseudo: false, out _));
-        Assert.Equal("must be ja or en", Strings.CheckSelectable("qps", allowPseudo: false, out _));
-        using (Strings.UseProvided(LanguageTags.Real))
+        const string all = "must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru";
+        Assert.Equal(all, Strings.CheckSelectable("klingon", allowPseudo: false, out _));
+        Assert.Equal(all, Strings.CheckSelectable("qps", allowPseudo: false, out _));
+        using (Strings.UseProvided([Language.Ja, Language.En]))
         {
-            var all = string.Join(" or ", LanguageTags.Real.Select(LanguageTags.ToTag));
-            Assert.Equal("must be " + all, Strings.CheckSelectable("klingon", allowPseudo: false, out _));
-            Assert.Equal("must be " + all, Strings.CheckSelectable("qps", allowPseudo: false, out _));
+            Assert.Equal("must be ja or en", Strings.CheckSelectable("klingon", allowPseudo: false, out _));
+            Assert.Equal("must be ja or en", Strings.CheckSelectable("qps", allowPseudo: false, out _));
             Assert.Null(Strings.CheckSelectable("qps", allowPseudo: true, out var pseudo));
             Assert.Equal(Language.Qps, pseudo);
         }

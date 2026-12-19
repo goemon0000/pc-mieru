@@ -3,8 +3,8 @@ using System.Globalization;
 namespace PcMieru.Core.Tests.Localization;
 
 /// <summary>
-/// The language a person who never chose one gets: the language of the OS, when it is one of the AVAILABLE languages, otherwise English. The shipped set is still Ja and En
-/// (<see cref="LanguageTagsTests"/> pins that); these tests give <see cref="Strings"/> a set of their own, so the mapping is proven for the day translations are bundled.
+/// The language a person who never chose one gets: the language of the OS, when it is one of the AVAILABLE languages, otherwise English. The shipped set is all ten real languages
+/// (<see cref="LanguageTagsTests"/> pins that); most of these tests give <see cref="Strings"/> a set of their own, so the mapping is proven against narrower sets too.
 /// </summary>
 public class DefaultLanguageTests
 {
@@ -75,7 +75,7 @@ public class DefaultLanguageTests
     public void An_empty_set_still_answers_english_and_the_set_is_not_changed_by_asking()
     {
         Assert.Equal(Language.En, Strings.DefaultFromCulture(CultureInfo.GetCultureInfo("de-DE"), []));
-        Assert.Equal([Language.Ja, Language.En], Strings.ProvidedLanguages);
+        Assert.Equal(LanguageTags.Real, Strings.ProvidedLanguages);
     }
 
     [Fact]

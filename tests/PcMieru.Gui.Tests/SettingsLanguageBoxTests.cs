@@ -41,9 +41,9 @@ public class SettingsLanguageBoxTests
             {
                 Assert.True(form.ShowPage("settings"));
                 var box = Assert.IsType<SettingsPage>(form.CurrentPage).LanguageBox;
-                Assert.Equal(3, box.Items.Count);
+                Assert.Equal(11, box.Items.Count);
                 Assert.Equal("qps-ploc", box.Text);
-                Assert.Equal(2, box.SelectedIndex);
+                Assert.Equal(10, box.SelectedIndex);
                 Assert.Equal(Language.Qps, context.Settings.Language);
                 Assert.Equal(Language.Qps, Strings.Current);
 
@@ -51,13 +51,13 @@ public class SettingsLanguageBoxTests
                 Assert.True(form.ShowPage("settings"));
                 Assert.Equal("qps-ploc", Assert.IsType<SettingsPage>(form.CurrentPage).LanguageBox.Text);
 
-                // choosing one of the two real entries still works, and then the extra entry is gone
+                // choosing one of the ten real entries still works (index 1 is English), and then the extra entry is gone
                 var settings = Assert.IsType<SettingsPage>(form.CurrentPage);
                 settings.LanguageBox.SelectedIndex = 1;
                 Assert.Equal(Language.En, context.Settings.Language);
                 Assert.Equal(Language.En, Strings.Current);
                 settings.ApplyLanguage();
-                Assert.Equal(2, settings.LanguageBox.Items.Count);
+                Assert.Equal(10, settings.LanguageBox.Items.Count);
                 Assert.Equal(1, settings.LanguageBox.SelectedIndex);
             }
         });
@@ -94,7 +94,7 @@ public class SettingsLanguageBoxTests
                     // the page shown again, the box emptied and the extra entry chosen like a click (on the first version of the guard that sent index 2, a different language, to SetLanguage), the page refilled
                     Assert.True(form.ShowPage("settings"));
                     page.LanguageBox.SelectedIndex = -1;
-                    page.LanguageBox.SelectedIndex = 2;
+                    page.LanguageBox.SelectedIndex = 10; // the extra entry, after the ten real ones
                     page.ApplyLanguage();
 
                     Assert.Equal("qps-ploc", page.LanguageBox.Text);
@@ -118,7 +118,7 @@ public class SettingsLanguageBoxTests
     [Theory]
     [InlineData(Language.Ja, 0)]
     [InlineData(Language.En, 1)]
-    public void Japanese_and_english_are_still_the_two_entries_of_the_list(Language language, int index)
+    public void Japanese_and_english_are_still_the_first_two_entries_of_the_list_of_ten(Language language, int index)
     {
         Ui.Run(_ =>
         {
@@ -127,7 +127,7 @@ public class SettingsLanguageBoxTests
             {
                 Assert.True(form.ShowPage("settings"));
                 var box = Assert.IsType<SettingsPage>(form.CurrentPage).LanguageBox;
-                Assert.Equal(2, box.Items.Count);
+                Assert.Equal(10, box.Items.Count);
                 Assert.Equal(index, box.SelectedIndex);
             }
         });
