@@ -16,7 +16,7 @@ internal static partial class SmokeRun
             var language = Strings.Current;
             try
             {
-                foreach (var shown in new[] { Language.Ja, Language.En })
+                foreach (var shown in SmokeLanguages.ForRun())
                 {
                     context.SetLanguage(shown);
                     foreach (var paused in new[] { false, true })

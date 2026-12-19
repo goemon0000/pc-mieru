@@ -507,7 +507,9 @@ internal static partial class SmokeRun
 
                 Check($"update: the first-run dialog preselects 知らせるだけ ({look})", dialog.NotifyChoice.Checked && !dialog.AutomaticChoice.Checked && !dialog.OffChoice.Checked && dialog.SelectedMode == UpdateMode.Notify, dialog.SelectedMode.ToString());
                 var unsigned = Strings.Current == Language.Ja ? "電子署名（発行元の証明）がない版も入れ替えます" : "without a Windows digital signature (proof of the publisher)";
-                Check($"update: the 自動 line says that unsigned versions are installed without asking ({look})", dialog.AutomaticLine.Contains(unsigned, StringComparison.Ordinal) && dialog.AutomaticChoice.Text == UpdateText.ModeName(UpdateMode.Automatic), dialog.AutomaticLine);
+                // The exact words are known for Ja and En only; another language is checked for its own, non-empty line.
+                var unsignedShown = Strings.Current is Language.Ja or Language.En ? dialog.AutomaticLine.Contains(unsigned, StringComparison.Ordinal) : dialog.AutomaticLine.Length > 0;
+                Check($"update: the 自動 line says that unsigned versions are installed without asking ({look})", unsignedShown && dialog.AutomaticChoice.Text == UpdateText.ModeName(UpdateMode.Automatic), dialog.AutomaticLine);
                 var missing = SmokeText.Missing(dialog).Distinct().Take(5).ToList();
                 Check($"update: the first-run dialog has no missing strings ({look})", missing.Count == 0 && !SmokeText.IsPlaceholder(dialog.AutomaticLine) && !SmokeText.IsPlaceholder(dialog.OkButton.Text), string.Join(" | ", missing));
                 var clipped = SmokeClip.Clipped(dialog).Distinct().Take(6).ToList();

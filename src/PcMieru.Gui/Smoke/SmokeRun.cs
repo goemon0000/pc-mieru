@@ -27,6 +27,7 @@ internal static partial class SmokeRun
     public static int Run(MainForm form, GuiContext context, string outputPath, string? shotsDirectory, bool onScreen, int dpiPercent, DateTime startedAt, bool netMeter = false)
     {
         var checks = new JsonArray();
+        SmokeLanguages.Start = Strings.Current;
         var runner = new Runner(form, context, checks, shotsDirectory, onScreen, dpiPercent, startedAt, netMeter);
         var exitCode = 1;
 
@@ -289,9 +290,9 @@ internal static partial class SmokeRun
                 }
             }
 
-            foreach (var language in new[] { Language.Ja, Language.En })
+            foreach (var language in SmokeLanguages.ForRun())
             {
-                foreach (var theme in new[] { ThemeMode.Light, ThemeMode.Dark })
+                foreach (var theme in SmokeLanguages.ThemesFor(language, ExtraLanguageLightOnly))
                 {
                     context.SetLanguage(language);
                     context.SetTheme(theme);
@@ -355,6 +356,9 @@ internal static partial class SmokeRun
             }
         }
 
+        /// <summary>When true the extra language (--lang) is walked in the light theme only, to keep the run inside the watchdog; Ja and En always get both themes.</summary>
+        private const bool ExtraLanguageLightOnly = true;
+
         private async Task StaticParts(HardwarePage parts, Language language, ThemeMode theme, string label)
         {
             var initial = parts.Tree.SelectedNode;
@@ -363,7 +367,7 @@ internal static partial class SmokeRun
             var row = Enumerable.Range(0, parts.LineCount).FirstOrDefault(i => parts.RowAt(i)?.Key == "xmpProfiles", -1);
             var tip = row >= 0 ? parts.Grid.CellTip?.Invoke(row, 1) ?? "" : "";
             var spd = StaticHardwareStrings.CreateEntries().Single(e => e.Key == "gui.hw.static.reason.spd");
-            Check($"parts: the missing XMP row explains SPD ({label})", row >= 0 && tip.Contains(language == Language.Ja ? spd.Ja : spd.En, StringComparison.Ordinal), tip);
+            Check($"parts: the missing XMP row explains SPD ({label})", row >= 0 && tip.Contains(language == Language.Ja ? spd.Ja : language == Language.En ? spd.En : Strings.Get(spd.Key, language), StringComparison.Ordinal), tip);
             var filled = parts.Tree.SelectedNode?.Nodes.Cast<TreeNode>()
                 .FirstOrDefault(n => n.Tag is PartsNode { Title: "DIMM_A2" });
             Check($"parts: a populated slot is reachable ({label})", filled is not null);
@@ -472,9 +476,9 @@ internal static partial class SmokeRun
                         var scale = dpiPercent > 0 ? "@" + dpiPercent : string.Empty;
                         var language = Strings.Current;
                         var theme = context.Theme.IsDark ? ThemeMode.Dark : ThemeMode.Light;
-                        foreach (var shotLanguage in new[] { Language.Ja, Language.En })
+                        foreach (var shotLanguage in SmokeLanguages.ForRun())
                         {
-                            foreach (var shotTheme in new[] { ThemeMode.Dark, ThemeMode.Light })
+                            foreach (var shotTheme in SmokeLanguages.ThemesFor(shotLanguage, ExtraLanguageLightOnly).Reverse())
                             {
                                 context.SetLanguage(shotLanguage);
                                 context.SetTheme(shotTheme);
