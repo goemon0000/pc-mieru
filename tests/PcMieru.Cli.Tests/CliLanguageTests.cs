@@ -134,6 +134,30 @@ public class CliLanguageTests
         }
     }
 
+    [Theory]
+    [InlineData("ja")]
+    [InlineData("en")]
+    [InlineData("zh-Hans")]
+    [InlineData("zh-Hant")]
+    [InlineData("ko")]
+    [InlineData("es")]
+    [InlineData("pt-BR")]
+    [InlineData("de")]
+    [InlineData("fr")]
+    [InlineData("ru")]
+    public void The_help_names_every_language_that_lang_accepts_in_the_globals_line_of_every_language(string tag)
+    {
+        // "--lang ja|en" was left in the help after the other eight languages were switched on: the list there must be the list --lang accepts.
+        foreach (var language in new[] { "ja", "en", "de", "fr", "ru", "ko", "zh-Hans" })
+        {
+            Strings.CheckSelectable(language, allowPseudo: false, out var chosen);
+            var line = Strings.Get("cli.help.globals", chosen);
+            Assert.Contains("--lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru", line);
+            Assert.Contains(tag, line);
+            Assert.Null(Strings.CheckSelectable(tag, allowPseudo: false, out _));
+        }
+    }
+
     [Fact]
     public async Task The_mcp_schema_offers_only_the_provided_languages_all_ten()
     {

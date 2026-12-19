@@ -322,7 +322,7 @@
     "cli.health.written": { "t": "寫入量", "src": "156031977612fb05" },
     "cli.help.check": { "t": "檢查系統及儲存裝置，或查看檢查歷程（system / storage / history）", "src": "ab633b6a72ffc9d3" },
     "cli.help.eco": { "t": "切換效率模式", "src": "a951d563cc6230a1" },
-    "cli.help.globals": { "t": "通用選項：--lang ja|en  顯示語言   -h/--help  說明   --version  版本", "src": "b9745fd45e9263eb" },
+    "cli.help.globals": { "t": "通用選項：--lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  顯示語言   -h/--help  說明   --version  版本", "src": "7c7d91deffdfbf11" },
     "cli.help.health": { "t": "儲存裝置健康狀態（--elevate 以系統管理員權限使用輔助程式）", "src": "9accd916adc7025b" },
     "cli.help.hw": { "t": "PC 硬體資訊（可指定類別，--details 顯示詳細資料）", "src": "1f35e2952aa3f7da" },
     "cli.help.kill": { "t": "結束處理序（受保護的處理序無法結束）", "src": "4a5a16fd14a3730c" },

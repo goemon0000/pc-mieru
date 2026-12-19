@@ -122,6 +122,7 @@ internal sealed partial class SettingsPage
     private int BuildUpdateSection(TableLayoutPanel grid, int row)
     {
         _updateMode.Width = Px(260);
+        _updateMode.FontChanged += (_, _) => FitUpdateModeWidth();
         _updateSection.Margin = new Padding(0, Px(20), 0, Px(10));
         grid.Controls.Add(_updateSection, 0, row);
         grid.SetColumnSpan(_updateSection, 2);
@@ -285,6 +286,30 @@ internal sealed partial class SettingsPage
         Context.Updates.ProgressChanged -= OnUpdateProgress;
     }
 
+    /// <summary>
+    /// The mode box is never narrower than its longest choice (in any language): the usual width, or the widest item plus the drop-down arrow and the box's
+    /// own padding when a language's wording needs more. The list that opens is as wide as the box.
+    /// </summary>
+    private void FitUpdateModeWidth()
+    {
+        var widest = 0;
+        foreach (var item in _updateMode.Items)
+        {
+            // Measured the way the box draws (with the text's own side padding), so the width follows what is shown and not a bare run of glyphs.
+            widest = Math.Max(widest, TextRenderer.MeasureText(item?.ToString() ?? string.Empty, _updateMode.Font).Width);
+        }
+
+        var arrow = SystemInformation.GetVerticalScrollBarWidthForDpi(Math.Max(DeviceDpi, 96));
+        var needed = widest + arrow + Px(16);
+        var width = Math.Max(Px(260), needed);
+        if (_updateMode.Width != width)
+        {
+            _updateMode.Width = width;
+        }
+
+        _updateMode.DropDownWidth = width;
+    }
+
     private void ApplyUpdateLanguage()
     {
         _updateSection.Text = Strings.Get("gui.update.section");
@@ -292,6 +317,7 @@ internal sealed partial class SettingsPage
         _updateModeLabel.Text = Strings.Get("gui.update.mode.label");
         _updateMode.Items.Clear();
         _updateMode.Items.AddRange([.. UpdateModeOrder.Select(UpdateText.ModeName).Cast<object>()]);
+        FitUpdateModeWidth();
         _updateLastLabel.Text = Strings.Get("gui.update.lastcheck");
         _updatePreparedLabel.Text = Strings.Get("gui.update.laststage.label");
         _updatePlacementLabel.Text = Strings.Get("gui.update.placement.label");

@@ -22,6 +22,7 @@ internal sealed class HardwarePage : PageBase
     private const int HintLength = 72;
 
     private readonly TreeView _tree = new() { Name = "partsTree" };
+    private TableLayoutPanel? _body;
     private readonly GridView _grid = new() { Name = "partsGrid" };
     private readonly Button _reload = new() { Name = "partsReload", AutoSize = true };
     private readonly Button _copyText = new() { Name = "partsCopyText", AutoSize = true, Enabled = false };
@@ -140,6 +141,10 @@ internal sealed class HardwarePage : PageBase
         _displayProtection.TabIndex = 8;
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Name = "partsBody" };
+        _body = body;
+        body.SizeChanged += (_, _) => FitTreePane();
+        _tree.FontChanged += (_, _) => FitTreePane();
+        _tree.ShowNodeToolTips = true;
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(260)));
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new System.Windows.Forms.RowStyle(SizeType.Percent, 100));
@@ -582,9 +587,30 @@ internal sealed class HardwarePage : PageBase
             _building = false;
         }
 
+        FitTreePane();
         var selected = _tree.SelectedNode?.Tag as PartsNode;
         _selectedId = selected?.Id ?? _selectedId;
         ShowNode(selected);
+    }
+
+    /// <summary>
+    /// The tree pane is 260 px, or wider when a label of the language needs it (a label under a closed node counts too), up to two fifths of the
+    /// page so the table beside it keeps its room; a label that still does not fit shows whole in a tool tip.
+    /// </summary>
+    private void FitTreePane()
+    {
+        if (_body is null || _body.ColumnStyles.Count == 0 || _body.Width <= 0)
+        {
+            return;
+        }
+
+        var bar = SystemInformation.GetVerticalScrollBarWidthForDpi(Math.Max(DeviceDpi, 96));
+        var wanted = Math.Max(Px(260), TreeFit.NeededWidth(_tree) + bar);
+        wanted = Math.Min(wanted, Math.Max(Px(260), _body.Width * 2 / 5));
+        if (Math.Abs(_body.ColumnStyles[0].Width - wanted) > 0.5f)
+        {
+            _body.ColumnStyles[0].Width = wanted;
+        }
     }
 
     private static TreeNode Add(TreeNodeCollection into, PartsNode node)

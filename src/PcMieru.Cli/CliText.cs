@@ -9,7 +9,7 @@ public static class CliStrings
     public static readonly StringEntry[] All =
     [
         new("cli.usage", "使い方: pcmi <コマンド> [オプション]   （pcmi <コマンド> --help で書式）", "Usage: pcmi <command> [options]   (pcmi <command> --help for the syntax)"),
-        new("cli.help.globals", "共通: --lang ja|en  表示言語   -h/--help  ヘルプ   --version  版", "Global: --lang ja|en  display language   -h/--help  help   --version  version"),
+        new("cli.help.globals", "共通: --lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  表示言語   -h/--help  ヘルプ   --version  版", "Global: --lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  display language   -h/--help  help   --version  version"),
         new("cli.unknownCommand", "不明なコマンド", "unknown command"),
         new("cli.tryHelp", "pcmi --help で一覧を見られます", "Run pcmi --help for the list"),
         new("cli.col.started", "開始時刻（UTC）", "Started (UTC)"),

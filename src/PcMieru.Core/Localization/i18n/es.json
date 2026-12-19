@@ -322,7 +322,7 @@
     "cli.health.written": { "t": "Datos escritos", "src": "156031977612fb05" },
     "cli.help.check": { "t": "Comprobaciones del sistema y del almacenamiento e historial de comprobaciones (system / storage / history)", "src": "ab633b6a72ffc9d3" },
     "cli.help.eco": { "t": "Activar o desactivar el modo de eficiencia", "src": "a951d563cc6230a1" },
-    "cli.help.globals": { "t": "Opciones globales: --lang ja|en  idioma de visualización   -h/--help  ayuda   --version  versión", "src": "b9745fd45e9263eb" },
+    "cli.help.globals": { "t": "Opciones globales: --lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  idioma de visualización   -h/--help  ayuda   --version  versión", "src": "7c7d91deffdfbf11" },
     "cli.help.health": { "t": "Estado de salud del almacenamiento (--elevate usa el asistente con permisos de administrador)", "src": "9accd916adc7025b" },
     "cli.help.hw": { "t": "Información de los componentes del PC (categoría opcional, --details incluye los datos detallados)", "src": "1f35e2952aa3f7da" },
     "cli.help.kill": { "t": "Finalizar un proceso (se rechazan los protegidos)", "src": "4a5a16fd14a3730c" },

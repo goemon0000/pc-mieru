@@ -322,7 +322,7 @@
     "cli.health.written": { "t": "Geschriebene Daten", "src": "156031977612fb05" },
     "cli.help.check": { "t": "System- und Speicherprüfungen sowie Prüfverlauf (system / storage / history)", "src": "ab633b6a72ffc9d3" },
     "cli.help.eco": { "t": "Effizienzmodus ein- oder ausschalten", "src": "a951d563cc6230a1" },
-    "cli.help.globals": { "t": "Allgemein: --lang ja|en  Anzeigesprache   -h/--help  Hilfe   --version  Version", "src": "b9745fd45e9263eb" },
+    "cli.help.globals": { "t": "Allgemein: --lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  Anzeigesprache   -h/--help  Hilfe   --version  Version", "src": "7c7d91deffdfbf11" },
     "cli.help.health": { "t": "Gesundheitszustand des Speichers (--elevate verwendet das Hilfsprogramm mit Administratorrechten)", "src": "9accd916adc7025b" },
     "cli.help.hw": { "t": "PC-Komponenten (Kategorie optional, --details zeigt weitere Angaben)", "src": "1f35e2952aa3f7da" },
     "cli.help.kill": { "t": "Prozess beenden (geschützte Prozesse bleiben aktiv)", "src": "4a5a16fd14a3730c" },

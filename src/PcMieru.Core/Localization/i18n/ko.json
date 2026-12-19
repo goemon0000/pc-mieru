@@ -322,7 +322,7 @@
     "cli.health.written": { "t": "쓰기 데이터량", "src": "156031977612fb05" },
     "cli.help.check": { "t": "시스템 및 저장소 점검과 점검 기록(system / storage / history)", "src": "ab633b6a72ffc9d3" },
     "cli.help.eco": { "t": "효율성 모드 켜기 또는 끄기", "src": "a951d563cc6230a1" },
-    "cli.help.globals": { "t": "공통: --lang ja|en  표시 언어   -h/--help  도움말   --version  버전", "src": "b9745fd45e9263eb" },
+    "cli.help.globals": { "t": "공통: --lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  표시 언어   -h/--help  도움말   --version  버전", "src": "7c7d91deffdfbf11" },
     "cli.help.health": { "t": "저장소 건강 상태 확인(--elevate로 관리자 권한의 보조 프로그램 사용)", "src": "9accd916adc7025b" },
     "cli.help.hw": { "t": "PC 부품 정보(범주 지정 가능, --details로 세부 정보 표시)", "src": "1f35e2952aa3f7da" },
     "cli.help.kill": { "t": "프로세스 종료(보호된 프로세스는 제외)", "src": "4a5a16fd14a3730c" },

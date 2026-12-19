@@ -1180,6 +1180,9 @@ internal static partial class SmokeClip
                 break;
             }
 
+            case TreeView tree when TreeFit.FirstCut(tree) is { } cut:
+                return new SmokeFinding(name, ClipKind.TreeNodeCut, $"{name} label \"{Short(cut)}\" is wider than the tree ({tree.ClientSize.Width}px, needs {TreeFit.NeededWidth(tree)}px at {tree.DeviceDpi} dpi)");
+
             case ListView list:
                 foreach (ColumnHeader column in list.Columns)
                 {

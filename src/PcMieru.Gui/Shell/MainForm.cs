@@ -21,7 +21,7 @@ internal sealed class MainForm : Form
     private readonly Label _recording = new() { AutoSize = false, Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, Name = "recordingIndicator", Cursor = Cursors.Hand, Visible = false, AccessibleRole = AccessibleRole.PushButton };
 
     /// <summary>The quiet line about a newer version (<see cref="GuiContext.UpdateNotice"/>): between the messages and the time of the last update, in the normal text colour (it is not a link and not an alarm).</summary>
-    private readonly Label _notice = new() { AutoSize = false, AutoEllipsis = true, Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, Name = "updateNotice", Visible = false };
+    private readonly Label _notice = new() { AutoSize = false, Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, Name = "updateNotice", Visible = false };
     private readonly Button _pause = new() { Name = "pauseButton", TabStop = true, UseVisualStyleBackColor = false };
     private readonly Panel _controls = new() { Dock = DockStyle.Right, Name = "statusControls" };
     private readonly ToolTip _tips = new();
@@ -132,6 +132,7 @@ internal sealed class MainForm : Form
     {
         _nav.Width = Chrome(188);
         _statusBar.Height = Chrome(38);
+        SizeNotice();
         _updated.Width = Chrome(230);
         _pause.Width = Chrome(140);
         _controls.Width = LogicalToDeviceUnits(12) + _pause.Width;
@@ -1041,17 +1042,37 @@ internal sealed class MainForm : Form
         SizeNotice();
     }
 
-    /// <summary>The notice is as wide as its text, at most 40 % of the bar (an ellipsis and the tool tip carry the rest), so the messages on its left keep their room.</summary>
+    /// <summary>
+    /// The notice keeps all its words in every language: it is as wide as its text, at most half of the bar (the messages on its left keep the rest); a text that needs more
+    /// than that goes onto more lines and the bar grows by the lines it needs (never an ellipsis: the tool tip is a second copy, not the only place the words are whole).
+    /// </summary>
     private void SizeNotice()
     {
+        var baseHeight = Chrome(38);
         if (!_notice.Visible)
         {
+            if (_statusBar.Height != baseHeight)
+            {
+                _statusBar.Height = baseHeight;
+            }
+
             return;
         }
 
         var wanted = TextRenderer.MeasureText(_notice.Text, _notice.Font).Width + LogicalToDeviceUnits(24);
-        var most = Math.Max((int)(_statusBar.ClientSize.Width * 0.4), LogicalToDeviceUnits(160));
-        _notice.Width = Math.Min(wanted, most);
+        var most = Math.Max((int)(_statusBar.ClientSize.Width * 0.5), LogicalToDeviceUnits(160));
+        var width = Math.Min(wanted, most);
+        if (_notice.Width != width)
+        {
+            _notice.Width = width;
+        }
+
+        var lines = TextRenderer.MeasureText(_notice.Text, _notice.Font, new Size(Math.Max(width - _notice.Padding.Horizontal, 1), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+        var height = Math.Max(baseHeight, lines + _statusBar.Padding.Vertical + LogicalToDeviceUnits(4));
+        if (_statusBar.Height != height)
+        {
+            _statusBar.Height = height;
+        }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]

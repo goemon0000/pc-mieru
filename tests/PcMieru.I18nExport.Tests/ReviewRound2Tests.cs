@@ -525,9 +525,9 @@ public class ReviewRound2Tests
     {
         var real = SourceCatalog.Discover();
         var english = real.EnglishOf("cli.help.globals")!;
-        Assert.Contains("--lang ja|en", EntryCheck.ProtectedLiterals(english));
+        Assert.Contains("--lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru", EntryCheck.ProtectedLiterals(english));
 
-        var changed = english.Replace("--lang ja|en", "--lang de|fr", StringComparison.Ordinal);
+        var changed = english.Replace("--lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru", "--lang en|ja|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru", StringComparison.Ordinal);
         var finding = Assert.Single(EntryCheck.Evaluate(real, Language.De, "cli.help.globals", changed, TranslationOverlay.SourceHash(english), strict: false), f => f.Severity == Severity.Error);
         Assert.Equal("literal", finding.Code);
         Assert.DoesNotContain(EntryCheck.Evaluate(real, Language.De, "cli.help.globals", english.Replace("display language", "Anzeigesprache", StringComparison.Ordinal), TranslationOverlay.SourceHash(english), strict: false),

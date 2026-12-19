@@ -201,6 +201,8 @@ internal enum ClipKind
     ComboItemWide,
     ComboFieldWide,
     HeaderWide,
+    /// <summary>A label in a tree that is wider than the tree.</summary>
+    TreeNodeCut,
     HorizontalScrollBar,
     SticksOut,
     /// <summary>A label that cuts its text to an ellipsis (found by looking at the label, not at a paint).</summary>

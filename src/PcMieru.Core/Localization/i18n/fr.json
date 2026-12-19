@@ -322,7 +322,7 @@
     "cli.health.written": { "t": "Données écrites", "src": "156031977612fb05" },
     "cli.help.check": { "t": "Vérifications du système et du stockage, et leur historique (system / storage / history)", "src": "ab633b6a72ffc9d3" },
     "cli.help.eco": { "t": "Activer ou désactiver le mode efficacité", "src": "a951d563cc6230a1" },
-    "cli.help.globals": { "t": "Options globales\u00A0: --lang ja|en  langue d’affichage   -h/--help  aide   --version  version", "src": "b9745fd45e9263eb" },
+    "cli.help.globals": { "t": "Options globales\u00A0: --lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  langue d’affichage   -h/--help  aide   --version  version", "src": "7c7d91deffdfbf11" },
     "cli.help.health": { "t": "État de santé du stockage (--elevate utilise l’assistant avec des droits d’administrateur)", "src": "9accd916adc7025b" },
     "cli.help.hw": { "t": "Informations sur le matériel du PC (catégorie facultative, --details ajoute les détails)", "src": "1f35e2952aa3f7da" },
     "cli.help.kill": { "t": "Terminer un processus (sauf s’il est protégé)", "src": "4a5a16fd14a3730c" },

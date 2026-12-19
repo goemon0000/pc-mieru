@@ -322,7 +322,7 @@
     "cli.health.written": { "t": "数据写入量", "src": "156031977612fb05" },
     "cli.help.check": { "t": "系统和存储检查及检查历史记录（system / storage / history）", "src": "ab633b6a72ffc9d3" },
     "cli.help.eco": { "t": "开启或关闭效率模式", "src": "a951d563cc6230a1" },
-    "cli.help.globals": { "t": "通用选项：--lang ja|en  显示语言   -h/--help  帮助   --version  版本", "src": "b9745fd45e9263eb" },
+    "cli.help.globals": { "t": "通用选项：--lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru  显示语言   -h/--help  帮助   --version  版本", "src": "7c7d91deffdfbf11" },
     "cli.help.health": { "t": "存储健康状况（--elevate 以管理员权限运行辅助程序）", "src": "9accd916adc7025b" },
     "cli.help.hw": { "t": "PC 硬件信息（可指定类别，--details 显示详细信息）", "src": "1f35e2952aa3f7da" },
     "cli.help.kill": { "t": "结束进程（受保护的进程无法结束）", "src": "4a5a16fd14a3730c" },

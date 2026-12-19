@@ -278,6 +278,7 @@ internal sealed class ScreenFindings
         ClipKind.ComboItemWide => "is wider than the list",
         ClipKind.ComboFieldWide => "wider than its field",
         ClipKind.HeaderWide => "header",
+        ClipKind.TreeNodeCut => "tree label",
         ClipKind.HorizontalScrollBar => "horizontal scroll bar",
         ClipKind.SticksOut => "sticks out of",
         ClipKind.LabelEllipsis or ClipKind.DrawnEllipsisCut => "cut to an ellipsis",
