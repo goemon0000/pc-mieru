@@ -77,7 +77,7 @@ public class FmtAndArgsTests
 
     [Theory]
     [InlineData("--lang")]
-    [InlineData("--lang", "fr")]
+    [InlineData("--lang", "tlh")]
     [InlineData("--theme", "blue")]
     [InlineData("--page")]
     [InlineData("--smoke")]
