@@ -28,7 +28,13 @@ A section marked "(draft, not released)" is a draft of a version that has not be
 
 **MCP の `language`（`get_windows_admin_guidance`）**
 
-- `ProvidedSet` を広げると、`get_windows_admin_guidance` の `language` は 10 個のタグを受け付けます。案内文は日本語と英語しかなく、`ja` 以外は英語の案内文が返ります（予定。入力の説明文は公開前に直します）。
+AI から PC ミエルを操作する人（MCP を使う人）に関わる変更です。変わるのは `get_windows_admin_guidance` の `language` だけです。
+
+- **受け付ける値が増えます（予定）。** これまでは `ja` と `en` だけでした。0.9.0 では、画面と同じ 10 個のタグ（`ja`・`en`・`zh-Hans`・`zh-Hant`・`ko`・`es`・`pt-BR`・`de`・`fr`・`ru`）を受け付けます。これまで `de` などは「'de' is not available yet」と断られていました。0.9.0 では断られません。値は前後の空白と大文字小文字を区別せず、`pt_br` の書き方も `pt-BR` と読みます。省略したときの既定は、これまでどおり `ja` です（OS の言語は見ません）。
+- **返る案内文は日本語と英語の 2 種類だけです。** `ja` には日本語、それ以外の 9 個のタグには、`en` と同じ英語の案内文が返ります。この案内文は、管理者が自分の手で実行するための固定の案内（コマンドと注意書き）で、新しい言語への訳は入れていません。`language: "de"` と書いても、ドイツ語にはなりません。
+- **受け付けない値の断り文が変わります（予定）。** 知らない語と `qps` は、「language must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru」と断られます（これまでは「language must be ja or en」）。断るときに、入力された文字は書き戻しません。
+- **ツールの入力の説明文（`description`）を、実際の挙動に合わせて直します。** これまでの「Language for the instructions. Default Japanese (ja); en for English.」は、受け付ける値・省略したとき・受け付けない値のときを言っていませんでした。公開する版の文は次のとおりです（英語のままです）: 「Language tag of the guidance text; one of the listed values (surrounding spaces and letter case are ignored, pt_br is read as pt-BR). Default ja when omitted; the OS language is not used. The guidance text exists in Japanese and English only: ja returns Japanese, and every other listed tag returns the same English text as en. A value that is not listed is refused.」。意味は、受け付ける値は入力の定義（`enum`）に並ぶ値で、前後の空白と大文字小文字は区別せず、`pt_br` は `pt-BR` と読みます。省略すると `ja` で、OS の言語は見ません。案内文は日本語と英語しか無く、`ja` は日本語、並んでいるそれ以外のタグは `en` と同じ英語です。並んでいない値は断られます。
+- 変わらないこと: 案内文の中身（コマンド、注意書き）、`category` の値、返す JSON の形（`pcm-win-admin-guidance/1`）。
 
 **確かめていないこと・限界**
 
@@ -58,7 +64,13 @@ Includes the changes of 0.8.4 (planned). Besides Japanese and English, this vers
 
 **MCP `language` (`get_windows_admin_guidance`)**
 
-- Once the set is widened, `language` of `get_windows_admin_guidance` accepts the ten tags. The guidance exists in Japanese and English only; every tag other than `ja` gets the English text (planned; the input description is to be updated before release).
+This concerns people who drive PC Mieru from an AI over MCP. Only the `language` argument of `get_windows_admin_guidance` changes.
+
+- **More values are accepted (planned).** Until now only `ja` and `en` were accepted. In 0.9.0 it accepts the same ten tags as the app (`ja`, `en`, `zh-Hans`, `zh-Hant`, `ko`, `es`, `pt-BR`, `de`, `fr`, `ru`). Until now `de` and the others were refused with "'de' is not available yet"; in 0.9.0 they are not refused. The value ignores surrounding spaces and letter case, and `pt_br` is read as `pt-BR`. When the argument is left out, the default is still `ja` (the language of Windows is not looked at).
+- **The guidance text returned exists in two languages only.** `ja` gets Japanese; each of the other nine tags gets the same English text as `en`. This guidance is a fixed set of commands and notes that an administrator runs by hand, and it has not been translated into the new languages. `language: "de"` does not give German.
+- **The refusal text for an unaccepted value changes (planned).** An unknown word and `qps` are refused with "language must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru" (it used to be "language must be ja or en"). The refusal never repeats what was typed.
+- **The description of the input (`description`) is corrected to match the actual behaviour.** The previous "Language for the instructions. Default Japanese (ja); en for English." did not say which values are accepted, what happens when the argument is left out, or what happens to a value that is not accepted. The text of the released version is: "Language tag of the guidance text; one of the listed values (surrounding spaces and letter case are ignored, pt_br is read as pt-BR). Default ja when omitted; the OS language is not used. The guidance text exists in Japanese and English only: ja returns Japanese, and every other listed tag returns the same English text as en. A value that is not listed is refused." That is: the accepted values are those listed in the input definition (`enum`); surrounding spaces and letter case are ignored and `pt_br` is read as `pt-BR`; left out, it is `ja` and the language of Windows is not looked at; the guidance exists in Japanese and English only, so `ja` gets Japanese and every other listed tag gets the same English as `en`; a value that is not listed is refused.
+- Unchanged: the content of the guidance (commands and notes), the values of `category`, and the shape of the returned JSON (`pcm-win-admin-guidance/1`).
 
 **What was not checked, and limits**
 
