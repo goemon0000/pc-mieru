@@ -33,7 +33,7 @@ internal static partial class FooterRules
     {
         var settingsBox = (form.PageById("settings") as SettingsPage)?.IntervalBox;
         // A list that holds all the interval choices in one language ("0.5 s", "1 s", "2 s", "5 s"); a list of durations that happens to have one of them (the diagnosis's) is not one.
-        var choiceSets = new[] { Language.Ja, Language.En }
+        var choiceSets = SmokeLanguages.ForRun()
             .Select(language => GuiSettings.IntervalChoices.Select(ms => Strings.Get("gui.interval." + ms, language)).ToArray())
             .ToArray();
 

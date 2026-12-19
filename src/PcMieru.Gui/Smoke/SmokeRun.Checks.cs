@@ -7,14 +7,9 @@ internal static partial class SmokeRun
 {
     private sealed partial class Runner
     {
-        /// <summary>The four looks every picture of the checks and of the configuration code is taken in (the language first, then the theme).</summary>
-        private static readonly (Language Language, ThemeMode Theme)[] LookCombos =
-        [
-            (Language.Ja, ThemeMode.Light),
-            (Language.Ja, ThemeMode.Dark),
-            (Language.En, ThemeMode.Light),
-            (Language.En, ThemeMode.Dark),
-        ];
+        /// <summary>The looks (Ja and En, plus the --lang language, each in both themes) every picture of the checks and of the configuration code is taken in (the language first, then the theme).</summary>
+        private static IEnumerable<(Language Language, ThemeMode Theme)> LookCombos() =>
+            SmokeLanguages.ForRun().SelectMany(language => SmokeLanguages.ThemesFor(language, ExtraLanguageLightOnly).Select(theme => (language, theme)));
 
         private string ScaleSuffix => dpiPercent > 0 ? "@" + dpiPercent : string.Empty;
 
@@ -34,12 +29,12 @@ internal static partial class SmokeRun
             var theme = context.Theme.IsDark ? ThemeMode.Dark : ThemeMode.Light;
             try
             {
-                foreach (var (combo, mode) in LookCombos)
+                foreach (var (combo, mode) in LookCombos())
                 {
                     context.SetLanguage(combo);
                     context.SetTheme(mode);
                     await Task.Delay(250).ConfigureAwait(true);
-                    await body($"{combo.ToString().ToLowerInvariant()}-{mode.ToString().ToLowerInvariant()}").ConfigureAwait(true);
+                    await body($"{SmokeLanguages.Tag(combo)}-{mode.ToString().ToLowerInvariant()}").ConfigureAwait(true);
                 }
             }
             finally

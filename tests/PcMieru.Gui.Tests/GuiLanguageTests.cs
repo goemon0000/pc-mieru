@@ -30,6 +30,14 @@ public class GuiLanguageTests
     [Theory]
     [InlineData(Language.Ja, "ja")]
     [InlineData(Language.En, "en")]
+    [InlineData(Language.ZhHans, "zh-Hans")]
+    [InlineData(Language.ZhHant, "zh-Hant")]
+    [InlineData(Language.Ko, "ko")]
+    [InlineData(Language.Es, "es")]
+    [InlineData(Language.PtBr, "pt-BR")]
+    [InlineData(Language.De, "de")]
+    [InlineData(Language.Fr, "fr")]
+    [InlineData(Language.Ru, "ru")]
     [InlineData(Language.Qps, "qps-ploc")]
     public void The_settings_file_writes_the_tag_and_reads_it_back(Language language, string tag)
     {
@@ -56,6 +64,11 @@ public class GuiLanguageTests
     [InlineData("language=1\n", Language.En)]
     [InlineData("language=  en \n", Language.En)]
     [InlineData("language=qps\n", Language.Qps)]
+    [InlineData("language=de\n", Language.De)]
+    [InlineData("language=zh-Hans\n", Language.ZhHans)]
+    [InlineData("language=Ru\n", Language.Ru)]
+    [InlineData("language=  fr  \n", Language.Fr)]
+    [InlineData("language=pt_br\n", Language.PtBr)]
     public void The_settings_file_reads_tags_in_any_case_and_the_older_spellings(string text, Language expected)
     {
         var dir = TempDir();
@@ -87,6 +100,32 @@ public class GuiLanguageTests
     [InlineData("language=\n")]
     public void A_settings_file_with_a_language_nobody_knows_or_that_is_not_provided_yet_keeps_the_default(string text)
     {
+        // de, zh-Hans, Ru, fr and pt_br are provided in 0.9.0 (read above); the scope narrows the set to ja and en, as in 0.8.x, to keep "not provided yet" under test.
+        using var narrowed = Strings.UseProvided([Language.Ja, Language.En]);
+        var dir = TempDir();
+        var path = Path.Combine(dir, "gui.ini");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(path, text);
+
+            Assert.Equal(new GuiSettings().Language, GuiSettings.Load(path).Language);
+        }
+        finally
+        {
+            Clean(dir);
+        }
+    }
+
+    [Theory]
+    [InlineData("language=klingon\n")]
+    [InlineData("language=3\n")]
+    [InlineData("language=2\n")]
+    [InlineData("language=qps-xx\n")]
+    [InlineData("language=ja-JP\n")]
+    [InlineData("language=\n")]
+    public void A_settings_file_with_a_language_nobody_knows_keeps_the_default_with_all_ten_provided(string text)
+    {
         var dir = TempDir();
         var path = Path.Combine(dir, "gui.ini");
         try
@@ -109,9 +148,24 @@ public class GuiLanguageTests
     [InlineData("--lang", "klingon")]
     public void The_gui_command_line_refuses_a_language_that_is_not_provided_with_a_reason(string flag, string value)
     {
-        Assert.False(GuiArgs.TryParse([flag, value], out _, out var problem));
-        Assert.StartsWith("--lang ", problem, StringComparison.Ordinal);
-        Assert.Contains(value == "klingon" ? "must be ja or en" : "not available yet", problem, StringComparison.Ordinal);
+        // de, zh-Hans and pt-BR are switched on in 0.9.0: they are "not available yet" only when the set is narrowed to ja and en (the scope); klingon is refused either way.
+        using (Strings.UseProvided([Language.Ja, Language.En]))
+        {
+            Assert.False(GuiArgs.TryParse([flag, value], out _, out var problem));
+            Assert.StartsWith("--lang ", problem, StringComparison.Ordinal);
+            Assert.Contains(value == "klingon" ? "must be ja or en" : "not available yet", problem, StringComparison.Ordinal);
+        }
+
+        if (value == "klingon")
+        {
+            Assert.False(GuiArgs.TryParse([flag, value], out _, out var ten));
+            Assert.Equal("--lang must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru", ten);
+        }
+        else
+        {
+            Assert.True(GuiArgs.TryParse([flag, value], out var options, out _));
+            Assert.Equal(value, LanguageTags.ToTag(options.Language!.Value));
+        }
     }
 
     [Theory]

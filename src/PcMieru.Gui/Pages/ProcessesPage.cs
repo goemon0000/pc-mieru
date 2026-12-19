@@ -26,7 +26,7 @@ internal sealed partial class ProcessesPage : PageBase
         new(ProcessColumn.NetSend, "gui.proc.col.netsend", 100, HorizontalAlignment.Right, false),
         new(ProcessColumn.NetReceive, "gui.proc.col.netreceive", 100, HorizontalAlignment.Right, false),
         new(ProcessColumn.Gpu, "gui.proc.col.gpu", 60, HorizontalAlignment.Right, true),
-        new(ProcessColumn.State, "gui.proc.col.state", 76, HorizontalAlignment.Left, true),
+        new(ProcessColumn.State, "gui.proc.col.state", 110, HorizontalAlignment.Left, true),
         new(ProcessColumn.Threads, "gui.proc.col.threads", 96, HorizontalAlignment.Right, false),
         new(ProcessColumn.Handles, "gui.proc.col.handles", 96, HorizontalAlignment.Right, false),
         new(ProcessColumn.WorkingSet, "gui.proc.col.workingset", 116, HorizontalAlignment.Right, false),
@@ -248,6 +248,7 @@ internal sealed partial class ProcessesPage : PageBase
         BuildLayout();
         _split.Panel2Collapsed = !_detailShown;
         RebuildColumns();
+        _list.ColumnsRescaled += (_, _) => WidenToHeaders(); // the widths were scaled by the ratio of the new size; the words of a header do not scale exactly like that
         _split.SplitterMoved += (_, _) =>
         {
             if (_splitReady)
@@ -487,6 +488,8 @@ internal sealed partial class ProcessesPage : PageBase
             }
         }
 
+        WidenToHeaders();
+        _list.FitLastColumn();
         _pane.ApplyLanguage();
         UpdateFooter();
         ShowSelected();
@@ -717,6 +720,8 @@ internal sealed partial class ProcessesPage : PageBase
                     Tag = spec,
                 });
             }
+
+            WidenToHeaders();
         }
         finally
         {
@@ -725,6 +730,15 @@ internal sealed partial class ProcessesPage : PageBase
 
         SyncSortIndicator();
         _list.FitLastColumn();
+    }
+
+    /// <summary>A header is never narrower than its own words need, in any language: a long translation ("Arbeitsspeicher") widens its column past the width the code or the settings file gives it, instead of being cut off.</summary>
+    private void WidenToHeaders()
+    {
+        for (var i = 0; i < _list.Columns.Count; i++)
+        {
+            _list.Columns[i].Width = Math.Max(_list.Columns[i].Width, _list.HeaderNeed(i));
+        }
     }
 
     private void SyncSortIndicator()

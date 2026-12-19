@@ -366,6 +366,25 @@ public class ReviewRound2Tests
     }
 
     [Fact]
+    public void An_unpaired_surrogate_is_named_as_a_broken_character_not_as_an_invisible_one()
+    {
+        var lone = Assert.Single(Eval(Plain, "Hallo" + (char)0xD83D), f => f.Code == "control");
+        Assert.Contains("unpaired UTF-16 surrogate (U+D83D)", lone.Message, StringComparison.Ordinal);
+        Assert.Contains("broken", lone.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("invisible", lone.Message, StringComparison.Ordinal);
+
+        // next to a real invisible character, each is described as what it is
+        var both = Assert.Single(Eval(Plain, "Hallo" + Cp(0x200B) + (char)0xDC00), f => f.Code == "control");
+        Assert.Contains("U+200B", both.Message, StringComparison.Ordinal);
+        Assert.Contains("invisible", both.Message, StringComparison.Ordinal);
+        Assert.Contains("unpaired UTF-16 surrogate (U+DC00)", both.Message, StringComparison.Ordinal);
+
+        // a plain invisible character keeps its own wording
+        var zero = Assert.Single(Eval(Plain, "Hallo" + Cp(0x200B)), f => f.Code == "control");
+        Assert.DoesNotContain("surrogate", zero.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_hidden_character_after_an_emoji_is_still_found_and_the_emoji_itself_is_fine()
     {
         // surrogate pairs are one character each: a pair, a joined family, a flag, a variation selector and a joiner are all allowed
@@ -506,9 +525,9 @@ public class ReviewRound2Tests
     {
         var real = SourceCatalog.Discover();
         var english = real.EnglishOf("cli.help.globals")!;
-        Assert.Contains("--lang ja|en", EntryCheck.ProtectedLiterals(english));
+        Assert.Contains("--lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru", EntryCheck.ProtectedLiterals(english));
 
-        var changed = english.Replace("--lang ja|en", "--lang de|fr", StringComparison.Ordinal);
+        var changed = english.Replace("--lang ja|en|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru", "--lang en|ja|zh-Hans|zh-Hant|ko|es|pt-BR|de|fr|ru", StringComparison.Ordinal);
         var finding = Assert.Single(EntryCheck.Evaluate(real, Language.De, "cli.help.globals", changed, TranslationOverlay.SourceHash(english), strict: false), f => f.Severity == Severity.Error);
         Assert.Equal("literal", finding.Code);
         Assert.DoesNotContain(EntryCheck.Evaluate(real, Language.De, "cli.help.globals", english.Replace("display language", "Anzeigesprache", StringComparison.Ordinal), TranslationOverlay.SourceHash(english), strict: false),

@@ -21,6 +21,8 @@
     <InternalsVisibleTo Include="PcMieru.Gui.Tests" />
     <InternalsVisibleTo Include="PcMieru.Cli.Tests" />
     <InternalsVisibleTo Include="PcMieru.Checks.Tests" />
+    <!-- The command line of PCMieru.Party.exe (compiled into these tests) is tried with more languages switched on through Strings.UseProvided. -->
+    <InternalsVisibleTo Include="PcMieru.Party.Core.Tests" />
     <!-- The tests of tools/i18n-export drive the plural lookup (Strings.GetPlural with an overlay of their own) after the tool wrote a translation file. -->
     <InternalsVisibleTo Include="PcMieru.I18nExport.Tests" />
     <!-- The real-machine trial of the GPU load (tests/PcMieru.GpuTrial.Tests, outside the solution) reads the one NVML binding, DESIGN-D 6. -->

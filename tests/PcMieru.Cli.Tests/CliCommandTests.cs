@@ -77,7 +77,7 @@ public class CliCommandTests
     }
 
     [Theory]
-    [InlineData("--lang", "fr", "version")]
+    [InlineData("--lang", "tlh", "version")]
     [InlineData("--lang")]
     [InlineData("ps", "--sort", "bogus")]
     [InlineData("ps", "--sort", "1")]

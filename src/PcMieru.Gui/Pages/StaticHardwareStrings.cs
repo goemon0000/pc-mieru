@@ -80,11 +80,11 @@ internal sealed class StaticHardwareStrings
     ];
 
     internal string Get(string key) => _entries.TryGetValue(key, out var entry)
-        ? Strings.Current == Language.Ja ? entry.Ja : entry.En
+        ? Strings.GetEntry(entry)
         : Strings.Get(key);
 
     internal string Label(string key) => _entries.TryGetValue("gui.hw.f." + key, out var entry)
-        ? Strings.Current == Language.Ja ? entry.Ja : entry.En
+        ? Strings.GetEntry(entry)
         : PartsModel.Label(key);
 
     internal string? Reason(string? detail) => detail switch

@@ -27,6 +27,46 @@ public static class LanguageTags
     /// <summary>The real languages: <see cref="All"/> without the pseudo-locale.</summary>
     public static IReadOnlyList<Language> Real { get; } = Table.Where(row => row.Language != Language.Qps).Select(row => row.Language).ToArray();
 
+    /// <summary>
+    /// What a language calls itself, the text the language box of the settings page shows (an endonym: it is the same in every UI language, so a person who cannot read the current one still finds theirs).
+    /// One entry per real language; <see cref="Language.Qps"/> has none (it is a developer's tool and never in the list).
+    /// The hard-coded-text guard only looks at Japanese, Chinese, Korean and Cyrillic text, so only those rows carry the marker (a marker that excuses nothing fails it).
+    /// </summary>
+    private static readonly (Language Language, string Name)[] Endonyms =
+    [
+        (Language.Ja, "日本語"), // i18n-ok: endonym
+        (Language.En, "English"),
+        (Language.ZhHans, "简体中文"), // i18n-ok: endonym
+        (Language.ZhHant, "繁體中文"), // i18n-ok: endonym
+        (Language.Ko, "한국어"), // i18n-ok: endonym
+        (Language.Es, "Español"),
+        (Language.PtBr, "Português (Brasil)"),
+        (Language.De, "Deutsch"),
+        (Language.Fr, "Français"),
+        (Language.Ru, "Русский"), // i18n-ok: endonym
+    ];
+
+    /// <summary>The endonym of a language, or null for one that has none (<see cref="Language.Qps"/>, a number that is not a <see cref="Language"/>).</summary>
+    public static string? EndonymOrNull(Language language)
+    {
+        foreach (var row in Endonyms)
+        {
+            if (row.Language == language)
+            {
+                return row.Name;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The entries of the language box, in the order of <paramref name="provided"/> (the settings page passes <see cref="Strings.ProvidedLanguages"/>, so the list follows what is switched on and
+    /// nothing else decides it). A language without an endonym is left out: the box lists real languages only.
+    /// </summary>
+    public static IReadOnlyList<(Language Language, string Name)> PickerEntries(IEnumerable<Language> provided) =>
+        [.. provided.Select(language => (Language: language, Name: EndonymOrNull(language))).Where(entry => entry.Name is not null).Select(entry => (entry.Language, entry.Name!))];
+
     /// <summary>The tag of a language. Throws for a number that is not a <see cref="Language"/>.</summary>
     public static string ToTag(Language language) =>
         TagOrNull(language) ?? throw new ArgumentOutOfRangeException(nameof(language), language, "not a known language");

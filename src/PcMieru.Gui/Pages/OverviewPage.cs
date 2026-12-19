@@ -136,7 +136,11 @@ internal sealed class OverviewPage : PageBase
         lower.RowStyles.Add(new System.Windows.Forms.RowStyle(SizeType.Absolute, Px(200)));
         lower.RowStyles.Add(new System.Windows.Forms.RowStyle(SizeType.Percent, 100));
         _lower = lower;
-        lower.SizeChanged += (_, _) => FitNotes();
+        lower.SizeChanged += (_, _) =>
+        {
+            FitHeader();
+            FitNotes();
+        };
         _topTitle.Margin = new Padding(0, 0, Px(12), 0);
         _topTitle.Anchor = AnchorStyles.Left;
         foreach (var toggle in new[] { _rankCpu, _rankMemory })
@@ -147,6 +151,8 @@ internal sealed class OverviewPage : PageBase
         }
 
         _topHeader.Margin = new Padding(0, 0, 0, Px(6));
+        _rankCpu.SizeChanged += (_, _) => FitHeader();
+        _rankMemory.SizeChanged += (_, _) => FitHeader();
         _topHeader.Controls.Add(_topTitle);
         _topHeader.Controls.Add(_rankCpu);
         _topHeader.Controls.Add(_rankMemory);
@@ -229,6 +235,7 @@ internal sealed class OverviewPage : PageBase
         _noteTitle.Text = Strings.Get("gui.overview.notes");
         _rankCpu.Text = Strings.Get("gui.overview.rank.cpu");
         _rankMemory.Text = Strings.Get("gui.overview.rank.memory");
+        FitHeader();
         _top.AccessibleName = Strings.Get("gui.overview.top");
         _notes.AccessibleName = Strings.Get("gui.overview.notes");
         string[] keys = ["name", "cpu", "memory"];
@@ -272,6 +279,38 @@ internal sealed class OverviewPage : PageBase
         _rankMemory.Checked = _rank == TopRank.Memory;
         _top.SetSort(_rank == TopRank.Cpu ? 1 : 2, descending: true);
         _topHint.Text = Strings.Get(_rank == TopRank.Cpu ? "gui.overview.top.hint.cpu" : "gui.overview.top.hint.memory");
+    }
+
+    /// <summary>
+    /// The two ranking buttons always keep their whole width: the title in front of them takes what is left of the cell (and wraps onto a second line when a
+    /// language's words need more), instead of the row growing past the cell and the last button being cut off.
+    /// </summary>
+    private void FitHeader()
+    {
+        if (_lower is null)
+        {
+            return;
+        }
+
+        var columns = _lower.GetColumnWidths();
+        if (columns.Length == 0 || columns[0] <= 0)
+        {
+            return;
+        }
+
+        var buttons = 0;
+        foreach (var toggle in new[] { _rankCpu, _rankMemory })
+        {
+            var size = toggle.GetPreferredSize(Size.Empty);
+            buttons += size.Width + toggle.Margin.Horizontal;
+        }
+
+        var room = columns[0] - buttons - _topTitle.Margin.Horizontal;
+        var wanted = new Size(Math.Max(room, Px(48)), 0);
+        if (_topTitle.MaximumSize != wanted)
+        {
+            _topTitle.MaximumSize = wanted;
+        }
     }
 
     /// <summary>The insights box takes the height its rows need, between the height of the apps list (so the two line up) and the room there is.</summary>

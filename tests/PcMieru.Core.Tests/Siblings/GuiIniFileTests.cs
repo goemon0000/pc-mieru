@@ -41,6 +41,17 @@ public sealed class GuiIniFileTests : IDisposable
     [InlineData("en", Language.En)]
     [InlineData("qps", Language.Qps)]
     [InlineData("qps-ploc", Language.Qps)]
+    [InlineData("zh-Hans", Language.ZhHans)]
+    [InlineData("zh-hant", Language.ZhHant)]
+    [InlineData("ko", Language.Ko)]
+    [InlineData("es", Language.Es)]
+    [InlineData("pt-BR", Language.PtBr)]
+    [InlineData("pt_br", Language.PtBr)]
+    [InlineData("de", Language.De)]
+    [InlineData("fr", Language.Fr)]
+    [InlineData("ru", Language.Ru)]
+    [InlineData("  Ru  ", Language.Ru)]
+    [InlineData("DE", Language.De)]
     public void The_languages_that_may_be_chosen_are_read_from_the_language_line(string value, Language expected)
     {
         Assert.Equal(expected, GuiIniFile.ReadLanguage(Write("theme=dark\nlanguage=" + value + "\n")));
@@ -60,6 +71,8 @@ public sealed class GuiIniFileTests : IDisposable
     [InlineData("DE")]
     public void A_language_that_is_not_provided_yet_is_read_as_no_language_like_the_command_lines_refuse_it(string value)
     {
+        // All ten are provided in 0.9.0; the scope narrows the set to ja and en, as in 0.8.x, to keep the refusal under test.
+        using var narrowed = Strings.UseProvided([Language.Ja, Language.En]);
         Assert.Null(GuiIniFile.ReadLanguage(Write("theme=dark\nlanguage=" + value + "\n")));
     }
 
@@ -67,6 +80,14 @@ public sealed class GuiIniFileTests : IDisposable
     public void A_tag_that_means_nothing_or_is_not_provided_after_a_good_one_does_not_unseat_it()
     {
         Assert.Equal(Language.En, GuiIniFile.ReadLanguage(Write("language=en\nlanguage=tlh\n")));
+        Assert.Equal(Language.Qps, GuiIniFile.ReadLanguage(Write("language=qps\nlanguage=klingon\n")));
+
+        // With all ten provided the last provided line wins ...
+        Assert.Equal(Language.De, GuiIniFile.ReadLanguage(Write("language=ja\nlanguage=de\n")));
+        Assert.Equal(Language.ZhHans, GuiIniFile.ReadLanguage(Write("language=ru\nlanguage=en\nlanguage=zh-Hans\n")));
+
+        // ... and with only ja and en provided (the scope) a language outside the set does not unseat the good one before it.
+        using var narrowed = Strings.UseProvided([Language.Ja, Language.En]);
         Assert.Equal(Language.Ja, GuiIniFile.ReadLanguage(Write("language=ja\nlanguage=de\n")));
         Assert.Equal(Language.En, GuiIniFile.ReadLanguage(Write("language=ru\nlanguage=en\nlanguage=zh-Hans\n")));
     }

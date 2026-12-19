@@ -176,6 +176,59 @@ public class ImportTests
         Assert.Equal(1, Import(dir, "de", """{"zz.i18ntool.hello":"Hallo"}""").Exit);
         Assert.Equal(broken, File.ReadAllBytes(dir.FileOf("de")));
     }
+
+    [Fact]
+    public void An_import_file_that_is_not_valid_utf8_is_refused_by_name_and_nothing_is_written()
+    {
+        using var dir = new TempDir();
+        var good = Translated(Fixture.Run("export", "de", "--dir", dir.Path).Out);
+        // one stray byte (0xFF is never UTF-8) inside a translation: a lenient reader would turn it into U+FFFD and import it
+        var bytes = new UTF8Encoding(false).GetBytes(good.Replace("«Hello»", "«Hel_lo»", StringComparison.Ordinal));
+        var at = Array.IndexOf(bytes, (byte)'_');
+        Assert.True(at > 0);
+        bytes[at] = 0xFF;
+        var file = Path.Combine(dir.Path, "latin1.json");
+        File.WriteAllBytes(file, bytes);
+
+        var result = Fixture.Run("import", "de", file, "--dir", dir.Path);
+        Assert.Equal(2, result.Exit);
+        Assert.Equal(string.Empty, result.Out);
+        var line = Assert.Single(result.Err.TrimEnd().Split('\n'));
+        Assert.Contains(file, line, StringComparison.Ordinal);
+        Assert.Contains("not valid UTF-8", line, StringComparison.Ordinal);
+        Assert.False(File.Exists(dir.FileOf("de")));
+
+        // the same bytes without the stray one are fine, with or without a byte order mark
+        File.WriteAllBytes(file, [.. new UTF8Encoding(true).GetPreamble(), .. new UTF8Encoding(false).GetBytes(good)]);
+        Assert.Equal(0, Fixture.Run("import", "de", file, "--dir", dir.Path).Exit);
+    }
+
+    [Fact]
+    public void An_import_file_with_a_utf16_byte_order_mark_is_refused_and_the_target_is_unchanged()
+    {
+        using var dir = new TempDir();
+        var good = Translated(Fixture.Run("export", "de", "--dir", dir.Path).Out);
+        Assert.Equal(0, Fixture.Run("import", "de", WriteUtf8(dir, good), "--dir", dir.Path).Exit);
+        var before = File.ReadAllBytes(dir.FileOf("de"));
+
+        // ReadAllText would honour the mark and decode this; a different answer than the one on disk shows whether it was imported
+        var file = Path.Combine(dir.Path, "utf16.json");
+        File.WriteAllBytes(file, [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(good.Replace("«Hello»", "«Hallo»", StringComparison.Ordinal))]);
+
+        var result = Fixture.Run("import", "de", file, "--dir", dir.Path);
+        Assert.Equal(2, result.Exit);
+        Assert.Equal(string.Empty, result.Out);
+        var line = Assert.Single(result.Err.TrimEnd().Split('\n'));
+        Assert.Contains("not valid UTF-8", line, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllBytes(dir.FileOf("de")));
+    }
+
+    private static string WriteUtf8(TempDir dir, string text)
+    {
+        var path = Path.Combine(dir.Path, "utf8.json");
+        File.WriteAllBytes(path, new UTF8Encoding(false).GetBytes(text));
+        return path;
+    }
 }
 
 public class PluralBehaviourTests
