@@ -71,7 +71,7 @@ Strings（`Core/Localization/Strings.cs`）は全体で 1 つの表。ja と en 
 
 言語（`Core/Localization/`）:
 - 言語は 11 個（`Language`）。ja と en は上の表そのもの。ほかの 8 つ（zh-Hans・zh-Hant・ko・es・pt-BR・de・fr・ru）は、埋め込みの `i18n/<タグ>.json` の訳を先に引き、無ければ英語を出す（`TranslationOverlay`）。11 個目の `qps` は、英語から作る擬似ロケールで、開発と smoke 用。タグは `LanguageTags`。
-- **有効な言語は `Strings.ProvidedSet`（`ProvidedLanguages`）だけ**。いまのブランチでは ja と en だけで、8 つの訳のファイルは入っていても有効にしていない。OS の言語から既定を決めるとき（`Strings.DefaultFromCulture`）も、`--lang`・MCP・`gui.ini` の `language=` も、この一覧に無い言語は使われない（既定は英語になり、`--lang` と MCP は「not available yet」と断る）。`qps` は例外で、`pcmi` と `PCMieru.exe` の `--lang` と `gui.ini` で使える（MCP とパーツぐらしの窓は断る）。有効にするのは公開の最後の作業で、手順は `docs/review/RELEASE-0.9.0-CHECKLIST.md`。
+- **有効な言語は `Strings.ProvidedSet`（`ProvidedLanguages`）だけ**。0.9.0 から、ja・en・zh-Hans・zh-Hant・ko・es・pt-BR・de・fr・ru の 10 言語が有効。OS の言語から既定を決めるとき（`Strings.DefaultFromCulture`）も、`--lang`・MCP・`gui.ini` の `language=` も、この一覧に無い言語は使われない（既定は英語になり、一覧に無い `--lang` と MCP の値は断る）。`qps` は例外で、`pcmi` と `PCMieru.exe` の `--lang` と `gui.ini` で使える（MCP とパーツぐらしの窓は断る）。
 - **8 つの訳は AI が作った。誤りを含むことがある。** 母語の話者による確認はしていない。訳し方の決まりは `docs/i18n/`。
 
 JSON（`Core/Json/`）は領域ごとに `JsonSerializerContext` を持ち、`PcMieruJson` が鎖でつなぐ。

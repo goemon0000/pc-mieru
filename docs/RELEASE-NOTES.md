@@ -8,15 +8,13 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 A section marked "(draft, not released)" is a draft of a version that has not been published.
 
-## 0.9.0（草案・未公開）
+## 0.9.0
 
-**この節は草案です。0.9.0 はまだ公開していません。公開の日は決まっていません。** 公開するときに、実際の内容に合わせて書き直します。手順は [docs/review/RELEASE-0.9.0-CHECKLIST.md](review/RELEASE-0.9.0-CHECKLIST.md) にあります。
+0.8.8 までの変更を含みます。この版で、日本語と英語のほかに、8 つの言語の訳が入ります。
 
-最後の 0.8.x の変更を含みます（予定）。この版で、日本語と英語のほかに、8 つの言語の訳が入ります。
+**新しい言語**
 
-**新しい言語（予定）**
-
-- 簡体字中国語（zh-Hans）、繁体字中国語（zh-Hant）、韓国語（ko）、スペイン語（es）、ポルトガル語（ブラジル、pt-BR）、ドイツ語（de）、フランス語（fr）、ロシア語（ru）が加わり、日本語・英語と合わせて 10 言語になります。
+- 簡体字中国語（zh-Hans）、繁体字中国語（zh-Hant）、韓国語（ko）、スペイン語（es）、ポルトガル語（ブラジル、pt-BR）、ドイツ語（de）、フランス語（fr）、ロシア語（ru）が加わり、日本語・英語と合わせて 10 言語になりました。
 - **訳は AI が作りました。誤りが含まれていることがあります。** その言語を母語とする人による確認はしていません。画面の文字が長くて切れる箇所が残っている場合もあります。
 - 言語は設定ページで選べます。コマンド（`pcmi`）は `--lang` で指定します。
 
@@ -30,27 +28,27 @@ A section marked "(draft, not released)" is a draft of a version that has not be
 
 AI から PC ミエルを操作する人（MCP を使う人）に関わる変更です。変わるのは `get_windows_admin_guidance` の `language` だけです。
 
-- **受け付ける値が増えます（予定）。** これまでは `ja` と `en` だけでした。0.9.0 では、画面と同じ 10 個のタグ（`ja`・`en`・`zh-Hans`・`zh-Hant`・`ko`・`es`・`pt-BR`・`de`・`fr`・`ru`）を受け付けます。これまで `de` などは「'de' is not available yet」と断られていました。0.9.0 では断られません。ツールの入力の定義（`enum`）に並ぶのは、この 10 個の正確なタグだけです。サーバー側は、値の前後の空白と大文字小文字を区別せず、`pt_br` の書き方も `pt-BR` と読みます（`enum` を先に検査する MCP クライアントは、そうした書き方をサーバーに届く前に断ることがあります）。省略したときの既定は、これまでどおり `ja` です（OS の言語は見ません）。
+- **受け付ける値が増えます。** これまでは `ja` と `en` だけでした。0.9.0 では、画面と同じ 10 個のタグ（`ja`・`en`・`zh-Hans`・`zh-Hant`・`ko`・`es`・`pt-BR`・`de`・`fr`・`ru`）を受け付けます。これまで `de` などは「'de' is not available yet」と断られていました。0.9.0 では断られません。ツールの入力の定義（`enum`）に並ぶのは、この 10 個の正確なタグだけです。サーバー側は、値の前後の空白と大文字小文字を区別せず、`pt_br` の書き方も `pt-BR` と読みます（`enum` を先に検査する MCP クライアントは、そうした書き方をサーバーに届く前に断ることがあります）。省略したときの既定は、これまでどおり `ja` です（OS の言語は見ません）。
 - **返る案内文は日本語と英語の 2 種類だけです。** `ja` には日本語、それ以外の 9 個のタグには、`en` と同じ英語の案内文が返ります。この案内文は、管理者が自分の手で実行するための固定の案内（コマンドと注意書き）で、新しい言語への訳は入れていません。`language: "de"` と書いても、ドイツ語にはなりません。
-- **受け付けない値の断り文が変わります（予定）。** 知らない語と `qps` は、「language must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru」と断られます（これまでは「language must be ja or en」）。断るときに、入力された文字は書き戻しません。
-- **ツールの入力の説明文（`description`）を、実際の挙動に合わせて直します。** これまでの「Language for the instructions. Default Japanese (ja); en for English.」は、受け付ける値・省略したとき・受け付けない値のときを言っていませんでした。公開する版の文は次のとおりです（英語のままです）: 「Language tag of the guidance text; one of the listed values (surrounding spaces and letter case are ignored, pt_br is read as pt-BR). Default ja when omitted; the OS language is not used. The guidance text exists in Japanese and English only: ja returns Japanese, and every other listed tag returns the same English text as en. A value that is not listed is refused.」。意味は、受け付ける値は入力の定義（`enum`）に並ぶ正確なタグで、サーバー側は前後の空白と大文字小文字を区別せず、`pt_br` は `pt-BR` と読みます（`enum` に並ぶのは正確なタグだけなので、`enum` を検査するクライアントはそうした書き方を先に断ることがあります）。この文は `area/mcp-language-desc` の f0e4239 の文で、この草案の枝のコードにはまだ入っていません。取り込んだ後の実際の文に合わせて、公開のときに書き直します。省略すると `ja` で、OS の言語は見ません。案内文は日本語と英語しか無く、`ja` は日本語、並んでいるそれ以外のタグは `en` と同じ英語です。並んでいない値は断られます。
+- **受け付けない値の断り文が変わります。** 知らない語と `qps` は、「language must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru」と断られます（これまでは「language must be ja or en」）。断るときに、入力された文字は書き戻しません。
+- **ツールの入力の説明文（`description`）を、実際の挙動に合わせて直しました。** これまでの「Language for the instructions. Default Japanese (ja); en for English.」は、受け付ける値・省略したとき・受け付けない値のときを言っていませんでした。いまの文は次のとおりです（英語のままです）: 「Language tag of the guidance text; one of the listed values (surrounding spaces and letter case are ignored, pt_br is read as pt-BR). Default ja when omitted; the OS language is not used. The guidance text exists in Japanese and English only: ja returns Japanese, and every other listed tag returns the same English text as en. A value that is not listed is refused.」。
 - 変わらないこと: 案内文の中身（コマンド、注意書き）、`category` の値、返す JSON の形（`pcm-win-admin-guidance/1`）。
 
-**確かめていないこと・限界**
+**確かめたことと、確かめていないこと・限界**
 
-- 訳は AI が作ったもので、母語とする人による確認はしていません。
-- 実際のロケールで目で見る確認が、まだ残っています: 簡体字中国語の CPUID の表記、韓国語の「보통 초과」「보통 미만」、フランス語の「Mode efficacité」、スペイン語の長い表示（英語の 2 倍より長い物が残っている可能性があります。数え直してはいません）。
+- 確かめたこと: 画面の自動の通し確認（日本語・英語と同じ約 2000 項目。文字が枠からはみ出していないかを含む）を、新しい 8 言語のすべてで 100% の表示倍率で、ドイツ語・ロシア語・フランス語・スペイン語・韓国語は 150% でも通しました。通し確認で見つかった、切れる文字（ドイツ語の「Arbeitsspeicher」の見出し、フランス語の「Par mémoire」のボタン、フランス語・ロシア語の更新の選択欄、韓国語の PC 構成の左の木、画面下の更新のお知らせ）と、PC 構成ページの項目名・`pcmi` の項目名が新しい言語で英語のままだった不具合は、この版で直しました。各言語で画面写しを目で見て確かめた画面は一部です。
+- 訳は AI が作ったもので、母語とする人による確認はしていません。今回足した「差分だけの更新」にあたる語は、言語ごとに私たちが決めたもので、繁体字中国語の「增量更新」は台湾の用語と違う可能性があります。
+- ロシア語では、設定ページの長い説明文が、単語の途中で折り返されることがあります（日本語の Windows で確かめた見た目で、ロシア語の Windows でも起きるかは確かめていません）。
+- 実際のロケールで目で見る確認が、まだ残っています: 簡体字中国語の CPUID の表記、韓国語の「보통 초과」「보통 미만」、フランス語の「Mode efficacité」、スペイン語の長い表示。
 - 擬似ロケール（`qps`）は開発用です。初期値にはならず、選択肢の一覧にも入りません。ただし、`--lang qps` で通常に起動して閉じると `gui.ini` に残り（開発用の `--smoke` などの起動は書きません）、次の起動以降も、設定ページで別の言語を選び直すまで続きます（そのあいだ、選択欄にタグが表示用に 1 つ足されます）。
-- パーツぐらしの窓と、`get_windows_admin_guidance` の案内文、`pcmi` の一部の表示（`proc` など）は日本語と英語しかなく、新しい言語では英語になります。
-- 自動の試験と画面写しでの確認が中心で、実際の PC の画面で全部の言語を見たわけではありません。
+- 日本語と英語しかなく、新しい言語では英語（または日本語）になる物: パーツぐらしの窓、`get_windows_admin_guidance` の案内文、`pcmi` の一部の表示（`proc` など）、よく知られたプロセスの説明文、更新を断ったときの理由の一部。
+- 実際の PC の画面で全部の言語を見たわけではありません。
 
 ### English
 
-**This section is a draft (not released).** 0.9.0 has not been published and has no release date. It will be rewritten from what is actually shipped. The steps are in [docs/review/RELEASE-0.9.0-CHECKLIST.md](review/RELEASE-0.9.0-CHECKLIST.md).
+Includes the changes up to 0.8.8. Besides Japanese and English, this version adds eight translations.
 
-Includes the changes of the last 0.8.x (planned). Besides Japanese and English, this version adds eight translations.
-
-**New languages (planned)**
+**New languages**
 
 - Simplified Chinese (zh-Hans), Traditional Chinese (zh-Hant), Korean (ko), Spanish (es), Portuguese (Brazil, pt-BR), German (de), French (fr) and Russian (ru) join Japanese and English, ten languages in all.
 - **The translations were made by AI and may contain mistakes.** They have not been checked by native speakers. Some text may still be cut off where it is longer than the space it was given.
@@ -66,19 +64,21 @@ Includes the changes of the last 0.8.x (planned). Besides Japanese and English, 
 
 This concerns people who drive PC Mieru from an AI over MCP. Only the `language` argument of `get_windows_admin_guidance` changes.
 
-- **More values are accepted (planned).** Until now only `ja` and `en` were accepted. In 0.9.0 it accepts the same ten tags as the app (`ja`, `en`, `zh-Hans`, `zh-Hant`, `ko`, `es`, `pt-BR`, `de`, `fr`, `ru`). Until now `de` and the others were refused with "'de' is not available yet"; in 0.9.0 they are not refused. The input definition (`enum`) lists exactly those ten tags, nothing else. The server itself ignores surrounding spaces and letter case and reads `pt_br` as `pt-BR` (an MCP client that checks the `enum` first may refuse such spellings before they reach the server). When the argument is left out, the default is still `ja` (the language of Windows is not looked at).
+- **More values are accepted.** Until now only `ja` and `en` were accepted. In 0.9.0 it accepts the same ten tags as the app (`ja`, `en`, `zh-Hans`, `zh-Hant`, `ko`, `es`, `pt-BR`, `de`, `fr`, `ru`). Until now `de` and the others were refused with "'de' is not available yet"; in 0.9.0 they are not refused. The input definition (`enum`) lists exactly those ten tags, nothing else. The server itself ignores surrounding spaces and letter case and reads `pt_br` as `pt-BR` (an MCP client that checks the `enum` first may refuse such spellings before they reach the server). When the argument is left out, the default is still `ja` (the language of Windows is not looked at).
 - **The guidance text returned exists in two languages only.** `ja` gets Japanese; each of the other nine tags gets the same English text as `en`. This guidance is a fixed set of commands and notes that an administrator runs by hand, and it has not been translated into the new languages. `language: "de"` does not give German.
-- **The refusal text for an unaccepted value changes (planned).** An unknown word and `qps` are refused with "language must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru" (it used to be "language must be ja or en"). The refusal never repeats what was typed.
-- **The description of the input (`description`) is corrected to match the actual behaviour.** The previous "Language for the instructions. Default Japanese (ja); en for English." did not say which values are accepted, what happens when the argument is left out, or what happens to a value that is not accepted. The text of the released version is: "Language tag of the guidance text; one of the listed values (surrounding spaces and letter case are ignored, pt_br is read as pt-BR). Default ja when omitted; the OS language is not used. The guidance text exists in Japanese and English only: ja returns Japanese, and every other listed tag returns the same English text as en. A value that is not listed is refused." That is: the accepted values are the exact tags listed in the input definition (`enum`); the server ignores surrounding spaces and letter case and reads `pt_br` as `pt-BR` (the `enum` lists exact tags only, so a client that checks the `enum` may refuse such spellings first); left out, it is `ja` and the language of Windows is not looked at; the guidance exists in Japanese and English only, so `ja` gets Japanese and every other listed tag gets the same English as `en`; a value that is not listed is refused. The text above is the one in commit f0e4239 of `area/mcp-language-desc`; it is not yet in the code of this draft branch, so it is rewritten at release time to match the text that is actually merged.
+- **The refusal text for an unaccepted value changes.** An unknown word and `qps` are refused with "language must be ja or en or zh-Hans or zh-Hant or ko or es or pt-BR or de or fr or ru" (it used to be "language must be ja or en"). The refusal never repeats what was typed.
+- **The description of the input (`description`) is corrected to match the actual behaviour.** The previous "Language for the instructions. Default Japanese (ja); en for English." did not say which values are accepted, what happens when the argument is left out, or what happens to a value that is not accepted. The text now is (English): "Language tag of the guidance text; one of the listed values (surrounding spaces and letter case are ignored, pt_br is read as pt-BR). Default ja when omitted; the OS language is not used. The guidance text exists in Japanese and English only: ja returns Japanese, and every other listed tag returns the same English text as en. A value that is not listed is refused."
 - Unchanged: the content of the guidance (commands and notes), the values of `category`, and the shape of the returned JSON (`pcm-win-admin-guidance/1`).
 
-**What was not checked, and limits**
+**What was checked, what was not, and limits**
 
-- The translations are made by AI and have not been checked by native speakers.
-- Checks in the real locales are still open: the CPUID wording in Simplified Chinese, "보통 초과" and "보통 미만" in Korean, "Mode efficacité" in French, and long labels in Spanish (some may still be longer than twice the English; they have not been counted again).
+- Checked: the automated walk through the screens (the same ~2000 items as for Japanese and English, including whether any text sticks out of its box) passes in all eight new languages at 100% display scale, and in German, Russian, French, Spanish and Korean at 150% too. What the walk found is fixed in this version: text that was cut off (the German "Arbeitsspeicher" header, the French "Par mémoire" button, the French and Russian update-mode box, the Korean tree of the PC specs page, the update notice at the bottom of the window), and the item names of the PC specs page and of `pcmi` that were still English in the new languages. Screenshots were looked at by eye for some screens in each language, not all.
+- The translations were made by AI and have not been checked by native speakers. The term added last for "changes-only update" was chosen by us for each language; the Traditional Chinese "增量更新" may differ from the wording used in Taiwan.
+- In Russian, long explanatory paragraphs on the Settings page may wrap in the middle of a word (seen on a Japanese-language Windows; not checked on a Russian Windows).
+- Checks in the real locales are still open: the CPUID wording in Simplified Chinese, "보통 초과" and "보통 미만" in Korean, "Mode efficacité" in French, and long labels in Spanish.
 - The pseudo-locale (`qps`) is for development. It is never the default and never offered as a choice. But a normal start with `--lang qps`, once closed, leaves it in `gui.ini` (the development-only `--smoke` and similar starts write nothing), so it stays on in later starts until another language is chosen on the Settings page (meanwhile the box shows its tag as one extra display entry).
-- The Parts Life window, the guidance text of `get_windows_admin_guidance` and some `pcmi` output (such as `proc`) exist in Japanese and English only and are shown in English for the new languages.
-- What was checked is mainly automated tests and screenshots; not every language was looked at on a real PC screen.
+- Exist in Japanese and English only, so they show English (or Japanese) in the new languages: the Parts Life window, the guidance text of `get_windows_admin_guidance`, some `pcmi` output (such as `proc`), the descriptions of well-known processes, and part of the reasons given when an update is refused.
+- Not every language was looked at on a real PC screen.
 
 ## 0.8.8
 
