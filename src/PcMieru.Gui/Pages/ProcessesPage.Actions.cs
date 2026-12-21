@@ -20,6 +20,12 @@ internal sealed partial class ProcessesPage
         (SettablePriority.High, 13),
     ];
 
+    /// <summary>True when choosing <paramref name="target"/> raises the priority above the process's current base priority
+    /// and the raise needs the confirmation (only AboveNormal and High ask). Equal or lower is not a raise.</summary>
+    internal static bool IsRaiseToConfirm(int currentBasePriority, SettablePriority target) =>
+        target is SettablePriority.AboveNormal or SettablePriority.High
+        && Array.Find(Priorities, p => p.Priority == target).Level > currentBasePriority;
+
     internal ContextMenuStrip Menu => _menu;
 
     /// <summary>Starts a program the user typed into "run new task". Separate from the dialog so a test can call it.</summary>
@@ -147,7 +153,7 @@ internal sealed partial class ProcessesPage
             return;
         }
 
-        if (priority is SettablePriority.AboveNormal or SettablePriority.High)
+        if (IsRaiseToConfirm(target.BasePriority, priority))
         {
             var confirmed = Dialogs.Confirm(
                 FindForm(),

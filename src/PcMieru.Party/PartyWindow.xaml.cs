@@ -30,7 +30,7 @@ internal sealed partial class PartyWindow : Window
 
     // GPU の番号（席）。窓が 1 つ持ち、標本ごとに ApplyTo で決める。_state の変更は全部 UI スレッド（SamplerFeed は Latest を出すだけ）
     private readonly GpuSlotMap _slotMap;
-    private GpuSlotFrame _gpuFrame = new([], [], false);
+    private GpuSlotFrame _gpuFrame = new([], [], false, ListUnknown: true);   // 最初の標本まで盤は分からない
     /// <summary>最後の標本で盤に居た席（番号のビット）。-1 は「まだ見ていない」。設定の GPU の番号の欄を作り直す目印（<see cref="GpuSlotsSettingsStale"/>）。</summary>
     private int _presentSlotMask = -1;
     /// <summary>標本を一度でも処理したか（席を決める処理を通したか）（または持ち主が明示で変えたか）。それまでは何も保存しない（番号を決める前の状態で、保存を書き換えない）。</summary>
@@ -699,13 +699,15 @@ internal sealed partial class PartyWindow : Window
     /// </summary>
     private bool GpuSlotsSettingsStale()
     {
-        int mask = 0;
-        foreach (var a in _gpuFrame.Adapters)
-            if (a.Slot is { } n and >= 0 and < 31) mask |= 1 << n;
+        // 一覧が読めない盤・止まった盤（_stale）も印に入れる（「手放す」が出る/消えるのは、居る席の組が同じでも起きる）
+        int mask = SeenGpuFrame().PresenceMark();
         bool presenceChanged = mask != _presentSlotMask;
         _presentSlotMask = mask;
         return (_gpuFrame.SlotsChanged || presenceChanged) && _tab == SettingsTab.Data;
     }
+
+    /// <summary>窓が信じてよい盤。標本が止まっている間（_stale）の盤は、今の GPU の組を言えないので「一覧が読めない盤」と同じに扱う。</summary>
+    private GpuSlotFrame SeenGpuFrame() => _gpuFrame.AsSeen(_stale);
 
     /// <summary>古い標本の値は薄く見せる（最新だと思わせない）。</summary>
     private void SetStale(bool stale)
@@ -715,6 +717,8 @@ internal sealed partial class PartyWindow : Window
         double opacity = stale ? 0.45 : 1.0;
         BoardHost.Opacity = opacity;
         DetailPanel.Opacity = opacity;
+        // 止まった/動き出したことで「手放す」の出る・出ないが変わるので、欄が開いていれば作り直す（標本が来なくても）
+        if (GpuSlotsSettingsStale()) RefreshSettings();
     }
 
     private int LevelSum()
@@ -863,6 +867,15 @@ internal sealed partial class PartyWindow : Window
 
     private void ConfirmReset(string ask, Action apply, string? title = null)
     {
+        if (!AskReset(ask, title)) return;
+
+        apply();
+        FinishReset();
+    }
+
+    /// <summary>確認の窓。OK なら真。</summary>
+    private bool AskReset(string ask, string? title)
+    {
         Dispatcher.VerifyAccess();       // apply は _state を変える: UI スレッドだけ。本文も同じ操作の中で取る
         bool wasTopmost = Topmost;
         Topmost = false;                 // 確認の窓が最前面の後ろに隠れないように
@@ -870,10 +883,13 @@ internal sealed partial class PartyWindow : Window
                                      MessageBoxButton.OKCancel, MessageBoxImage.Warning,
                                      MessageBoxResult.Cancel);
         Topmost = wasTopmost;
-        if (answer != MessageBoxResult.OK) return;
+        return answer == MessageBoxResult.OK;
+    }
 
-        apply();
-        SaveState(force: true);          // すぐ書き戻す。ここで落ちても戻らないように
+    /// <summary>apply の後始末: すぐ書き戻す（ここで落ちても戻らないように）、画面を作り直す。</summary>
+    private void FinishReset()
+    {
+        SaveState(force: true);
         _lastSignature = 0;
         _labelKeySet = false;
         UpdateStoryText();
