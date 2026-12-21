@@ -15,7 +15,8 @@ internal sealed partial class ProcessesPage : PageBase
     [
         // What a first-time reader looks at: name, how busy, how big, state. PID and the fine I/O split are one click away
         // in the column chooser. Network is on by default but fills only once the user starts the meter (it costs one UAC prompt).
-        new(ProcessColumn.Name, "gui.proc.col.name", 190, HorizontalAlignment.Left, true),
+        // Leave room for a wider translated header (e.g. Arbeitsspeicher) and the final State column.
+        new(ProcessColumn.Name, "gui.proc.col.name", 170, HorizontalAlignment.Left, true),
         new(ProcessColumn.Pid, "gui.proc.col.pid", 64, HorizontalAlignment.Right, false),
         new(ProcessColumn.Cpu, "gui.proc.col.cpu", 68, HorizontalAlignment.Right, true),
         new(ProcessColumn.Memory, "gui.proc.col.memory", 84, HorizontalAlignment.Right, true),
@@ -610,7 +611,12 @@ internal sealed partial class ProcessesPage : PageBase
     /// <summary>The split can only be positioned once it has a size. The detail pane keeps its width when the window is resized.</summary>
     private void ApplySplit()
     {
-        if (_splitReady || !IsHandleCreated || _split.Width <= Px(700))
+        // Both minima must fit even when the page is first opened at the smallest window size.
+        // The list can scroll, but the detail pane needs room for whole words and its action buttons.
+        const int DetailMinimum = 230;
+        var listMinimum = Px(290);
+        var detailMinimum = Px(DetailMinimum);
+        if (_splitReady || !IsHandleCreated || _split.Width < listMinimum + detailMinimum + _split.SplitterWidth)
         {
             return;
         }
@@ -618,9 +624,9 @@ internal sealed partial class ProcessesPage : PageBase
         // The minimum sizes only fit once the split has a real width; set earlier they throw.
         // Opened up for the moment: the distance is worked out against both panels even when the user keeps the detail hidden.
         _split.Panel2Collapsed = false;
-        _split.Panel1MinSize = Px(420);
-        _split.Panel2MinSize = Px(250);
-        var wanted = Px(Math.Clamp(Context.Settings.GetInt("proc.split", 290), 250, 700));
+        _split.Panel1MinSize = listMinimum;
+        _split.Panel2MinSize = detailMinimum;
+        var wanted = Px(Math.Clamp(Context.Settings.GetInt("proc.split", 290), DetailMinimum, 700));
         var distance = _split.Width - wanted - _split.SplitterWidth;
         _split.SplitterDistance = Math.Clamp(distance, _split.Panel1MinSize, _split.Width - _split.Panel2MinSize - _split.SplitterWidth);
         _splitReady = true;
