@@ -494,9 +494,7 @@ internal sealed partial class PartyWindow : Window
     {
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         if (dpi <= 0) dpi = 1;
-        int n = (int)Math.Round(_scale * dpi);
-        n = n % 3 + 1;                       // 1 → 2 → 3 → 1 と回す
-        _scale = n / dpi;
+        _scale = PartyScale.NextSnap(_scale, dpi);   // 下限 0.8〜上限 6.0 の中の整数倍を 3 段で回す
         Redraw(force: true);
         KeepOnScreen();
     }
