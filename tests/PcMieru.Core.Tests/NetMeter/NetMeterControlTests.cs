@@ -43,6 +43,11 @@ internal sealed class FakeLauncher : INetMeterLauncher
 
     public Exception? Throw;
 
+    /// <summary>When set, Launch first waits for it and then resets it: the test holds the launch until it has recorded Starting.
+    /// StateChanged is raised outside the control's lock with no state attached, so a fast fake reply could otherwise turn the state to
+    /// Running before the Starting handler reads it (seen as [Running, Running], 12-22).</summary>
+    public ManualResetEventSlim? Hold;
+
     public List<(string Exe, string Arguments, bool Elevate)> Calls { get; } = [];
 
     public NetMeterLaunch Launch(string exePath, string arguments, bool elevate)
@@ -50,6 +55,16 @@ internal sealed class FakeLauncher : INetMeterLauncher
         lock (Calls)
         {
             Calls.Add((exePath, arguments, elevate));
+        }
+
+        if (Hold is { } hold)
+        {
+            if (!hold.Wait(Pulse.SafetyNet))
+            {
+                throw new TimeoutException("the test never saw Starting before the launch");
+            }
+
+            hold.Reset();
         }
 
         Before?.Invoke();
@@ -158,6 +173,7 @@ public sealed class NetMeterControlTests : IDisposable
     private readonly FakeLauncher _launcher = new();
     private readonly FakeMeterChannels _channels = new();
     private readonly List<NetMeterStatus> _seen = [];
+    private readonly ManualResetEventSlim _startingSeen = new(false);
     private readonly NetMeterControl _control;
     private bool _elevated;
     private bool _exeExists = true;
@@ -181,11 +197,18 @@ public sealed class NetMeterControlTests : IDisposable
                 ConnectSlice: TimeSpan.FromMilliseconds(10),
                 Watch: TimeSpan.FromMilliseconds(40),
                 StopWait: TimeSpan.FromMilliseconds(50)));
+        _launcher.Hold = _startingSeen;
         _control.StateChanged += (_, _) =>
         {
+            var status = _control.State.Status;
             lock (_seen)
             {
-                _seen.Add(_control.State.Status);
+                _seen.Add(status);
+            }
+
+            if (status == NetMeterStatus.Starting)
+            {
+                _startingSeen.Set();
             }
         };
     }
@@ -193,6 +216,7 @@ public sealed class NetMeterControlTests : IDisposable
     public void Dispose()
     {
         _control.Dispose();
+        _startingSeen.Dispose();
         Strings.Current = _languageBefore;
     }
 
