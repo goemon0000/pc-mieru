@@ -226,7 +226,7 @@ internal sealed class GuiSettings
         int.TryParse(GetValue(key), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : fallback;
 
     public bool GetBool(string key, bool fallback) =>
-        GetValue(key) is { } text ? text == "1" : fallback;
+        GetValue(key) is { } text ? (text == "1" ? true : text == "0" ? false : fallback) : fallback;
 
     public void SetValue(string key, string value)
     {

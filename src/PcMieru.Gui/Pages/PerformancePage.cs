@@ -22,6 +22,11 @@ internal sealed class PerformancePage : PageBase
     private readonly SectionLabel _heading = new() { Name = "perfHeading" };
     private readonly ToneLabel _detail = new() { AutoSize = true, Name = "perfDetail" };
     private readonly CheckBox _perCore = new() { AutoSize = true, Name = "perfPerCore" };
+
+    /// <summary>What the user chose (the saved value). The box itself only shows it while the per-core values exist.</summary>
+    private bool _perCoreWanted;
+
+    private bool _syncingPerCore;
     private readonly TableLayoutPanel _graphHost = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Name = "perfGraphs" };
     private readonly GraphControl[] _graphs = [new() { Name = "perfGraph0" }, new() { Name = "perfGraph1" }];
     private readonly double[][][] _data = [[new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength]], [new double[SnapshotPump.HistoryLength], new double[SnapshotPump.HistoryLength]]];
@@ -70,10 +75,21 @@ internal sealed class PerformancePage : PageBase
         _note.FontChanged += (_, _) => FitNote();
         _listNote.SetTone(CellTone.Dim);
         _listNote.Padding = new Padding(pad, Px(6), pad, 0);
-        _perCore.Checked = context.Settings.GetBool(PerCoreSetting, false);
+        _perCoreWanted = context.Settings.GetBool(PerCoreSetting, false);
+        // Nothing has been sampled yet, so there are no per-core values: start unchecked and disabled and let the first
+        // RefreshView (SyncPerCoreBox) show the saved choice. The handler is not attached yet, so this saves nothing.
+        _perCore.Checked = false;
+        _perCore.Enabled = false;
         _perCore.CheckedChanged += (_, _) =>
         {
-            Context.Settings.SetBool(PerCoreSetting, _perCore.Checked);
+            if (_syncingPerCore)
+            {
+                // The box was only repainted to match what is on screen; the saved choice is not the user's new answer.
+                return;
+            }
+
+            _perCoreWanted = _perCore.Checked;
+            Context.Settings.SetBool(PerCoreSetting, _perCoreWanted);
             if (_current is not null)
             {
                 ConfigureView(_current);
@@ -143,6 +159,12 @@ internal sealed class PerformancePage : PageBase
     internal ToneLabel ListNote => _listNote;
 
     internal CheckBox PerCoreBox => _perCore;
+
+    /// <summary>True while the per-logical-CPU graphs (not the single total graph) are what is on screen.</summary>
+    internal bool CoresShown => _coreHost.Visible;
+
+    /// <summary>Hands the page a sample as if the pump had produced it. For tests; the page's own path is <see cref="OnSampled"/>.</summary>
+    internal void FeedForTest(Snapshot snapshot) => OnSampled(snapshot);
 
     internal PerfPanel? Current => _current;
 
@@ -448,7 +470,31 @@ internal sealed class PerformancePage : PageBase
         }
     }
 
-    private bool ShowingCores => _perCore.Checked && _current is { Kind: PerfKind.Cpu } && _last is { System.Cpu.PerLogicalPercent.Count: > 0 };
+    /// <summary>What the "per logical CPU" box should show: the saved choice, but unchecked while there are no per-core values
+    /// (the box is disabled then and the graph is the single total, so a checked box would say the opposite). The saved value is not touched.</summary>
+    internal static bool ShownPerCoreChecked(bool savedChoice, bool perCoreValuesAvailable) => savedChoice && perCoreValuesAvailable;
+
+    private void SyncPerCoreBox(bool valuesAvailable)
+    {
+        _perCore.Enabled = valuesAvailable;
+        var shown = ShownPerCoreChecked(_perCoreWanted, valuesAvailable);
+        if (_perCore.Checked == shown)
+        {
+            return;
+        }
+
+        _syncingPerCore = true;
+        try
+        {
+            _perCore.Checked = shown;
+        }
+        finally
+        {
+            _syncingPerCore = false;
+        }
+    }
+
+    private bool ShowingCores => _perCoreWanted && _current is { Kind: PerfKind.Cpu } && _last is { System.Cpu.PerLogicalPercent.Count: > 0 };
 
     /// <summary>Everything that depends on which panel is selected and not on the numbers: titles, axes, which graph is visible.</summary>
     private void ConfigureView(PerfPanel panel)
@@ -499,7 +545,7 @@ internal sealed class PerformancePage : PageBase
         UpdateTimeScale();
         var headline = PerfMetrics.Headline(panel, snapshot.System, Context.Settings.NetworkUnit);
         _detail.Text = PerfMetrics.Detail(panel, snapshot.System, _facts);
-        _perCore.Enabled = snapshot.System.Cpu.PerLogicalPercent.Count > 0;
+        SyncPerCoreBox(snapshot.System.Cpu.PerLogicalPercent.Count > 0);
 
         if (ShowingCores)
         {

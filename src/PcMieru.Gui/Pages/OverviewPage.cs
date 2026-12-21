@@ -22,7 +22,7 @@ internal sealed class OverviewPage : PageBase
     private readonly MetricCard _network = new() { Name = "cardNetwork" };
     private readonly SectionLabel _topTitle = new() { Name = "overviewTopTitle" };
     private readonly SectionLabel _noteTitle = new() { Name = "overviewNoteTitle" };
-    private readonly FlowLayoutPanel _topHeader = new() { Name = "overviewTopHeader", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false };
+    private readonly FlowLayoutPanel _topHeader = new() { Name = "overviewTopHeader", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
     private readonly ToggleButton _rankCpu = new() { Name = "overviewRankCpu" };
     private readonly ToggleButton _rankMemory = new() { Name = "overviewRankMemory" };
     private readonly GridView _top = new() { Name = "overviewTop" };
@@ -282,8 +282,8 @@ internal sealed class OverviewPage : PageBase
     }
 
     /// <summary>
-    /// The two ranking buttons always keep their whole width: the title in front of them takes what is left of the cell (and wraps onto a second line when a
-    /// language's words need more), instead of the row growing past the cell and the last button being cut off.
+    /// Keep the ranking buttons together. When even one word of the title cannot fit beside them,
+    /// give the title its own row so the label does not split the word.
     /// </summary>
     private void FitHeader()
     {
@@ -306,7 +306,14 @@ internal sealed class OverviewPage : PageBase
         }
 
         var room = columns[0] - buttons - _topTitle.Margin.Horizontal;
-        var wanted = new Size(Math.Max(room, Px(48)), 0);
+        var stack = _topTitle.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Any(word => TextRenderer.MeasureText(word, _topTitle.Font).Width > room);
+        if (_topHeader.GetFlowBreak(_topTitle) != stack)
+        {
+            _topHeader.SetFlowBreak(_topTitle, stack);
+        }
+
+        var wanted = new Size(Math.Max(stack ? columns[0] - _topTitle.Margin.Horizontal : room, 1), 0);
         if (_topTitle.MaximumSize != wanted)
         {
             _topTitle.MaximumSize = wanted;

@@ -8,6 +8,29 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 A section marked "(draft, not released)" is a draft of a version that has not been published.
 
+## 0.9.1
+
+0.9.0 の小さな直しです。
+
+**画面の収まり**
+
+- ドイツ語で、プロセス一覧に初めの大きさで横スクロールが出ていたのを直しました（名前の列の初期幅を 190 から 170 にしました）。
+- ロシア語で、小さい窓のときに、プロセスの詳細欄と概要の並べ替えの見出しで、単語が途中で折り返されていたのを直しました。翻訳文は変えていません。
+
+**操作で作れてしまう食い違いの直し**
+
+- パーツぐらし（Party）の拡大率の吸着が 0.8〜6.0 の外に出ないようにしました。
+- 設定ファイルの真偽の値が読めない文字のとき、既定の値に戻るようにしました。上げる操作でないときに、上げる確認が出ないようにしました。
+- 論理 CPU ごとの表示の切り替えは、最初の値が届くまで、外して押せない状態で出すようにしました。保存した選択は変えません。
+- GPU の一覧を読めなかったときは「無い」と扱わず「不明」と扱うようにしました。カードの番号は、答えが届いた時点でどのカードも使っていない場合にだけ外します。
+
+**確かめたことと限界**
+
+- 全テストプロジェクトの試験と、全 10 言語で、100% の表示倍率でプロセス一覧が横スクロールなしで収まることを確かめる試験を通しました。ロシア語は 100% と 150%、小さい窓でも確かめました。
+- 小さい窓のプロセス一覧で、検索欄が隣の表示欄と重なる箇所は残っています（0.9.0 からあり、この版では直していません）。
+
+English: 0.9.1 fixes the German process list needing a horizontal scrollbar at 100%, Russian words split mid-word in the process detail pane and the overview ranking header at the smallest window, and several states the UI could get into (Party zoom snap outside 0.8–6.0, unreadable boolean settings, a raise confirmation for a non-raise, the per-CPU box before the first sample, an unreadable GPU list treated as "none").
+
 ## 0.9.0
 
 0.8.8 までの変更を含みます。この版で、日本語と英語のほかに、8 つの言語の訳が入ります。
