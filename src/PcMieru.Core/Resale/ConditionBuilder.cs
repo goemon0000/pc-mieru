@@ -24,7 +24,7 @@ public sealed class ConditionBuilder
             new ConditionStorage(index, Text(disk.Model), Text(disk.Firmware),
                 disk.Bus.IsOk ? Map(disk.Bus, Bus) : new(ValueStatus.Ok, "other", Source(disk.Bus.Source)),
                 Map(disk.Details?.MediaType ?? default, MediaType), Copy(disk.CapacityBytes),
-                Drive(disk, health))).ToArray());
+                Drive(disk, health))).Concat(PooledDrives(disks)).ToArray());
 
         return new(ConditionDocument.FormatId, new("PCMieru", appVersion, "windows"),
             hardware.CollectedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), true,
@@ -163,6 +163,13 @@ public sealed class ConditionBuilder
                 MemoryType.Lpddr4 => "lpddr4", MemoryType.Lpddr5 => "lpddr5", _ => "other"
             }), Copy(module.SpeedMtPerSec), Text(module.Manufacturer), Text(module.PartNumber))).ToArray());
     }
+
+    /// <summary>Windows normally hides the drives of a Storage Spaces pool and shows the virtual disks made from them. How many drives there are
+    /// is not known, so one row without values says that something was not measured.</summary>
+    private static IEnumerable<ConditionStorage> PooledDrives(IReadOnlyList<StorageDevice> disks) =>
+        disks.Where(d => d.Bus is { IsOk: true, Data: StorageBus.Spaces }).Take(1).Select(d => new ConditionStorage(disks.Count(IsInternal),
+            Missing<string>(), Missing<string>(), new(ValueStatus.Ok, "other", Source(d.Bus.Source)), Missing<string>(), Missing<long>(),
+            Missing<ConditionHealth>()));
 
     private static bool IsInternal(StorageDevice disk) =>
         !(disk.Bus.IsOk && disk.Bus.Data is StorageBus.Usb or StorageBus.Virtual or StorageBus.Iscsi or StorageBus.Spaces)

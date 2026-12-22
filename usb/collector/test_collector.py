@@ -388,6 +388,20 @@ class Synthetic(unittest.TestCase):
         (self.root / "sys/class/block/sdj").symlink_to(self.root / "sys/devices/virtual/block/sdj")
         self.assertEqual(len(self.collect()["storage"]["value"]), 4)
 
+    def test_sd_card_in_a_pci_reader_is_not_an_internal_drive(self):
+        # These readers report removable=0, so only the card type tells.
+        for index, kind in enumerate(("SD", "SDcombo", "MMC", None)):
+            name = f"mmcblk{index}"
+            self.drive(name, f"mmc_host/mmc{index}/mmc{index}:0001/block/{name}", "Unused")
+            target = f"sys/class/block/{name}/device/"
+            self.put(target + "name", f"Card {kind}")
+            if kind:
+                self.put(target + "type", kind)
+        cards = [(drive["model"].get("value"), drive["bus"]["value"]) for drive in self.collect()["storage"]["value"]
+                 if drive["bus"]["value"] == "emmc" or drive["model"].get("value") in ("Unused", "Card SD", "Card SDcombo")]
+        # A card whose type cannot be read stays: a drive is not dropped on a guess.
+        self.assertEqual(cards, [("Card MMC", "emmc"), ("Unused", "other")])
+
     def test_unknown_removability_keeps_row_without_smart(self):
         self.drive("sdg", "ata6/host6/block/sdg", "Unknown removability")
         (self.root / "sys/class/block/sdg/removable").unlink()
