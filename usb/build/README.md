@@ -32,7 +32,11 @@ copyright texts, `packages.tsv`, `sources.tsv` (including Built-Using and
 Static-Built-Using references), snapshot and signature evidence in
 `PCMieru/licenses`. Source-package archives matching this inventory must
 be made available alongside the release before publishing, as required by
-§6.2. The source archive distribution has yet to be arranged.
+§6.2. `sources.sh <pcmieru-usb.zip> <output.tar>` (Debian 13, as root)
+collects them: it reads the inventory inside the ZIP, downloads exactly
+those source packages from the same snapshot, and fails unless the names
+and versions match one to one. Publish the tar in the same GitHub Release
+as the ZIP it was made from.
 
 ## Boot chain inspection
 
