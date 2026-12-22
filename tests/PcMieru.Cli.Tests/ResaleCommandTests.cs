@@ -6,7 +6,7 @@ namespace PcMieru.Cli.Tests;
 
 public class ResaleCommandTests
 {
-    private static string Fixture()
+    private static string Fixture(string name = "usb-desktop-warnings")
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(directory.FullName, "PcMieru.slnx")))
@@ -14,7 +14,7 @@ public class ResaleCommandTests
             directory = directory.Parent!;
         }
 
-        return Path.Combine(directory.FullName, "tests", "Shared", "condition", "usb-desktop-warnings.json");
+        return Path.Combine(directory.FullName, "tests", "Shared", "condition", name + ".json");
     }
 
     [Fact]
@@ -94,6 +94,84 @@ public class ResaleCommandTests
         File.Delete(broken);
         var readable = await CliRun.RunAsync(["resale"], checks: new CliChecks(temp.Path));
         Assert.DoesNotContain(Strings.Get("report.resale.historyUnread", Language.En), readable.Out);
+    }
+
+    private static Task<CliResult> CompareAsync(Language language, params string[] args) =>
+        CliRun.RunAsync(["resale", "--compare", .. args], language: language,
+            configure: _ => throw new InvalidOperationException("Live services must not be used for two files."));
+
+    [Fact]
+    public async Task Comparing_two_files_uses_no_live_services_and_differences_are_not_a_failure()
+    {
+        var result = await CompareAsync(Language.Ja, Fixture("windows-laptop"), "--from", Fixture());
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.Err);
+        Assert.Contains("【違う値】", result.Out);
+        Assert.Contains("Example Core 7 1000U", result.Out);
+        Assert.Contains("Example Ryzen 5 9999", result.Out);
+        Assert.Contains(Strings.Get("report.resale.disclaimer", Language.Ja), result.Out);
+        var same = await CompareAsync(Language.En, Fixture(), "--from", Fixture());
+        Assert.Equal(0, same.ExitCode);
+        Assert.Contains(Strings.Get("report.resale.compare.noDifference", Language.En), same.Out);
+    }
+
+    [Fact]
+    public async Task Without_from_the_seller_is_compared_with_this_pc()
+    {
+        var result = await CliRun.RunAsync(["resale", "--compare", Fixture("windows-laptop")]);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(Strings.Get("report.resale.compare.title", Language.En), result.Out);
+        Assert.Contains("Example Core 7 1000U", result.Out);
+    }
+
+    [Fact]
+    public async Task A_comparison_refuses_a_bad_file_on_either_side()
+    {
+        using var temp = new TempFolder(create: true);
+        var bad = Path.Combine(temp.Path, "bad.json");
+        File.WriteAllText(bad, File.ReadAllText(Fixture("windows-laptop")).Replace("EXAMPLE", "EX\\u202eAMPLE"));
+        var output = Path.Combine(temp.Path, "out.txt");
+        foreach (var args in new[] { new[] { bad, "--from", Fixture() }, [Fixture(), "--from", bad], [bad], [Path.Combine(temp.Path, "none.json"), "--from", Fixture()] })
+        {
+            var result = await CompareAsync(Language.En, [.. args, "-o", output]);
+            Assert.Equal(1, result.ExitCode);
+            Assert.Empty(result.Out);
+            Assert.NotEmpty(result.Err);
+            Assert.DoesNotContain("\u202e", result.Err, StringComparison.Ordinal);
+            Assert.False(File.Exists(output));
+        }
+    }
+
+    [Theory]
+    [InlineData("--json")]
+    [InlineData("--short")]
+    [InlineData("--notes")]
+    public async Task A_comparison_does_not_take_the_options_of_the_listing(string option)
+    {
+        string[] rest = option == "--notes" ? [option, Fixture()] : [option];
+        var result = await CompareAsync(Language.En, [Fixture(), "--from", Fixture(), .. rest]);
+        Assert.Equal(2, result.ExitCode);
+        Assert.Empty(result.Out);
+        Assert.Contains(option, result.Err);
+        Assert.Contains("--compare <seller.json>", result.Err);
+        Assert.Equal(2, (await CompareAsync(Language.En)).ExitCode);
+    }
+
+    [Fact]
+    public async Task A_comparison_is_saved_without_bom_and_replaces_a_file_only_with_force()
+    {
+        using var temp = new TempFolder(create: true);
+        var output = Path.Combine(temp.Path, "out.txt");
+        File.WriteAllText(output, "keep");
+        string[] args = [Fixture("windows-laptop"), "--from", Fixture(), "-o", output];
+        Assert.Equal(1, (await CompareAsync(Language.Ja, args)).ExitCode);
+        Assert.Equal("keep", File.ReadAllText(output));
+        var written = await CompareAsync(Language.Ja, [.. args, "--force"]);
+        Assert.Equal(0, written.ExitCode);
+        Assert.Empty(written.Out);
+        var bytes = File.ReadAllBytes(output);
+        Assert.NotEqual(0xef, bytes[0]);
+        Assert.Contains(Strings.Get("report.resale.compare.title", Language.Ja), Encoding.UTF8.GetString(bytes));
     }
 
     [Fact]

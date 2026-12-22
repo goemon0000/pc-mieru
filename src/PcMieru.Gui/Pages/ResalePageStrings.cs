@@ -30,5 +30,10 @@ internal static class ResalePageStrings
         new("gui.resale.saved", "保存しました。", "Saved."),
         new("gui.resale.notesUnread", "保存した記入を読み取れませんでした。", "Could not read the saved notes."),
         new("gui.resale.noWrite", "開いた結果のドライブには保存できません。", "Choose a location outside the opened result's drive."),
+        new("gui.resale.compare", "届いた PC を見比べる（出品者のファイルを選ぶ）…", "Compare with the seller's file…"),
+        new("gui.resale.compareHint", "左で選んだ PC の計測を、出品者のファイルと見比べます。", "Compares the PC chosen on the left with the seller's file."),
+        new("gui.resale.compareBack", "説明文の下書きに戻る", "Back to the listing draft"),
+        new("gui.resale.showSame", "同じ値も表示（{count}）", "Show the same values ({count})"),
+        new("gui.resale.hideSame", "同じ値を隠す（{count}）", "Hide the same values ({count})"),
     ];
 }

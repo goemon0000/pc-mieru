@@ -53,6 +53,18 @@ public class ResalePageTests
                     Assert.Empty(SmokeRun.ResaleLayoutProblems(page));
                 }
             }
+            // The comparison takes the place of the draft: same page, same sizes, folded and with all matches.
+            Finish(ui, page.CompareAsync(Fixture("windows-laptop")));
+            foreach (var size in new[] { new Size(900, 550), new Size(550, 390) })
+            {
+                page.Size = size;
+                foreach (var _ in new[] { "folded", "all" })
+                {
+                    page.PerformLayout();
+                    Assert.Empty(SmokeRun.ResaleLayoutProblems(page));
+                    page.FoldButton.PerformClick();
+                }
+            }
             CaptureControlIfRequested(context, ui, theme, language);
         });
     }
@@ -96,6 +108,21 @@ public class ResalePageTests
                         page.DrawToBitmap(bitmap, page.ClientRectangle);
                         bitmap.Save(Path.Combine(directory, $"{language}-{mode}-{source}@{scale * 100:0}.png"));
                     }
+                }
+                Finish(ui, page.CompareAsync(Fixture("windows-laptop")));
+                foreach (var state in new[] { "compare", "compare-all" })
+                {
+                    page.PerformLayout();
+                    Assert.Empty(SmokeRun.ResaleLayoutProblems(page));
+                    foreach (var mode in new[] { ThemeMode.Light, ThemeMode.Dark })
+                    {
+                        theme.Mode = mode;
+                        theme.Apply(page);
+                        using var bitmap = new Bitmap(page.Width, page.Height);
+                        page.DrawToBitmap(bitmap, page.ClientRectangle);
+                        bitmap.Save(Path.Combine(directory, $"{language}-{mode}-{state}@{scale * 100:0}.png"));
+                    }
+                    page.FoldButton.PerformClick();
                 }
             }
         }
@@ -307,6 +334,82 @@ public class ResalePageTests
             Directory.Delete(directory, true);
         }
     }
+
+    [Fact]
+    public void The_seller_is_compared_with_the_chosen_pc_and_matches_are_folded() => WithPage((ui, page, context, _) =>
+    {
+        Assert.False(page.IsComparing);
+        Assert.False(page.CopyComparisonButton.Enabled);
+        var draft = page.VisibleDraft;
+        Finish(ui, page.CompareAsync(Fixture("usb-desktop-warnings")));
+        Assert.True(page.IsComparing);
+        Assert.Empty(page.StatusText);
+        // The PC chosen on the left is the one that arrived.
+        Assert.Contains("when listed Example Ryzen 5 9999 → after arrival Example Core 7 1000U", page.VisibleComparison);
+        Assert.Contains(Strings.Get("report.resale.disclaimer"), page.VisibleComparison);
+        // Another PC on the left changes the other half; it is the seller's own file now, so everything matches.
+        Finish(ui, page.OpenResultAsync(Fixture("usb-desktop-warnings")));
+        Assert.True(page.IsComparing);
+        var same = "【" + Strings.Get("report.resale.compare.same") + "】";
+        Assert.Contains(Strings.Get("report.resale.compare.noDifference"), page.VisibleComparison);
+        Assert.DoesNotContain(same, page.VisibleComparison);
+        Assert.Matches(@"\([1-9][0-9]*\)", page.FoldButton.Text);
+        string? copied = null;
+        context.ClipboardWriter = text => copied = text;
+        page.CopyComparisonButton.PerformClick();
+        Assert.Equal(page.VisibleComparison, copied);
+        page.FoldButton.PerformClick();
+        Assert.Contains(same, page.VisibleComparison);
+        page.CopyComparisonButton.PerformClick();
+        Assert.Equal(page.VisibleComparison, copied);
+        page.FoldButton.PerformClick();
+        Assert.DoesNotContain(same, page.VisibleComparison);
+        Finish(ui, page.MeasureAsync());
+        page.CloseComparison();
+        Assert.False(page.IsComparing);
+        Assert.Empty(page.VisibleComparison);
+        Assert.False(page.CopyComparisonButton.Enabled);
+        Assert.Equal(draft, page.VisibleDraft);
+    });
+
+    [Fact]
+    public void A_rejected_seller_file_keeps_the_comparison_that_is_open() => WithPage((ui, page, _, directory) =>
+    {
+        var bad = Path.Combine(directory, "bad.json");
+        File.WriteAllText(bad, """{"format":"pcm-condition/99"}""");
+        Finish(ui, page.CompareAsync(bad));
+        Assert.False(page.IsComparing);
+        Assert.Equal(ResaleStrings.Error(ResaleErrorCode.FutureFormat, Language.En), page.StatusText);
+        Finish(ui, page.CompareAsync(Fixture("usb-desktop-warnings")));
+        Assert.Empty(page.StatusText);
+        var shown = page.VisibleComparison;
+        Finish(ui, page.CompareAsync(bad));
+        Assert.Equal(shown, page.VisibleComparison);
+        Assert.Equal(ResaleStrings.Error(ResaleErrorCode.FutureFormat, Language.En), page.StatusText);
+    });
+
+    [Fact]
+    public void The_file_of_the_seller_is_never_overwritten() => WithPage((ui, page, _, directory) =>
+    {
+        var seller = Path.Combine(directory, "seller.json");
+        File.Copy(Fixture("usb-desktop-warnings"), seller);
+        var before = File.ReadAllBytes(seller);
+        Finish(ui, page.CompareAsync(seller));
+        page.WriteFile(seller, () => [1]);
+        Assert.Equal(before, File.ReadAllBytes(seller));
+        Assert.Equal(Strings.Get("gui.resale.noWrite"), page.StatusText);
+    });
+
+    [Fact]
+    public void Leaving_the_page_stops_the_actions_of_the_comparison() => WithPage((ui, page, _, _) =>
+    {
+        Finish(ui, page.CompareAsync(Fixture("usb-desktop-warnings")));
+        page.OnDeactivated();
+        Assert.False(page.CopyComparisonButton.Enabled);
+        Assert.False(page.SaveComparisonButton.Enabled);
+        Finish(ui, page.CompareAsync(Fixture("windows-laptop")));
+        Assert.Contains("Example Ryzen 5 9999", page.VisibleComparison);
+    });
 
     [Fact]
     public void An_invalid_field_does_not_stop_the_others_from_being_saved() => WithPage((_, page, context, _) =>

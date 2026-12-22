@@ -1,0 +1,41 @@
+【Comparison with the PC that arrived】
+When listed / Measured: 2026-12-22 / PCMieru 0.10.0 (Measured on Windows)
+After arrival / Measured: 2026-12-24 / PCMieru 0.10.0 (Measured on Windows)
+Values compared: 26 / Different values: 1 / Lower values: 1 / Parts on one side only: 1 / Not compared: 1
+This compares models and values. The measurements contain no serial numbers, so they cannot show whether it is the same unit.
+【Lower values】
+Storage Example NVMe 1TB / Power-on time is lower than when listed (when listed: 4,321 h → after arrival: 120 h).
+This happens when a part was replaced or the value was reset.
+【Different values】
+Memory / Capacity: when listed 16 GB → after arrival 8 GB
+【Parts on one side only】
+Memory modules EXM8G56 #2 (8 GB): only when listed
+【Not compared】
+Storage Example NVMe 1TB / Media errors: when listed 0 → after arrival not measured
+【Changes that are expected】
+Storage Example NVMe 1TB / Power cycles: when listed 1,234 → after arrival 1,240 (+6)
+Storage Example NVMe 1TB / Temperature: when listed 38 °C → after arrival 35 °C (-3 °C)
+【Same values】
+Computer / Manufacturer: EXAMPLE
+Computer / Model: Sample Book 14
+CPU / Model: Example Core 7 1000U
+CPU / Cores: 8
+Memory modules EXM8G56 #1 / Part number: EXM8G56
+Memory modules EXM8G56 #1 / Capacity: 8 GB
+GPU Example Graphics / PCI ID: 1234:5678
+Storage Example NVMe 1TB / Model: Example NVMe 1TB
+Storage Example NVMe 1TB / Capacity: 1 TB
+Storage Example NVMe 1TB / Unsafe shutdowns: 12
+Storage Example NVMe 1TB / Data written: 23.4 TB
+Storage Example NVMe 1TB / Data read: 31 TB
+Storage Example NVMe 1TB / Wear estimate (drive report): 3%
+Storage Example NVMe 1TB / Available spare: 100%
+Battery / Design capacity: 57 Wh
+Battery / Full charge capacity: 49.2 Wh
+Battery / Charge cycles: 212
+Display / Diagonal (inches): 14
+BIOS: 1.20
+OS: Windows 11
+OS / Edition: Pro
+OS / Version: 25H2
+These values were measured at the time shown and do not guarantee future operation.

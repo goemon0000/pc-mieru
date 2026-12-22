@@ -63,6 +63,25 @@ internal static partial class SmokeRun
                     _shots.Add(await Capture(shotsDirectory, $"{SmokeLanguages.Tag(language)}-{theme.ToString().ToLowerInvariant()}-resale-{fixture}{scale}.png"));
                 }
             }
+
+            // The PC that arrived is the USB result opened last; the seller's file is the laptop.
+            await page.CompareAsync(Path.Combine(root.FullName, "tests", "Shared", "condition", "windows-laptop.json"));
+            foreach (var unfolded in new[] { false, true })
+            {
+                var name = label + "/compare" + (unfolded ? "-all" : "");
+                if (unfolded) page.FoldButton.PerformClick();
+                Check("resale: comparison (" + name + ")", page.IsComparing && page.StatusText.Length == 0 && page.CopyComparisonButton.Enabled &&
+                    page.VisibleComparison.Contains("Example Core 7 1000U", StringComparison.Ordinal) &&
+                    page.VisibleComparison.Contains(Strings.Get("report.resale.disclaimer"), StringComparison.Ordinal), page.StatusText);
+                CheckResaleLayout(page, name);
+                if (shotsDirectory is not null)
+                {
+                    var scale = dpiPercent > 0 ? "@" + dpiPercent : "";
+                    _shots.Add(await Capture(shotsDirectory,
+                        $"{SmokeLanguages.Tag(language)}-{theme.ToString().ToLowerInvariant()}-resale-compare{(unfolded ? "-all" : "")}{scale}.png"));
+                }
+            }
+            page.CloseComparison();
             await page.MeasureAsync();
         }
 
