@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using PcMieru.Core.Collection;
 using PcMieru.Core.Hardware.Collectors;
 
 namespace PcMieru.Checks.Tests.Load;
@@ -158,11 +159,12 @@ public sealed class LogicalCpuMapTests
     // ---- this machine (a read of Windows' map: nothing is loaded, nothing is pinned) ----
 
     [Fact]
-    public void The_real_topology_counts_as_many_logical_processors_as_the_environment_says()
+    public void The_real_topology_counts_every_logical_processor_that_Windows_says_is_active()
     {
         var cpus = LogicalCpuMap.Read();
 
-        Assert.Equal(Environment.ProcessorCount, cpus.Count);
+        // The count of the machine, not Environment.ProcessorCount: that one is what this process may use, and it is smaller when the test run was given only some of the processors.
+        Assert.Equal((int)Win32.GetActiveProcessorCount(Win32.AllProcessorGroups), cpus.Count);
         Assert.Equal(Enumerable.Range(0, cpus.Count), cpus.Select(static c => c.Index));
         Assert.Equal(cpus.OrderBy(static c => c.Group).ThenBy(static c => c.Number).Select(static c => c.Index), cpus.Select(static c => c.Index));
         Assert.Equal(cpus.Count, cpus.Select(static c => (c.Group, c.Number)).Distinct().Count()); // no processor twice
