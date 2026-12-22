@@ -94,6 +94,87 @@ public class ThemeAndPagesTests
             $"enabled {enabledAt}, disabled {disabledAt}");
     }
 
+    [Theory]
+    [InlineData(false, "10 分", 9f)]
+    [InlineData(true, "10 分", 9f)]
+    [InlineData(true, "10 minutes", 9f)]
+    [InlineData(true, "10 minutes", 12f)]
+    [InlineData(true, "10 分", 16f)]
+    public void The_chosen_item_of_a_disabled_drop_down_can_be_read_and_stays_where_it_is_when_it_is_enabled(bool dark, string text, float points)
+    {
+        using var theme = new ThemeService(dark ? ThemeMode.Dark : ThemeMode.Light);
+
+        // A native drop-down paints its chosen item only in a window that is shown: far outside every screen, never activated.
+        using var font = new Font("Yu Gothic UI", points);
+        using var window = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-24000, -24000), ClientSize = new Size(300, 60), Font = font };
+        var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Location = new Point(5, 5) };
+        var other = new Button { Location = new Point(220, 5), Width = 60 };
+        combo.Items.Add(text);
+        combo.SelectedIndex = 0;
+        window.Controls.Add(other);
+        window.Controls.Add(combo);
+        theme.Apply(window);
+        window.Show();
+        window.ActiveControl = other;
+
+        var (enabledAt, enabled) = ChosenItemOf(window, combo);
+        combo.Enabled = false;
+        var (disabledAt, disabled) = ChosenItemOf(window, combo);
+
+        // WinForms makes a new native window for many changes of a property: the words must be painted in that one too.
+        typeof(Control).GetMethod("RecreateHandle", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(combo, null);
+        var (_, recreated) = ChosenItemOf(window, combo);
+        Assert.True(enabled >= 4.5 && disabled >= 4.0 && recreated >= 4.0, FormattableString.Invariant($"enabled {enabled:F2}:1, disabled {disabled:F2}:1, in a new native window {recreated:F2}:1"));
+        Assert.True(
+            Math.Abs(enabledAt.Left - disabledAt.Left) <= 1 && Math.Abs(enabledAt.Right - disabledAt.Right) <= 1 && Math.Abs(enabledAt.Top - disabledAt.Top) <= 1 && Math.Abs(enabledAt.Bottom - disabledAt.Bottom) <= 1,
+            $"enabled {enabledAt}, disabled {disabledAt}");
+    }
+
+    /// <summary>Where a drop-down really painted its chosen item, and the strongest contrast of those pixels with the fill they stand on (the most common colour), away from the frame and the arrow.</summary>
+    private static (Rectangle At, double Contrast) ChosenItemOf(Form window, ComboBox combo)
+    {
+        using var bitmap = new Bitmap(window.Width, window.Height);
+        for (var take = 0; take < 3; take++)
+        {
+            Application.DoEvents();
+            Thread.Sleep(120);
+            combo.Invalidate(true);
+            combo.Update();
+            using var g = Graphics.FromImage(bitmap);
+            var hdc = g.GetHdc();
+            try
+            {
+                Assert.True(PrintWindow(window.Handle, hdc, 2));
+            }
+            finally
+            {
+                g.ReleaseHdc(hdc);
+            }
+        }
+
+        var at = combo.PointToScreen(Point.Empty) - (Size)window.Location;
+        var inside = Rectangle.FromLTRB(3, 3, combo.Width - 30, combo.Height - 3);
+        var pixels = new List<(Point At, Color Color)>();
+        for (var y = inside.Top; y < inside.Bottom; y++)
+        {
+            for (var x = inside.Left; x < inside.Right; x++)
+            {
+                pixels.Add((new Point(x, y), bitmap.GetPixel(at.X + x, at.Y + y)));
+            }
+        }
+
+        var fill = pixels.GroupBy(p => p.Color).MaxBy(g => g.Count())!.Key;
+        var words = pixels.Where(p => BuildCodeUiTests.ContrastRatio(p.Color, fill) > 1.2).ToList();
+        Assert.True(words.Count > 0, "no words were painted at all");
+        return (
+            Rectangle.FromLTRB(words.Min(p => p.At.X), words.Min(p => p.At.Y), words.Max(p => p.At.X) + 1, words.Max(p => p.At.Y) + 1),
+            words.Max(p => BuildCodeUiTests.ContrastRatio(p.Color, fill)));
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
     /// <summary>Where a check box really painted its words (everything right of the box that is not the background) and the strongest contrast among those pixels.</summary>
     private static (Rectangle At, double Contrast) WordsOf(CheckBox check)
     {

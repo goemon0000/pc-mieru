@@ -65,7 +65,7 @@ internal sealed class ThemeService : IDisposable
 
     private readonly Func<bool> _systemIsDark;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, object> _hooked = new();
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ButtonBase, object> _disabledHooked = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, object> _disabledHooked = new();
     private ThemeMode _mode;
 
     public ThemeService(ThemeMode mode = ThemeMode.System, Func<bool>? systemIsDark = null)
@@ -138,9 +138,10 @@ internal sealed class ThemeService : IDisposable
             case NumericUpDown or ComboBox:
                 control.BackColor = palette.Surface;
                 control.ForeColor = palette.Text;
-                if (control is ComboBox)
+                if (control is ComboBox drop)
                 {
                     ApplyNativeTheme(control, combo: true);
+                    HookDisabledText(drop);
                 }
 
                 break;
@@ -311,6 +312,27 @@ internal sealed class ThemeService : IDisposable
     }
 
     /// <summary>
+    /// The dark native theme paints the chosen item of a disabled drop-down in a grey at 2.4:1 on its own fill, so the length of the check that is running
+    /// could not be read. The words are painted again; the light theme's grey is readable and stays as Windows drew it.
+    /// </summary>
+    private void HookDisabledText(ComboBox combo)
+    {
+        if (combo.DropDownStyle != ComboBoxStyle.DropDownList || _disabledHooked.TryGetValue(combo, out _))
+        {
+            return;
+        }
+
+        var words = new DisabledDropDownWords(this, combo);
+        _disabledHooked.Add(combo, words);
+        combo.HandleCreated += (_, _) => words.AssignHandle(combo.Handle);
+        combo.HandleDestroyed += (_, _) => words.ReleaseHandle();
+        if (combo.IsHandleCreated)
+        {
+            words.AssignHandle(combo.Handle);
+        }
+    }
+
+    /// <summary>
     /// Native theming needs a window handle; a page that has never been shown gets it when the handle appears. The hook is
     /// kept even when the handle is already there: changing ScrollBars or BorderStyle makes a new handle, without the theme.
     /// </summary>
@@ -350,6 +372,159 @@ internal sealed class ThemeService : IDisposable
             return false;
         }
     }
+}
+
+/// <summary>
+/// Paints the chosen item of a disabled drop-down again, in the palette's disabled colour (a native drop-down raises no Paint event). The drop-down draws itself into a
+/// picture first and the finished picture goes to the screen in one step: painting over it on the screen would show the unreadable words for a moment at every repaint.
+/// </summary>
+internal sealed class DisabledDropDownWords(ThemeService theme, ComboBox combo) : NativeWindow
+{
+    private const int WmPaint = 0x000F;
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg != WmPaint || m.WParam != IntPtr.Zero || combo.Enabled || !theme.IsDark || combo.ClientSize.Width <= 0 || combo.ClientSize.Height <= 0)
+        {
+            base.WndProc(ref m);
+            return;
+        }
+
+        var screen = BeginPaint(Handle, out var paint);
+        try
+        {
+            using var target = Graphics.FromHdc(screen);
+            using var picture = BufferedGraphicsManager.Current.Allocate(target, combo.ClientRectangle);
+            picture.Graphics.Clear(combo.Parent?.BackColor ?? theme.Palette.Window);
+            var hdc = picture.Graphics.GetHdc();
+            try
+            {
+                // Given a device context with the message, the drop-down paints there.
+                m.WParam = hdc;
+                base.WndProc(ref m);
+                m.WParam = IntPtr.Zero;
+                PaintWords(hdc);
+            }
+            finally
+            {
+                picture.Graphics.ReleaseHdc(hdc);
+            }
+
+            picture.Render(target);
+        }
+        finally
+        {
+            EndPaint(Handle, ref paint);
+        }
+    }
+
+    /// <summary>
+    /// The same words in the same place as Windows puts them: with the font the native drop-down holds (TextRenderer rounds the size of a large font another way, and the
+    /// words would jump when the drop-down is enabled again). The fill is the native theme's own colour, not one of the palette, so it is read from what was just painted.
+    /// </summary>
+    private void PaintWords(IntPtr hdc)
+    {
+        const int WmGetFont = 0x0031;
+        const uint Opaque = 0x0002;
+        const uint SingleLineCentredNoPrefix = 0x0020 | 0x0004 | 0x0800;
+        var text = combo.Text;
+        var info = new ComboBoxInfo { Size = Marshal.SizeOf<ComboBoxInfo>() };
+        if (text.Length == 0 || !GetComboBoxInfo(Handle, ref info))
+        {
+            return;
+        }
+
+        var words = info.Item;
+        var fill = GetPixel(hdc, words.Left, words.Top);
+        if (fill == uint.MaxValue)
+        {
+            return;
+        }
+
+        var saved = SaveDC(hdc);
+        SelectObject(hdc, SendMessage(Handle, WmGetFont, IntPtr.Zero, IntPtr.Zero));
+        SetBkColor(hdc, fill);
+        SetTextColor(hdc, (uint)ColorTranslator.ToWin32(theme.Palette.TextDisabled));
+        ExtTextOut(hdc, 0, 0, Opaque, ref words, null, 0, IntPtr.Zero);
+        words.Left++;
+        DrawText(hdc, text, text.Length, ref words, SingleLineCentredNoPrefix);
+        RestoreDC(hdc, saved);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PaintStruct
+    {
+        public IntPtr Hdc;
+        public int Erase;
+        public NativeRect Area;
+        public int Restore;
+        public int IncUpdate;
+        public long Reserved0;
+        public long Reserved1;
+        public long Reserved2;
+        public long Reserved3;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr BeginPaint(IntPtr hwnd, out PaintStruct paint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EndPaint(IntPtr hwnd, ref PaintStruct paint);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ComboBoxInfo
+    {
+        public int Size;
+        public NativeRect Item;
+        public NativeRect Button;
+        public int ButtonState;
+        public IntPtr Combo;
+        public IntPtr Edit;
+        public IntPtr List;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetComboBoxInfo(IntPtr hwnd, ref ComboBoxInfo info);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint GetPixel(IntPtr hdc, int x, int y);
+
+    [DllImport("gdi32.dll")]
+    private static extern int SaveDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RestoreDC(IntPtr hdc, int saved);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr item);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint SetBkColor(IntPtr hdc, uint color);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint SetTextColor(IntPtr hdc, uint color);
+
+    [DllImport("gdi32.dll", EntryPoint = "ExtTextOutW", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ExtTextOut(IntPtr hdc, int x, int y, uint options, ref NativeRect rect, string? text, uint length, IntPtr spacing);
+
+    [DllImport("user32.dll", EntryPoint = "DrawTextW", CharSet = CharSet.Unicode)]
+    private static extern int DrawText(IntPtr hdc, string text, int length, ref NativeRect rect, uint format);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 }
 
 /// <summary>A control that paints something ThemeService cannot reach through BackColor/ForeColor (owner-drawn parts).</summary>
