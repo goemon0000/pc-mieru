@@ -167,7 +167,12 @@ class Synthetic(unittest.TestCase):
     def test_128_bit_counters(self):
         self.raw = nvme_raw(2**128-1)
         h = self.collect()["storage"]["value"][0]["health"]["value"]
-        self.assertEqual(h["dataReadBytes"]["value"], str((2**128-1)*512000))
+        # Converted to bytes it no longer fits the counters of the form.
+        self.assertEqual(h["dataReadBytes"], {"status": "error", "source": "nvme"})
+        largest = (2**128-1) // 512000
+        self.raw = nvme_raw(largest)
+        h = self.collect()["storage"]["value"][0]["health"]["value"]
+        self.assertEqual(h["dataReadBytes"]["value"], str(largest*512000))
 
     def test_percent_over_100(self):
         self.raw = nvme_raw(percent=104, warning=1)
@@ -292,14 +297,64 @@ class Synthetic(unittest.TestCase):
         self.assertNotIn(real, serialize(doc).decode())
         self.assertNotIn("XZ78-K2QL", serialize(doc).decode() + summary(doc))
 
-    def test_short_markers_match_whole_text_only(self):
+    def test_short_markers_match_whole_words_only(self):
         collector = Collector(self.root, self.command)
         collector.remember(["0", "1", "00000000", "A-A-A", "AB12", "ZX-789", "123456789"])
-        for text in ("F10", "Board 1", "00000000", "AAA", "Example AB12", "AB123"):
+        for text in ("F10", "Board 1", "00000000", "AAA", "AB123", "XAB12"):
             self.assertEqual(collector.text(text), text)
-        for text in ("ab-12", "Example zx789 Board", "Model 123456789"):
+        for text in ("ab-12", "Example AB12", "Example AB-12 Board", "x_ab12", "Example zx789 Board", "Model 123456789"):
             with self.subTest(text=text), self.assertRaises(Unavailable):
                 collector.text(text)
+
+    def test_paths_are_withheld(self):
+        collector = Collector(self.root, self.command)
+        for text in (r"C:\Users\alice\PC01", "D:/work/alice", r"Board \\alice-pc\share", "/home/alice/PC01", "x /Users/alice/y"):
+            with self.subTest(text=text), self.assertRaises(Unavailable) as caught:
+                collector.text(text)
+            self.assertEqual(caught.exception.status, "notCollected")
+        for text in ("PRIME B650M-A/CSM", "Intel(R) Wi-Fi 6/6E", "Rev: 1.0", "HP 255 G8 Notebook PC / 8A2F"):
+            self.assertEqual(collector.text(text), text)
+
+    def test_texts_the_importer_refuses_are_an_error_here(self):
+        collector = Collector(self.root, self.command)
+        for text in ("A\u2028B", "A\u2029B", "A\ufffdB", "A\u200fB", "\U0001f4bb" * 65, "A" * 129):
+            with self.subTest(text=ascii(text)[:20]), self.assertRaises(ValueError):
+                collector.text(text)
+        for text in ("\U0001f4bb" * 64, "A" * 128):
+            self.assertEqual(collector.text(text), text)
+
+    def test_drive_that_appears_while_listing_is_not_lost(self):
+        for entry in (self.root / "sys/class/block").iterdir():
+            entry.unlink()
+        original, looks = Collector.unread_storage, []
+        def late(collector):
+            if not looks:
+                self.drive("sdq", "host6/target6:0:0/block/sdq", "Late drive")
+            looks.append(1)
+            return original(collector)
+        with patch.object(Collector, "unread_storage", late):
+            doc = self.collect()
+        self.assertEqual([d["model"].get("value") for d in doc["storage"]["value"]], ["Late drive"])
+        self.assertEqual(len(looks), 2)
+
+    def test_drive_list_that_never_settles_is_an_error(self):
+        original, looks = Collector.unread_storage, []
+        def moving(collector):
+            looks.append(1)
+            self.put(f"sys/class/nvme/nvme{20 + len(looks)}/transport", "tcp")
+            return original(collector)
+        with patch.object(Collector, "unread_storage", moving):
+            doc = self.collect()
+        self.assertEqual(doc["storage"], {"status": "error", "source": "sysfs"})
+        self.assertNotIn("none found", summary(doc))
+
+    def test_zero_size_is_not_a_capacity(self):
+        self.drive("sdr", "host7/target7:0:0/block/sdr", "Broken disk")
+        self.put("sys/class/block/sdr/size", 0)
+        doc = self.collect()
+        row = next(d for d in doc["storage"]["value"] if d["model"].get("value") == "Broken disk")
+        self.assertEqual(row["capacityBytes"], {"status": "error", "source": "sysfs"})
+        self.assertIn("Broken disk, not measured (error)", summary(doc))
 
     def test_unsupported_internal_disks(self):
         self.drive("sde", "host4/end_device-4:0/target4:0:0/block/sde", "SAS disk")
@@ -445,6 +500,38 @@ class Synthetic(unittest.TestCase):
         (self.root / "sys/class/drm/card0-eDP-1").rename(self.root / "sys/class/drm/card0-Unknown-1")
         self.assertEqual(self.collect()["displays"]["value"][0]["internal"],
                          {"status": "unsupported", "source": "sysfs"})
+
+    def test_connector_that_cannot_tell_is_not_no_display(self):
+        self.put("sys/class/drm/card0-VGA-1/status", "unknown")
+        self.assertEqual(len(self.collect()["displays"]["value"]), 1)
+        self.put("sys/class/drm/card0-eDP-1/status", "disconnected")
+        self.assertEqual(self.collect()["displays"], {"status": "unsupported", "source": "sysfs"})
+        self.put("sys/class/drm/card0-VGA-1/status", "disconnected")
+        self.assertEqual(self.collect()["displays"]["value"], [])
+
+    def test_battery_whose_presence_cannot_be_read(self):
+        self.add_battery(0, 30_000_000, 25_000_000)
+        self.add_battery(1, 20_000_000, 15_000_000)
+        original = Collector.read
+        for name in ("present", "scope"):
+            self.put(f"sys/class/power_supply/BAT1/{name}", "1")
+            def broken(collector, path, name=name):
+                if path.endswith("BAT1/" + name):
+                    raise OSError(5, "Input/output error")
+                return original(collector, path)
+            with self.subTest(name=name), patch.object(Collector, "read", broken):
+                battery = self.collect()["battery"]["value"]
+                self.assertEqual(battery["present"]["value"], True)
+                for key in ("designMwh", "fullMwh", "cycleCount", "chemistry"):
+                    self.assertEqual(battery[key], {"status": "error", "source": "sysfs"})
+        def none_readable(collector, path):
+            if path.endswith("/present"):
+                raise OSError(5, "Input/output error")
+            return original(collector, path)
+        self.put("sys/class/power_supply/BAT0/present", "1")
+        with patch.object(Collector, "read", none_readable):
+            battery = self.collect()["battery"]["value"]
+        self.assertEqual({v["status"] for v in battery.values()}, {"error"})
 
     def test_network_adapter_without_driver_is_a_row(self):
         before = self.collect()["network"]["value"]

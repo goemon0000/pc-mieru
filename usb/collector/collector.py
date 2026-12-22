@@ -9,6 +9,7 @@ import subprocess
 import unicodedata
 
 LIMIT = 2**53
+COUNTER_MAX = 2**128 - 1
 TIMEOUT = 12
 HEALTH_FIELDS = (
     "temperatureC powerOnHours powerCycles unsafeShutdowns dataWrittenBytes "
@@ -24,6 +25,10 @@ CHASSIS = {**{name: "notebook" for name in PORTABLE_CHASSIS}, "Tablet": "tablet"
            "Space-saving": "desktop", "Tower": "desktop", "Mini Tower": "desktop",
            "All In One": "allInOne", "Mini PC": "mini", "Stick PC": "mini",
            "Main Server Chassis": "server", "Rack Mount Chassis": "server", "Blade": "server"}
+
+
+# A text with a path in it can carry the name of a person or a PC.
+PATHS = re.compile(r"(?i)(?<![a-z0-9])[a-z]:[\\/]|\\\\[^\\\s]|/(?:home|users|root|mnt|media)/")
 
 
 class Unavailable(Exception):
@@ -73,8 +78,13 @@ def number(raw, low=0, high=LIMIT - 1):
 
 
 def big(raw, multiplier=1):
-    n = number(raw, high=2**128 - 1)
-    return None if n is None else str(n * multiplier)
+    n = number(raw, high=COUNTER_MAX)
+    if n is None:
+        return None
+    # The importer reads counters as 128-bit numbers, after the conversion too.
+    if n * multiplier > COUNTER_MAX:
+        raise ValueError()
+    return str(n * multiplier)
 
 
 def temperature(raw):
@@ -210,6 +220,12 @@ def normalize(text):
     return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
 
 
+def words(text):
+    """The normalized words of a text, and every run of neighbouring words as one."""
+    parts = [p for p in (normalize(p) for p in re.split(r"[\W_]+", unicodedata.normalize("NFKC", text))) if p]
+    return {"".join(parts[i:j]) for i in range(len(parts)) for j in range(i + 1, len(parts) + 1)}
+
+
 def identity_values(data):
     """Collect potential echoes only in memory, from explicit identifier keys."""
     if isinstance(data, dict):
@@ -261,16 +277,21 @@ class Collector:
         if text.casefold() in {"unknown", "none", "not specified", "not provided",
                                "to be filled by o.e.m.", "default string", "n/a"}:
             return None
-        if len(text) > 128 or any(unicodedata.category(c).startswith("C") for c in text):
+        # The same rules as the importer (SafeText), which counts UTF-16 units and
+        # refuses the whole file for one such text.
+        if (len(text.encode("utf-16-le")) > 256 or "\ufffd" in text
+                or any(unicodedata.category(c) in ("Zl", "Zp") or unicodedata.category(c).startswith("C") for c in text)):
             raise ValueError()
-        normalized = normalize(text)
-        if any((marker == normalized if len(marker) < 5 else marker in normalized)
+        # A short identifier inside a longer word is a coincidence (F10, AB123);
+        # as a word of its own it is the identifier.
+        normalized, separate = normalize(text), words(text)
+        if any((marker in separate if len(marker) < 5 else marker in normalized)
                for marker in self.identifiers):
             raise Unavailable("notCollected")
         if re.search(r"(?i)\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|"
                      r"\b(?:[\da-f]{2}[:-]){5}[\da-f]{2}\b|"
                      r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:SN|S/N|serial)\s*[:=]",
-                     text):
+                     text) or PATHS.search(text):
             raise Unavailable("notCollected")
         return text
 
@@ -428,7 +449,21 @@ class Collector:
             return number(sum(number(r["Number Of Devices"]) for r in arrays)) if arrays else None
         return {"totalBytes": field("smbios", total), "slotsTotal": field("smbios", slots), "modules": mods}
 
+    def storage_devices(self):
+        return [sorted(entry.name for entry in self.path(path).glob("*"))
+                for path in ("/sys/class/block", "/sys/class/nvme", "/sys/bus/pci/devices")]
+
     def read_drives(self):
+        # The list is made from several looks at sysfs. A drive that appears in
+        # between would be in none of them, so look again until nothing moved.
+        for _ in range(3):
+            before = self.storage_devices()
+            drives = self.list_drives()
+            if self.storage_devices() == before:
+                return drives
+        raise Unavailable("error")
+
+    def list_drives(self):
         drives = []
         for entry in self.entries("/sys/class/block"):
             name = entry.name
@@ -548,35 +583,48 @@ class Collector:
             full = data if kind == "ata" else {}
             result.append({
                 "index": index,
-                "model": field("sysfs", lambda: full.get("model_name")
+                "model": field("ata" if full.get("model_name") else "sysfs", lambda: full.get("model_name")
                                or read("device/name" if kind == "emmc" else "device/model"), self.text),
-                "firmware": field("sysfs", lambda: full.get("firmware_version")
+                "firmware": field("ata" if full.get("firmware_version") else "sysfs", lambda: full.get("firmware_version")
                                   or read("device/firmware_rev" if kind == "nvme" else "device/rev"), self.text),
                 "bus": value("sysfs", "sata" if kind == "ata" else kind),
                 "mediaType": field("sysfs", media),
-                "capacityBytes": field("sysfs", lambda: number(number(read("size")) * 512)),
+                "capacityBytes": field("sysfs", lambda: number(number(read("size"), low=1) * 512)),
                 "health": health,
             })
         return value("sysfs", result)
 
     def battery(self):
         batteries = []
+        unread = None
+        def attribute(path):
+            """None only when the system has no such attribute; a failed reading is an error."""
+            return self.read(path) if self.path(path).exists() else None
         for entry in self.entries("/sys/class/power_supply"):
             base = f"/sys/class/power_supply/{entry.name}"
             if self.read(base + "/type") != "Battery":
                 continue
-            if self.optional(base + "/scope") == "Device" or self.optional(base + "/present") == "0":
+            try:
+                if attribute(base + "/scope") == "Device" or attribute(base + "/present") == "0":
+                    continue
+            except (Unavailable, OSError, ValueError) as exc:
+                unread = failure(exc)
                 continue
             batteries.append(base)
+        def known():
+            # With one battery unread, no figure stands for the batteries of this PC.
+            if unread:
+                raise Unavailable(unread)
+            return batteries
         def present():
             # A portable PC (or one that does not say what it is) without a
             # battery here may have one that this system has no driver for.
             chassis = self.dmi.get(3, [{}])[0].get("Type")
-            if batteries:
+            if batteries or known():
                 return True
             return None if chassis in PORTABLE_CHASSIS or chassis not in CHASSIS else False
         def energy(suffix):
-            if not batteries:
+            if not known():
                 return None
             total = 0
             for base in batteries:
@@ -597,9 +645,9 @@ class Collector:
             return number(total // 1000)
         def cycles():
             # Zero: the battery has no cycle counter.
-            return number(self.read(batteries[0] + "/cycle_count")) or None if len(batteries) == 1 else None
+            return number(self.read(batteries[0] + "/cycle_count")) or None if len(known()) == 1 else None
         def chemistry():
-            if not batteries:
+            if not known():
                 return None
             names = {self.read(base + "/technology") for base in batteries}
             return self.text(next(iter(names))) if len(names) == 1 else None
@@ -640,9 +688,13 @@ class Collector:
 
     def displays(self):
         result = []
+        undecided = False
         for entry in self.entries("/sys/class/drm", "card*-*"):
             base = f"/sys/class/drm/{entry.name}"
-            if self.read(base + "/status") != "connected":
+            status = self.read(base + "/status")
+            if status != "connected":
+                # "unknown": the connector (often an analog one) cannot tell.
+                undecided |= status != "disconnected"
                 continue
             def mode():
                 raw = self.read(base + "/modes").splitlines()
@@ -664,6 +716,8 @@ class Collector:
                            "diagonalInches": field("edid", diagonal),
                            "internal": missing("sysfs") if re.match(r"card\d+-Unknown-", entry.name)
                            else value("sysfs", bool(re.match(r"card\d+-(eDP|LVDS|DSI)-", entry.name)))})
+        if undecided and not result:
+            raise Unavailable("unsupported")  # Not "no display".
         return bounded(result)
 
     def network(self):

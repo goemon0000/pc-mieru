@@ -7,6 +7,10 @@ export LC_ALL=C
 
 ZIP=$(realpath -- "$1")
 OUT=$(realpath -m -- "$2")
+if [[ $OUT == "$ZIP" || $OUT -ef $ZIP ]]; then
+    echo "The output must not be the ZIP itself." >&2
+    exit 2
+fi
 WORK=$(mktemp -d)
 trap 'rm -rf -- "$WORK"' EXIT
 LICENSES=PCMieru/licenses
@@ -23,9 +27,14 @@ APT=(apt-get -q -o "Dir::Etc::SourceList=$WORK/apt/sources.list" -o Dir::Etc::So
     -o "Dir::Cache=$WORK/apt/cache" -o Acquire::Retries=5 -o APT::Sandbox::User=root)
 "${APT[@]}" update
 
+# The list comes out of a file: only package names and versions may reach APT.
+if grep -qvP '^[a-z0-9][a-z0-9+.-]+\t[0-9][A-Za-z0-9.+~:-]*$' < <(tail -n +2 "$WORK/inventory/sources.tsv"); then
+    echo "sources.tsv has a line that is not a package name and a version." >&2
+    exit 1
+fi
 mapfile -t WANTED < <(tail -n +2 "$WORK/inventory/sources.tsv" | tr '\t' '=')
 (( ${#WANTED[@]} > 0 ))
-(cd "$WORK/sources" && "${APT[@]}" source --download-only --only-source "${WANTED[@]}")
+(cd "$WORK/sources" && "${APT[@]}" source --download-only --only-source -- "${WANTED[@]}")
 
 # Do not trust the exit status alone: compare the .dsc files with the inventory.
 for dsc in "$WORK/sources/"*.dsc; do

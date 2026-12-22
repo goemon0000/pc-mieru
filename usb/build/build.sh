@@ -72,6 +72,11 @@ OUT=$(cd "$OUT" && pwd)
 for command in mmdebstrap mksquashfs mkfs.fat mcopy sbverify strings python3 zip; do
     command -v "$command" >/dev/null
 done
+# The importer refuses every result of a version that is not written like this.
+if ! grep -qxE '[A-Za-z0-9.+-]{1,64}' "$BASE/../collector/VERSION" || (( $(wc -l < "$BASE/../collector/VERSION") > 1 )); then
+    echo "usb/collector/VERSION is not a version the importer accepts." >&2
+    exit 1
+fi
 WORK=$(mktemp -d)
 trap 'rm -rf -- "$WORK"' EXIT
 mkdir "$WORK/pcmieru" "$WORK/stick"
