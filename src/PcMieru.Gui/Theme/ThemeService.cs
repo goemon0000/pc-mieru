@@ -65,7 +65,7 @@ internal sealed class ThemeService : IDisposable
 
     private readonly Func<bool> _systemIsDark;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, object> _hooked = new();
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Button, object> _disabledHooked = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ButtonBase, object> _disabledHooked = new();
     private ThemeMode _mode;
 
     public ThemeService(ThemeMode mode = ThemeMode.System, Func<bool>? systemIsDark = null)
@@ -168,6 +168,11 @@ internal sealed class ThemeService : IDisposable
                 break;
         }
 
+        if (control is CheckBox check)
+        {
+            HookDisabledText(check);
+        }
+
         if (control is ScrollableControl { AutoScroll: true })
         {
             ApplyNativeTheme(control); // the bars of a scrolling page or panel are native too
@@ -257,6 +262,52 @@ internal sealed class ThemeService : IDisposable
                 DisabledTextColor(button, palette),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         };
+    }
+
+    /// <summary>
+    /// A disabled check box has the same trouble as a disabled button: Windows makes its grey from the background, so on the dark
+    /// window the words all but vanish. Only the words are painted again; the box itself stays as Windows drew it.
+    /// </summary>
+    private void HookDisabledText(CheckBox check)
+    {
+        if (_disabledHooked.TryGetValue(check, out _))
+        {
+            return;
+        }
+
+        _disabledHooked.Add(check, this);
+        check.Paint += (_, e) =>
+        {
+            if (check.Enabled || check.Text.Length == 0)
+            {
+                return;
+            }
+
+            var words = CheckTextBounds(check);
+            using (var back = new SolidBrush(check.BackColor))
+            {
+                e.Graphics.FillRectangle(back, words);
+            }
+
+            DrawnText.Draw(
+                check,
+                e.Graphics,
+                check.Text,
+                check.Font,
+                words,
+                Palette.TextDisabled,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | (check.UseMnemonic ? TextFormatFlags.HidePrefix : TextFormatFlags.NoPrefix));
+        };
+    }
+
+    /// <summary>
+    /// Where Windows puts the words of a check box: right of the 13-pixel box (at 100 %) and the three pixels it leaves beside it, one pixel above
+    /// the middle. Measured on what it paints; a test compares the two, so that the words do not jump when the box is enabled.
+    /// </summary>
+    internal static Rectangle CheckTextBounds(CheckBox check)
+    {
+        var left = check.Padding.Left + check.LogicalToDeviceUnits(13) + 3;
+        return new Rectangle(left, check.Padding.Top - 1, Math.Max(check.ClientSize.Width - left - check.Padding.Right, 0), Math.Max(check.ClientSize.Height - check.Padding.Vertical, 0));
     }
 
     /// <summary>
