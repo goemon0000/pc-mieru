@@ -100,7 +100,7 @@ public class ConditionPrivacyTests
             Board = Value.Ok(h.Board.Data! with { Product = Value.Ok("Board of QUILLFEATHER", "fake"), BiosVersion = Value.Ok("F10", "fake") }, "fake"),
             Cpu = Value.Ok(h.Cpu.Data! with { Name = Value.Ok("CPU of marigoldson", "fake") }, "fake"),
         };
-        var document = ConditionBuilder.Build(h, [], [], "1.0.0", new RedactionContext("marigoldson", "QUILLFEATHER", @"C:\Users\marigoldson"));
+        var document = ConditionBuilder.Build(h, [], [], "1.0.0", new RedactionContext("marigoldson", "QUILLFEATHER", @"D:\Home\marigoldson"));
         Assert.Equal(ValueStatus.Error, document.Cpu.Name.Status);
         Assert.Equal(ValueStatus.Error, document.System.BoardProduct.Status);
         Assert.Equal("F10", document.System.BiosVersion.Data);
