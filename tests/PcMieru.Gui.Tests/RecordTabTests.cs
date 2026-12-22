@@ -249,7 +249,7 @@ public class RecordTabTests(ITestOutputHelper output)
         {
             using var rig = new TabRig(seed: true);
 
-            Assert.Equal(new[] { "system", "load", "storage", "record", "history" }, rig.Page.TabIds);
+            Assert.Equal(new[] { "system", "load", "storage", "record", "history", "karte" }, rig.Page.TabIds);
             Assert.Equal(0, rig.Kit.Store.ListCalls);
             Assert.Equal(0, rig.Kit.Store.ReadCalls);
             Assert.False(rig.Hub.StoreCreated);
@@ -259,6 +259,11 @@ public class RecordTabTests(ITestOutputHelper output)
             Assert.False(Directory.Exists(rig.Folder));
             Assert.Equal(RecordDetailState.None, rig.Tab.DetailState);
             Assert.Equal(HistoryView.NotLoaded, rig.Tab.View);
+
+            // The monthly log is read when its tab is shown, not when the page is built: no read is going, and none has ended.
+            var karte = (KarteTab)rig.Page.TabOf("karte");
+            Assert.True(karte.LoadTask.IsCompleted);
+            Assert.False(karte.IsReady);
         });
     }
 
@@ -2500,6 +2505,89 @@ public class RecordTabTests(ITestOutputHelper output)
                 ui.Pump();
                 Assert.Equal(0, changes);
             }
+        });
+    }
+
+    // ---- a small window ----
+
+    [Theory]
+    [InlineData(Language.En)]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.De)]
+    [InlineData(Language.Ru)]
+    public void In_a_small_window_the_summary_keeps_some_rows_and_the_tab_scrolls_to_its_end(Language language)
+    {
+        Ui.Run(ui =>
+        {
+            using var rig = new TabRig(language, seed: true, shown: true, size: new Size(560, 330));
+            rig.Page.SelectTab("record");
+            ui.Pump();
+            var tab = rig.Tab;
+            var footer = Assert.Single(tab.Controls.Find("recordFooter", false));
+            Assert.True(tab.VerticalScroll.Visible, $"{language}: no way to reach what does not fit");
+            Assert.True(tab.Summary.Height >= 86, $"{language}: the summary is {tab.Summary.Height} high");
+            Assert.True(tab.List.Height >= tab.List.HeightForRows(1), $"{language}: the list is {tab.List.Height} high");
+            Assert.Equal(tab.DisplayRectangle.Bottom, footer.Bottom);
+            foreach (var button in new Control[] { tab.StartButton, tab.MarkButton, tab.StopButton, tab.OpenFolderButton, tab.LegacyToggle })
+            {
+                Assert.True(button.Parent!.ClientRectangle.Contains(button.Bounds), $"{language}: {button.Text} is cut at the edge of its bar");
+            }
+
+            rig.Host.ClientSize = new Size(1000, 760);
+            ui.Pump();
+            Assert.False(tab.VerticalScroll.Visible, $"{language}: a scroll bar with nothing to scroll to");
+            Assert.True(tab.Summary.Height > 200, $"{language}: the summary is {tab.Summary.Height} high");
+            Assert.Equal(tab.ClientSize.Height, footer.Bottom);
+        });
+    }
+
+    [Fact]
+    public void Choosing_a_recording_that_brings_the_scroll_bar_leaves_its_buttons_whole()
+    {
+        Ui.Run(ui =>
+        {
+            using var rig = new TabRig(Language.En, seed: true, shown: true, size: new Size(900, 600));
+            var tab = rig.Show(ui);
+            var brought = 0;
+            var cut = new List<string>();
+
+            void Choose(int row)
+            {
+                tab.SelectRun(row);
+                Assert.True(ui.Until(() => tab.DetailState == RecordDetailState.Found));
+                ui.Pump();
+            }
+
+            // the bar comes with the choice only where one recording's header wraps and another's does not, and that width goes with the font
+            for (var width = 470; width <= 680 && brought == 0; width += 9)
+            {
+                rig.Host.ClientSize = new Size(width, 700);
+                ui.Pump();
+                var headers = new HashSet<int>();
+                for (var row = 0; row < tab.Runs.Count; row++)
+                {
+                    Choose(row);
+                    headers.Add(tab.DetailHeader.Height);
+                }
+
+                for (var height = 312; headers.Count > 1 && height <= 440; height += 4)
+                {
+                    rig.Host.ClientSize = new Size(width, height);
+                    ui.Pump();
+                    for (var row = 0; row < tab.Runs.Count; row++)
+                    {
+                        var before = tab.VerticalScroll.Visible;
+                        Choose(row);
+                        brought += !before && tab.VerticalScroll.Visible ? 1 : 0;
+                        cut.AddRange(from button in new Control[] { tab.CsvButton, tab.DeleteButton } where !tab.DetailHeader.ClientRectangle.Contains(button.Bounds) select $"{width}x{height} row {row} (bar before {before}, now {tab.VerticalScroll.Visible}): {button.Text} {button.Bounds} in {tab.DetailHeader.ClientSize}");
+                    }
+                }
+
+                output.WriteLine($"{width}: headers {string.Join("/", headers)}, brought {brought}, cut {cut.Count}");
+            }
+
+            Assert.True(cut.Count == 0, string.Join("\n", cut.Take(12)));
+            Assert.True(brought > 0, "No size here made the scroll bar come with the choice: the test looks at nothing.");
         });
     }
 }

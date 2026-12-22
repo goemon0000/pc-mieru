@@ -43,6 +43,9 @@ internal sealed class RecordTab : CheckTab
     /// <summary>How tall the list is by default, as a share of the area it and the summary divide: the summary, which is what the page is for, gets the rest (well over half).</summary>
     private const int DefaultListShare = 24;
 
+    /// <summary>The least height of the summary's table: a header of two lines and two rows, in logical pixels.</summary>
+    private const int LeastSummaryHeight = 86;
+
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     private readonly GuiContext _context;
@@ -179,6 +182,7 @@ internal sealed class RecordTab : CheckTab
 
         _split.Height = Px(14);
         _split.Moved += OnSplitMoved;
+        _detailHeader.SizeChanged += (_, _) => PerformLayout();
         _body.Dock = DockStyle.Fill;
         _body.Controls.Add(_detailPanel);
         _body.Controls.Add(_split);
@@ -201,7 +205,25 @@ internal sealed class RecordTab : CheckTab
         };
 
         _count.Margin = new Padding(0, 0, Px(16), 0);
-        var bar = PageLayout.Bar("recordBar", pad, [_start, _mark, _stop, _openFolder, _legacy], []);
+
+        // The bar wraps: in a small window the five controls do not fit on one line in several languages.
+        var between = pad / 2;
+        var bar = new FlowLayoutPanel
+        {
+            Name = "recordBar",
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Padding = new Padding(pad, pad * 5 / 6, pad, (pad * 2 / 3) - between),
+        };
+        foreach (var control in new Control[] { _start, _mark, _stop, _openFolder, _legacy })
+        {
+            control.Anchor = AnchorStyles.Left;
+            control.Margin = new Padding(0, 0, pad * 2 / 3, between);
+            bar.Controls.Add(control);
+        }
+
         Controls.Add(_body);
         Controls.Add(PageLayout.Footer("recordFooter", pad, _count, _folder, _hint));
         Controls.Add(_notice);
@@ -876,7 +898,11 @@ internal sealed class RecordTab : CheckTab
         return Math.Max(Math.Min(rows, most), 1);
     }
 
-    private int SummaryMinimum() => _list.Scaled(150);
+    /// <summary>The line above the summary and the summary's header with two rows, and never less than the usual share.</summary>
+    private int SummaryMinimum() => Math.Max(_list.Scaled(150), _detailHeader.Height + _list.Scaled(LeastSummaryHeight));
+
+    /// <summary>One recording in the list, the bar, and the summary at its least.</summary>
+    protected override int LeastFillHeight => _list.HeightForRows(1) + _split.Height + _detailHeader.Height + _list.Scaled(LeastSummaryHeight);
 
     private void FitBody()
     {

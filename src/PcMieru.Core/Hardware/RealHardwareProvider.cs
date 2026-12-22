@@ -41,12 +41,16 @@ public sealed class RealHardwareProvider(Func<DateTime>? clock = null, ISensorCl
     // The client has its own limit (4 s for the first reading); this one only keeps a misbehaving client from holding up the whole report.
     private static readonly TimeSpan SensorWait = TimeSpan.FromSeconds(5);
 
-    public async Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default)
+    public Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default) => GetAsync(category, false, ct);
+
+    public Task<HardwareInfo> GetForDailyRecordAsync(CancellationToken ct = default) => GetAsync(HardwareCategory.All, true, ct);
+
+    private async Task<HardwareInfo> GetAsync(HardwareCategory category, bool dailyRecord, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var generation = Volatile.Read(ref _generation);
 
-        bool Want(HardwareCategory c) => category is HardwareCategory.All || category == c;
+        bool Want(HardwareCategory c) => dailyRecord ? c is not (HardwareCategory.Audio or HardwareCategory.Usb) : category is HardwareCategory.All || category == c;
 
         Task<Value<T>> Run<T>(HardwareCategory c, Func<Value<T>> collect) =>
             Want(c)
@@ -65,7 +69,10 @@ public sealed class RealHardwareProvider(Func<DateTime>? clock = null, ISensorCl
         var board = Run(HardwareCategory.Board, () => BoardCollector.Collect(Firmware().Data, Firmware().Detail));
         var collectedGpus = Run(HardwareCategory.Gpu, GpuCollector.Collect);
         var gpus = Want(HardwareCategory.Gpu) && sensors is not null ? WithSensors(collectedGpus, sensors, ct) : collectedGpus;
-        var storage = Run(HardwareCategory.Storage, StorageCollector.Collect);
+        // The short list of drives is not kept: the hardware page needs the whole one. What that page has read already is taken as it is.
+        var storage = dailyRecord && !generation.Static.ContainsKey(HardwareCategory.Storage)
+            ? Task.Run(StorageCollector.CollectIdentities, ct)
+            : Run(HardwareCategory.Storage, StorageCollector.Collect);
         var network = Run(HardwareCategory.Network, NetworkCollector.Collect);
         var displays = Run(HardwareCategory.Display, () => DisplayCollector.Collect());
         var audio = Run(HardwareCategory.Audio, AudioCollector.Collect);

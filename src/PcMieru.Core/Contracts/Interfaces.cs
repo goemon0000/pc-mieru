@@ -77,6 +77,12 @@ public interface IHardwareProvider
 {
     Task<HardwareInfo> GetAsync(HardwareCategory category, CancellationToken ct = default);
 
+    /// <summary>
+    /// For a read nobody asked for at this moment (the once-a-day record): of a drive only the name, the size and the kind, and only the name
+    /// when it is asleep. Volumes, partitions and TRIM are left out, and so are the parts the record has no place for.
+    /// </summary>
+    Task<HardwareInfo> GetForDailyRecordAsync(CancellationToken ct = default) => GetAsync(HardwareCategory.All, ct);
+
     /// <summary>Forget cached facts (WM_DEVICECHANGE).</summary>
     void Invalidate();
 }
@@ -88,6 +94,12 @@ public interface IStorageHealthProvider
     /// Anything that is not a user action passes false and gets Denied as-is.
     /// </summary>
     Task<IReadOnlyList<DriveHealth>> ReadAsync(bool allowElevation, CancellationToken ct = default);
+
+    /// <summary>
+    /// For a read nobody asked for at this moment (the once-a-day record): never asks for administrator rights, and a drive Windows has put
+    /// to sleep is not read at all, because the read itself could start its motor. That drive comes back as NotCollected.
+    /// </summary>
+    Task<IReadOnlyList<DriveHealth>> ReadAwakeAsync(CancellationToken ct = default) => ReadAsync(false, ct);
 }
 
 /// <summary>

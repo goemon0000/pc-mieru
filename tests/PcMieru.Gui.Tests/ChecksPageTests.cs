@@ -153,21 +153,21 @@ public class ChecksPageTests
     }
 
     [Fact]
-    public void The_tabs_are_system_load_storage_recording_history_in_that_order_with_their_names_in_both_languages()
+    public void The_tabs_are_system_load_storage_recording_history_monthly_log_in_that_order_with_their_names_in_both_languages()
     {
         Ui.Run(_ =>
         {
             using var rig = new PageRig(new RunnerQueue().Controller());
 
-            Assert.Equal(new[] { "system", "load", "storage", "record", "history" }, rig.Page.TabIds);
+            Assert.Equal(new[] { "system", "load", "storage", "record", "history", "karte" }, rig.Page.TabIds);
             Assert.Equal("system", rig.Page.CurrentId);
             Assert.True(rig.Page.ButtonOf("system").Checked);
-            Assert.All(new[] { "load", "storage", "record", "history" }, id => Assert.False(rig.Page.ButtonOf(id).Checked));
-            Assert.Equal(new[] { "System", "Load", "Storage", "Recording", "History" }, rig.Page.TabIds.Select(id => rig.Page.ButtonOf(id).Text));
+            Assert.All(new[] { "load", "storage", "record", "history", "karte" }, id => Assert.False(rig.Page.ButtonOf(id).Checked));
+            Assert.Equal(new[] { "System", "Load", "Storage", "Recording", "History", "Monthly log" }, rig.Page.TabIds.Select(id => rig.Page.ButtonOf(id).Text));
 
             Strings.Current = Language.Ja;
             rig.Page.ApplyLanguage();
-            Assert.Equal(new[] { "システム", "負荷", "記憶媒体", "テストの記録", "履歴" }, rig.Page.TabIds.Select(id => rig.Page.ButtonOf(id).Text));
+            Assert.Equal(new[] { "システム", "負荷", "記憶媒体", "テストの記録", "履歴", "カルテ" }, rig.Page.TabIds.Select(id => rig.Page.ButtonOf(id).Text));
         });
     }
 
@@ -180,12 +180,13 @@ public class ChecksPageTests
             .Where(static line => line.StartsWith("_tabs.Add(new TabEntry(", StringComparison.Ordinal))
             .ToArray();
 
-        Assert.Equal(5, lines.Length);
+        Assert.Equal(6, lines.Length);
         Assert.Contains("\"system\"", lines[0], StringComparison.Ordinal);
         Assert.Contains("\"load\"", lines[1], StringComparison.Ordinal);
         Assert.Contains("\"storage\"", lines[2], StringComparison.Ordinal);
         Assert.Contains("\"record\"", lines[3], StringComparison.Ordinal);
         Assert.Contains("\"history\"", lines[4], StringComparison.Ordinal);
+        Assert.Contains("\"karte\"", lines[5], StringComparison.Ordinal);
     }
 
     [Fact]

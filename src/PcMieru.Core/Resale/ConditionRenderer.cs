@@ -39,11 +39,11 @@ public sealed partial class ConditionRenderer
     private string F(string key, params (string Name, string Value)[] values) =>
         Strings.Format("report.resale." + key, values.ToDictionary(v => v.Name, v => v.Value), _language);
     private static string N<T>(T value) where T : IFormattable => value.ToString(null, CultureInfo.InvariantCulture);
-    private static string Num(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    internal static string Num(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
     private static string Bytes(long value) => value >= 1_000_000_000_000L
         ? Num(value / 1_000_000_000_000d) + " TB" : Num(value / 1_000_000_000d) + " GB";
     private static string MemoryBytes(long value) => Num(value / 1073741824d) + " GB";
-    private static string CounterBytes(U128 value) => value.Value < (UInt128)long.MaxValue
+    internal static string CounterBytes(U128 value) => value.Value < (UInt128)long.MaxValue
         ? Bytes((long)value.Value) : value + " B";
     private string Date(string value, bool trusted = true)
     {

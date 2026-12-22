@@ -204,6 +204,7 @@ pcmi report  [--duration 10s] [--format markdown|json] [--no-redact] [-o file]
 pcmi parts   --share [--include-usb] [-o file]   部品の型番だけの JSON（pcm-parts/1、9.1）
 pcmi parts   --code [-o file]                   構成コード（PCB1）
 pcmi check   system [--json] | storage [--elevate] [--json] | history [--json]   点検（§5 の 9）
+pcmi karte   [--record]                        月ごとの記録（SSD・温度・GPU ファン。SPEC-RESALE §9）
 pcmi kill    --pid N [--started-at T] [--tree] | --name X [--all]
 pcmi priority --pid N <idle|below|normal|above|high>   （realtime は出さない）
 pcmi eco     --pid N on|off                      効率モード

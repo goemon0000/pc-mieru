@@ -168,30 +168,9 @@ internal sealed class CheckHistoryScanner
     /// </summary>
     public HistoryFileOutcome Classify(HistoryFileName file)
     {
-        byte[] bytes;
-        try
+        if (ReadBytes(_files, PathOf(file), MaxFileBytes, out var bytes) is { } problem)
         {
-            bytes = _files.ReadAllBytes(PathOf(file), MaxFileBytes);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return new HistoryFileOutcome(HistoryFileState.Gone, CheckHistoryReasons.Vanished, null);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return new HistoryFileOutcome(HistoryFileState.AccessDenied, CheckHistoryReasons.PermissionDenied, null);
-        }
-        catch (InvalidDataException)
-        {
-            return new HistoryFileOutcome(HistoryFileState.Unreadable, CheckHistoryReasons.TooLarge, null);
-        }
-        catch (IOException ex) when (IsSharingViolation(ex))
-        {
-            return new HistoryFileOutcome(HistoryFileState.Locked, CheckHistoryReasons.SharingViolation, null);
-        }
-        catch (IOException)
-        {
-            return new HistoryFileOutcome(HistoryFileState.ReadFailed, CheckHistoryReasons.IoError, null);
+            return problem;
         }
 
         CheckReading reading;
@@ -221,6 +200,38 @@ internal sealed class CheckHistoryScanner
         return NameMismatch(reading.Result, file) is { } mismatch
             ? new HistoryFileOutcome(HistoryFileState.Unreadable, mismatch, null)
             : new HistoryFileOutcome(HistoryFileState.Valid, string.Empty, reading);
+    }
+
+    /// <summary>The bytes of one file, or what kept them from being read (null when they were read).</summary>
+    public static HistoryFileOutcome? ReadBytes(ICheckHistoryFileReader files, string path, int maxBytes, out byte[] bytes)
+    {
+        bytes = [];
+        try
+        {
+            bytes = files.ReadAllBytes(path, maxBytes);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new HistoryFileOutcome(HistoryFileState.Gone, CheckHistoryReasons.Vanished, null);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new HistoryFileOutcome(HistoryFileState.AccessDenied, CheckHistoryReasons.PermissionDenied, null);
+        }
+        catch (InvalidDataException)
+        {
+            return new HistoryFileOutcome(HistoryFileState.Unreadable, CheckHistoryReasons.TooLarge, null);
+        }
+        catch (IOException ex) when (IsSharingViolation(ex))
+        {
+            return new HistoryFileOutcome(HistoryFileState.Locked, CheckHistoryReasons.SharingViolation, null);
+        }
+        catch (IOException)
+        {
+            return new HistoryFileOutcome(HistoryFileState.ReadFailed, CheckHistoryReasons.IoError, null);
+        }
+
+        return null;
     }
 
     /// <summary>The reason (a <see cref="CheckHistoryReasons"/> value) when the body disagrees with the name in kind, end time or UUID; null when all three agree.</summary>
@@ -319,7 +330,7 @@ internal sealed class CheckHistoryScanner
 
     // Null for a file that vanished (not a problem). For an unreadable one, the quarantine runs first: a file another process
     // already moved aside is not reported twice.
-    private static CheckHistoryProblem? Problem(HistoryFileName file, HistoryFileOutcome outcome, Func<HistoryFileName, QuarantineResult>? quarantine)
+    internal static CheckHistoryProblem? Problem(HistoryFileName file, HistoryFileOutcome outcome, Func<HistoryFileName, QuarantineResult>? quarantine)
     {
         if (outcome.State == HistoryFileState.Gone)
         {
@@ -340,7 +351,7 @@ internal sealed class CheckHistoryScanner
 
     // One line per code with its count, in the fixed order of CheckHistoryWarningCodes.All. An unreadable file that was moved
     // aside is counted in history_unreadable and in history_quarantined; one that could not be moved, in history_quarantine_failed.
-    private static List<CheckHistoryWarning> Warnings(IReadOnlyList<CheckHistoryProblem> problems)
+    internal static List<CheckHistoryWarning> Warnings(IReadOnlyList<CheckHistoryProblem> problems)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         void Add(string code) => counts[code] = counts.GetValueOrDefault(code) + 1;

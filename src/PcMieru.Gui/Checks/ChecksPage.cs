@@ -8,7 +8,7 @@ namespace PcMieru.Gui;
 /// </summary>
 internal sealed class ChecksPage : PageBase
 {
-    private readonly FlowLayoutPanel _strip = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Dock = DockStyle.Top, Name = "checksTabs" };
+    private readonly FlowLayoutPanel _strip = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Dock = DockStyle.Top, Name = "checksTabs" };
     private readonly Panel _host = new() { Dock = DockStyle.Fill, Name = "checksHost" };
     private readonly List<TabEntry> _tabs = [];
     private int _current;
@@ -25,15 +25,17 @@ internal sealed class ChecksPage : PageBase
         _tabs.Add(new TabEntry("storage", "gui.chk.tab.storage", new StorageCheckTab(checks, Px)));
         _tabs.Add(new TabEntry("record", "gui.chk.tab.record", new RecordTab(context, Px)));
         _tabs.Add(new TabEntry("history", "gui.chk.tab.history", new CheckHistoryTab(checks, Px)));
+        _tabs.Add(new TabEntry("karte", "gui.chk.tab.karte", new KarteTab(context, Px)));
 
         var pad = Px(12);
-        _strip.Padding = new Padding(pad, pad * 5 / 6, pad, pad / 3);
+        // The tabs wrap: in a narrow window and a long language they do not fit on one line. The room under a line belongs to the buttons, so two lines do not touch.
+        _strip.Padding = new Padding(pad, pad * 5 / 6, pad, 0);
         for (var i = 0; i < _tabs.Count; i++)
         {
             var index = i;
             var entry = _tabs[i];
             entry.Button.Name = "checksTab." + entry.Id;
-            entry.Button.Margin = new Padding(0, 0, Px(4), 0);
+            entry.Button.Margin = new Padding(0, 0, Px(4), pad / 3);
             entry.Button.Padding = new Padding(Px(6), 0, Px(6), 0);
             entry.Button.MinimumSize = new Size(0, Px(30));
             entry.Button.TabIndex = i;

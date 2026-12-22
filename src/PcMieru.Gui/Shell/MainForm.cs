@@ -317,7 +317,16 @@ internal sealed class MainForm : Form
 
         // And off the UI thread, quietly: an unfinished switch of the sign-in start (Parts Life's first start offers it) is put back; only one that cannot be settled shows a line on the setting.
         LogonRecovery = RecoverLogonAsync();
+
+        // Only when the owner turned it on: the once-a-day record of the 「カルテ」 tab, some time after the start and off the UI thread.
+        if (_context.Settings.GetBool(KarteHub.DailyKey, false))
+        {
+            KarteDailyRun = _context.Karte.RunDailyAsync();
+        }
     }
+
+    /// <summary>The once-a-day record that <see cref="StartUpdates"/> started (completed when the setting is off or it is over).</summary>
+    internal Task KarteDailyRun { get; private set; } = Task.CompletedTask;
 
     /// <summary>The recovery that <see cref="StartUpdates"/> started (completed when nothing was started or it is over). A test awaits it; the window never does.</summary>
     internal Task LogonRecovery { get; private set; } = Task.CompletedTask;
@@ -653,6 +662,7 @@ internal sealed class MainForm : Form
         _handOffTimer?.Dispose();
         _context.Pump.Stop();
         _context.Updates.Dispose();
+        _context.ExistingKarte?.Dispose();
         _context.ExistingChecks?.Dispose();
         _context.Recording.Dispose();
         base.OnFormClosed(e);

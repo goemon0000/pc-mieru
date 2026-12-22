@@ -10,6 +10,7 @@ public static class ReportingModule
     {
         Strings.Register(ReportingStrings.All);
         Resale.ResaleStrings.Register();
+        Karte.KarteStrings.Register();
 
         // The GPU temperature limit is not in the shared contract yet (docs/contract-requests/E.md). Until a hardware
         // area registers an IGpuTemperatureLimits, the rule has no limit to compare with and stays silent.

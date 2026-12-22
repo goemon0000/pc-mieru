@@ -101,7 +101,7 @@ public sealed class ConditionBuilder
     private static Value<T> Leaf<TParent, T>(Value<TParent> parent, Func<TParent, Value<T>> get) =>
         parent.TryGet(out var data) ? get(data) : new(default, parent.Status, parent.Source);
 
-    private static ConditionValue<T> Missing<T>(ValueStatus status = ValueStatus.NotCollected, string? source = null) =>
+    internal static ConditionValue<T> Missing<T>(ValueStatus status = ValueStatus.NotCollected, string? source = null) =>
         new(status == ValueStatus.Ok ? ValueStatus.Error : status, default, Source(source));
 
     private static string Source(string? input)
@@ -239,7 +239,7 @@ public sealed class ConditionBuilder
         });
     }
 
-    private static ConditionValue<double> Bounded(Value<double> input, double min, double max) =>
+    internal static ConditionValue<double> Bounded(Value<double> input, double min, double max) =>
         input.IsOk && (input.Data < min || input.Data > max) ? Missing<double>(ValueStatus.Error, input.Source) : Copy(input);
 
     private ConditionValue<ConditionBattery> Battery(Value<BatteryHardware> input)

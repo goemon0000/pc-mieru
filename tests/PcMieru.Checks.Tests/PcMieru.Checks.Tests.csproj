@@ -21,4 +21,8 @@
     <ProjectReference Include="..\..\src\PcMieru.Checks\PcMieru.Checks.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Shared/KarteSamples.cs" Link="Shared/KarteSamples.cs" />
+  </ItemGroup>
+
 </Project>

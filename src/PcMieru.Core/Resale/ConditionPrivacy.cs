@@ -21,7 +21,7 @@ internal sealed partial class ConditionPrivacy(RedactionContext owner)
     [GeneratedRegex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", RegexOptions.CultureInvariant)]
     private static partial Regex MailRegex();
 
-    private ConditionValue<string> Text(ConditionValue<string> value) =>
+    internal ConditionValue<string> Text(ConditionValue<string> value) =>
         value is { IsOk: true, Data: { } text } && Identifies(text) ? new(ValueStatus.Error, null, value.Source) : value;
 
     private ConditionValue<string> Version(ConditionValue<string> value) =>
