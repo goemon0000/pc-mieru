@@ -41,7 +41,7 @@ public sealed class CpuRealMachineTests(ITestOutputHelper output)
 
         // The whole 30 seconds were loaded, every logical processor got its row, and no chunk was computed wrongly.
         Assert.InRange(Rows.Number(Row(run, "cpu.duration")), 29.5, 40);
-        Assert.Equal(Environment.ProcessorCount, run.Result.Items.Count(static i => i.Id == "cpu.logical_throughput"));
+        Assert.Equal((int)Win32.GetActiveProcessorCount(Win32.AllProcessorGroups), run.Result.Items.Count(static i => i.Id == "cpu.logical_throughput"));
         Assert.True(Row(run, "cpu.chunks").Value!.AsInt > 0);
         Assert.Equal(CheckValue.Int(0), Row(run, "cpu.compute_errors").Value);
 
