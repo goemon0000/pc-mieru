@@ -238,12 +238,15 @@ internal static class NetworkBuilder
         return slash <= 0 ? null : instanceId[..slash].ToUpperInvariant();
     }
 
+    /// <summary>The one reason for everything that exists only while the link is up (speed, addresses in use).</summary>
+    private static Value<T> LinkDown<T>() => Value.Unsupported<T>(Src, "link is down");
+
     private static (Value<long> Speed, Value<long> Transmit, Value<long> Receive) LinkSpeed(RawAdapter raw, WlanConnection? wlan)
     {
         const string how = "negotiated by the adapter, not measured";
         if (!raw.IsUp)
         {
-            var down = Value.Unsupported<long>(Src, "link is down");
+            var down = LinkDown<long>();
             return (down, down, down);
         }
 
@@ -280,7 +283,7 @@ internal static class NetworkBuilder
     {
         if (!isUp)
         {
-            return Value.Unsupported<IReadOnlyList<string>>(Src, "link is down, so nothing is in use");
+            return LinkDown<IReadOnlyList<string>>();
         }
 
         if (addresses.Count == 0)

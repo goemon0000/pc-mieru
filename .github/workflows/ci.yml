@@ -13,6 +13,24 @@ permissions:
   contents: read
 
 jobs:
+  # The USB edition is Python and shell on Linux, so the .NET job never runs it. The parser takes the same sample files as the .NET tests (tests/Shared/condition).
+  # The image itself is built and started by hand (usb/build/README.md); this job does not prove that it starts.
+  usb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collector tests
+        working-directory: usb/collector
+        run: python3 -m unittest -v test_collector
+
+      - name: Build script tests
+        working-directory: usb/build
+        run: |
+          python3 -m unittest -v test_build
+          for script in *.sh; do bash -n "$script"; done
+
   test:
     runs-on: windows-latest
     timeout-minutes: 20
