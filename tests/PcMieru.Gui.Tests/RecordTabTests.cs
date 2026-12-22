@@ -249,7 +249,7 @@ public class RecordTabTests(ITestOutputHelper output)
         {
             using var rig = new TabRig(seed: true);
 
-            Assert.Equal(new[] { "system", "load", "storage", "record", "history" }, rig.Page.TabIds);
+            Assert.Equal(new[] { "system", "load", "storage", "record", "history", "karte" }, rig.Page.TabIds);
             Assert.Equal(0, rig.Kit.Store.ListCalls);
             Assert.Equal(0, rig.Kit.Store.ReadCalls);
             Assert.False(rig.Hub.StoreCreated);
@@ -259,6 +259,11 @@ public class RecordTabTests(ITestOutputHelper output)
             Assert.False(Directory.Exists(rig.Folder));
             Assert.Equal(RecordDetailState.None, rig.Tab.DetailState);
             Assert.Equal(HistoryView.NotLoaded, rig.Tab.View);
+
+            // The monthly log is read when its tab is shown, not when the page is built: no read is going, and none has ended.
+            var karte = (KarteTab)rig.Page.TabOf("karte");
+            Assert.True(karte.LoadTask.IsCompleted);
+            Assert.False(karte.IsReady);
         });
     }
 
