@@ -25,7 +25,7 @@ internal sealed class PdhSystemSampler : IPdhSampling
     private const string DiskSource = "PDH PhysicalDisk";
     private const string ClockSource = "PDH Processor Information";
     private const string PowerSource = "PDH Energy Meter";
-    private const double MinWindowMs = 200;
+    internal const double MinWindowMs = 200;
 
     private readonly IPdhQuery _query;
     private readonly PdhArrayReader _reader = new();

@@ -50,18 +50,24 @@ public sealed class SystemCountersRealTests : IDisposable
         new(static () => DateTime.UtcNow, settings ?? new SamplerSettings { GpuDefaultOn = false });
 
     [Fact]
-    public async Task Disks_have_no_rates_in_the_first_sample_and_real_rates_after_the_second()
+    public async Task Disks_have_no_rates_before_a_real_window_has_passed_and_real_rates_after_the_second_sample()
     {
+        var opening = Stopwatch.StartNew();
         using var source = NewSource();
 
         var first = await source.SampleAsync();
+        var openedInMs = opening.Elapsed.TotalMilliseconds;
         await Task.Delay(500);
         var second = await source.SampleAsync();
 
+        // The clock starts when the counters are opened, so on a busy PC the first sample can already have a real window behind it. Only then
+        // may it show rates. (That a sample without a baseline never does is held by the Reset test below, whatever the timing.)
         Assert.All(first.System.Disks, d =>
         {
-            Assert.Equal(ValueStatus.NotCollected, d.ActivePercent.Status);
-            Assert.Equal(ValueStatus.NotCollected, d.ReadBytesPerSec.Status);
+            Assert.Equal(d.ActivePercent.Status, d.ReadBytesPerSec.Status);
+            Assert.True(
+                d.ActivePercent.Status == ValueStatus.NotCollected || (d.ActivePercent.IsOk && openedInMs >= PdhSystemSampler.MinWindowMs),
+                $"{d.Name}: {d.ActivePercent.Status} after {openedInMs:F0} ms");
         });
         Assert.NotEmpty(second.System.Disks);
         Assert.Equal(second.System.Disks.Count, second.System.Disks.Select(d => d.Id).Distinct().Count());
