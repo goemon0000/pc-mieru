@@ -59,9 +59,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# The two Task Manager batches (assets\PCMieru-Replace-TaskManager.cmd and PCMieru-Restore-TaskManager.cmd) are left out of the release zip for now: an updater of 0.7.3 or older
-# rejects any .cmd in the zip (ManifestInvalid) and would never update. Set to $true from 0.7.5, once every client in the field has the .cmd allow-rule (0.7.4+).
-$IncludeTaskManagerBatches = $false
+# The two Task Manager batches (assets\PCMieru-Replace-TaskManager.cmd and PCMieru-Restore-TaskManager.cmd) are in the release zip from 0.9.2. An updater of 0.7.3 or older
+# rejects any .cmd in the zip (ManifestInvalid), so such an install has to be replaced by hand once (docs/RELEASE-NOTES.md says so); 0.7.4 and newer have the .cmd allow-rule.
+$IncludeTaskManagerBatches = $true
 
 # Check before publishing or running any child that inherits this environment.
 . (Join-Path $PSScriptRoot 'gc-heap-limit-guard.ps1')

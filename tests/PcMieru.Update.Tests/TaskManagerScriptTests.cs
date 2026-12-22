@@ -60,7 +60,7 @@ public class TaskManagerScriptTests
     }
 
     [Fact]
-    public void Publish_leaves_the_batches_out_of_the_zip_while_the_switch_is_false()
+    public void Publish_puts_the_batches_in_the_zip_with_one_switch()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(root.FullName, "PcMieru.slnx")))
@@ -76,7 +76,7 @@ public class TaskManagerScriptTests
         Assert.Contains("if (-not $IncludeTaskManagerBatches) { break }", publish);
         Assert.Contains("if ($IncludeTaskManagerBatches) { $expected += $taskManagerScripts }", publish);
 
-        // Until 0.7.5 the switch stays false: a 0.7.3 or older updater rejects any .cmd in the zip.
-        Assert.Equal("false", switches[0].Groups[1].Value);
+        // On from 0.9.2: updaters of 0.7.4 and newer accept the two names (BundleNames).
+        Assert.Equal("true", switches[0].Groups[1].Value);
     }
 }
