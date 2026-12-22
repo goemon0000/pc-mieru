@@ -1,0 +1,427 @@
+{
+  "format": "pcm-condition/1",
+  "producer": {
+    "app": "PCMieru",
+    "version": "0.10.0",
+    "environment": "windows"
+  },
+  "measuredAtUtc": "2026-12-22T06:00:00Z",
+  "clockTrusted": true,
+  "system": {
+    "manufacturer": {
+      "status": "ok",
+      "value": "EXAMPLE",
+      "source": "smbios"
+    },
+    "product": {
+      "status": "ok",
+      "value": "Sample Book 14",
+      "source": "smbios"
+    },
+    "chassis": {
+      "status": "ok",
+      "value": "notebook",
+      "source": "smbios"
+    },
+    "boardManufacturer": {
+      "status": "ok",
+      "value": "EXAMPLE",
+      "source": "smbios"
+    },
+    "boardProduct": {
+      "status": "ok",
+      "value": "SB14-MB",
+      "source": "smbios"
+    },
+    "biosVersion": {
+      "status": "ok",
+      "value": "1.20",
+      "source": "smbios"
+    },
+    "biosDate": {
+      "status": "ok",
+      "value": "2025-03-14",
+      "source": "smbios"
+    },
+    "secureBoot": {
+      "status": "ok",
+      "value": true,
+      "source": "uefi"
+    },
+    "tpmVersion": {
+      "status": "ok",
+      "value": "2.0",
+      "source": "tpm"
+    }
+  },
+  "cpu": {
+    "name": {
+      "status": "ok",
+      "value": "Example Core 7 1000U",
+      "source": "cpuid"
+    },
+    "cores": {
+      "status": "ok",
+      "value": 8,
+      "source": "os"
+    },
+    "threads": {
+      "status": "ok",
+      "value": 16,
+      "source": "os"
+    },
+    "maxClockMhz": {
+      "status": "ok",
+      "value": 4800,
+      "source": "smbios"
+    }
+  },
+  "memory": {
+    "totalBytes": {
+      "status": "ok",
+      "value": 17179869184,
+      "source": "smbios"
+    },
+    "slotsTotal": {
+      "status": "ok",
+      "value": 2,
+      "source": "smbios"
+    },
+    "modules": {
+      "status": "ok",
+      "value": [
+        {
+          "slot": {
+            "status": "ok",
+            "value": "DIMM A",
+            "source": "smbios"
+          },
+          "capacityBytes": {
+            "status": "ok",
+            "value": 8589934592,
+            "source": "smbios"
+          },
+          "type": {
+            "status": "ok",
+            "value": "ddr5",
+            "source": "smbios"
+          },
+          "speedMtPerSec": {
+            "status": "ok",
+            "value": 5600,
+            "source": "smbios"
+          },
+          "manufacturer": {
+            "status": "ok",
+            "value": "Example Memory",
+            "source": "smbios"
+          },
+          "partNumber": {
+            "status": "ok",
+            "value": "EXM8G56",
+            "source": "smbios"
+          }
+        },
+        {
+          "slot": {
+            "status": "ok",
+            "value": "DIMM B",
+            "source": "smbios"
+          },
+          "capacityBytes": {
+            "status": "ok",
+            "value": 8589934592,
+            "source": "smbios"
+          },
+          "type": {
+            "status": "ok",
+            "value": "ddr5",
+            "source": "smbios"
+          },
+          "speedMtPerSec": {
+            "status": "ok",
+            "value": 5600,
+            "source": "smbios"
+          },
+          "manufacturer": {
+            "status": "ok",
+            "value": "Example Memory",
+            "source": "smbios"
+          },
+          "partNumber": {
+            "status": "ok",
+            "value": "EXM8G56",
+            "source": "smbios"
+          }
+        }
+      ],
+      "source": "smbios"
+    }
+  },
+  "gpus": {
+    "status": "ok",
+    "value": [
+      {
+        "name": {
+          "status": "ok",
+          "value": "Example Graphics",
+          "source": "dxgi"
+        },
+        "vendor": {
+          "status": "ok",
+          "value": "Example",
+          "source": "dxgi"
+        },
+        "pciId": {
+          "status": "ok",
+          "value": "1234:5678",
+          "source": "dxgi"
+        },
+        "dedicatedBytes": {
+          "status": "unsupported",
+          "source": "dxgi"
+        }
+      }
+    ],
+    "source": "dxgi"
+  },
+  "storage": {
+    "status": "ok",
+    "value": [
+      {
+        "index": 0,
+        "model": {
+          "status": "ok",
+          "value": "Example NVMe 1TB",
+          "source": "storage"
+        },
+        "firmware": {
+          "status": "ok",
+          "value": "EX1.0",
+          "source": "storage"
+        },
+        "bus": {
+          "status": "ok",
+          "value": "nvme",
+          "source": "storage"
+        },
+        "mediaType": {
+          "status": "ok",
+          "value": "ssd",
+          "source": "storage"
+        },
+        "capacityBytes": {
+          "status": "ok",
+          "value": 1000204886016,
+          "source": "storage"
+        },
+        "health": {
+          "status": "ok",
+          "value": {
+            "kind": "nvme",
+            "temperatureC": {
+              "status": "ok",
+              "value": 38,
+              "source": "nvme"
+            },
+            "powerOnHours": {
+              "status": "ok",
+              "value": "4321",
+              "source": "nvme"
+            },
+            "powerCycles": {
+              "status": "ok",
+              "value": "1234",
+              "source": "nvme"
+            },
+            "unsafeShutdowns": {
+              "status": "ok",
+              "value": "12",
+              "source": "nvme"
+            },
+            "dataWrittenBytes": {
+              "status": "ok",
+              "value": "23400000000000",
+              "source": "nvme"
+            },
+            "dataReadBytes": {
+              "status": "ok",
+              "value": "31000000000000",
+              "source": "nvme"
+            },
+            "percentageUsed": {
+              "status": "ok",
+              "value": 3,
+              "source": "nvme"
+            },
+            "availableSparePercent": {
+              "status": "ok",
+              "value": 100,
+              "source": "nvme"
+            },
+            "availableSpareThresholdPercent": {
+              "status": "ok",
+              "value": 10,
+              "source": "nvme"
+            },
+            "criticalWarning": {
+              "status": "ok",
+              "value": 0,
+              "source": "nvme"
+            },
+            "mediaErrors": {
+              "status": "ok",
+              "value": "0",
+              "source": "nvme"
+            },
+            "smartPassed": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "reallocatedSectors": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "pendingSectors": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "offlineUncorrectable": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "crcErrors": {
+              "status": "unsupported",
+              "source": "nvme"
+            }
+          },
+          "source": "nvme"
+        }
+      }
+    ],
+    "source": "storage"
+  },
+  "battery": {
+    "status": "ok",
+    "value": {
+      "present": {
+        "status": "ok",
+        "value": true,
+        "source": "battery"
+      },
+      "designMwh": {
+        "status": "ok",
+        "value": 57000,
+        "source": "battery"
+      },
+      "fullMwh": {
+        "status": "ok",
+        "value": 49200,
+        "source": "battery"
+      },
+      "cycleCount": {
+        "status": "ok",
+        "value": 212,
+        "source": "battery"
+      },
+      "chemistry": {
+        "status": "ok",
+        "value": "LiP",
+        "source": "battery"
+      }
+    },
+    "source": "battery"
+  },
+  "displays": {
+    "status": "ok",
+    "value": [
+      {
+        "widthPx": {
+          "status": "ok",
+          "value": 1920,
+          "source": "edid"
+        },
+        "heightPx": {
+          "status": "ok",
+          "value": 1200,
+          "source": "edid"
+        },
+        "diagonalInches": {
+          "status": "ok",
+          "value": 14.0,
+          "source": "edid"
+        },
+        "internal": {
+          "status": "ok",
+          "value": true,
+          "source": "edid"
+        }
+      }
+    ],
+    "source": "edid"
+  },
+  "network": {
+    "status": "ok",
+    "value": [
+      {
+        "kind": {
+          "status": "ok",
+          "value": "wifi",
+          "source": "os"
+        },
+        "linkSpeedBitsPerSec": {
+          "status": "notCollected",
+          "source": "os"
+        },
+        "wifiStandard": {
+          "status": "ok",
+          "value": "802.11ax",
+          "source": "os"
+        }
+      }
+    ],
+    "source": "os"
+  },
+  "thermal": {
+    "status": "ok",
+    "value": [
+      {
+        "part": "storage",
+        "index": 0,
+        "celsius": {
+          "status": "ok",
+          "value": 38,
+          "source": "nvme"
+        }
+      }
+    ],
+    "source": "nvme"
+  },
+  "os": {
+    "name": {
+      "status": "ok",
+      "value": "Windows 11",
+      "source": "os"
+    },
+    "edition": {
+      "status": "ok",
+      "value": "Pro",
+      "source": "os"
+    },
+    "displayVersion": {
+      "status": "ok",
+      "value": "25H2",
+      "source": "os"
+    }
+  },
+  "checks": [
+    {
+      "kind": "cpu",
+      "outcome": "completed",
+      "verdict": "ok",
+      "finishedAtUtc": "2026-12-20T03:10:00Z",
+      "durationSec": 600,
+      "appVersion": "0.9.2"
+    }
+  ]
+}
