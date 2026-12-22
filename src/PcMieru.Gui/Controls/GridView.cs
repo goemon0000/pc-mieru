@@ -265,6 +265,10 @@ internal class GridView : ListView, IThemed
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal int FillColumn { get; set; } = -1;
 
+    /// <summary>The least width the <see cref="FillColumn"/> may shrink to, in device pixels, for a table that knows what its names need; 0 leaves the usual least width.</summary>
+    [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal int FillMinimum { get; set; }
+
     /// <summary>Makes one column (the last unless <see cref="FillColumn"/> says otherwise) take whatever width is left, so the header never shows an undrawn strip on its right.</summary>
     public void FitLastColumn()
     {
@@ -288,7 +292,7 @@ internal class GridView : ListView, IThemed
             }
 
             var last = Columns[fill];
-            var wanted = Math.Max(ClientSize.Width - used - VerticalBarAllowance(), FillColumn >= 0 ? Math.Max(Scaled(140), HeaderNeed(fill)) : MinimumFillWidth(last));
+            var wanted = Math.Max(ClientSize.Width - used - VerticalBarAllowance(), FillColumn >= 0 ? Math.Max(Math.Max(Scaled(140), FillMinimum), HeaderNeed(fill)) : MinimumFillWidth(last));
             if (last.Width != wanted)
             {
                 last.Width = wanted;

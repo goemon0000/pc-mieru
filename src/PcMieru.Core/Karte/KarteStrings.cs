@@ -8,16 +8,18 @@ public static class KarteStrings
 
     public static readonly StringEntry[] All =
     [
+        // Short, because the table has ten columns: with longer headers the headers alone are wider than a usual window. That temperature and fan are the values at the
+        // moment of recording is said under the table (report.karte.moment), and "wear estimate" is the word of the other screens for the same value.
         new("report.karte.col.month", "月", "Month"),
         new("report.karte.col.part", "部品", "Part"),
         new("report.karte.col.grown", "書き込み（前の月との差）", "Written since last month"),
-        new("report.karte.col.total", "書き込みの累計", "Total written"),
-        new("report.karte.col.hours", "使用時間", "Power-on hours"),
-        new("report.karte.col.used", "使用率", "Percentage used"),
-        new("report.karte.col.spare", "予備領域", "Available spare"),
-        new("report.karte.col.warning", "ドライブの警告", "Drive warning"),
-        new("report.karte.col.temperature", "温度（記録時）", "Temp. when recorded"),
-        new("report.karte.col.fan", "GPU ファン（記録時）", "GPU fan when recorded"),
+        new("report.karte.col.total", "累計", "Total"),
+        new("report.karte.col.hours", "使用時間", "Hours on"),
+        new("report.karte.col.used", "消耗の目安", "Wear est."),
+        new("report.karte.col.spare", "予備領域", "Spare"),
+        new("report.karte.col.warning", "警告", "Warning"),
+        new("report.karte.col.temperature", "温度", "Temp."),
+        new("report.karte.col.fan", "GPU ファン", "GPU fan"),
 
         new("report.karte.nameless", "型番を測れず", "model not measured"),
         new("report.karte.first", "最初の記録", "first record"),

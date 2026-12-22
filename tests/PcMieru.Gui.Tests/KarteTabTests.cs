@@ -300,7 +300,7 @@ public class KarteTabTests
                 Assert.True(grid.Columns[column].Width >= grid.HeaderNeed(column), $"{language}: the header \"{grid.Columns[column].Text}\" is cut");
                 for (var row = 0; row < grid.VirtualListSize; row++)
                 {
-                    Assert.False(column != 1 && grid.IsCut(row, column), $"{language}: \"{grid.Cells!(row, column).Text}\" is cut in column {column}");
+                    Assert.False(grid.IsCut(row, column), $"{language}: \"{grid.Cells!(row, column).Text}\" is cut in column {column}");
                 }
             }
 
@@ -308,6 +308,48 @@ public class KarteTabTests
             var bar = Assert.Single(rig.Tab.Controls.Find("karteBar", false));
             Assert.All(bar.Controls.Cast<Control>().Where(c => c.Visible), c =>
                 Assert.True(bar.ClientRectangle.Contains(c.Bounds), $"{language}: {c.Name} {c.Bounds} leaves {bar.ClientRectangle}"));
+        });
+    }
+
+    [Theory]
+    [InlineData(Language.En)]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.De)]
+    [InlineData(Language.Ru)]
+    public void In_a_small_window_the_table_keeps_some_rows_and_the_tab_scrolls_to_its_end(Language language)
+    {
+        Ui.Run(ui =>
+        {
+            using var rig = new TabRig([.. InMemoryKarteStore.Sample], language, new Size(520, 260));
+            rig.Load(ui);
+            var tab = rig.Tab;
+            var footer = Assert.Single(tab.Controls.Find("karteFooter", false));
+            Assert.True(tab.VerticalScroll.Visible, $"{language}: no way to reach what does not fit");
+            Assert.InRange(tab.Months.Height, 130, 140);
+            Assert.Equal(tab.DisplayRectangle.Bottom, footer.Bottom);
+
+            // Made larger, there is room for all of it: no scroll bar, and the table takes the rest.
+            tab.FindForm()!.ClientSize = new Size(1000, 700);
+            ui.Pump();
+            Assert.False(tab.VerticalScroll.Visible, $"{language}: a scroll bar with nothing to scroll to");
+            Assert.True(tab.Months.Height > 300, $"{language}: the table is {tab.Months.Height} high");
+            Assert.Equal(tab.ClientSize.Height, footer.Bottom);
+
+            tab.FindForm()!.ClientSize = new Size(520, 260);
+            ui.Pump();
+            Assert.True(tab.VerticalScroll.Visible);
+            Assert.InRange(tab.Months.Height, 130, 140);
+        });
+    }
+
+    [Fact]
+    public void A_very_long_part_name_does_not_push_the_numbers_away()
+    {
+        Ui.Run(ui =>
+        {
+            using var rig = new TabRig([KarteSamples.Record(new(2026, 9, 15, 3, 0, 0, TimeSpan.Zero), KarteSamples.Drive(new string('W', 60), 1000, 100))], Language.En, new Size(560, 380));
+            rig.Load(ui);
+            Assert.Equal(320, rig.Tab.Months.Columns[1].Width);
         });
     }
 

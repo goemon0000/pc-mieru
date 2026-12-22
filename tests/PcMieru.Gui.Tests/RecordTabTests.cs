@@ -2507,4 +2507,37 @@ public class RecordTabTests(ITestOutputHelper output)
             }
         });
     }
+
+    // ---- a small window ----
+
+    [Theory]
+    [InlineData(Language.En)]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.De)]
+    [InlineData(Language.Ru)]
+    public void In_a_small_window_the_summary_keeps_some_rows_and_the_tab_scrolls_to_its_end(Language language)
+    {
+        Ui.Run(ui =>
+        {
+            using var rig = new TabRig(language, seed: true, shown: true, size: new Size(560, 330));
+            rig.Page.SelectTab("record");
+            ui.Pump();
+            var tab = rig.Tab;
+            var footer = Assert.Single(tab.Controls.Find("recordFooter", false));
+            Assert.True(tab.VerticalScroll.Visible, $"{language}: no way to reach what does not fit");
+            Assert.True(tab.Summary.Height >= 86, $"{language}: the summary is {tab.Summary.Height} high");
+            Assert.True(tab.List.Height >= tab.List.HeightForRows(1), $"{language}: the list is {tab.List.Height} high");
+            Assert.Equal(tab.DisplayRectangle.Bottom, footer.Bottom);
+            foreach (var button in new Control[] { tab.StartButton, tab.MarkButton, tab.StopButton, tab.OpenFolderButton, tab.LegacyToggle })
+            {
+                Assert.True(button.Parent!.ClientRectangle.Contains(button.Bounds), $"{language}: {button.Text} is cut at the edge of its bar");
+            }
+
+            rig.Host.ClientSize = new Size(1000, 760);
+            ui.Pump();
+            Assert.False(tab.VerticalScroll.Visible, $"{language}: a scroll bar with nothing to scroll to");
+            Assert.True(tab.Summary.Height > 200, $"{language}: the summary is {tab.Summary.Height} high");
+            Assert.Equal(tab.ClientSize.Height, footer.Bottom);
+        });
+    }
 }

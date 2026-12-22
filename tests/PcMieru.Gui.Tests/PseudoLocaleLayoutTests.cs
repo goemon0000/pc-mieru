@@ -26,7 +26,6 @@ public sealed class PseudoLocaleLayoutTests(ITestOutputHelper output)
     [
         "100 min checks/history GridView:checksHistoryList | cut to an ellipsis",
         "100 min checks/record RunSummaryGrid:recordSummary | rectangle that ends",
-        "100 min checks/record ToggleButton:recordLegacy | sticks out of",
         "100 min hardware Button:partsBuildCode | sticks out of",
         "100 min performance ToneLabel: | cut to an ellipsis x5",
         "100 min users GridView:userList | cut to an ellipsis",
@@ -42,6 +41,7 @@ public sealed class PseudoLocaleLayoutTests(ITestOutputHelper output)
         "150 min performance ToneLabel: | cut to an ellipsis x5",
         "150 min performance ToneLabel:perfDetail | sticks out of",
         "150 min users GridView:userList | cut to an ellipsis",
+        "150 std checks/karte GridView:karteMonths | rectangle that ends",
         "150 std overview MetricCard:cardNetwork | cut to an ellipsis",
         "150 std startup GridView:startupList | rectangle that ends",
         "150 std users GridView:userList | cut to an ellipsis",
@@ -51,6 +51,7 @@ public sealed class PseudoLocaleLayoutTests(ITestOutputHelper output)
         "150m min hardware TreeView:partsTree | tree label",
         "150m min performance ToneLabel: | cut to an ellipsis x5",
         "150m min users GridView:userList | cut to an ellipsis",
+        "150m std checks/karte GridView:karteMonths | rectangle that ends",
         "150m std overview MetricCard:cardNetwork | cut to an ellipsis",
         "150m std startup GridView:startupList | rectangle that ends",
         "150m std users GridView:userList | cut to an ellipsis",
@@ -60,6 +61,7 @@ public sealed class PseudoLocaleLayoutTests(ITestOutputHelper output)
     private static readonly string[] AlsoInEnglish =
     [
         "100 min checks/history GridView:checksHistoryList | rectangle that ends",
+        "100 min checks/karte GridView:karteMonths | rectangle that ends",
         "100 min checks/load Button:checksLoadStart | sticks out of",
         "100 min checks/load Button:checksLoadStop | sticks out of",
         "100 min hardware GridView:partsGrid | cut to an ellipsis",
@@ -82,6 +84,7 @@ public sealed class PseudoLocaleLayoutTests(ITestOutputHelper output)
         "100 std performance WrapLabel: | needs x1",
         "100 std startup GridView:startupList | cut to an ellipsis",
         "150 min checks/history GridView:checksHistoryList | rectangle that ends",
+        "150 min checks/karte GridView:karteMonths | rectangle that ends",
         "150 min checks/load Button:checksLoadStop | sticks out of",
         "150 min hardware GridView:partsGrid | rectangle that ends",
         "150 min overview GridView:overviewTop | rectangle that ends",
@@ -103,6 +106,7 @@ public sealed class PseudoLocaleLayoutTests(ITestOutputHelper output)
         "150 std startup GridView:startupList | cut to an ellipsis",
         "150 std users GridView:userList | rectangle that ends",
         "150m min checks/history GridView:checksHistoryList | rectangle that ends",
+        "150m min checks/karte GridView:karteMonths | rectangle that ends",
         "150m min checks/load Button:checksLoadStop | sticks out of",
         "150m min hardware GridView:partsGrid | rectangle that ends",
         "150m min overview GridView:overviewTop | rectangle that ends",

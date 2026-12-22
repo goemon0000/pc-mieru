@@ -16,6 +16,12 @@ internal sealed class KarteTab : CheckTab
     /// <summary>How many "a counter went down" sentences are shown. The files are not trusted, and the table needs the room.</summary>
     private const int MaxDropNotes = 2;
 
+    /// <summary>The widest the name of a part makes its column (logical pixels). The names come from files, which are not trusted; a longer one ends in "...".</summary>
+    private const int MaxPartWidth = 320;
+
+    /// <summary>The least height of the table (logical pixels): its header and a few rows. When the window has less room, the tab scrolls.</summary>
+    private const int MinTableHeight = 130;
+
     private readonly GuiContext _context;
     private readonly KarteHub _hub;
     private readonly Button _record = new() { AutoSize = true, Name = "karteRecord" };
@@ -176,6 +182,8 @@ internal sealed class KarteTab : CheckTab
         base.Dispose(disposing);
     }
 
+    protected override int LeastFillHeight => _months.Scaled(MinTableHeight);
+
     internal void ShowRecords(bool records)
     {
         _byMonth.Checked = !records;
@@ -311,6 +319,7 @@ internal sealed class KarteTab : CheckTab
                 }
             }
 
+            _months.FillMinimum = Math.Min(_months.ContentNeed(PartColumn) + air, _months.Scaled(MaxPartWidth));
             _months.FitLastColumn();
         }
         finally
