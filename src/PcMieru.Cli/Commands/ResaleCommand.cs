@@ -9,12 +9,13 @@ namespace PcMieru.Cli.Commands;
 public sealed class ResaleCommand : ICliCommand
 {
     public string Name => "resale";
-    public string Usage => "pcmi resale [--from <condition.json>] [--notes <listing.json>] [--short] [--json] [-o <file>] [--force]";
+    public string Usage => "pcmi resale [--from <condition.json>] [--notes <listing.json>] [--short] [--json] [-o <file>] [--force]\n" +
+        "pcmi resale --compare <seller.json> [--from <arrived.json>] [-o <file>] [--force]";
 
     public IReadOnlyList<OptionSpec> Options { get; } =
     [
         new("from", TakesValue: true), new("notes", TakesValue: true), new("short"), new("json"),
-        new("output", 'o', TakesValue: true), new("force")
+        new("compare", TakesValue: true), new("output", 'o', TakesValue: true), new("force")
     ];
 
     public IReadOnlyList<StringEntry> Texts { get; } =
@@ -26,8 +27,17 @@ public sealed class ResaleCommand : ICliCommand
     {
         args.RequirePositionals(0, 0);
         ResaleStrings.Register();
+        var compare = args.Get("compare");
+        if (compare is not null && new[] { "json", "notes", "short" }.FirstOrDefault(args.Has) is { } other)
+        {
+            throw new ArgException($"--compare cannot be used with --{other}");
+        }
+
         try
         {
+            // Read before the PC is measured: a file that cannot be read is reported at once.
+            var seller = compare is null ? null
+                : ConditionImporter.Import(await ConditionImporter.ReadFileAsync(compare, context.Ct).ConfigureAwait(false));
             var notes = args.Get("notes") is { } notesPath
                 ? ConditionImporter.ImportListing(await ConditionImporter.ReadFileAsync(notesPath, context.Ct).ConfigureAwait(false))
                 : null;
@@ -49,7 +59,10 @@ public sealed class ResaleCommand : ICliCommand
                 var services = context.Services();
                 var hardware = await services.Hardware.GetAsync(HardwareCategory.All, context.Ct).ConfigureAwait(false);
                 var health = await services.StorageHealth.ReadAsync(false, context.Ct).ConfigureAwait(false);
-                var checks = await ConditionHistory.ReadAsync(context.OpenHistory(), context.Ct).ConfigureAwait(false);
+                // The comparison does not use the check history.
+                var checks = seller is null
+                    ? await ConditionHistory.ReadAsync(context.OpenHistory(), context.Ct).ConfigureAwait(false)
+                    : new([], false);
                 historyUnread = checks.Unread;
                 if (historyUnread)
                 {
@@ -60,7 +73,11 @@ public sealed class ResaleCommand : ICliCommand
             }
 
             byte[] bytes;
-            if (args.Has("json"))
+            if (seller is not null)
+            {
+                bytes = Encoding.UTF8.GetBytes(ConditionRenderer.RenderComparison(ConditionComparer.Compare(seller, document), context.Language).Text);
+            }
+            else if (args.Has("json"))
             {
                 bytes = ConditionImporter.Export(document);
             }

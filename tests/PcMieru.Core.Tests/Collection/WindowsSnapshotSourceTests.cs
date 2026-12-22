@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using PcMieru.Core.Collection;
+using PcMieru.Core.Hardware.Collectors;
 
 namespace PcMieru.Core.Tests.Collection;
 
@@ -86,6 +87,9 @@ public sealed class WindowsSnapshotSourceTests : IDisposable
         Assert.Contains("kernel driver", snap.System.Cpu.TemperatureC.Detail, StringComparison.Ordinal);
     }
 
+    /// <summary>The logical processors of the machine, read another way than the source reads them. Environment.ProcessorCount is only what this process may use, and it is smaller when the test run was given only some of the processors.</summary>
+    private static int MachineProcessors => LogicalCpuMap.ReadVerified().Count;
+
     [Fact]
     public async Task The_first_sample_has_no_rates_and_the_second_has_them()
     {
@@ -93,7 +97,7 @@ public sealed class WindowsSnapshotSourceTests : IDisposable
         var first = await source.SampleAsync();
         Assert.All(first.Processes, p => Assert.Equal(ValueStatus.NotCollected, p.CpuPercent.Status));
         Assert.Equal(ValueStatus.NotCollected, first.System.Cpu.TotalPercent.Status);
-        Assert.Equal(Environment.ProcessorCount, first.System.Cpu.LogicalProcessors);
+        Assert.Equal(MachineProcessors, first.System.Cpu.LogicalProcessors);
         Assert.Equal(first.System.Cpu.LogicalProcessors, first.System.Cpu.PerLogicalPercent.Count);
         Assert.Equal(Snapshot.CurrentSchemaVersion, first.SchemaVersion);
         Assert.Equal(DateTimeKind.Utc, first.TakenAtUtc.Kind);
@@ -209,7 +213,7 @@ public sealed class WindowsSnapshotSourceTests : IDisposable
         await Task.Delay(1500);
         var snap = await source.SampleAsync();
 
-        var expectedOneCore = 100.0 / Environment.ProcessorCount;
+        var expectedOneCore = 100.0 / MachineProcessors;
         var b = snap.Processes.Single(p => p.Key.Pid == (uint)busy.Id).CpuPercent;
         var i = snap.Processes.Single(p => p.Key.Pid == (uint)idle.Id).CpuPercent;
         Assert.True(b.IsOk);

@@ -7,7 +7,7 @@ using PcMieru.Core.Resale;
 
 namespace PcMieru.Gui;
 
-internal sealed class ResalePage : PageBase
+internal sealed partial class ResalePage : PageBase
 {
     private readonly string? _openedNotesFolder;
     private readonly Func<CancellationToken, Task<(ConditionDocument Document, bool HistoryUnread)>> _measure;
@@ -62,12 +62,13 @@ internal sealed class ResalePage : PageBase
         var left = _left = new ScrollColumn(Px(8));
         var right = new DraftColumn(Px(8));
         columns.Controls.Add(left, 0, 0);
-        columns.Controls.Add(right, 1, 0);
+        columns.Controls.Add(ComparisonOver(right), 1, 0);
         Controls.Add(columns);
 
         left.Add(_heading);
         left.Add(Button("gui.resale.thisPc", () => Run(MeasureAsync)));
         left.Add(Button("gui.resale.open", ChooseResult));
+        left.Add(_chooseSeller);
         left.Add(_status);
         left.Add(_notesStatus);
         left.Add(_history);
@@ -138,7 +139,7 @@ internal sealed class ResalePage : PageBase
         CancelOperation();
         CancelImport();
         SaveState();
-        _copy.Enabled = _saveText.Enabled = _saveMeasurement.Enabled = false;
+        _copy.Enabled = _saveText.Enabled = _saveMeasurement.Enabled = _copyComparison.Enabled = _saveComparison.Enabled = false;
     }
 
     /// <summary>Tries again what could not be saved while typing.</summary>
@@ -538,6 +539,7 @@ internal sealed class ResalePage : PageBase
         _missing.Text = ListText(rendered?.NotMeasured);
         _copy.Enabled = _saveText.Enabled = _active && rendered is not null;
         _saveMeasurement.Enabled = _active && rendered is not null && !IsImported;
+        RenderComparison();
         _left.Fit();
     }
 
@@ -563,15 +565,20 @@ internal sealed class ResalePage : PageBase
             RestoreDirectory = true
         };
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK || document != _document || text != _draft.Text) return;
+        WriteFile(dialog.FileName, () => measurement ? ConditionImporter.Export(document) : Encoding.UTF8.GetBytes(text));
+    }
+
+    internal void WriteFile(string target, Func<byte[]> content)
+    {
         try
         {
-            if (IsImported && OnOpenedMedia(dialog.FileName, _openedPath!, ResaleMedium.Of))
+            if (new[] { _openedPath, _sellerPath }.OfType<string>().Any(opened => OnOpenedMedia(target, opened, ResaleMedium.Of)))
             {
                 _statusKey = "gui.resale.noWrite";
             }
             else
             {
-                File.WriteAllBytes(dialog.FileName, measurement ? ConditionImporter.Export(document) : Encoding.UTF8.GetBytes(text));
+                File.WriteAllBytes(target, content());
                 _statusKey = "gui.resale.saved";
             }
         }

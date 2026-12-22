@@ -58,6 +58,10 @@ public sealed partial class ConditionRenderer
             (document.ClockTrusted ? "" : " (" + renderer.Label("clockUntrusted") + ")");
     }
 
+    private string MeasuredLine(ConditionDocument d) => F("measured", ("date", Date(d.MeasuredAtUtc, d.ClockTrusted)), ("app", d.Producer.App),
+        ("version", d.Producer.Version), ("environment", Label("enum." + d.Producer.Environment))) +
+        (d.ClockTrusted ? "" : " (" + Label("clockUntrusted") + ")");
+
     private string Value<T>(ConditionValue<T> value, string label, Func<T, string>? format = null)
     {
         if (value.IsOk && value.Data is { } data)
@@ -259,9 +263,7 @@ public sealed partial class ConditionRenderer
         var missingLine = footer.Count;
         footer.Add(_missing.Count == 0 ? Label("none") :
             shortText ? string.Join(", ", _missingSections) : string.Join('\n', MissingLines()));
-        footer.Add(F("measured", ("date", Date(d.MeasuredAtUtc, d.ClockTrusted)), ("app", d.Producer.App),
-            ("version", d.Producer.Version), ("environment", Label("enum." + d.Producer.Environment))) +
-            (d.ClockTrusted ? "" : " (" + Label("clockUntrusted") + ")"));
+        footer.Add(MeasuredLine(d));
         footer.Add(Label("disclaimer"));
 
         // The first line, outside the lines the short text may drop: a sample must never pass for a measurement.
