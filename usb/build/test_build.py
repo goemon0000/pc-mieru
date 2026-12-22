@@ -1,0 +1,57 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from manifest import inventories
+from verify import dual_signatures
+
+OLD = "signature 1\nimage signature issuers:\n - /CN=Microsoft Corporation UEFI CA 2011\nimage signature certificates:\n"
+NEW = "signature 2\nimage signature issuers:\n - /CN=Microsoft UEFI CA 2023\nimage signature certificates:\n"
+
+
+HERE = Path(__file__).parent
+
+
+class BuildTests(unittest.TestCase):
+    def test_readonly_rule_skips_usb_and_fails_closed(self):
+        lines = [line for line in (HERE / "99-pcmieru-readonly.rules").read_text().splitlines()
+                 if line and not line.startswith("#")]
+        self.assertFalse([line for line in lines if "SUBSYSTEMS!=" in line])
+        self.assertLess(lines.index('SUBSYSTEMS=="usb", GOTO="pcmieru_end"'),
+                        next(i for i, line in enumerate(lines) if "--setro" in line))
+        self.assertEqual(lines[-1], 'LABEL="pcmieru_end"')
+
+    def test_every_installed_file_is_copied_into_the_image(self):
+        text = (HERE / "build.sh").read_text()
+        copied = next(line for line in text.splitlines() if line.startswith('cp "$BASE"/{'))
+        for name in ("99-pcmieru-readonly.rules", "pcmieru.service", "live-medium.sh", "grub.cfg"):
+            self.assertIn(name, copied)
+
+    def test_dual_signatures(self):
+        dual_signatures(OLD + NEW)
+        for text in (OLD, NEW, "", OLD + "issuer: /CN=Microsoft UEFI CA 2023\n"):
+            with self.assertRaises(ValueError):
+                dual_signatures(text)
+
+    def test_source_inventory_and_license(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            doc = root / "usr/share/doc/test"
+            doc.mkdir(parents=True)
+            (doc / "copyright").write_text("License: MIT\nPermission text\n")
+            query = "installed\ttest\t1\ttest-src\t2\tlibx (= 3)\tliby (= 4)\n"
+            target = root / "out"
+            inventories(root, target, query)
+            self.assertIn("MIT", (target / "packages.tsv").read_text())
+            self.assertEqual((target / "sources.tsv").read_text(), "source\tversion\nlibx\t3\nliby\t4\ntest-src\t2\n")
+            self.assertEqual((target / "copyright/test.txt").read_text(), (doc / "copyright").read_text())
+
+    def test_missing_copyright_fails(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with self.assertRaises(ValueError):
+                inventories(root, root / "out", "installed\ttest\t1\ttest\t1\t\t\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

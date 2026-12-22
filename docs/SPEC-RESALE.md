@@ -42,10 +42,11 @@ Windows 版と USB 版が同じ物を書く。③受け取り検品・④PC カ�
 ```
 
 - 引用符だけの葉はすべて `Value<T>`。一覧も `Value<[…]>` で、空の一覧は `ok` の時だけ「無い」と読む。
-- `clockTrusted`: USB 版で時計が 2026-01-01 より前、または電池切れで初期化された疑いがある時は false。文の計測日に「この PC の時計による」と添える。
+- `clockTrusted`: Windows 版は true。**USB 版は常に false**（PC の時計が現地時刻か UTC かを知る手段が無い。Windows を使っていた PC は現地時刻のことが多い）。false の時、文の計測日は書かれた日付を時差の変換なしで出し、「この PC の時計による」と添える。true の時は表示する PC の現地の日付に直す。
 - `capacityBytes`・`dedicatedBytes`・`totalBytes` は number（2^53 未満）。
 - `checks[]` は素の値（`Value` で包まない）。`kind`=system/cpu/memory/storage/gpu、`outcome`=completed/stopped/failed、`verdict`=ok/caution/check/unavailable（`pcm-check/1` の語のまま）。
 - 列挙の語（これ以外は `other`。読み取りでは未知の語を拒否する）: `chassis`=notebook/desktop/allInOne/tablet/mini/server/other、`bus`=nvme/sata/usb/emmc/raid/other、`mediaType`=ssd/hdd/emmc/other、`memory type`=ddr3/ddr4/ddr5/lpddr4/lpddr5/other。
+- **空の一覧は「無い」と読まれる。読めない内蔵ディスクを黙って落とさない。** 種類が分からない物は `bus`=other、ファームウェアの RAID で隠れた NVMe は `bus`=raid とし、中の値は「測れず」で 1 台として載せる。
 - `storage` に載せるのは PC に内蔵の物だけ。USB 接続・仮想・ネットワークのディスクと、USB 版が起動した媒体は載せない。
 - 日付（`biosDate`）は `yyyy-MM-dd`。直せない書き方なら `error`。
 
