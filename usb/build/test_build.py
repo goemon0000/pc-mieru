@@ -27,6 +27,21 @@ class BuildTests(unittest.TestCase):
         for name in ("99-pcmieru-readonly.rules", "pcmieru.service", "live-medium.sh", "grub.cfg"):
             self.assertIn(name, copied)
 
+    def test_services_that_write_to_the_pc_are_masked(self):
+        # They clear hibernation and crash records in the PC's firmware variables.
+        text = (HERE / "build.sh").read_text()
+        loop = text[text.index("for unit in"):]
+        masked = loop[:loop.index("; do")].replace("\\", " ").split()
+        for unit in ("swap.target", "systemd-hibernate-resume.service",
+                     "systemd-hibernate-clear.service", "systemd-pstore.service"):
+            self.assertIn(unit, masked)
+
+    def test_kernel_failure_restarts_instead_of_hanging(self):
+        line = next(line for line in (HERE / "grub.cfg").read_text().splitlines() if "/live/vmlinuz" in line)
+        self.assertIn("panic=10", line.split())
+        # README.md adds an option for test builds after the last word.
+        self.assertTrue(line.endswith(" quiet"))
+
     def test_dual_signatures(self):
         dual_signatures(OLD + NEW)
         for text in (OLD, NEW, "", OLD + "issuer: /CN=Microsoft UEFI CA 2023\n"):

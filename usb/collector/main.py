@@ -97,6 +97,12 @@ def save(document, identity, step=lambda name: None):
         finally:
             os.close(dir_fd)
         step("verify")
+        # Read back from the USB drive, not from the copy still in memory.
+        fd = os.open(destination, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
         if destination.read_bytes() != payload:
             raise OSError()
     finally:

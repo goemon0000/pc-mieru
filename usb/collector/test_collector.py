@@ -1,10 +1,14 @@
 import datetime as dt
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
+import collector
 from collector import Collector, Unavailable, parse_nvme_log, nvme_health, ata_health, serialize, summary, HEALTH_FIELDS, HEALTH_LABELS, readable_bytes
 from main import mounted_medium, save
 
@@ -203,6 +207,47 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(h["fullMwh"]["value"], 43000)
         self.assertEqual(h["cycleCount"]["status"], "unsupported")
 
+    def test_portable_pc_without_a_visible_battery_is_not_called_batteryless(self):
+        # Surface and Snapdragon notebooks need a driver this USB may not have.
+        for chassis in ("Notebook", "Laptop", "Convertible", "Detachable", "Tablet", "Other", "Unknown"):
+            with self.subTest(chassis):
+                self.dmi = DMI.replace("Type: Desktop", "Type: " + chassis)
+                doc = self.collect()
+                self.assertEqual(doc["battery"]["value"]["present"], {"status": "unsupported", "source": "sysfs"})
+                self.assertNotIn("Battery: none", summary(doc))
+                self.assertIn("Battery: ", summary(doc))
+
+    def test_battery_absence_needs_a_readable_chassis(self):
+        self.dmi = "invalid"
+        self.assertEqual(self.collect()["battery"]["value"]["present"]["status"], "unsupported")
+
+    def test_desktop_without_battery_says_none(self):
+        self.assertIn("Battery: none", summary(self.collect()).splitlines())
+
+    def test_zero_cycle_count_means_not_reported(self):
+        self.add_battery(0, 30_000_000, 25_000_000)
+        self.put("sys/class/power_supply/BAT0/cycle_count", 0)
+        self.assertEqual(self.collect()["battery"]["value"]["cycleCount"], {"status": "unsupported", "source": "sysfs"})
+
+    def test_zero_capacity_means_not_reported(self):
+        self.add_battery(0, 0, 0)
+        for others in (0, 1):
+            with self.subTest(others):
+                if others:
+                    self.add_battery(1, 20_000_000, 18_000_000)
+                h = self.collect()["battery"]["value"]
+                self.assertTrue(h["present"]["value"])
+                self.assertEqual(h["designMwh"]["status"], "unsupported")
+                self.assertEqual(h["fullMwh"]["status"], "unsupported")
+
+    def test_chassis_names(self):
+        for raw, expected in (("Convertible", "notebook"), ("Detachable", "notebook"), ("Tablet", "tablet"),
+                              ("Low Profile Desktop", "desktop"), ("Space-saving", "desktop"),
+                              ("Stick PC", "mini"), ("Main Server Chassis", "server"), ("Docking Station", "other")):
+            with self.subTest(raw):
+                self.dmi = DMI.replace("Type: Desktop", "Type: " + raw)
+                self.assertEqual(self.collect()["system"]["chassis"]["value"], expected)
+
     def test_broken_dmidecode(self):
         self.dmi = "invalid " + SERIAL
         d = self.collect()
@@ -310,6 +355,104 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(summary(doc).splitlines().count("3 drive(s) hidden by the firmware RAID mode"), 1)
         self.assertEqual(doc["thermal"]["value"][-1]["celsius"],
                          {"status": "notCollected", "source": "sysfs"})
+
+    def assert_hidden_rows(self, doc, *buses):
+        rows = doc["storage"]["value"][4:]
+        self.assertEqual([row["bus"].get("value") for row in rows], list(buses))
+        for row in rows:
+            for key in ("model", "firmware", "mediaType", "capacityBytes", "health"):
+                self.assertEqual(row[key], {"status": "notCollected", "source": "sysfs"})
+        line = f"{len(buses)} drive(s) or storage controller(s) found but not readable"
+        self.assertEqual(summary(doc).splitlines().count(line), 1 if buses else 0)
+
+    def controller(self, address, code, driver=True):
+        base = f"sys/bus/pci/devices/{address}"
+        self.put(base + "/class", code)
+        if driver:
+            (self.root / base / "driver").mkdir()
+
+    def test_nvme_controller_without_namespace_is_a_row(self):
+        # A failed SSD: the controller is there, its namespace is not.
+        self.controller("0000:02:00.0", "0x010802")
+        self.put("sys/bus/pci/devices/0000:02:00.0/nvme/nvme1/transport", "pcie")
+        nvme = self.root / "sys/bus/pci/devices/0000:02:00.0/nvme/nvme1"
+        (nvme / "device").symlink_to(self.root / "sys/bus/pci/devices/0000:02:00.0")
+        (self.root / "sys/class/nvme").mkdir()
+        (self.root / "sys/class/nvme/nvme1").symlink_to(nvme)
+        self.assert_hidden_rows(self.collect(), "nvme")
+
+    def test_nvme_controller_that_failed_to_start_is_a_row(self):
+        for driver in (True, False):
+            self.controller(f"0000:0{2 + driver}:00.0", "0x010802", driver)
+        self.assert_hidden_rows(self.collect(), "nvme", "nvme")
+
+    def test_storage_controller_without_driver_is_a_row(self):
+        self.controller("0000:03:00.0", "0x010400", driver=False)
+        self.assert_hidden_rows(self.collect(), None)
+
+    def test_controllers_that_show_everything_add_no_row(self):
+        self.controller("0000:00:17.0", "0x010601")
+        # The controller of the drives in setUp, as the real bus links it.
+        self.put("sys/devices/pci0000:00/0000:00:01.0/class", "0x010802")
+        (self.root / "sys/bus/pci/devices/0000:00:01.0").symlink_to(
+            self.root / "sys/devices/pci0000:00/0000:00:01.0")
+        self.assert_hidden_rows(self.collect())
+
+    def test_failed_nvme_alone_is_not_an_empty_pc(self):
+        for entry in (self.root / "sys/class/block").iterdir():
+            entry.unlink()
+        self.controller("0000:02:00.0", "0x010802")
+        self.assertNotIn("none found", summary(self.collect()))
+
+    def test_sata_names_come_from_the_drive(self):
+        with patch.dict(ATA, model_name="Example HDD with a name longer than SCSI", firmware_version="FW123456"):
+            drives = self.collect()["storage"]["value"]
+        self.assertEqual(drives[1]["model"]["value"], "Example HDD with a name longer than SCSI")
+        self.assertEqual(drives[1]["firmware"]["value"], "FW123456")
+        # No answer from this one: what Linux knows.
+        self.assertEqual(drives[2]["model"]["value"], "Example SSD")
+
+    def test_sata_name_with_serial_is_withheld(self):
+        with patch.dict(ATA, model_name="Drive " + SERIAL):
+            doc = self.collect()
+        self.assertEqual(doc["storage"]["value"][1]["model"]["status"], "notCollected")
+        self.assert_no_leak(doc)
+
+    def test_serial_known_only_from_vpd_is_withheld(self):
+        secret = "ONLYVPD77123"
+        self.drive("sdx", "ata9/host9/block/sdx", "Disk " + secret)
+        self.put("sys/class/block/sdx/device/serial", "")
+        (self.root / "sys/class/block/sdx/removable").unlink()
+        (self.root / "sys/class/block/sdx/device/vpd_pg80").write_bytes(
+            b"\x00\x80\x00\x14        " + secret.encode())
+        doc = self.collect()
+        self.assertEqual(len(doc["storage"]["value"]), 5)
+        self.assertNotIn(secret, serialize(doc).decode() + summary(doc))
+
+    def test_identification_pages_do_not_hide_the_model(self):
+        # Page 83 of a SATA drive repeats the model before the serial number.
+        model, serial = "Samsung SSD 870 EVO 1TB", "S5Y1NJ0R123456"
+        self.drive("sdb1x", "ata9/host9/block/sdb1x", model)
+        (self.root / "sys/class/block/sdb1x/removable").unlink()
+        device = self.root / "sys/class/block/sdb1x/device"
+        (device / "vpd_pg80").write_bytes(b"\x00\x80\x00\x14" + serial.rjust(20).encode())
+        (device / "vpd_pg83").write_bytes(b"\x00\x83\x00\x48\x02\x01\x00\x44ATA     "
+                                          + model.ljust(40).encode() + serial.rjust(20).encode())
+        models = [d["model"].get("value") for d in self.collect()["storage"]["value"]]
+        self.assertIn(model, models)
+
+    def test_unknown_connector_is_not_called_external(self):
+        (self.root / "sys/class/drm/card0-eDP-1").rename(self.root / "sys/class/drm/card0-Unknown-1")
+        self.assertEqual(self.collect()["displays"]["value"][0]["internal"],
+                         {"status": "unsupported", "source": "sysfs"})
+
+    def test_network_adapter_without_driver_is_a_row(self):
+        before = self.collect()["network"]["value"]
+        self.controller("0000:04:00.0", "0x028000", driver=False)
+        self.controller("0000:05:00.0", "0x020000", driver=False)
+        rows = self.collect()["network"]["value"]
+        self.assertEqual(len(rows), len(before) + 2)
+        self.assertEqual([row["kind"].get("value") for row in rows[len(before):]], [None, "ethernet"])
 
     def test_empty_storage(self):
         for entry in (self.root / "sys/class/block").iterdir():
@@ -501,6 +644,32 @@ class ScreenTest(unittest.TestCase):
     def fixture(self, name):
         root = Path(__file__).resolve().parents[2] / "tests/Shared/condition"
         return json.loads((root / (name + ".json")).read_text(encoding="utf-8"))
+
+    def test_command_that_hangs_is_left_behind(self):
+        code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+        with patch.object(collector, "TIMEOUT", 0.5):
+            start = time.monotonic()
+            with self.assertRaises(Unavailable) as caught:
+                collector.run([sys.executable, "-c", code])
+        self.assertEqual(caught.exception.status, "timeout")
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_unkillable_command_is_not_waited_for(self):
+        class Stuck:
+            def __init__(self, *args, **kwargs):
+                self.stdout, self.stderr = io.BytesIO(), io.BytesIO()
+            def communicate(self, timeout=None):
+                if timeout is None:
+                    raise AssertionError("waited without a limit")
+                raise collector.subprocess.TimeoutExpired("x", timeout)
+            def kill(self):
+                pass
+            def wait(self, timeout=None):
+                raise AssertionError("waited for a process that cannot die")
+        with patch.object(collector.subprocess, "Popen", Stuck):
+            with self.assertRaises(Unavailable) as caught:
+                collector.run(["x"])
+        self.assertEqual(caught.exception.status, "timeout")
 
     def test_every_health_field_has_a_label(self):
         self.assertEqual(set(HEALTH_FIELDS), set(HEALTH_LABELS))

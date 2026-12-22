@@ -25,9 +25,10 @@ if [[ ${1:-} == --configure ]]; then
     mkdir -p /etc/network
     : > /etc/network/interfaces
     # No services that can configure a network, assemble disks, or run SMART
-    # monitoring. Empty fstab plus disabled GPT discovery prevents auto-mount.
+    # monitoring, or clear the PC's own hibernation and crash records in its
+    # firmware variables. Empty fstab plus disabled GPT discovery prevents auto-mount.
     for unit in getty@tty1.service serial-getty@ttyS0.service \
-        swap.target systemd-hibernate-resume.service \
+        swap.target systemd-hibernate-resume.service systemd-hibernate-clear.service systemd-pstore.service \
         systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service \
         systemd-resolved.service networking.service NetworkManager.service \
         wpa_supplicant.service systemd-timesyncd.service \

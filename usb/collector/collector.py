@@ -9,12 +9,21 @@ import subprocess
 import unicodedata
 
 LIMIT = 2**53
+TIMEOUT = 12
 HEALTH_FIELDS = (
     "temperatureC powerOnHours powerCycles unsafeShutdowns dataWrittenBytes "
     "dataReadBytes percentageUsed availableSparePercent availableSpareThresholdPercent "
     "criticalWarning mediaErrors smartPassed reallocatedSectors pendingSectors "
     "offlineUncorrectable crcErrors"
 ).split()
+
+
+PORTABLE_CHASSIS = {"Laptop", "Notebook", "Portable", "Sub Notebook", "Convertible", "Detachable", "Tablet"}
+CHASSIS = {**{name: "notebook" for name in PORTABLE_CHASSIS}, "Tablet": "tablet",
+           "Desktop": "desktop", "Low Profile Desktop": "desktop", "Pizza Box": "desktop",
+           "Space-saving": "desktop", "Tower": "desktop", "Mini Tower": "desktop",
+           "All In One": "allInOne", "Mini PC": "mini", "Stick PC": "mini",
+           "Main Server Chassis": "server", "Rack Mount Chassis": "server", "Blade": "server"}
 
 
 class Unavailable(Exception):
@@ -82,17 +91,24 @@ def temperature(raw):
 def run(args, accepted=lambda code: code == 0, binary=False):
     """Never log command output, paths or command errors."""
     try:
-        result = subprocess.run(args, capture_output=True, timeout=12, check=False,
-                                env={**os.environ, "LC_ALL": "C"})
-    except subprocess.TimeoutExpired:
-        raise Unavailable("timeout") from None
+        process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   env={**os.environ, "LC_ALL": "C"})
     except OSError as exc:
         raise Unavailable(failure(exc)) from None
-    if not accepted(result.returncode):
-        if b"Permission denied" in result.stderr or b"Operation not permitted" in result.stderr:
+    try:
+        stdout, stderr = process.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # A command stuck on a failing drive may not die even when killed. Do
+        # not wait for it (subprocess.run would); go on with the other parts.
+        process.kill()
+        process.stdout.close()
+        process.stderr.close()
+        raise Unavailable("timeout") from None
+    if not accepted(process.returncode):
+        if b"Permission denied" in stderr or b"Operation not permitted" in stderr:
             raise Unavailable("denied")
         raise Unavailable("error")
-    return result.stdout if binary else result.stdout.decode("utf-8", errors="strict")
+    return stdout if binary else stdout.decode("utf-8", errors="strict")
 
 
 def parse_dmi(text):
@@ -291,6 +307,14 @@ class Collector:
                     self.remember(self.optional(f"{base}/{entry.name}/{name}") for name in names)
             except (Unavailable, OSError):
                 pass
+        # The serial number of drives whose health command fails or is never
+        # sent. Not page 83: it also has the model, which would then be withheld.
+        for page in self.path("/sys/class/block").glob("*/device/vpd_pg80"):
+            try:
+                raw = page.read_bytes()[4:]
+            except OSError:
+                continue
+            self.remember([raw.decode("ascii", errors="ignore").strip(" \0")])
         try:
             self.drives = self.read_drives()
             self.storage_status = "ok"
@@ -313,11 +337,7 @@ class Collector:
         def chassis(raw):
             if raw is None:
                 return None
-            return {"Laptop": "notebook", "Notebook": "notebook", "Portable": "notebook",
-                    "Sub Notebook": "notebook", "Desktop": "desktop", "Tower": "desktop",
-                    "Mini Tower": "desktop", "All In One": "allInOne", "Tablet": "tablet",
-                    "Mini PC": "mini", "Rack Mount Chassis": "server",
-                    "Blade": "server"}.get(raw, "other")
+            return CHASSIS.get(raw, "other")
         def bios_date(raw):
             if raw is None:
                 return None
@@ -464,16 +484,49 @@ class Collector:
                 if len(drives) + count > 64:
                     raise ValueError()
                 drives.extend((None, "raid", {}, "notCollected") for _ in range(count))
+        drives.extend((None, kind, {}, "notCollected") for kind in self.unread_storage())
         return bounded(drives)
+
+    def unread_storage(self):
+        """Storage hardware that is there but shows no drive. A row each, so that a
+        drive that could not be seen is never counted as "no drive"."""
+        blocks = [entry.resolve() for entry in self.path("/sys/class/block").glob("*")]
+        def has_drive(device):
+            return any(device in block.parents for block in blocks)
+        covered = set()
+        # A failed NVMe drive: its controller answers, but it has no namespace.
+        for controller in sorted(self.path("/sys/class/nvme").glob("nvme*")):
+            if self.optional(f"/sys/class/nvme/{controller.name}/transport") not in (None, "pcie"):
+                continue
+            pci = (controller / "device").resolve()
+            covered.add(pci)
+            # With native multipath the namespaces hang below the subsystem.
+            namespaces = [entry.name for entry in controller.resolve().glob("nvme*n*")]
+            if not namespaces and not has_drive(pci):
+                yield "hiddenNvme"
+        for controller in sorted(self.path("/sys/bus/pci/devices").glob("*")):
+            device = controller.resolve()
+            # Mass storage (class 01). Without a driver nothing behind it can be
+            # seen. A controller with a driver and no drive is simply empty,
+            # except an NVMe controller, which is a drive itself.
+            code = self.optional(f"/sys/bus/pci/devices/{controller.name}/class")
+            if not code or not code.startswith("0x01") or device in covered or has_drive(device):
+                continue
+            if code.startswith("0x0108"):
+                yield "hiddenNvme"
+            elif not (controller / "driver").exists():
+                yield "hidden"
 
     def storage(self):
         if self.storage_status != "ok":
             return missing("sysfs", self.storage_status)
         result = []
         for index, (name, kind, data, status) in enumerate(self.drives):
-            if kind == "raid":
+            if kind in ("raid", "hidden", "hiddenNvme"):
                 result.append({
-                    "index": index, "bus": value("sysfs", "raid"),
+                    "index": index,
+                    "bus": missing("sysfs", "notCollected") if kind == "hidden"
+                    else value("sysfs", "raid" if kind == "raid" else "nvme"),
                     **{key: missing("sysfs", "notCollected") for key in
                        ("model", "firmware", "mediaType", "capacityBytes", "health")},
                 })
@@ -490,10 +543,15 @@ class Collector:
                 if kind == "emmc":
                     return "emmc"
                 return {"0": "ssd", "1": "hdd"}[read("queue/rotational")]
+            # The SCSI layer cuts SATA names to 16 and versions to 4 characters.
+            # Take the full ones from the drive when it answered.
+            full = data if kind == "ata" else {}
             result.append({
                 "index": index,
-                "model": field("sysfs", lambda: read("device/name" if kind == "emmc" else "device/model"), self.text),
-                "firmware": field("sysfs", lambda: read("device/firmware_rev" if kind == "nvme" else "device/rev"), self.text),
+                "model": field("sysfs", lambda: full.get("model_name")
+                               or read("device/name" if kind == "emmc" else "device/model"), self.text),
+                "firmware": field("sysfs", lambda: full.get("firmware_version")
+                                  or read("device/firmware_rev" if kind == "nvme" else "device/rev"), self.text),
                 "bus": value("sysfs", "sata" if kind == "ata" else kind),
                 "mediaType": field("sysfs", media),
                 "capacityBytes": field("sysfs", lambda: number(number(read("size")) * 512)),
@@ -510,6 +568,13 @@ class Collector:
             if self.optional(base + "/scope") == "Device" or self.optional(base + "/present") == "0":
                 continue
             batteries.append(base)
+        def present():
+            # A portable PC (or one that does not say what it is) without a
+            # battery here may have one that this system has no driver for.
+            chassis = self.dmi.get(3, [{}])[0].get("Type")
+            if batteries:
+                return True
+            return None if chassis in PORTABLE_CHASSIS or chassis not in CHASSIS else False
         def energy(suffix):
             if not batteries:
                 return None
@@ -517,22 +582,28 @@ class Collector:
             for base in batteries:
                 direct = self.optional(base + "/energy_" + suffix)
                 if direct is not None:
-                    total += number(direct)
+                    part = number(direct)
                 else:
                     charge = number(self.read(base + "/charge_" + suffix))
                     voltage = number(self.read(base + "/voltage_min_design"))
                     if not voltage:
                         raise ValueError()
-                    total += charge * voltage // 1_000_000
+                    part = charge * voltage // 1_000_000
+                # Zero is how a battery that does not report it appears. One
+                # such battery leaves the total unknown rather than too small.
+                if not part:
+                    return None
+                total += part
             return number(total // 1000)
         def cycles():
-            return number(self.read(batteries[0] + "/cycle_count")) if len(batteries) == 1 else None
+            # Zero: the battery has no cycle counter.
+            return number(self.read(batteries[0] + "/cycle_count")) or None if len(batteries) == 1 else None
         def chemistry():
             if not batteries:
                 return None
             names = {self.read(base + "/technology") for base in batteries}
             return self.text(next(iter(names))) if len(names) == 1 else None
-        return {"present": value("sysfs", bool(batteries)),
+        return {"present": field("sysfs", present),
                 "designMwh": field("sysfs", lambda: energy("full_design")),
                 "fullMwh": field("sysfs", lambda: energy("full")),
                 "cycleCount": field("sysfs", cycles), "chemistry": field("sysfs", chemistry)}
@@ -591,16 +662,28 @@ class Collector:
             result.append({"widthPx": field("sysfs", lambda: number(mode()[0]) if mode() else None),
                            "heightPx": field("sysfs", lambda: number(mode()[1]) if mode() else None),
                            "diagonalInches": field("edid", diagonal),
-                           "internal": value("sysfs", bool(re.match(r"card\d+-(eDP|LVDS|DSI)-", entry.name)))})
+                           "internal": missing("sysfs") if re.match(r"card\d+-Unknown-", entry.name)
+                           else value("sysfs", bool(re.match(r"card\d+-(eDP|LVDS|DSI)-", entry.name)))})
         return bounded(result)
 
     def network(self):
         result = []
+        devices = []
         for entry in self.entries("/sys/class/net"):
             if "virtual" in entry.resolve().parts or not (entry / "device").exists():
                 continue
+            devices.append(entry.resolve())
             kind = "wifi" if (entry / "wireless").exists() or (entry / "phy80211").exists() else "ethernet"
             result.append({"kind": value("sysfs", kind),
+                           "linkSpeedBitsPerSec": missing("sysfs", "notCollected"),
+                           "wifiStandard": missing("sysfs")})
+        # Network adapters without an interface here, usually because this USB
+        # has no driver or firmware for them. They are there, only unread.
+        for controller in sorted(self.path("/sys/bus/pci/devices").glob("*")):
+            code = self.optional(f"/sys/bus/pci/devices/{controller.name}/class")
+            if not code or not code.startswith("0x02") or any(controller.resolve() in d.parents for d in devices):
+                continue
+            result.append({"kind": value("sysfs", "ethernet") if code.startswith("0x0200") else missing("sysfs", "notCollected"),
                            "linkSpeedBitsPerSec": missing("sysfs", "notCollected"),
                            "wifiStandard": missing("sysfs")})
         for _ in self.path("/sys/class/bluetooth").glob("hci[0-9]*"):
@@ -707,6 +790,10 @@ def summary(document):
         hidden = sum(drive["bus"].get("value") == "raid" for drive in drives)
         if hidden:
             lines.append(f"{hidden} drive(s) hidden by the firmware RAID mode")
+        unread = sum(all(drive[key]["status"] == "notCollected" for key in ("model", "capacityBytes", "health"))
+                     and drive["bus"].get("value") != "raid" for drive in drives)
+        if unread:
+            lines.append(f"{unread} drive(s) or storage controller(s) found but not readable")
         for drive in storage["value"]:
             lines.append(f"Drive {drive['index'] + 1}: {show(drive['model'])}, {show(drive['capacityBytes'], readable_bytes)}")
             health = drive["health"]
@@ -743,6 +830,8 @@ def summary(document):
         b = battery["value"]
         if b["present"]["status"] == "ok" and not b["present"]["value"]:
             lines.append("Battery: none")
+        elif b["present"]["status"] != "ok":
+            lines.append("Battery: " + show(b["present"]))
         else:
             def capacity(mwh):
                 return f"{mwh / 1000:.4g} Wh"
