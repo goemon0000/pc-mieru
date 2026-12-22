@@ -135,6 +135,31 @@ public class ConditionTests
             ConditionImporter.Import(Encoding.UTF8.GetBytes(json.ToJsonString()), Now)).Code);
     }
 
+    [Theory]
+    [InlineData("\"version\": \"0.10.0\"", "\"version\": \"call 090 now\"", ResaleErrorCode.Shape)]
+    [InlineData("\"version\": \"0.10.0\"", "\"version\": \"\"", ResaleErrorCode.Shape)]
+    [InlineData("\"value\": \"1234:5678\"", "\"value\": \"1234:567g\"", ResaleErrorCode.Shape)]
+    [InlineData("\"value\": \"1234:5678\"", "\"value\": \"serial 5678\"", ResaleErrorCode.Shape)]
+    [InlineData("\"index\": 0", "\"index\": 2147483647", ResaleErrorCode.Range)]
+    public void Version_pci_id_and_index_accept_only_their_known_form(string oldText, string newText, ResaleErrorCode code)
+    {
+        var valid = Encoding.UTF8.GetString(Fixture());
+        Assert.Contains(oldText, valid);
+        Assert.Equal(code, Assert.Throws<ResaleImportException>(() =>
+            ConditionImporter.Import(Encoding.UTF8.GetBytes(valid.Replace(oldText, newText)), Now)).Code);
+    }
+
+    [Fact]
+    public void Adapter_without_a_pci_id_is_unsupported_and_still_exports()
+    {
+        var h = FakeHardwareData.Create(Now.UtcDateTime);
+        var gpu = h.Gpus.Data![0];
+        h = h with { Gpus = Value.Ok<IReadOnlyList<GpuHardware>>([gpu with { PciId = Value.Ok("4D4F4351:0043", "dxgi") }], "fake") };
+        var document = ConditionBuilder.Build(h, [], [], "0.10.0");
+        Assert.Equal(ValueStatus.Unsupported, document.Gpus.Data![0].PciId.Status);
+        Assert.NotEmpty(ConditionImporter.Export(document));
+    }
+
     [Fact]
     public void Listing_notes_round_trip_and_future_purchase_and_overlength_notes_are_rejected()
     {
@@ -144,6 +169,32 @@ public class ConditionTests
             ConditionImporter.ImportListing(Encoding.UTF8.GetBytes("""{"format":"pcm-listing/1","purchasedAt":"2028"}"""), Now)).Code);
         Assert.Equal(ResaleErrorCode.Text, Assert.Throws<ResaleImportException>(() =>
             ConditionImporter.ExportListing(listing with { Usage = new string('x', 201) })).Code);
+    }
+
+    [Fact]
+    public void Interactive_listing_validation_matches_strict_format_and_preserves_privacy_warning_text()
+    {
+        var normalized = ConditionImporter.NormalizeListingText("first\r\nsecond\nthird");
+        Assert.Equal("first second third", normalized);
+        Assert.Null(ConditionImporter.ValidateListingText("usage", normalized));
+        Assert.Equal(ResaleErrorCode.Text, ConditionImporter.ValidateListingText("usage", new string('x', 201)));
+        foreach (var invalid in new[] { "\t", "\u202e", "\u200d", "\u0001", "\ufffd" })
+        {
+            Assert.Equal(ResaleErrorCode.Text, ConditionImporter.ValidateListingText("usage", invalid));
+            Assert.Equal(ResaleErrorCode.Text, Assert.Throws<ResaleImportException>(() =>
+                ConditionImporter.ExportListing(new(Usage: invalid))).Code);
+        }
+        Assert.Null(ConditionImporter.ValidateListingDate("purchasedAt", "2023", Now));
+        Assert.Equal(ResaleErrorCode.Range, ConditionImporter.ValidateListingDate("purchasedAt", "2028", Now));
+        Assert.Equal(ResaleErrorCode.Range, ConditionImporter.ValidateListingDate("warrantyUntil", "2023", Now));
+        Assert.True(ConditionRenderer.MayIdentifyPerson("seller@example.com"));
+        var document = ConditionImporter.Import(Fixture(), Now);
+        var full = ConditionRenderer.Render(document, new(Usage: "seller@example.com"), Language.En);
+        var brief = ConditionRenderer.Render(document, null, Language.En, shortText: true);
+        Assert.Contains("seller@example.com", full.Text);
+        Assert.True(full.NotesMayIdentifyPerson);
+        Assert.NotEmpty(full.NotMeasured);
+        Assert.Equal(full.NotMeasured, brief.NotMeasured);
     }
 
     [Fact]

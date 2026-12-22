@@ -3,7 +3,10 @@ using System.Text.RegularExpressions;
 
 namespace PcMieru.Core.Resale;
 
-public sealed record ResaleText(string Text, bool Truncated, IReadOnlyList<string> UnfilledNotes, bool NotesMayIdentifyPerson);
+public sealed record ResaleText(string Text, bool Truncated, IReadOnlyList<string> UnfilledNotes, bool NotesMayIdentifyPerson)
+{
+    public IReadOnlyList<string> NotMeasured { get; init; } = [];
+}
 
 /// <summary>Plain-text rendering of the allow-listed measurements and the seller's separate notes.</summary>
 public sealed partial class ConditionRenderer
@@ -44,6 +47,13 @@ public sealed partial class ConditionRenderer
     {
         var date = DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
         return (trusted ? TimeZoneInfo.ConvertTime(date, _timeZone) : date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    }
+
+    public static string MeasurementDate(ConditionDocument document, Language language, TimeZoneInfo? timeZone = null)
+    {
+        var renderer = new ConditionRenderer(language, timeZone ?? TimeZoneInfo.Local);
+        return renderer.Date(document.MeasuredAtUtc, document.ClockTrusted) +
+            (document.ClockTrusted ? "" : " (" + renderer.Label("clockUntrusted") + ")");
     }
 
     private string Value<T>(ConditionValue<T> value, string label, Func<T, string>? format = null)
@@ -277,7 +287,10 @@ public sealed partial class ConditionRenderer
             }
         }
 
-        return new(string.Join('\n', lines.Concat(footer)), truncated, _unfilled, listing is not null && IdentifyingNotes(listing));
+        return new(string.Join('\n', lines.Concat(footer)), truncated, _unfilled, listing is not null && IdentifyingNotes(listing))
+        {
+            NotMeasured = MissingLines().ToArray()
+        };
     }
 
     private void RenderHealth(ConditionStorage drive, int number, List<string> lines)
@@ -368,8 +381,10 @@ public sealed partial class ConditionRenderer
 
     private static bool IdentifyingNotes(ListingDocument notes) =>
         new[] { notes.Usage, notes.Cosmetic, notes.Defects, notes.Repairs, notes.Accessories, notes.OsIncluded, notes.WipeMethod }
-            .Any(text => text is not null && (ContactPattern().IsMatch(text) ||
-                text.Split(' ', ',', ';', '\n').Any(Reporting.SerialMatcher.LooksLikeSerial)));
+            .Any(text => text is not null && MayIdentifyPerson(text));
+
+    public static bool MayIdentifyPerson(string text) => ContactPattern().IsMatch(text) ||
+        text.Split(' ', ',', ';', '\n').Any(Reporting.SerialMatcher.LooksLikeSerial);
 
     [GeneratedRegex(@"\b[^\s@]+@[^\s@]+\.[^\s@]+\b|(?:\+?\d[\d(). -]{6,}\d)")]
     private static partial Regex ContactPattern();

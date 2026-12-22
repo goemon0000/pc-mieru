@@ -92,15 +92,8 @@ internal static class BatteryBuilder
             value.IsOk || scan.Complete || pack is null ? value : Value.Unsupported<T>(InfoSrc, "another battery device in this PC could not be read");
 
         var hardware = new BatteryHardware(
-            power.BatteryPercent == Unknown || power.BatteryPercent > 100
-                ? Value.Unsupported<int>(PowerSrc, "charge level not reported")
-                : Value.Ok((int)power.BatteryPercent, PowerSrc),
-            power.AcLine switch
-            {
-                0 => Value.Ok(false, PowerSrc),
-                1 => Value.Ok(true, PowerSrc),
-                _ => Value.Unsupported<bool>(PowerSrc, "power source not reported"),
-            },
+            Charge(power),
+            OnAc(power),
             Whole(Capacity(pack, pack?.DesignedCapacity, noteTotal)),
             Whole(Capacity(pack, pack?.FullChargedCapacity, noteTotal)),
             Whole(Wear(pack)),
@@ -175,27 +168,30 @@ internal static class BatteryBuilder
             return new PowerInfo(Value.Failed<bool>(PowerSrc, why), Value.Failed<int>(PowerSrc, why), Value.Failed<string>(PowerSrc, why));
         }
 
-        var ac = power.AcLine switch
-        {
-            0 => Value.Ok(false, PowerSrc),
-            1 => Value.Ok(true, PowerSrc),
-            _ => Value.Unsupported<bool>(PowerSrc, "power source not reported"),
-        };
-
+        var ac = OnAc(power);
         if ((power.BatteryFlag & FlagNoBattery) != 0)
         {
             var why = power.BatteryFlag == Unknown ? "battery status not reported" : "no battery in this PC";
             return new PowerInfo(ac, Value.Unsupported<int>(PowerSrc, why), Value.Unsupported<string>(PowerSrc, why));
         }
 
-        var percent = power.BatteryPercent == Unknown || power.BatteryPercent > 100
-            ? Value.Unsupported<int>(PowerSrc, "charge level not reported")
-            : Value.Ok((int)power.BatteryPercent, PowerSrc);
         var state = CoarseState(power) is { } text
             ? Value.Ok(text, PowerSrc)
             : Value.Unsupported<string>(PowerSrc, "charging state not reported");
-        return new PowerInfo(ac, percent, state);
+        return new PowerInfo(ac, Charge(power), state);
     }
+
+    private static Value<bool> OnAc(RawPowerStatus power) => power.AcLine switch
+    {
+        0 => Value.Ok(false, PowerSrc),
+        1 => Value.Ok(true, PowerSrc),
+        _ => Value.Unsupported<bool>(PowerSrc, "power source not reported"),
+    };
+
+    private static Value<int> Charge(RawPowerStatus power) =>
+        power.BatteryPercent == Unknown || power.BatteryPercent > 100
+            ? Value.Unsupported<int>(PowerSrc, "charge level not reported")
+            : Value.Ok((int)power.BatteryPercent, PowerSrc);
 
     /// <summary>"charging", "plugged in" or "on battery" from the coarse flags; null when Windows reports neither.</summary>
     private static string? CoarseState(RawPowerStatus power) =>

@@ -41,5 +41,5 @@ System details (measured): Manufacturer / Model / TPM
 OS: Edition / Version
 Temperatures (measured): Temperature
 Display
-Measured: 2021-01-01 / PCMieruUsb 0.1.0 (Measured from USB boot) (according to this PC's clock)
+Measured: 2021-01-01 / PCMieruUsb 0.1.0 (Measured from USB boot) (according to the measured PC's clock)
 These values were measured at the time shown and do not guarantee future operation.

@@ -36,7 +36,7 @@ public sealed class ConditionBuilder
                 Copy(Leaf(hardware.Cpu, c => c.LogicalProcessors)), Copy(Leaf(hardware.Cpu, c => c.Details?.MaxClockMhz ?? default))),
             new(Copy(Leaf(hardware.Memory, m => m.TotalBytes)), Copy(Leaf(hardware.Memory, m => m.SlotsTotal)), Modules(hardware.Memory)),
             Project(hardware.Gpus, gpus => gpus.Select(gpu => new ConditionGpu(Text(gpu.Name), Text(gpu.Vendor),
-                Text(gpu.PciId), Copy(gpu.DedicatedBytes))).ToArray()),
+                PciId(gpu.PciId), Copy(gpu.DedicatedBytes))).ToArray()),
             storage, Battery(hardware.Battery),
             Project(hardware.Displays, displays => displays.Select(Display).ToArray()),
             Project(hardware.Network, adapters => adapters.Where(a => !(a.Kind.IsOk && a.Kind.Data is NetworkKind.Virtual or NetworkKind.Loopback))
@@ -111,6 +111,10 @@ public sealed class ConditionBuilder
             "composite" or "nvme" or "ata" or "os" or "storage" or "battery" or "uefi" or "tpm" or "fake" or "none"
             ? prefix : "none";
     }
+
+    // A GPU that is not on PCI (Windows on Arm) reports an ACPI vendor id, which has no vvvv:dddd form.
+    private static ConditionValue<string> PciId(Value<string> value) =>
+        value.IsOk && !ConditionImporter.IsPciId(value.Data!) ? Missing<string>(ValueStatus.Unsupported, value.Source) : Copy(value);
 
     private static ConditionValue<T> Copy<T>(Value<T> value) => Map(value, static v => v);
 

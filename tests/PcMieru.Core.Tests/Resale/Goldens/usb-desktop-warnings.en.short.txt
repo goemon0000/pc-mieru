@@ -7,5 +7,5 @@ Storage 1: Example NVMe 512GB / Capacity: 512.11 GB / Bus: NVMe / Media: SSD
 Caution (device and check reports): Storage 1: Drive reports a warning (1) / Storage 1: Reported wear estimate at least 100% (104%) / Storage 1: Reported spare below threshold / Storage 1: Media errors (2) / Storage 2: Reallocated sectors (8)
 【Items not measured】
 Memory modules, GPU, Storage condition (measured), Storage 3 / Storage condition (measured), System details (measured), OS, Temperatures (measured), Display
-Measured: 2021-01-01 / PCMieruUsb 0.1.0 (Measured from USB boot) (according to this PC's clock)
+Measured: 2021-01-01 / PCMieruUsb 0.1.0 (Measured from USB boot) (according to the measured PC's clock)
 These values were measured at the time shown and do not guarantee future operation.

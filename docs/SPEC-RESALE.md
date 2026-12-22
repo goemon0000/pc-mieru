@@ -42,7 +42,7 @@ Windows 版と USB 版が同じ物を書く。③受け取り検品・④PC カ�
 ```
 
 - 引用符だけの葉はすべて `Value<T>`。一覧も `Value<[…]>` で、空の一覧は `ok` の時だけ「無い」と読む。
-- `clockTrusted`: Windows 版は true。**USB 版は常に false**（PC の時計が現地時刻か UTC かを知る手段が無い。Windows を使っていた PC は現地時刻のことが多い）。false の時、文の計測日は書かれた日付を時差の変換なしで出し、「この PC の時計による」と添える。true の時は表示する PC の現地の日付に直す。
+- `clockTrusted`: Windows 版は true。**USB 版は常に false**（PC の時計が現地時刻か UTC かを知る手段が無い。Windows を使っていた PC は現地時刻のことが多い）。false の時、文の計測日は書かれた日付を時差の変換なしで出し、「測った PC の時計による」と添える。true の時は表示する PC の現地の日付に直す。
 - `capacityBytes`・`dedicatedBytes`・`totalBytes` は number（2^53 未満）。
 - `checks[]` は素の値（`Value` で包まない）。`kind`=system/cpu/memory/storage/gpu、`outcome`=completed/stopped/failed、`verdict`=ok/caution/check/unavailable（`pcm-check/1` の語のまま）。
 - 列挙の語（これ以外は `other`。読み取りでは未知の語を拒否する）: `chassis`=notebook/desktop/allInOne/tablet/mini/server/other、`bus`=nvme/sata/usb/emmc/raid/other、`mediaType`=ssd/hdd/emmc/other、`memory type`=ddr3/ddr4/ddr5/lpddr4/lpddr5/other。

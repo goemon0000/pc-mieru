@@ -72,7 +72,7 @@ public static class ResaleStrings
         new("report.resale.wifiStandard", "Wi-Fi 規格", "Wi-Fi standard"),
         new("report.resale.caution", "注意（機器・点検の報告）", "Caution (device and check reports)"),
         new("report.resale.measured", "計測: {date}／{app} {version}（{environment}）", "Measured: {date} / {app} {version} ({environment})"),
-        new("report.resale.clockUntrusted", "この PC の時計による", "according to this PC's clock"),
+        new("report.resale.clockUntrusted", "測った PC の時計による", "according to the measured PC's clock"),
         new("report.resale.disclaimer", "計測した時点の値で、今後の動作を保証する物ではありません。", "These values were measured at the time shown and do not guarantee future operation."),
         new("report.resale.hours", "使用時間（時間）", "Power-on hours"),
         new("report.resale.powerCycles", "電源投入回数", "Power cycles"),

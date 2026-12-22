@@ -57,7 +57,7 @@ public static class ConditionImporter
         {
             Format(root, ConditionDocument.FormatId);
             Object(root,
-                ("producer", e => Object(e, ("app", Enum("PCMieru", "PCMieruUsb")), ("version", Text),
+                ("producer", e => Object(e, ("app", Enum("PCMieru", "PCMieruUsb")), ("version", Version),
                     ("environment", Enum("windows", "usbLive")))),
                 ("measuredAtUtc", Instant), ("clockTrusted", Boolean),
                 ("system", e => Object(e, ("manufacturer", Wrapped(Text)), ("product", Wrapped(Text)),
@@ -106,7 +106,7 @@ public static class ConditionImporter
         {
             Text(e);
             var value = e.GetString()!;
-            if (!TryMonth(value, allowYear: true, out var date) || date > (now ?? DateTimeOffset.UtcNow).UtcDateTime.Date)
+            if (ValidateListingDate("purchasedAt", value, now) is not null)
             {
                 throw Error(ResaleErrorCode.Range);
             }
@@ -115,7 +115,7 @@ public static class ConditionImporter
         Optional(root, "warrantyUntil", e =>
         {
             Text(e);
-            if (!TryMonth(e.GetString()!, allowYear: false, out _))
+            if (ValidateListingDate("warrantyUntil", e.GetString()!, now) is not null)
             {
                 throw Error(ResaleErrorCode.Range);
             }
@@ -128,8 +128,7 @@ public static class ConditionImporter
             Optional(root, name, e =>
             {
                 Text(e);
-                var limit = name == "wipeMethod" ? 100 : name is "usage" or "osIncluded" ? 200 : 400;
-                if (e.GetString()!.Length > limit)
+                if (ValidateListingText(name, e.GetString()!) is not null)
                 {
                     throw Error(ResaleErrorCode.Text);
                 }
@@ -149,6 +148,31 @@ public static class ConditionImporter
     private static bool TryMonth(string value, bool allowYear, out DateTime date) =>
         DateTime.TryParseExact(value, allowYear ? ["yyyy-MM", "yyyy"] : ["yyyy-MM"],
             CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+
+    public static int ListingTextLimit(string field) => field switch
+    {
+        "wipeMethod" => 100,
+        "usage" or "osIncluded" => 200,
+        _ => 400
+    };
+
+    public static ResaleErrorCode? ValidateListingText(string field, string value) =>
+        SafeText(value, ListingTextLimit(field)) ? null : ResaleErrorCode.Text;
+
+    public static ResaleErrorCode? ValidateListingDate(string field, string value, DateTimeOffset? now = null)
+    {
+        if (!SafeText(value, 400))
+        {
+            return ResaleErrorCode.Text;
+        }
+
+        var purchase = field == "purchasedAt";
+        return TryMonth(value, purchase, out var date) &&
+            (!purchase || date <= (now ?? DateTimeOffset.UtcNow).UtcDateTime.Date)
+            ? null : ResaleErrorCode.Range;
+    }
+
+    public static string NormalizeListingText(string value) => value.ReplaceLineEndings(" ");
 
     private static JsonDocument Parse(ReadOnlyMemory<byte> bytes, int maxText)
     {
@@ -397,6 +421,29 @@ public static class ConditionImporter
         }
     }
 
+    // A version and a PCI id have one known form. Anything else would put free text into the listing.
+    private static void Version(JsonElement e)
+    {
+        Text(e);
+        var text = e.GetString()!;
+        if (text.Length is 0 or > 64 || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+'))
+        {
+            throw Error(ResaleErrorCode.Shape);
+        }
+    }
+
+    private static void PciId(JsonElement e)
+    {
+        Text(e);
+        if (!IsPciId(e.GetString()!))
+        {
+            throw Error(ResaleErrorCode.Shape);
+        }
+    }
+
+    internal static bool IsPciId(string text) =>
+        text.Length == 9 && text[4] == ':' && text.Remove(4, 1).All(char.IsAsciiHexDigit);
+
     private static void Instant(JsonElement e)
     {
         Text(e);
@@ -411,15 +458,15 @@ public static class ConditionImporter
         ("type", Wrapped(Enum("ddr3", "ddr4", "ddr5", "lpddr4", "lpddr5", "other"))),
         ("speedMtPerSec", Wrapped(Integer)), ("manufacturer", Wrapped(Text)), ("partNumber", Wrapped(Text)));
     private static void Gpu(JsonElement e) => Object(e, ("name", Wrapped(Text)), ("vendor", Wrapped(Text)),
-        ("pciId", Wrapped(Text)), ("dedicatedBytes", Wrapped(Capacity)));
-    private static void Storage(JsonElement e) => Object(e, ("index", Integer), ("model", Wrapped(Text)),
+        ("pciId", Wrapped(PciId)), ("dedicatedBytes", Wrapped(Capacity)));
+    private static void Storage(JsonElement e) => Object(e, ("index", v => Long(v, 1023)), ("model", Wrapped(Text)),
         ("firmware", Wrapped(Text)), ("bus", Wrapped(Enum("nvme", "sata", "usb", "emmc", "raid", "other"))),
         ("mediaType", Wrapped(Enum("ssd", "hdd", "emmc", "other"))), ("capacityBytes", Wrapped(Capacity)), ("health", Wrapped(Health)));
     private static void Health(JsonElement e) => Object(e, ("kind", Enum("nvme", "ata")),
         ("temperatureC", Wrapped(v => Number(v, -60, 200))), ("powerOnHours", Wrapped(Big)), ("powerCycles", Wrapped(Big)),
         ("unsafeShutdowns", Wrapped(Big)), ("dataWrittenBytes", Wrapped(Big)), ("dataReadBytes", Wrapped(Big)),
         ("percentageUsed", Wrapped(v => Number(v))), ("availableSparePercent", Wrapped(v => Number(v, 0, 100))),
-        ("availableSpareThresholdPercent", Wrapped(v => Number(v, 0, 100))), ("criticalWarning", Wrapped(v => Long(v, 255))),
+        ("availableSpareThresholdPercent", Wrapped(v => Number(v, 0, 100))), ("criticalWarning", Wrapped(v => Long(v, 1023))),
         ("mediaErrors", Wrapped(Big)), ("smartPassed", Wrapped(Boolean)), ("reallocatedSectors", Wrapped(Big)),
         ("pendingSectors", Wrapped(Big)), ("offlineUncorrectable", Wrapped(Big)), ("crcErrors", Wrapped(Big)));
     private static void Battery(JsonElement e) => Object(e, ("present", Wrapped(Boolean)), ("designMwh", Wrapped(Capacity)),
@@ -429,10 +476,10 @@ public static class ConditionImporter
     private static void Network(JsonElement e) => Object(e, ("kind", Wrapped(Enum("ethernet", "wifi", "bluetooth"))),
         ("linkSpeedBitsPerSec", Wrapped(v => Long(v, long.MaxValue))), ("wifiStandard", Wrapped(Text)));
     private static void Thermal(JsonElement e) => Object(e, ("part", Enum("cpu", "gpu", "storage", "board")),
-        ("index", Integer), ("celsius", Wrapped(v => Number(v, -60, 200))));
+        ("index", v => Long(v, 1023)), ("celsius", Wrapped(v => Number(v, -60, 200))));
     private static void Check(JsonElement e) => Object(e, ("kind", Enum("system", "cpu", "memory", "storage", "gpu")),
         ("outcome", Enum("completed", "stopped", "failed")), ("verdict", Enum("ok", "caution", "check", "unavailable")),
-        ("finishedAtUtc", Instant), ("durationSec", v => Number(v)), ("appVersion", Text));
+        ("finishedAtUtc", Instant), ("durationSec", v => Number(v)), ("appVersion", Version));
 
     private static ResaleImportException Error(ResaleErrorCode code) => new(code);
 }

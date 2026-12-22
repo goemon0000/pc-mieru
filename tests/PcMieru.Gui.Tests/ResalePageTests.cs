@@ -1,0 +1,292 @@
+using PcMieru.Core.Resale;
+
+namespace PcMieru.Gui.Tests;
+
+public class ResalePageTests
+{
+    private static string Fixture(string name) => Path.Combine(Harness.Root, "tests", "Shared", "condition", name + ".json");
+    private static ConditionDocument LocalDocument() => ConditionImporter.Import(File.ReadAllBytes(Fixture("windows-laptop")));
+
+    [Fact]
+    public void Every_new_GUI_text_has_a_translation_in_all_ten_languages()
+    {
+        using var locale = Harness.Locale();
+        foreach (var language in Strings.ProvidedLanguages.Where(l => l != Language.En))
+        {
+            foreach (var entry in ResalePageStrings.All)
+            {
+                var text = Strings.Get(entry.Key, language);
+                Assert.NotEqual(entry.En, text);
+                Assert.DoesNotContain("[" + entry.Key + "]", text);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    [InlineData(Language.De)]
+    public void Layout_fits_the_local_and_imported_results_at_two_window_sizes(Language language)
+    {
+        Ui.Run(ui =>
+        {
+            using var locale = Harness.Locale(language);
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            using var page = new ResalePage(context, _ => Task.FromResult((LocalDocument(), false)));
+            page.Size = new Size(900, 550);
+            page.OnActivated();
+            Assert.True(ui.Until(() => page.IsReady));
+            Assert.Empty(SmokeRun.ResaleLayoutProblems(page));
+            foreach (var name in new[] { "windows-laptop", "usb-desktop-warnings" })
+            {
+                var open = page.OpenResultAsync(Fixture(name));
+                Assert.True(ui.Until(() => open.IsCompleted));
+                open.GetAwaiter().GetResult();
+                Assert.True(page.IsImported);
+                foreach (var size in new[] { new Size(900, 550), new Size(550, 390) })
+                {
+                    page.Size = size;
+                    page.PerformLayout();
+                    Assert.Empty(SmokeRun.ResaleLayoutProblems(page));
+                }
+            }
+            CaptureControlIfRequested(context, ui, theme, language);
+        });
+    }
+
+    // The real-window smoke uses PrintWindow at actual emulated DPI. For a
+    // test host with no desktop, this optional render exercises the controls
+    // at scaled fonts and sizes without opening the application window.
+    private static void CaptureControlIfRequested(GuiContext context, QueueContext ui, ThemeService theme, Language language)
+    {
+        if (Environment.GetEnvironmentVariable("PCM_RESALE_CONTROL_SHOTS") is not { Length: > 0 } directory) return;
+        Directory.CreateDirectory(directory);
+        var originalTheme = theme.Mode;
+        try
+        {
+            foreach (var scale in new[] { 1f, 1.5f, 2f })
+            {
+                using var font = new Font(SystemFonts.DefaultFont.FontFamily, SystemFonts.DefaultFont.Size * scale);
+                using var page = new ResalePage(context);
+                page.Scale(new SizeF(scale, scale));
+                page.Font = font;
+                page.Size = new Size((int)(900 * scale), (int)(550 * scale));
+                page.OnActivated();
+                Assert.True(ui.Until(() => page.IsReady));
+                foreach (var source in new[] { "this-pc", "windows-laptop", "usb-desktop-warnings" })
+                {
+                    if (source != "this-pc")
+                    {
+                        var open = page.OpenResultAsync(Fixture(source));
+                        Assert.True(ui.Until(() => open.IsCompleted));
+                        open.GetAwaiter().GetResult();
+                    }
+                    Assert.NotEmpty(page.VisibleDraft);
+                    page.PerformLayout();
+                    var faults = SmokeRun.ResaleLayoutProblems(page).ToArray();
+                    Assert.True(faults.Length == 0, string.Join(Environment.NewLine, faults));
+                    foreach (var mode in new[] { ThemeMode.Light, ThemeMode.Dark })
+                    {
+                        theme.Mode = mode;
+                        theme.Apply(page);
+                        using var bitmap = new Bitmap(page.Width, page.Height);
+                        page.DrawToBitmap(bitmap, page.ClientRectangle);
+                        bitmap.Save(Path.Combine(directory, $"{language}-{mode}-{source}@{scale * 100:0}.png"));
+                    }
+                }
+            }
+        }
+        finally
+        {
+            theme.Mode = originalTheme;
+        }
+    }
+
+    [Fact]
+    public void Draft_gates_actions_and_copy_is_exactly_the_preview()
+    {
+        Ui.Run(ui =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            var held = new TaskCompletionSource<(ConditionDocument, bool)>();
+            var started = new TaskCompletionSource<CancellationToken>();
+            using var page = new ResalePage(context, ct =>
+            {
+                started.SetResult(ct);
+                return held.Task;
+            });
+            Assert.False(page.CopyButton.Enabled);
+            Assert.False(page.SaveTextButton.Enabled);
+            Assert.False(page.SaveMeasurementButton.Enabled);
+            page.OnActivated();
+            Assert.False(page.CopyButton.Enabled);
+            Assert.True(ui.Until(() => started.Task.IsCompleted));
+            var rejected = page.OpenResultAsync(Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json"));
+            Assert.True(ui.Until(() => rejected.IsCompleted));
+            rejected.GetAwaiter().GetResult();
+            Assert.False(started.Task.Result.IsCancellationRequested);
+            Assert.Equal(ResaleStrings.Error(ResaleErrorCode.Read, Language.En), page.StatusText);
+            held.SetResult((LocalDocument(), true));
+            Assert.True(ui.Until(() => page.IsReady));
+            Assert.True(page.CopyButton.Enabled);
+            Assert.True(page.SaveTextButton.Enabled);
+            Assert.True(page.SaveMeasurementButton.Enabled);
+            Assert.Equal(Strings.Get("report.resale.historyUnread"), page.HistoryText);
+            Assert.InRange(page.VisibleDraft.Length, 1, 1000);
+            string? copied = null;
+            context.ClipboardWriter = text => copied = text;
+            page.CopyButton.PerformClick();
+            Assert.Equal(page.VisibleDraft, copied);
+            var shortDraft = page.VisibleDraft;
+            var mode = Assert.IsType<ComboBox>(page.Controls.Find("resaleMode", true).Single());
+            mode.SelectedIndex = 1;
+            Assert.True(page.VisibleDraft.Length > shortDraft.Length);
+            page.Input("usage").Text = "seller@example.com";
+            Assert.True(page.CopyButton.Enabled);
+            Assert.Contains("seller@example.com", page.VisibleDraft);
+            Assert.Contains(Strings.Get("report.resale.notesPrivacy"), page.Controls.Find("resale.warning.usage", true).Single().Text);
+            page.CopyButton.PerformClick();
+            Assert.Equal(page.VisibleDraft, copied);
+            page.Input("usage").Text = "\u200d";
+            Assert.Equal("\u200d", page.Input("usage").Text);
+            Assert.False(page.CopyButton.Enabled);
+            Assert.False(page.SaveTextButton.Enabled);
+            Assert.False(page.SaveMeasurementButton.Enabled);
+            page.Input("usage").Text = new string('x', 201);
+            Assert.Equal(201, page.Input("usage").Text.Length);
+            Assert.Contains("200", page.Controls.Find("resale.warning.usage", true).Single().Text);
+            page.Input("usage").Text = "working";
+            page.Input("purchasedAt").Text = "9999";
+            Assert.False(page.CopyButton.Enabled);
+            Assert.Equal(Strings.Get("gui.resale.purchaseDate"), page.Controls.Find("resale.warning.purchasedAt", true).Single().Text);
+            page.Input("purchasedAt").Text = "2020";
+            Assert.True(page.CopyButton.Enabled);
+        });
+    }
+
+    [Fact]
+    public void Notes_are_separate_and_rejected_import_keeps_the_old_result()
+    {
+        Ui.Run(ui =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var directory = Path.Combine(Path.GetTempPath(), "pcm-resale-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var settings = new GuiSettings(Path.Combine(directory, "gui.ini"));
+                var context = new GuiContext(services, pump, theme, settings);
+                using var page = new ResalePage(context, _ => Task.FromResult((LocalDocument(), false)));
+                page.OnActivated();
+                Assert.True(ui.Until(() => page.IsReady));
+                page.Input("usage").Text = "local\r\nnotes";
+                var store = new ResaleNotesStore(settings.ResaleNotesPath);
+                Assert.Equal("local notes", store.Read().Usage);
+                var open = page.OpenResultAsync(Fixture("usb-desktop-warnings"));
+                Assert.True(ui.Until(() => open.IsCompleted));
+                open.GetAwaiter().GetResult();
+                Assert.True(page.IsImported);
+                Assert.False(page.SaveMeasurementButton.Enabled);
+                Assert.Empty(page.Input("usage").Text);
+                page.Input("usage").Text = "opened notes";
+                var before = page.VisibleDraft;
+                var badPath = Path.Combine(directory, "bad.json");
+                File.WriteAllText(badPath, """{"format":"pcm-condition/99"}""");
+                var rejected = page.OpenResultAsync(badPath);
+                Assert.True(ui.Until(() => rejected.IsCompleted));
+                rejected.GetAwaiter().GetResult();
+                Assert.Equal(before, page.VisibleDraft);
+                Assert.Equal("opened notes", page.Input("usage").Text);
+                Assert.Equal(ResaleStrings.Error(ResaleErrorCode.FutureFormat, Language.En), page.StatusText);
+                Assert.Equal("local notes", store.Read().Usage);
+                var reload = page.MeasureAsync();
+                Assert.True(ui.Until(() => reload.IsCompleted));
+                reload.GetAwaiter().GetResult();
+                Assert.Equal("local\r\nnotes", page.Input("usage").Text);
+                Assert.False(page.IsImported);
+                Assert.True(page.SaveMeasurementButton.Enabled);
+                var reopen = page.OpenResultAsync(Fixture("usb-desktop-warnings"));
+                Assert.True(ui.Until(() => reopen.IsCompleted));
+                reopen.GetAwaiter().GetResult();
+                Assert.Equal("opened notes", page.Input("usage").Text);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(@"E:\resale.txt", @"E:\PCMieru\r.json", true)]
+    [InlineData(@"F:\resale.txt", @"E:\PCMieru\r.json", false)]
+    [InlineData(@"C:\Docs\resale.txt", @"C:\Docs\r.json", false)]
+    [InlineData(@"C:\Docs\R.json", @"C:\Docs\r.json", true)]
+    [InlineData(@"\\nas\pc\resale.txt", @"E:\PCMieru\r.json", false)]
+    [InlineData(@"\\nas\pc\resale.txt", @"\\nas\pc\r.json", false)]
+    public void Only_the_opened_file_and_its_usb_stick_are_refused(string target, string opened, bool refused) =>
+        Assert.Equal(refused, ResalePage.OnOpenedMedia(target, opened, root => root is @"E:\" or @"F:\"));
+
+    [Fact]
+    public void Notes_that_could_not_be_read_are_set_aside_before_the_first_save()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "pcm-resale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.Combine(directory, "resale-listing.json");
+            File.WriteAllText(path, "written by a newer version");
+            var store = new ResaleNotesStore(path);
+            Assert.Throws<ResaleImportException>(() => store.Read());
+            store.Write(new(Usage: "new"));
+            store.Write(new(Usage: "newer"));
+            Assert.Equal("newer", store.Read().Usage);
+            var aside = Assert.Single(Directory.GetFiles(directory, "*.unread-*"));
+            Assert.Equal("written by a newer version", File.ReadAllText(aside));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void Leaving_cancels_the_worker_and_late_results_do_not_enable_actions()
+    {
+        Ui.Run(ui =>
+        {
+            using var locale = Harness.Locale();
+            using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+            using var pump = new SnapshotPump(services);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var context = new GuiContext(services, pump, theme, new GuiSettings());
+            var started = new TaskCompletionSource<CancellationToken>();
+            var held = new TaskCompletionSource<(ConditionDocument, bool)>();
+            var uiThread = Environment.CurrentManagedThreadId;
+            using var page = new ResalePage(context, token =>
+            {
+                Assert.NotEqual(uiThread, Environment.CurrentManagedThreadId);
+                started.SetResult(token);
+                return held.Task;
+            });
+            page.OnActivated();
+            Assert.True(ui.Until(() => started.Task.IsCompleted));
+            page.OnDeactivated();
+            Assert.True(started.Task.Result.IsCancellationRequested);
+            held.SetResult((LocalDocument(), false));
+            Assert.True(ui.Until(() => !page.HasPendingWork));
+            Assert.Empty(page.VisibleDraft);
+            Assert.False(page.CopyButton.Enabled);
+        });
+    }
+}

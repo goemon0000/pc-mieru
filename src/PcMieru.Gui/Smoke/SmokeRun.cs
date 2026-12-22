@@ -24,7 +24,7 @@ internal static partial class SmokeRun
     /// <summary>Exceptions that reached Application.ThreadException during the run. Any entry fails the smoke run.</summary>
     public static System.Collections.Concurrent.ConcurrentQueue<string> UnhandledErrors { get; } = new();
 
-    public static int Run(MainForm form, GuiContext context, string outputPath, string? shotsDirectory, bool onScreen, int dpiPercent, DateTime startedAt, bool netMeter = false)
+    public static int Run(MainForm form, GuiContext context, string outputPath, string? shotsDirectory, bool onScreen, int dpiPercent, DateTime startedAt, bool netMeter = false, bool resaleOnly = false)
     {
         var checks = new JsonArray();
         SmokeLanguages.Start = Strings.Current;
@@ -63,7 +63,10 @@ internal static partial class SmokeRun
             runner.Timing["shownMs"] = Ms(startedAt);
             try
             {
-                await runner.Script().ConfigureAwait(true);
+                if (resaleOnly)
+                    await runner.ResaleScript().ConfigureAwait(true);
+                else
+                    await runner.Script().ConfigureAwait(true);
                 exitCode = checks.All(c => (bool)c!["ok"]!) ? 0 : 1;
             }
             catch (Exception ex)
@@ -353,6 +356,10 @@ internal static partial class SmokeRun
                 if (page is HardwarePage parts && context.Services.Options.ForceFakes)
                 {
                     await StaticParts(parts, language, theme, label).ConfigureAwait(true);
+                }
+                if (page is ResalePage resale && context.Services.Options.ForceFakes)
+                {
+                    await ResaleResults(resale, language, theme, label).ConfigureAwait(true);
                 }
             }
         }
