@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collector import Collector, Unavailable, parse_nvme_log, nvme_health, ata_health, serialize, summary
+from collector import Collector, Unavailable, parse_nvme_log, nvme_health, ata_health, serialize, summary, HEALTH_FIELDS, HEALTH_LABELS, readable_bytes
 from main import mounted_medium, save
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests/Shared/condition"
@@ -496,6 +496,29 @@ class Saving(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), serialize(self.document))
         self.assertTrue(self.readonly)
 
+
+class ScreenTest(unittest.TestCase):
+    def fixture(self, name):
+        root = Path(__file__).resolve().parents[2] / "tests/Shared/condition"
+        return json.loads((root / (name + ".json")).read_text(encoding="utf-8"))
+
+    def test_every_health_field_has_a_label(self):
+        self.assertEqual(set(HEALTH_FIELDS), set(HEALTH_LABELS))
+
+    def test_only_readings_the_drive_kind_has_are_listed_as_missing(self):
+        text = summary(self.fixture("usb-desktop-warnings"))
+        self.assertIn("not measured: written, read", text)
+        self.assertIn("reallocated sectors 8", text)
+        self.assertIn("wear estimate 104%", text)
+        self.assertNotIn("unsupported), ", text)
+        self.assertEqual(text.count("Device reported warning values"), 2)
+        self.assertIn("Battery: none", text)
+        self.assertLess(max(map(len, text.splitlines())), 160)
+
+    def test_sizes(self):
+        self.assertEqual([readable_bytes("0"), readable_bytes(512110190592), readable_bytes(17179869184, True),
+                          readable_bytes("340282366920938463463")],
+                         ["0 B", "512.1 GB", "16 GB", "340282366920938463463 B"])
 
 if __name__ == "__main__":
     unittest.main()

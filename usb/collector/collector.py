@@ -664,18 +664,40 @@ def serialize(document):
     return payload
 
 
+# Label, unit and the kind of drive that has the reading (None: every kind).
+HEALTH_LABELS = {
+    "powerOnHours": ("power-on hours", "", None), "powerCycles": ("power cycles", "", None),
+    "temperatureC": ("temperature", " C", None),
+    "dataWrittenBytes": ("written", "bytes", None), "dataReadBytes": ("read", "bytes", None),
+    "criticalWarning": ("warning code", "", "nvme"), "percentageUsed": ("wear estimate", "%", "nvme"),
+    "availableSparePercent": ("spare", "%", "nvme"), "availableSpareThresholdPercent": ("spare threshold", "%", "nvme"),
+    "mediaErrors": ("media errors", "", "nvme"), "unsafeShutdowns": ("unsafe shutdowns", "", "nvme"),
+    "smartPassed": ("SMART self-assessment", "", "ata"), "reallocatedSectors": ("reallocated sectors", "", "ata"),
+    "pendingSectors": ("pending sectors", "", "ata"), "offlineUncorrectable": ("uncorrectable sectors", "", "ata"),
+    "crcErrors": ("CRC errors", "", "ata"),
+}
+
+
+def readable_bytes(value, binary=False):
+    number, base = int(value), 1024 if binary else 1000
+    for power, unit in ((4, "TB"), (3, "GB"), (2, "MB")):
+        if number >= base ** power:
+            return f"{number / base ** power:.4g} {unit}" if number < base ** 5 else f"{number} B"
+    return f"{number} B"
+
+
 def summary(document):
     """Show measurement status and device-reported warnings; no raw input text."""
-    def show(wrapped):
-        return str(wrapped["value"]) if wrapped["status"] == "ok" else "Unavailable (" + wrapped["status"] + ")"
+    def show(wrapped, text=str):
+        return text(wrapped["value"]) if wrapped["status"] == "ok" else "not measured (" + wrapped["status"] + ")"
     lines = ["PCMieru USB measurement",
              "Clock (PC clock, time zone unknown): " + document["measuredAtUtc"].removesuffix("Z").replace("T", " "),
              "System: " + show(document["system"]["product"]),
              "CPU: " + show(document["cpu"]["name"]),
-             "Secure Boot: " + show(document["system"]["secureBoot"]),
+             "Secure Boot: " + show(document["system"]["secureBoot"], lambda on: "on" if on else "off"),
              "CPU cores: " + show(document["cpu"]["cores"]),
              "CPU threads: " + show(document["cpu"]["threads"]),
-             "Memory bytes: " + show(document["memory"]["totalBytes"])]
+             "Memory: " + show(document["memory"]["totalBytes"], lambda n: readable_bytes(n, True))]
     storage = document["storage"]
     if storage["status"] != "ok":
         lines.append("Storage: " + show(storage))
@@ -686,14 +708,24 @@ def summary(document):
         if hidden:
             lines.append(f"{hidden} drive(s) hidden by the firmware RAID mode")
         for drive in storage["value"]:
-            lines.append(f"Drive {drive['index'] + 1}: {show(drive['model'])}, {show(drive['capacityBytes'])} bytes")
+            lines.append(f"Drive {drive['index'] + 1}: {show(drive['model'])}, {show(drive['capacityBytes'], readable_bytes)}")
             health = drive["health"]
             if health["status"] != "ok":
                 lines.append("  SMART: " + show(health))
                 continue
             h = health["value"]
-            for key in HEALTH_FIELDS:
-                lines.append(f"  {key}: {show(h[key])}")
+            readings, missing = [], []
+            for key, (label, unit, kind) in HEALTH_LABELS.items():
+                if h[key]["status"] == "ok":
+                    value = h[key]["value"]
+                    readings.append(label + " " + ("passed" if value is True else "failed" if value is False
+                                                   else readable_bytes(value) if unit == "bytes" else f"{value}{unit}"))
+                elif kind in (None, h["kind"]):
+                    # A reading this kind of drive does not have is not listed as missing.
+                    missing.append(label)
+            lines.extend("  " + ", ".join(readings[i:i + 5]) for i in range(0, len(readings), 5))
+            if missing:
+                lines.append("  not measured: " + ", ".join(missing))
             def reported(key, condition):
                 return h[key]["status"] == "ok" and condition(h[key]["value"])
             warning = (reported("criticalWarning", lambda n: n != 0)
@@ -708,8 +740,14 @@ def summary(document):
                 lines.append("  Device reported warning values")
     battery = document["battery"]
     if battery["status"] == "ok":
-        for key in ("present", "designMwh", "fullMwh", "cycleCount"):
-            lines.append(f"Battery {key}: {show(battery['value'][key])}")
+        b = battery["value"]
+        if b["present"]["status"] == "ok" and not b["present"]["value"]:
+            lines.append("Battery: none")
+        else:
+            def capacity(mwh):
+                return f"{mwh / 1000:.4g} Wh"
+            lines.append("Battery: design " + show(b["designMwh"], capacity) + ", full charge " + show(b["fullMwh"], capacity)
+                         + ", charge cycles " + show(b["cycleCount"]))
     else:
         lines.append("Battery: " + show(battery))
     lines.append("Reported measurements do not guarantee future operation.")
