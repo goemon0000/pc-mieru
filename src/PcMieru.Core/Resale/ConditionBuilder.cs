@@ -229,7 +229,9 @@ public sealed class ConditionBuilder
 
     private ConditionValue<ConditionBattery> Battery(Value<BatteryHardware> input)
     {
-        if (input.Status == ValueStatus.Unsupported && input.Detail is "no battery in this PC" or "no battery (desktop)")
+        // "No battery" is written only when the PC said so. A UPS that Windows lists as a battery is not one either, and its figures are left out.
+        if (input.Status == ValueStatus.Unsupported && input.Detail is "no battery in this PC" or "no battery (desktop)"
+            || input.TryGet(out var seen) && seen.Details?.SystemBattery is { IsOk: true, Data: false })
         {
             var source = Source(input.Source);
             return new(ValueStatus.Ok, new(new(ValueStatus.Ok, false, source), Missing<long>(ValueStatus.Unsupported, source),
@@ -237,7 +239,8 @@ public sealed class ConditionBuilder
                 Missing<string>(ValueStatus.Unsupported, source)), source);
         }
 
-        return Map(input, b => new ConditionBattery(new(ValueStatus.Ok, true, Source(input.Source)),
+        return Map(input, b => new ConditionBattery(b.Details?.SystemBattery is { IsOk: true, Data: true }
+                ? new(ValueStatus.Ok, true, Source(input.Source)) : Missing<bool>(ValueStatus.Unsupported, input.Source),
             Copy(b.DesignCapacityMilliwattHours), Copy(b.FullChargeCapacityMilliwattHours), Copy(b.CycleCount),
             Text(b.Details?.Chemistry ?? default)));
     }

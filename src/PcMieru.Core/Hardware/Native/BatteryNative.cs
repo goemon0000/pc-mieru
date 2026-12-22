@@ -16,16 +16,24 @@ internal sealed record RawBattery(
     uint? PowerState,
     uint? Voltage);
 
+/// <summary>The batteries that answered. Complete is false when the device list or any battery device could not be read, so an empty list is then not "no battery".</summary>
+internal sealed record BatteryScan(IReadOnlyList<RawBattery> Batteries, bool Complete)
+{
+    public static readonly BatteryScan Unread = new([], false);
+}
+
 /// <summary>Read-only battery queries: GetSystemPowerStatus and the battery class IOCTLs. Nothing is written to the battery.</summary>
 internal static class BatteryNative
 {
     public const uint CapSystemBattery = 0x80000000;
     public const uint CapRelative = 0x40000000;
+    public const uint CapShortTerm = 0x20000000;
     public const uint Unknown = 0xFFFFFFFF;
 
     private const uint IoctlQueryTag = 0x294040;
     private const uint IoctlQueryInformation = 0x294044;
     private const uint IoctlQueryStatus = 0x29404C;
+    private const int ErrorFileNotFound = 2;
     private static readonly Guid BatteryInterface = new("72631E54-78A4-11d0-BCF7-00AA00B7B32A");
 
     public static RawPowerStatus? ReadPowerStatus(out int error)
@@ -40,27 +48,34 @@ internal static class BatteryNative
         return new RawPowerStatus(s.AcLineStatus, s.BatteryFlag, s.BatteryLifePercent, s.BatteryLifeTime);
     }
 
-    /// <summary>Every battery-class device that currently has a battery in it. Empty on a desktop without a UPS. Null when the device list cannot be opened.</summary>
-    public static List<RawBattery>? ReadBatteries()
+    /// <summary>Every battery-class device that currently has a battery in it. Empty and complete on a desktop without a UPS.</summary>
+    public static BatteryScan ReadBatteries()
     {
         using var set = DeviceInfoSet.ForInterface(BatteryInterface);
         if (set is null)
         {
-            return null;
+            return BatteryScan.Unread;
         }
 
         var list = new List<RawBattery>();
+        var complete = true;
         foreach (var (path, _) in set.Interfaces(BatteryInterface))
         {
             using var handle = Kernel32.OpenDeviceRead(path);
             if (handle.IsInvalid)
             {
+                complete = false;
                 continue;
             }
 
-            // Wait timeout 0: answer now. A tag of 0 means the slot is empty.
-            var tagBytes = Ioctl.Call(handle, IoctlQueryTag, new byte[4], 4, out _);
-            var tag = tagBytes is { Length: >= 4 } ? BinaryPrimitives.ReadUInt32LittleEndian(tagBytes) : 0u;
+            // Wait timeout 0: answer now.
+            var tagBytes = Ioctl.Call(handle, IoctlQueryTag, new byte[4], 4, out var tagError);
+            if (ReadTag(tagBytes, tagError) is not { } tag)
+            {
+                complete = false;
+                continue;
+            }
+
             if (tag == 0)
             {
                 continue;
@@ -73,10 +88,19 @@ internal static class BatteryNative
                 var (state, voltage) = ParseStatus(status);
                 list.Add(battery with { PowerState = state, Voltage = voltage });
             }
+            else
+            {
+                complete = false;
+            }
         }
 
-        return list;
+        return new BatteryScan(list, complete);
     }
+
+    /// <summary>The battery tag, 0 for an empty slot (the driver answers tag 0 or "file not found"), null when the question itself failed.</summary>
+    public static uint? ReadTag(byte[]? answer, int error) =>
+        answer is { Length: >= 4 } ? BinaryPrimitives.ReadUInt32LittleEndian(answer)
+        : answer is null && error == ErrorFileNotFound ? 0u : null;
 
     /// <summary>BATTERY_QUERY_INFORMATION: tag, information level, at-rate.</summary>
     public static byte[] QueryInformation(uint tag, uint level)
