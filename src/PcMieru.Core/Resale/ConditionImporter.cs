@@ -81,7 +81,7 @@ public static class ConditionImporter
                 result = result with { ClockTrusted = false };
             }
 
-            return result;
+            return ConditionPrivacy.AnyPc.Clean(result);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         {
@@ -166,9 +166,10 @@ public static class ConditionImporter
             return ResaleErrorCode.Text;
         }
 
+        // The seller writes the month of the calendar on the wall: just after midnight in Japan, UTC is still in the month before.
         var purchase = field == "purchasedAt";
         return TryMonth(value, purchase, out var date) &&
-            (!purchase || date <= (now ?? DateTimeOffset.UtcNow).UtcDateTime.Date)
+            (!purchase || date <= (now ?? DateTimeOffset.Now).DateTime.Date)
             ? null : ResaleErrorCode.Range;
     }
 
@@ -426,7 +427,8 @@ public static class ConditionImporter
     {
         Text(e);
         var text = e.GetString()!;
-        if (text.Length is 0 or > 64 || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+'))
+        if (text.Length is 0 or > 64 || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+') ||
+            ConditionPrivacy.AnyPc.Identifies(text, version: true))
         {
             throw Error(ResaleErrorCode.Shape);
         }
@@ -466,7 +468,7 @@ public static class ConditionImporter
         ("temperatureC", Wrapped(v => Number(v, -60, 200))), ("powerOnHours", Wrapped(Big)), ("powerCycles", Wrapped(Big)),
         ("unsafeShutdowns", Wrapped(Big)), ("dataWrittenBytes", Wrapped(Big)), ("dataReadBytes", Wrapped(Big)),
         ("percentageUsed", Wrapped(v => Number(v))), ("availableSparePercent", Wrapped(v => Number(v, 0, 100))),
-        ("availableSpareThresholdPercent", Wrapped(v => Number(v, 0, 100))), ("criticalWarning", Wrapped(v => Long(v, 1023))),
+        ("availableSpareThresholdPercent", Wrapped(v => Number(v, 0, 100))), ("criticalWarning", Wrapped(v => Long(v, 255))),
         ("mediaErrors", Wrapped(Big)), ("smartPassed", Wrapped(Boolean)), ("reallocatedSectors", Wrapped(Big)),
         ("pendingSectors", Wrapped(Big)), ("offlineUncorrectable", Wrapped(Big)), ("crcErrors", Wrapped(Big)));
     private static void Battery(JsonElement e) => Object(e, ("present", Wrapped(Boolean)), ("designMwh", Wrapped(Capacity)),

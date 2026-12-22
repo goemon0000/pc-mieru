@@ -49,7 +49,11 @@ internal static partial class SmokeRun
             {
                 await page.OpenResultAsync(Path.Combine(root.FullName, "tests", "Shared", "condition", fixture + ".json"));
                 var name = label + "/" + fixture;
-                Check("resale: imported result (" + name + ")", page.IsImported && page.VisibleDraft.Length > 0 &&
+                // A refused file leaves the earlier result on the page: only text of this very file shows that it was opened.
+                string[] expected = fixture == "windows-laptop" ? ["Example Core 7 1000U"]
+                    : ["Example Ryzen 5 9999", Strings.Get("report.resale.caution")];
+                Check("resale: imported result (" + name + ")", page.IsImported && page.StatusText.Length == 0 &&
+                    expected.All(text => page.VisibleDraft.Contains(text, StringComparison.Ordinal)) &&
                     page.CopyButton.Enabled && page.SaveTextButton.Enabled && !page.SaveMeasurementButton.Enabled &&
                     page.VisibleDraft.Length <= 1000, page.StatusText);
                 CheckResaleLayout(page, name);

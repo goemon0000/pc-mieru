@@ -87,6 +87,13 @@ public class ResaleCommandTests
         Assert.Equal("0.8.1", check.AppVersion);
         Assert.Equal(600, check.DurationSec);
         Assert.Equal(filesBefore.Order(), Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Order());
+        // The text says that a record could not be read: the seller sees it before publishing.
+        var text = await CliRun.RunAsync(["resale"], checks: new CliChecks(temp.Path));
+        Assert.Equal(0, text.ExitCode);
+        Assert.Contains(Strings.Get("report.resale.historyUnread", Language.En), text.Out);
+        File.Delete(broken);
+        var readable = await CliRun.RunAsync(["resale"], checks: new CliChecks(temp.Path));
+        Assert.DoesNotContain(Strings.Get("report.resale.historyUnread", Language.En), readable.Out);
     }
 
     [Fact]

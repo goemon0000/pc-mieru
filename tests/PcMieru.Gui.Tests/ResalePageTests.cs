@@ -227,15 +227,178 @@ public class ResalePageTests
         });
     }
 
+    /// <summary>A page over the sample PC, with its settings in a folder of its own.</summary>
+    private static void WithPage(Action<QueueContext, ResalePage, GuiContext, string> test) => Ui.Run(ui =>
+    {
+        using var locale = Harness.Locale();
+        using var services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true });
+        using var pump = new SnapshotPump(services);
+        using var theme = new ThemeService(ThemeMode.Light);
+        var directory = Path.Combine(Path.GetTempPath(), "pcm-resale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var context = new GuiContext(services, pump, theme, new GuiSettings(Path.Combine(directory, "gui.ini")));
+            using var page = new ResalePage(context, _ => Task.FromResult((LocalDocument(), false)));
+            page.OnActivated();
+            Assert.True(ui.Until(() => page.IsReady));
+            test(ui, page, context, directory);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    });
+
+    private static void Finish(QueueContext ui, Task task)
+    {
+        Assert.True(ui.Until(() => task.IsCompleted));
+        task.GetAwaiter().GetResult();
+    }
+
+    [Fact]
+    public void Two_windows_keep_the_fields_each_of_them_changed()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "pcm-resale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.Combine(directory, "notes.json");
+            new ResaleNotesStore(path).Write(new(Usage: "old", Defects: "old"));
+            var first = new ResaleNotesStore(path);
+            var second = new ResaleNotesStore(path);
+            var a = first.Read();
+            var b = second.Read();
+            first.Save(a with { Usage = "from the first" });
+            var shown = second.Save(b with { Defects = "from the second" });
+            Assert.Equal(new ListingDocument(Usage: "from the first", Defects: "from the second"), new ResaleNotesStore(path).Read());
+            Assert.Equal("from the first", shown.Usage); // the second window shows what the first one wrote
+            // The same field: the last save stands, and an unchanged window does not undo it.
+            shown = second.Save(shown with { Usage = "changed again" });
+            Assert.Equal("changed again", first.Save(a with { Usage = "from the first" }).Usage);
+            Assert.Equal("changed again", new ResaleNotesStore(path).Read().Usage);
+            Assert.False(first.SetAside || second.SetAside);
+            Assert.Equal([path], Directory.GetFiles(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void Notes_that_cannot_be_read_are_set_aside_and_never_overwritten()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "pcm-resale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.Combine(directory, "notes.json");
+            File.WriteAllText(path, "{ my old text");
+            var store = new ResaleNotesStore(path);
+            Assert.Throws<ResaleImportException>(() => store.Read());
+            store.Save(new(Usage: "new"));
+            Assert.True(store.SetAside);
+            Assert.Equal("new", new ResaleNotesStore(path).Read().Usage);
+            Assert.Equal("{ my old text", File.ReadAllText(Assert.Single(Directory.GetFiles(directory, "*.unread-*"))));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void An_invalid_field_does_not_stop_the_others_from_being_saved() => WithPage((_, page, context, _) =>
+    {
+        page.Input("purchasedAt").Text = "last spring";
+        page.Input("usage").Text = "kept";
+        Assert.False(page.CopyButton.Enabled);
+        var saved = new ResaleNotesStore(context.Settings.ResaleNotesPath).Read();
+        Assert.Equal("kept", saved.Usage);
+        Assert.Null(saved.PurchasedAt);
+        Assert.Equal("last spring", page.Input("purchasedAt").Text);
+    });
+
+    [Fact]
+    public void A_save_that_failed_is_tried_again() => WithPage((_, page, context, _) =>
+    {
+        var path = context.Settings.ResaleNotesPath!;
+        using (new FileStream(path + ".lock", FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
+        {
+            page.Input("usage").Text = "typed while locked";
+        }
+
+        Assert.False(File.Exists(path));
+        Assert.Equal("typed while locked", page.Input("usage").Text);
+        page.SaveState();
+        Assert.Equal("typed while locked", new ResaleNotesStore(path).Read().Usage);
+    });
+
+    [Fact]
+    public void Notes_of_an_opened_result_follow_its_content_not_its_name() => WithPage((ui, page, _, directory) =>
+    {
+        var copy = Path.Combine(directory, "result.json");
+        File.Copy(Fixture("usb-desktop-warnings"), copy);
+        Finish(ui, page.OpenResultAsync(Fixture("usb-desktop-warnings")));
+        page.Input("usage").Text = "about the desktop";
+        Finish(ui, page.OpenResultAsync(copy));
+        Assert.Equal("about the desktop", page.Input("usage").Text);
+        File.Copy(Fixture("windows-laptop"), copy, overwrite: true);
+        Finish(ui, page.OpenResultAsync(copy));
+        Assert.Empty(page.Input("usage").Text);
+    });
+
+    [Fact]
+    public void Clearing_notes_clears_only_the_result_the_question_was_about() => WithPage((ui, page, context, _) =>
+    {
+        page.Input("usage").Text = "local";
+        Finish(ui, page.OpenResultAsync(Fixture("usb-desktop-warnings")));
+        page.Input("usage").Text = "opened";
+        Finish(ui, page.MeasureAsync());
+        page.ConfirmClear = () =>
+        {
+            Finish(ui, page.OpenResultAsync(Fixture("usb-desktop-warnings")));
+            return true;
+        };
+        page.ClearNotes();
+        Assert.Equal("opened", page.Input("usage").Text);
+        Assert.Equal("local", new ResaleNotesStore(context.Settings.ResaleNotesPath).Read().Usage);
+        page.ConfirmClear = () => false;
+        page.ClearNotes();
+        Assert.Equal("opened", page.Input("usage").Text);
+        page.ConfirmClear = () => true;
+        page.ClearNotes();
+        Assert.Empty(page.Input("usage").Text);
+        Assert.Equal("local", new ResaleNotesStore(context.Settings.ResaleNotesPath).Read().Usage);
+    });
+
+    [Fact]
+    public void Measuring_again_drops_the_values_kept_from_earlier_pages() => WithPage((ui, page, context, _) =>
+    {
+        var invalidated = 0;
+        context.HardwareInvalidated += () => invalidated++;
+        Finish(ui, page.MeasureAsync());
+        Assert.Equal(1, invalidated);
+    });
+
     [Theory]
     [InlineData(@"E:\resale.txt", @"E:\PCMieru\r.json", true)]
     [InlineData(@"F:\resale.txt", @"E:\PCMieru\r.json", false)]
+    [InlineData(@"G:\resale.txt", @"E:\PCMieru\r.json", true)]
     [InlineData(@"C:\Docs\resale.txt", @"C:\Docs\r.json", false)]
     [InlineData(@"C:\Docs\R.json", @"C:\Docs\r.json", true)]
     [InlineData(@"\\nas\pc\resale.txt", @"E:\PCMieru\r.json", false)]
     [InlineData(@"\\nas\pc\resale.txt", @"\\nas\pc\r.json", false)]
     public void Only_the_opened_file_and_its_usb_stick_are_refused(string target, string opened, bool refused) =>
-        Assert.Equal(refused, ResalePage.OnOpenedMedia(target, opened, root => root is @"E:\" or @"F:\"));
+        Assert.Equal(refused, ResalePage.OnOpenedMedia(target, opened, path => path[0] switch
+        {
+            'C' => new("c", [0], External: false),
+            'E' => new("e", [1], External: true),
+            'F' => new("f", [2], External: true),
+            'G' => new("g", [1], External: true), // the second partition of the stick E:
+            _ => null,
+        }));
 
     [Fact]
     public void Notes_that_could_not_be_read_are_set_aside_before_the_first_save()

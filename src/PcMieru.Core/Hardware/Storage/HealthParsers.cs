@@ -48,6 +48,12 @@ public static class StorageHealthParsers
             return Value.Failed<StorageHealth>(NvmeSource, $"health log must be {NvmeHealthLogLength} bytes, got {page.Length}");
         }
 
+        // A bridge or driver that answers success without data leaves the buffer as it was: "0 % used, 0 hours" would be a made-up result.
+        if (page[..NvmeHealthLogLength].IndexOfAnyExcept((byte)0) < 0)
+        {
+            return Value.Failed<StorageHealth>(NvmeSource, "the drive answered with all zeros");
+        }
+
         var kelvin = BinaryPrimitives.ReadUInt16LittleEndian(page.Slice(1, 2));
         var sensors = new List<double>();
         for (var i = 0; i < 8; i++)

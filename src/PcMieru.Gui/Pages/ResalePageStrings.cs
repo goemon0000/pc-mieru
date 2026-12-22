@@ -9,7 +9,6 @@ internal static class ResalePageStrings
         new("gui.resale.open", "USB の結果を開く…", "Open USB result…"),
         new("gui.resale.other", "別の PC で測った結果", "Result measured on another PC"),
         new("gui.resale.unknown", "機種不明", "Unknown machine"),
-        new("gui.resale.memoryOnly", "この結果の記入はメモリ内だけに保持します。", "Notes for this result are kept in memory only."),
         new("gui.resale.purchase", "購入", "Purchase"),
         new("gui.resale.condition", "状態", "Condition"),
         new("gui.resale.included", "付属品など", "What's included"),

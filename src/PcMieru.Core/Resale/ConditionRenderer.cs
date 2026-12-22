@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace PcMieru.Core.Resale;
@@ -29,9 +30,10 @@ public sealed partial class ConditionRenderer
         ResaleStrings.Register();
     }
 
+    /// <param name="historyUnread">Some check records of this PC exist that could not be read: the text must not say that there are none.</param>
     public static ResaleText Render(ConditionDocument document, ListingDocument? notes, Language language,
-        bool shortText = false, TimeZoneInfo? timeZone = null) =>
-        new ConditionRenderer(language, timeZone ?? TimeZoneInfo.Local).RenderDocument(document, notes, shortText);
+        bool shortText = false, TimeZoneInfo? timeZone = null, bool historyUnread = false) =>
+        new ConditionRenderer(language, timeZone ?? TimeZoneInfo.Local).RenderDocument(document, notes, shortText, historyUnread);
 
     private string Label(string key) => Strings.Get("report.resale." + key, _language);
     private string F(string key, params (string Name, string Value)[] values) =>
@@ -127,7 +129,7 @@ public sealed partial class ConditionRenderer
         }
     }
 
-    private ResaleText RenderDocument(ConditionDocument d, ListingDocument? listing, bool shortText)
+    private ResaleText RenderDocument(ConditionDocument d, ListingDocument? listing, bool shortText, bool historyUnread)
     {
         var main = Group("configuration");
         Section("cpu");
@@ -173,10 +175,9 @@ public sealed partial class ConditionRenderer
             var parts = new List<string>();
             AddReading(parts, applies, "design", b.DesignMwh, x => Num(x / 1000d) + " Wh");
             AddReading(parts, applies, "full", b.FullMwh, x => Num(x / 1000d) + " Wh");
-            if (b.DesignMwh.IsOk && b.FullMwh.IsOk && b.DesignMwh.Data > 0)
-            {
-                parts.Add(Label("chargeRatio") + ": " + Num((double)b.FullMwh.Data / b.DesignMwh.Data * 100) + "%");
-            }
+            var ratio = b.DesignMwh.IsOk && b.FullMwh.IsOk && b.DesignMwh.Data > 0
+                ? new ConditionValue<double>(ValueStatus.Ok, (double)b.FullMwh.Data / b.DesignMwh.Data * 100, "none") : default;
+            AddReading(parts, applies, "chargeRatio", ratio, x => Num(x) + "%");
 
             AddReading(parts, applies, "cycles", b.CycleCount, N);
             AddReading(parts, applies, "chemistry", b.Chemistry, x => x);
@@ -189,7 +190,13 @@ public sealed partial class ConditionRenderer
         var seller = Group("seller");
         RenderListing(listing ?? new(), seller);
         var checks = Group("checks");
-        if (d.Checks.Length == 0)
+        if (historyUnread)
+        {
+            Section("checks");
+            Missing(Label("checks"));
+            checks.Add(Label("historyUnread"));
+        }
+        else if (d.Checks.Length == 0)
         {
             checks.Add(Label("noHistory"));
         }
@@ -257,25 +264,29 @@ public sealed partial class ConditionRenderer
             (d.ClockTrusted ? "" : " (" + Label("clockUntrusted") + ")"));
         footer.Add(Label("disclaimer"));
 
+        // The first line, outside the lines the short text may drop: a sample must never pass for a measurement.
+        string[] head = IsSample(d) ? [Label("sample")] : [];
+        string Join(List<string> body) => string.Join('\n', head.Concat(body).Concat(footer));
+
         // Keep the body in priority order and remove complete lines from the end.
         var lines = _groups.Where(g => g.Count > 1).SelectMany(g => g).ToList();
         var truncated = false;
         if (shortText)
         {
             // Even the mandatory summary must fit for a maximum-sized input.
-            if (string.Join('\n', footer).Length > 1000)
+            if (Join([]).Length > 1000)
             {
                 footer[missingLine] = N(_missing.Count);
                 truncated = true;
             }
 
-            if (string.Join('\n', footer).Length > 1000 && _warnings.Count > 0)
+            if (Join([]).Length > 1000 && _warnings.Count > 0)
             {
                 footer[0] = Label("caution") + ": " + N(_warnings.Count);
                 truncated = true;
             }
 
-            while (string.Join('\n', lines.Concat(footer)).Length > 1000 && lines.Count > 0)
+            while (Join(lines).Length > 1000 && lines.Count > 0)
             {
                 lines.RemoveAt(lines.Count - 1);
                 if (lines.Count > 0 && lines[^1].StartsWith('【'))
@@ -287,11 +298,25 @@ public sealed partial class ConditionRenderer
             }
         }
 
-        return new(string.Join('\n', lines.Concat(footer)), truncated, _unfilled, listing is not null && IdentifyingNotes(listing))
+        return new(Join(lines), truncated, _unfilled, listing is not null && IdentifyingNotes(listing))
         {
             NotMeasured = MissingLines().ToArray()
         };
     }
+
+    /// <summary>True when any value comes from the built-in sample hardware (source "fake" or "fake-…").</summary>
+    private static bool IsSample(ConditionDocument document) =>
+        HasSampleSource(JsonSerializer.SerializeToElement(document, ConditionJsonContext.Default.ConditionDocument));
+
+    private static bool HasSampleSource(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().Any(p =>
+            p.NameEquals("source") && p.Value.ValueKind == JsonValueKind.String
+                ? p.Value.GetString()!.StartsWith("fake", StringComparison.Ordinal)
+                : HasSampleSource(p.Value)),
+        JsonValueKind.Array => element.EnumerateArray().Any(HasSampleSource),
+        _ => false,
+    };
 
     private void RenderHealth(ConditionStorage drive, int number, List<string> lines)
     {
@@ -307,7 +332,8 @@ public sealed partial class ConditionRenderer
 
         var nvme = h.Kind == "nvme";
         var general = new List<string> { label + " (" + EnumLabel(h.Kind) + ")" };
-        AddReading(general, true, "hours", h.PowerOnHours, x => x.ToString());
+        // ATA attribute 9 has no fixed unit (docs: hours on most, minutes or half minutes on some), so the reading is shown as what the drive says.
+        AddReading(general, true, nvme ? "hours" : "hoursReported", h.PowerOnHours, x => x.ToString());
         AddReading(general, true, "powerCycles", h.PowerCycles, x => x.ToString());
         AddReading(general, true, "written", h.DataWrittenBytes, CounterBytes);
         AddReading(general, true, "read", h.DataReadBytes, CounterBytes);

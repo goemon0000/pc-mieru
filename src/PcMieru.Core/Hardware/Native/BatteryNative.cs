@@ -94,7 +94,7 @@ internal static class BatteryNative
             }
         }
 
-        return new BatteryScan(list, complete);
+        return new BatteryScan(list, complete && set.Complete);
     }
 
     /// <summary>The battery tag, 0 for an empty slot (the driver answers tag 0 or "file not found"), null when the question itself failed.</summary>

@@ -127,6 +127,31 @@ public class SerialLookalikeTests
     }
 
     [Theory]
+    [InlineData("PF/2A#41XK9", "PF/2A#41XK9")]
+    [InlineData("PF/2A#41XK9", "pf2a41xk9")]
+    [InlineData("AB1 - 12CD", "AB1 - 12CD")]
+    [InlineData("AB1 - 12CD", "AB1-12CD")]
+    public void A_serial_with_unusual_separators_is_found_as_the_maker_wrote_it(string serial, string echo)
+    {
+        var matcher = SerialMatcher.FromSerials([serial]);
+        Assert.Equal("Board <redacted> b", matcher.ScrubField("hardware.board.biosVersion", "Board " + echo + " b", Placeholder));
+        Assert.Equal("PF/2A model", matcher.ScrubField("hardware.board.biosVersion", "PF/2A model", Placeholder));
+    }
+
+    [Fact]
+    public void Two_serials_with_the_same_letters_are_both_found_in_their_own_form()
+    {
+        foreach (var serials in new[] { new[] { "PF2A41XK9", "PF/ 2A#41XK9" }, ["PF/ 2A#41XK9", "PF2A41XK9"] })
+        {
+            var matcher = SerialMatcher.FromSerials(serials);
+            foreach (var serial in serials)
+            {
+                Assert.Equal("x <redacted> y", matcher.ScrubField("hardware.board.biosVersion", "x " + serial + " y", Placeholder));
+            }
+        }
+    }
+
+    [Theory]
     [InlineData("ABCD-1234-EFGH", "abcd1234efgh")]
     [InlineData("ABCD1234EFGH", "ABCD-1234-EFGH")]
     [InlineData("AB CD 1234", "ab_cd_1234")]

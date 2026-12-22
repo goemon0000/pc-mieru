@@ -9,12 +9,11 @@ namespace PcMieru.Gui;
 
 internal sealed class ResalePage : PageBase
 {
-    private readonly ResaleNotesStore _store;
+    private readonly string? _openedNotesFolder;
     private readonly Func<CancellationToken, Task<(ConditionDocument Document, bool HistoryUnread)>> _measure;
     private readonly List<(Control Control, string Key)> _labels = [];
     private readonly Dictionary<string, Field> _fields = [];
     private readonly Label _heading = new SectionLabel();
-    private readonly Label _memoryOnly = new();
     private readonly Label _status = new();
     private readonly Label _notesStatus = new();
     private readonly Label _history = new();
@@ -29,18 +28,16 @@ internal sealed class ResalePage : PageBase
     private readonly Button _saveText;
     private readonly Button _saveMeasurement;
     private readonly ScrollColumn _left;
-    private ListingDocument _localNotes = new();
-    private readonly Dictionary<string, ListingDocument> _openedNotes = new(StringComparer.OrdinalIgnoreCase);
-    private string? _openedId;
+    private readonly NoteSheet _localNotes;
+    private readonly Dictionary<string, NoteSheet> _openedNotes = new(StringComparer.Ordinal);
+    private NoteSheet _notes;
     private ConditionDocument? _document;
     private string? _openedPath;
     private CancellationTokenSource? _operation;
     private CancellationTokenSource? _importOperation;
     private ResaleErrorCode? _importError;
     private string? _statusKey;
-    private string? _notesStatusKey;
     private bool _historyUnread;
-    private bool _notesLoaded;
     private bool _active;
     private bool _updating;
     private bool _valid;
@@ -52,7 +49,11 @@ internal sealed class ResalePage : PageBase
         : base(context, "resale", "gui.nav.resale")
     {
         ResaleStrings.Register();
-        _store = new(context.Settings.ResaleNotesPath);
+        var notesPath = context.Settings.ResaleNotesPath;
+        _openedNotesFolder = notesPath is null ? null : Path.Combine(Path.GetDirectoryName(notesPath)!, "resale-notes");
+        _notes = _localNotes = new(notesPath);
+        ConfirmClear = () => Dialogs.Confirm(FindForm(), Context.Theme, Strings.Get("gui.resale.clear"),
+            Strings.Get("gui.resale.clearAsk"), [], Strings.Get("gui.resale.clear"));
         _measure = measure ?? ReadMeasurementAsync;
         var columns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
@@ -67,7 +68,6 @@ internal sealed class ResalePage : PageBase
         left.Add(_heading);
         left.Add(Button("gui.resale.thisPc", () => Run(MeasureAsync)));
         left.Add(Button("gui.resale.open", ChooseResult));
-        left.Add(_memoryOnly);
         left.Add(_status);
         left.Add(_notesStatus);
         left.Add(_history);
@@ -118,18 +118,9 @@ internal sealed class ResalePage : PageBase
     public override void OnActivated()
     {
         _active = true;
-        if (!_notesLoaded)
+        if (!_notes.Loaded)
         {
-            _notesLoaded = true;
-            try
-            {
-                _localNotes = _store.Read();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ResaleImportException)
-            {
-                _notesStatusKey = "gui.resale.notesUnread";
-            }
-            ShowNotes(_localNotes);
+            UseNotes(_notes);
         }
         if (_document is null)
         {
@@ -146,7 +137,17 @@ internal sealed class ResalePage : PageBase
         _active = false;
         CancelOperation();
         CancelImport();
+        SaveState();
         _copy.Enabled = _saveText.Enabled = _saveMeasurement.Enabled = false;
+    }
+
+    /// <summary>Tries again what could not be saved while typing.</summary>
+    public override void SaveState()
+    {
+        foreach (var notes in _openedNotes.Values.Append(_localNotes).Where(n => n.Dirty))
+        {
+            SaveNotes(notes);
+        }
     }
 
     public override void RefreshNow()
@@ -206,12 +207,14 @@ internal sealed class ResalePage : PageBase
     {
         if (!_active) return;
         using var operation = BeginOperation();
+        // "Measure again" must read the PC again, not the values kept from an earlier page.
+        Context.Services.Hardware.Invalidate();
+        Context.NotifyHardwareInvalidated();
         _document = null;
         if (IsImported)
         {
             _openedPath = null;
-            _openedId = null;
-            ShowNotes(_localNotes);
+            UseNotes(_localNotes);
         }
         _historyUnread = false;
         _importError = null;
@@ -263,18 +266,21 @@ internal sealed class ResalePage : PageBase
             var (document, id) = await Task.Run(async () =>
             {
                 var bytes = await ConditionImporter.ReadFileAsync(path, operation.Token).ConfigureAwait(false);
-                return (ConditionImporter.Import(bytes), Path.GetFullPath(path) + "|" + Convert.ToHexString(SHA256.HashData(bytes)));
+                return (ConditionImporter.Import(bytes), Convert.ToHexString(SHA256.HashData(bytes)));
             }, operation.Token).ConfigureAwait(true);
             if (!CurrentImport(operation)) return;
             CancelOperation();
-            if (!IsImported) _localNotes = ReadNotes(normalize: false);
-            _openedId = id;
             _openedPath = path;
             _document = document;
             _historyUnread = false;
             _importError = null;
             _statusKey = null;
-            ShowNotes(_openedNotes.GetValueOrDefault(id) ?? new());
+            // By content: the same result opened from a copy keeps its notes, and another result under the same name does not get them.
+            if (!_openedNotes.TryGetValue(id, out var notes))
+            {
+                _openedNotes[id] = notes = new(_openedNotesFolder is null ? null : Path.Combine(_openedNotesFolder, id + ".json"));
+            }
+            UseNotes(notes);
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
         catch (ResaleImportException ex)
@@ -340,24 +346,54 @@ internal sealed class ResalePage : PageBase
     private void NotesChanged()
     {
         if (_updating) return;
-        var notes = ReadNotes(normalize: false);
-        if (_openedId is { } id) _openedNotes[id] = notes;
-        else _localNotes = notes;
-        ValidateFields();
-        if (!IsImported && _valid && _notesLoaded)
+        _notes.Shown = ReadNotes(normalize: false);
+        SaveNotes(_notes);
+        RenderDraft();
+    }
+
+    private void UseNotes(NoteSheet notes)
+    {
+        _notes = notes;
+        if (!notes.Loaded)
         {
+            notes.Loaded = true;
             try
             {
-                _store.Write(ReadNotes());
-                // "Could not read" stays on screen: the old notes are set aside, not back.
-                if (_notesStatusKey == "gui.resale.saveFailed") _notesStatusKey = null;
+                notes.Shown = notes.Store.Read();
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ResaleImportException)
             {
-                _notesStatusKey = "gui.resale.saveFailed";
+                notes.StatusKey = "gui.resale.notesUnread";
             }
         }
-        RenderDraft();
+        ShowNotes(notes.Shown);
+    }
+
+    private void SaveNotes(NoteSheet notes, bool clear = false)
+    {
+        if (!notes.Loaded) return;
+        try
+        {
+            var before = notes.Shown;
+            if (clear) notes.Store.Clear();
+            else notes.Shown = notes.Store.Save(before);
+            notes.Dirty = false;
+            // "Could not read" stays on screen while the old notes are set aside, not back.
+            if (notes.StatusKey == "gui.resale.saveFailed" || !notes.Store.SetAside) notes.StatusKey = null;
+            if (!ReferenceEquals(notes, _notes)) return;
+            _updating = true;
+            foreach (var (name, get, _) in ResaleNotesStore.Fields)
+            {
+                // Only what another window changed: the caret stays where the user types.
+                if (get(before) != get(notes.Shown)) Set(name, get(notes.Shown));
+            }
+            _updating = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ResaleImportException)
+        {
+            notes.Dirty = true;
+            notes.StatusKey = "gui.resale.saveFailed";
+        }
     }
 
     private string? Value(string name, bool normalize = true)
@@ -381,19 +417,10 @@ internal sealed class ResalePage : PageBase
     private void ShowNotes(ListingDocument notes)
     {
         _updating = true;
-        Set("purchasedAt", notes.PurchasedAt);
-        Set("purchasedAs", notes.PurchasedAs);
-        Set("warrantyUntil", notes.WarrantyUntil);
-        Set("usage", notes.Usage);
-        Set("smoking", notes.Smoking);
-        Set("pets", notes.Pets);
-        Set("cosmetic", notes.Cosmetic);
-        Set("defects", notes.Defects);
-        Set("repairs", notes.Repairs);
-        Set("accessories", notes.Accessories);
-        Set("osIncluded", notes.OsIncluded);
-        Set("wiped", notes.Wiped);
-        Set("wipeMethod", notes.WipeMethod);
+        foreach (var (name, get, _) in ResaleNotesStore.Fields)
+        {
+            Set(name, get(notes));
+        }
         _updating = false;
         RenderDraft();
     }
@@ -445,12 +472,16 @@ internal sealed class ResalePage : PageBase
         }
     }
 
-    private void ClearNotes()
+    internal Func<bool> ConfirmClear;
+
+    internal void ClearNotes()
     {
-        if (!Dialogs.Confirm(FindForm(), Context.Theme, Strings.Get("gui.resale.clear"),
-            Strings.Get("gui.resale.clearAsk"), [], Strings.Get("gui.resale.clear"))) return;
-        ShowNotes(new());
-        NotesChanged();
+        var asked = _notes;
+        // A result that finished opening behind the question has its own notes: the answer was not about them.
+        if (!ConfirmClear() || !ReferenceEquals(asked, _notes)) return;
+        asked.Shown = new();
+        SaveNotes(asked, clear: true);
+        ShowNotes(asked.Shown);
     }
 
     public override void ApplyLanguage()
@@ -487,12 +518,10 @@ internal sealed class ResalePage : PageBase
                 Environment.NewLine + ConditionRenderer.MeasurementDate(document, Strings.Current);
         }
         _heading.Text = heading;
-        _memoryOnly.Text = Strings.Get("gui.resale.memoryOnly");
-        _memoryOnly.Visible = IsImported;
         _status.Text = _importError is { } error ? ResaleStrings.Error(error, Strings.Current) :
             _statusKey is { } key ? Strings.Get(key) : "";
         _status.Visible = _status.Text.Length > 0;
-        _notesStatus.Text = !IsImported && _notesStatusKey is { } notesKey ? Strings.Get(notesKey) : "";
+        _notesStatus.Text = _notes.StatusKey is { } notesKey ? Strings.Get(notesKey) : "";
         _notesStatus.Visible = _notesStatus.Text.Length > 0;
         _history.Text = Strings.Get("report.resale.historyUnread");
         _history.Visible = _historyUnread;
@@ -500,7 +529,7 @@ internal sealed class ResalePage : PageBase
         _invalid.Visible = !_valid;
         var shortText = _mode.SelectedIndex == 0;
         var rendered = _valid && _document is not null
-            ? ConditionRenderer.Render(_document, ReadNotes(), Strings.Current, shortText) : null;
+            ? ConditionRenderer.Render(_document, ReadNotes(), Strings.Current, shortText, historyUnread: _historyUnread) : null;
         _draft.Text = rendered?.Text ?? "";
         _count.Text = shortText ? $"{_draft.Text.Length} / 1000" : _draft.Text.Length.ToString(CultureInfo.CurrentCulture);
         _truncated.Text = Strings.Get("report.resale.truncated");
@@ -536,7 +565,7 @@ internal sealed class ResalePage : PageBase
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK || document != _document || text != _draft.Text) return;
         try
         {
-            if (IsImported && OnOpenedMedia(dialog.FileName, _openedPath!, IsRemovable))
+            if (IsImported && OnOpenedMedia(dialog.FileName, _openedPath!, ResaleMedium.Of))
             {
                 _statusKey = "gui.resale.noWrite";
             }
@@ -554,19 +583,29 @@ internal sealed class ResalePage : PageBase
         RenderDraft();
     }
 
-    // The USB stick a result was opened from is never written to. A copy opened from a fixed disk or a share only protects itself.
-    internal static bool OnOpenedMedia(string target, string opened, Func<string, bool> isRemovable)
+    // The USB stick a result was opened from is never written to, by whatever path it is reached. A copy opened from a built-in disk or a share
+    // only protects itself.
+    internal static bool OnOpenedMedia(string target, string opened, Func<string, ResaleMedium?> mediumOf)
     {
-        target = Path.GetFullPath(target);
-        opened = Path.GetFullPath(opened);
-        var root = Path.GetPathRoot(opened)!;
+        target = RealPath(target);
+        opened = RealPath(opened);
         return string.Equals(target, opened, StringComparison.OrdinalIgnoreCase) ||
-            (string.Equals(Path.GetPathRoot(target), root, StringComparison.OrdinalIgnoreCase) && isRemovable(root));
+            (mediumOf(opened) is { External: true } source && mediumOf(target) is { } destination && source.SharesDriveWith(destination));
     }
 
-    // DriveInfo takes a drive letter only and throws for a share.
-    private static bool IsRemovable(string root) =>
-        !root.StartsWith(@"\\", StringComparison.Ordinal) && new DriveInfo(root).DriveType == DriveType.Removable;
+    private static string RealPath(string path) => FolderGuard.TryResolve(path, out var real) ? real : Path.GetFullPath(path);
+
+    /// <summary>The notes of one measurement: what its fields show, and the file they are saved in.</summary>
+    private sealed class NoteSheet(string? path)
+    {
+        public ResaleNotesStore Store { get; } = new(path);
+        public ListingDocument Shown { get; set; } = new();
+        public bool Loaded { get; set; }
+
+        /// <summary>The last save failed: tried again when the page or the window closes.</summary>
+        public bool Dirty { get; set; }
+        public string? StatusKey { get; set; }
+    }
 
     private sealed record Field(Control Input, Label Warning, string[]? Options);
 

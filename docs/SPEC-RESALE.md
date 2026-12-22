@@ -46,7 +46,7 @@ Windows 版と USB 版が同じ物を書く。③受け取り検品・④PC カ�
 - `capacityBytes`・`dedicatedBytes`・`totalBytes` は number（2^53 未満）。
 - `checks[]` は素の値（`Value` で包まない）。`kind`=system/cpu/memory/storage/gpu、`outcome`=completed/stopped/failed、`verdict`=ok/caution/check/unavailable（`pcm-check/1` の語のまま）。
 - 列挙の語（これ以外は `other`。読み取りでは未知の語を拒否する）: `chassis`=notebook/desktop/allInOne/tablet/mini/server/other、`bus`=nvme/sata/usb/emmc/raid/other、`mediaType`=ssd/hdd/emmc/other、`memory type`=ddr3/ddr4/ddr5/lpddr4/lpddr5/other。
-- **空の一覧は「無い」と読まれる。読めない内蔵ディスクを黙って落とさない。** 種類が分からない物は `bus`=other、ファームウェアの RAID で隠れた NVMe は `bus`=raid とし、中の値は「測れず」で 1 台として載せる。
+- **空の一覧は「無い」と読まれる。読めない内蔵ディスクを黙って落とさない。** USB 版は、起動の直後に遅れて現れるディスクを落とさないよう、一覧が変わらなくなるまで見直してから読む。種類が分からない物は `bus`=other、ファームウェアの RAID で隠れた NVMe は `bus`=raid とし、中の値は「測れず」で 1 台として載せる。
 - `storage` に載せるのは PC に内蔵の物だけ。USB 接続・仮想・ネットワークのディスクと、USB 版が起動した媒体は載せない。
 - 日付（`biosDate`）は `yyyy-MM-dd`。直せない書き方なら `error`。
 
@@ -56,11 +56,12 @@ Windows 版と USB 版が同じ物を書く。③受け取り検品・④PC カ�
 |---|---|---|
 | `kind` | `nvme`/`ata` | 素の列挙値 |
 | `temperatureC` | number | 計測した時の温度 |
-| `powerOnHours`・`powerCycles`・`unsafeShutdowns` | 大数 | |
+| `powerOnHours`・`powerCycles` | 大数 | ATA は属性 9・12。属性 9 の数え方は機種によるので、文では「ドライブの報告値」と添える |
+| `unsafeShutdowns` | 大数 | NVMe だけ。ATA は `unsupported`（属性 192 はヘッドの退避の回数で、正常な終了でも増える機種がある） |
 | `dataWrittenBytes`・`dataReadBytes` | 大数 | ATA は単位が分かる機種だけ。分からなければ `unsupported` |
 | `percentageUsed` | number | NVMe の値。100 を超え得る。切り詰めない |
 | `availableSparePercent`・`availableSpareThresholdPercent` | number | |
-| `criticalWarning` | int | NVMe の旗（ビットの値のまま） |
+| `criticalWarning` | int | NVMe の旗（ビットの値のまま。0〜255。外れた値は拒否し、Windows 側の組み立てでは `error`） |
 | `mediaErrors` | 大数 | NVMe |
 | `smartPassed` | bool | ATA の SMART RETURN STATUS。NVMe は `unsupported` |
 | `reallocatedSectors`・`pendingSectors`・`offlineUncorrectable`・`crcErrors` | 大数 | ATA 属性 5・197・198・199 の raw |
@@ -71,7 +72,8 @@ USB のファイルは信用しない入力として扱う。
 
 - 256 KiB 超・UTF-8 でない・キーの重複・深さ 16 超・`format` 違いは拒否し、理由を 1 文で出す。`pcm-condition/` の後ろの版が大きい物は「新しい版で作られた」と言う。
 - 知らないキーは無視する。必須の節が無い、型が違う、`status` と `value` の有無が食い違う物は拒否する（部分的に読まない）。
-- 文字列は 128 文字まで。制御文字・双方向制御文字を含む物は拒否する。一覧は 64 件まで。
+- 文字列は 128 文字まで（UTF-16 の数）。制御文字・双方向制御文字・U+2028/2029・U+FFFD を含む物は拒否する。一覧は 64 件まで。
+- 自由な文字列に、メールアドレス・パス・MAC アドレスなど人や PC を見分ける物があれば、その欄を丸ごと `error`（測れず）にする。一部だけ伏せた型番は見せない。版の欄（BIOS・TPM・ファームウェア・OS）では `1.2.3.4` の形を住所と見なさない。Windows 側の組み立ても同じ規則を通し、加えてこの PC のユーザー名・PC 名・シリアルの写しを除く（`ConditionPrivacy`）。`producer.version` に同じ物があるファイルは拒否する。
 - 数の範囲を見る（負の数・容量 2^53 以上・温度 -60〜200 の外は拒否）。
 - 時刻が未来（+1 日超）でも拒否せず、`clockTrusted=false` と同じ扱いにする。
 
@@ -138,6 +140,10 @@ CPU の点検 10 分: 最後まで完了（2026-12-20）
 
 「ドライブの警告 なし」と書けるのは、NVMe は `criticalWarning` が `ok` で 0、ATA は `smartPassed` が `ok` で true の時だけ。それ以外は「測れず」。
 
+点検の履歴に読めない記録がある時は「一部の点検履歴を読み取れませんでした。」と書き、「点検の記録なし」とは書かない。測れなかった物にも載せる。
+
+見本のデータ（出どころが `fake`）から作った文は、先頭の行に「【サンプル】実際の計測ではありません」を付ける。短い版でも落とさない。
+
 電池の割合は `fullMwh / designMwh`。どちらかが `ok` でない、または設計が 0 なら「測れず」。100% を超えたらそのまま出す。
 
 ## 5. Windows 版の置き場
@@ -147,7 +153,7 @@ CPU の点検 10 分: 最後まで完了（2026-12-20）
 - 点検は Core から `PcMieru.Checks` を参照できない。Core は点検の要約の列を引数で受け、GUI/CLI が履歴から渡す。履歴は同じ PC の物とは限らないので、日付を必ず添える。
 - CLI: `pcmi resale [--from <condition.json>] [--notes <listing.json>] [--short] [--json] [-o <file>] [--force]`。`--json` は `pcm-condition/1` を出す。
 - GUI: ページ「中古販売」を `checks` の後に足す。左に「測る物を選ぶ（この PC／USB の結果を開く）」と記入欄、右に文の下書き（読み取り専用・短い/詳しいの切り替え・文字数）。「コピー」と「保存」は下書きが見えている時だけ押せる。USB を開いた時は「別の PC で測った結果」と見出しに出す。
-- 記入は GUI の設定と同じフォルダに保存し、「記入を消す」を置く。
+- 記入は GUI の設定と同じフォルダに保存し、「記入を消す」を置く。開いた結果の記入は `resale-notes/<結果の SHA-256>.json` に分ける（ファイル名でなく中身で見分ける）。2 つの窓で同じ記入を開いた時は、それぞれが変えた欄だけを書く。読めない記入のファイルは上書きせず、名前を変えて残す。
 
 ## 6. USB ブート版
 

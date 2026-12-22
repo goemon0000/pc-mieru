@@ -39,6 +39,7 @@ public sealed class ResaleCommand : ICliCommand
             }
 
             ConditionDocument document;
+            var historyUnread = false;
             if (args.Get("from") is { } path)
             {
                 document = ConditionImporter.Import(await ConditionImporter.ReadFileAsync(path, context.Ct).ConfigureAwait(false));
@@ -49,7 +50,8 @@ public sealed class ResaleCommand : ICliCommand
                 var hardware = await services.Hardware.GetAsync(HardwareCategory.All, context.Ct).ConfigureAwait(false);
                 var health = await services.StorageHealth.ReadAsync(false, context.Ct).ConfigureAwait(false);
                 var checks = await ConditionHistory.ReadAsync(context.OpenHistory(), context.Ct).ConfigureAwait(false);
-                if (checks.Unread)
+                historyUnread = checks.Unread;
+                if (historyUnread)
                 {
                     context.Err.WriteLine(context.Text("report.resale.historyUnread"));
                 }
@@ -64,7 +66,7 @@ public sealed class ResaleCommand : ICliCommand
             }
             else
             {
-                var rendered = ConditionRenderer.Render(document, notes, context.Language, args.Has("short"));
+                var rendered = ConditionRenderer.Render(document, notes, context.Language, args.Has("short"), historyUnread: historyUnread);
                 if (rendered.Truncated)
                 {
                     context.Err.WriteLine(context.Text("report.resale.truncated"));

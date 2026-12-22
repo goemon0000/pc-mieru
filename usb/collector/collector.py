@@ -29,6 +29,8 @@ CHASSIS = {**{name: "notebook" for name in PORTABLE_CHASSIS}, "Tablet": "tablet"
 
 # A text with a path in it can carry the name of a person or a PC.
 PATHS = re.compile(r"(?i)(?<![a-z0-9])[a-z]:[\\/]|\\\\[^\\\s]|/(?:home|users|root|mnt|media)/")
+# The end is a name, not a number: "i7-4770@3.40GHz" is a clock speed.
+MAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 
 
 class Unavailable(Exception):
@@ -291,7 +293,7 @@ class Collector:
         if re.search(r"(?i)\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|"
                      r"\b(?:[\da-f]{2}[:-]){5}[\da-f]{2}\b|"
                      r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:SN|S/N|serial)\s*[:=]",
-                     text) or PATHS.search(text):
+                     text) or PATHS.search(text) or MAIL.search(text):
             raise Unavailable("notCollected")
         return text
 

@@ -11,9 +11,11 @@ public sealed class ConditionBuilder
 
     private ConditionBuilder(HardwareInfo hardware) => _serials = SerialMatcher.FromSerials(Serials(hardware));
 
+    /// <param name="owner">The names that must not reach the document. The user and the PC that run this when it is left out.</param>
     public static ConditionDocument Build(HardwareInfo hardware, IReadOnlyList<DriveHealth> health,
-        IReadOnlyList<ConditionCheck> checks, string appVersion) =>
-        new ConditionBuilder(hardware).BuildDocument(hardware, health, checks, appVersion);
+        IReadOnlyList<ConditionCheck> checks, string appVersion, RedactionContext? owner = null) =>
+        new ConditionPrivacy(owner ?? RedactionContext.FromEnvironment())
+            .Clean(new ConditionBuilder(hardware).BuildDocument(hardware, health, checks, appVersion));
 
     private ConditionDocument BuildDocument(HardwareInfo hardware, IReadOnlyList<DriveHealth> health,
         IReadOnlyList<ConditionCheck> checks, string appVersion)
@@ -219,7 +221,9 @@ public sealed class ConditionBuilder
             }
 
             return new ConditionHealth(source, Bounded(h.TemperatureC, -60, 200),
-                Copy(h.PowerOnHours), Copy(h.PowerCycles), Copy(h.UnsafeShutdowns), Copy(h.DataWrittenBytes), Copy(h.DataReadBytes),
+                Copy(h.PowerOnHours), Copy(h.PowerCycles),
+                // ATA 192 counts every retract of the heads on many disks, also at a normal shutdown. Only NVMe defines this number.
+                nvme ? Copy(h.UnsafeShutdowns) : Missing<U128>(ValueStatus.Unsupported, source), Copy(h.DataWrittenBytes), Copy(h.DataReadBytes),
                 Bounded(h.PercentageUsed, 0, double.MaxValue), Bounded(h.AvailableSparePercent, 0, 100),
                 Bounded(h.AvailableSpareThresholdPercent, 0, 100), h.CriticalWarning.Data > 255
                     ? Missing<int>(ValueStatus.Error, h.CriticalWarning.Source) : Copy(h.CriticalWarning),

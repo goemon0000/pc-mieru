@@ -312,7 +312,9 @@ class Synthetic(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(Unavailable) as caught:
                 collector.text(text)
             self.assertEqual(caught.exception.status, "notCollected")
-        for text in ("PRIME B650M-A/CSM", "Intel(R) Wi-Fi 6/6E", "Rev: 1.0", "HP 255 G8 Notebook PC / 8A2F"):
+        with self.assertRaises(Unavailable):
+            collector.text("Board seller@example.com")
+        for text in ("i7-4770@3.40GHz", "PRIME B650M-A/CSM", "Intel(R) Wi-Fi 6/6E", "Rev: 1.0", "HP 255 G8 Notebook PC / 8A2F"):
             self.assertEqual(collector.text(text), text)
 
     def test_texts_the_importer_refuses_are_an_error_here(self):
