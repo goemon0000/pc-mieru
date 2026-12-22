@@ -125,11 +125,8 @@ internal sealed class ThemeService : IDisposable
                     box.BorderStyle = BorderStyle.FixedSingle;
                 }
 
-                if (control is ListView or TreeView)
-                {
-                    ApplyNativeTheme(control);
-                }
-
+                // Lists get dark headers from this; text boxes and list boxes get dark scroll bars.
+                ApplyNativeTheme(control);
                 break;
             case Button button:
                 button.FlatStyle = FlatStyle.Flat;
@@ -169,6 +166,11 @@ internal sealed class ThemeService : IDisposable
 
                 control.ForeColor = palette.Text;
                 break;
+        }
+
+        if (control is ScrollableControl { AutoScroll: true })
+        {
+            ApplyNativeTheme(control); // the bars of a scrolling page or panel are native too
         }
 
         if (control is IThemed themed)
@@ -257,13 +259,15 @@ internal sealed class ThemeService : IDisposable
         };
     }
 
-    /// <summary>Native theming needs a window handle; a page that has never been shown gets it when the handle appears.</summary>
+    /// <summary>
+    /// Native theming needs a window handle; a page that has never been shown gets it when the handle appears. The hook is
+    /// kept even when the handle is already there: changing ScrollBars or BorderStyle makes a new handle, without the theme.
+    /// </summary>
     private void ApplyNativeTheme(Control control, bool combo = false)
     {
         if (control.IsHandleCreated)
         {
             NativeTheme.SetControlTheme(control.Handle, IsDark, combo);
-            return;
         }
 
         if (_hooked.TryGetValue(control, out _))

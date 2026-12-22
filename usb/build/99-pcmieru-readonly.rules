@@ -1,0 +1,7 @@
+# Block-level protection for every disk that is not on USB, including hotplug.
+# SUBSYSTEMS!="usb" must not be used: it matches when any one parent is not USB, so it also locks the boot stick.
+ACTION!="add", GOTO="pcmieru_end"
+SUBSYSTEM!="block", GOTO="pcmieru_end"
+SUBSYSTEMS=="usb", GOTO="pcmieru_end"
+KERNEL=="sd*|nvme*n*|mmcblk*|vd*|hd*", RUN+="/usr/sbin/blockdev --setro /dev/%k"
+LABEL="pcmieru_end"

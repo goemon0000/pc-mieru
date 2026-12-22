@@ -43,6 +43,7 @@ tests/PcMieru.Core.Tests/Hardware/UsbTests.cs | test input: a made-up user profi
 tests/PcMieru.Core.Tests/Management/ProtectionRulesTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
 tests/PcMieru.Core.Tests/Management/WireManagementTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
 tests/PcMieru.Core.Tests/Reporting/RedactorWrapperTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
+tests/PcMieru.Core.Tests/Resale/ConditionPrivacyTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
 tests/PcMieru.Core.Tests/ServicesTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
 tests/PcMieru.Core.Tests/WireTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
 tests/PcMieru.Gui.Tests/BuildCodeUiTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
@@ -55,3 +56,4 @@ tests/PcMieru.Gui.Tests/StartGateScreenTests.cs | test input: a made-up user pro
 tests/PcMieru.Update.Tests/LaunchPipeTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
 tests/PcMieru.Update.Tests/SwapApplyTests.cs | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)
 tools/measure.selftest.ps1 | self-test input: a made-up user path for a path-comparison helper
+usb/collector/test_collector.py | test input: a made-up user profile path fed to the code under test (redaction, path handling, MCP output)

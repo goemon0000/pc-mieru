@@ -1,0 +1,464 @@
+{
+  "format": "pcm-condition/1",
+  "producer": {
+    "app": "PCMieruUsb",
+    "version": "0.1.0",
+    "environment": "usbLive"
+  },
+  "measuredAtUtc": "2021-01-01T00:03:10Z",
+  "clockTrusted": false,
+  "system": {
+    "manufacturer": {
+      "status": "notCollected",
+      "source": "smbios"
+    },
+    "product": {
+      "status": "notCollected",
+      "source": "smbios"
+    },
+    "chassis": {
+      "status": "ok",
+      "value": "desktop",
+      "source": "smbios"
+    },
+    "boardManufacturer": {
+      "status": "ok",
+      "value": "Example Board",
+      "source": "smbios"
+    },
+    "boardProduct": {
+      "status": "ok",
+      "value": "EB-B550",
+      "source": "smbios"
+    },
+    "biosVersion": {
+      "status": "ok",
+      "value": "F10",
+      "source": "smbios"
+    },
+    "biosDate": {
+      "status": "ok",
+      "value": "2021-07-01",
+      "source": "smbios"
+    },
+    "secureBoot": {
+      "status": "ok",
+      "value": false,
+      "source": "efivars"
+    },
+    "tpmVersion": {
+      "status": "unsupported",
+      "source": "sysfs"
+    }
+  },
+  "cpu": {
+    "name": {
+      "status": "ok",
+      "value": "Example Ryzen 5 9999",
+      "source": "cpuinfo"
+    },
+    "cores": {
+      "status": "ok",
+      "value": 6,
+      "source": "sysfs"
+    },
+    "threads": {
+      "status": "ok",
+      "value": 12,
+      "source": "sysfs"
+    },
+    "maxClockMhz": {
+      "status": "ok",
+      "value": 4600,
+      "source": "sysfs"
+    }
+  },
+  "memory": {
+    "totalBytes": {
+      "status": "ok",
+      "value": 17179869184,
+      "source": "smbios"
+    },
+    "slotsTotal": {
+      "status": "ok",
+      "value": 4,
+      "source": "smbios"
+    },
+    "modules": {
+      "status": "error",
+      "source": "dmidecode"
+    }
+  },
+  "gpus": {
+    "status": "ok",
+    "value": [
+      {
+        "name": {
+          "status": "ok",
+          "value": "Example GPU [1234:abcd]",
+          "source": "pci"
+        },
+        "vendor": {
+          "status": "ok",
+          "value": "Example",
+          "source": "pci"
+        },
+        "pciId": {
+          "status": "ok",
+          "value": "1234:abcd",
+          "source": "pci"
+        },
+        "dedicatedBytes": {
+          "status": "unsupported",
+          "source": "pci"
+        }
+      }
+    ],
+    "source": "pci"
+  },
+  "storage": {
+    "status": "ok",
+    "value": [
+      {
+        "index": 0,
+        "model": {
+          "status": "ok",
+          "value": "Example NVMe 512GB",
+          "source": "sysfs"
+        },
+        "firmware": {
+          "status": "ok",
+          "value": "EX2.1",
+          "source": "sysfs"
+        },
+        "bus": {
+          "status": "ok",
+          "value": "nvme",
+          "source": "sysfs"
+        },
+        "mediaType": {
+          "status": "ok",
+          "value": "ssd",
+          "source": "sysfs"
+        },
+        "capacityBytes": {
+          "status": "ok",
+          "value": 512110190592,
+          "source": "sysfs"
+        },
+        "health": {
+          "status": "ok",
+          "value": {
+            "kind": "nvme",
+            "temperatureC": {
+              "status": "ok",
+              "value": 45,
+              "source": "nvme"
+            },
+            "powerOnHours": {
+              "status": "ok",
+              "value": "18000",
+              "source": "nvme"
+            },
+            "powerCycles": {
+              "status": "ok",
+              "value": "900",
+              "source": "nvme"
+            },
+            "unsafeShutdowns": {
+              "status": "ok",
+              "value": "77",
+              "source": "nvme"
+            },
+            "dataWrittenBytes": {
+              "status": "ok",
+              "value": "340282366920938463463",
+              "source": "nvme"
+            },
+            "dataReadBytes": {
+              "status": "ok",
+              "value": "5000000000000",
+              "source": "nvme"
+            },
+            "percentageUsed": {
+              "status": "ok",
+              "value": 104,
+              "source": "nvme"
+            },
+            "availableSparePercent": {
+              "status": "ok",
+              "value": 8,
+              "source": "nvme"
+            },
+            "availableSpareThresholdPercent": {
+              "status": "ok",
+              "value": 10,
+              "source": "nvme"
+            },
+            "criticalWarning": {
+              "status": "ok",
+              "value": 1,
+              "source": "nvme"
+            },
+            "mediaErrors": {
+              "status": "ok",
+              "value": "2",
+              "source": "nvme"
+            },
+            "smartPassed": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "reallocatedSectors": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "pendingSectors": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "offlineUncorrectable": {
+              "status": "unsupported",
+              "source": "nvme"
+            },
+            "crcErrors": {
+              "status": "unsupported",
+              "source": "nvme"
+            }
+          },
+          "source": "nvme"
+        }
+      },
+      {
+        "index": 1,
+        "model": {
+          "status": "ok",
+          "value": "Example HDD 2TB",
+          "source": "sysfs"
+        },
+        "firmware": {
+          "status": "ok",
+          "value": "0001",
+          "source": "sysfs"
+        },
+        "bus": {
+          "status": "ok",
+          "value": "sata",
+          "source": "sysfs"
+        },
+        "mediaType": {
+          "status": "ok",
+          "value": "hdd",
+          "source": "sysfs"
+        },
+        "capacityBytes": {
+          "status": "ok",
+          "value": 2000398934016,
+          "source": "sysfs"
+        },
+        "health": {
+          "status": "ok",
+          "value": {
+            "kind": "ata",
+            "temperatureC": {
+              "status": "ok",
+              "value": 34,
+              "source": "ata"
+            },
+            "powerOnHours": {
+              "status": "ok",
+              "value": "28110",
+              "source": "ata"
+            },
+            "powerCycles": {
+              "status": "ok",
+              "value": "2050",
+              "source": "ata"
+            },
+            "unsafeShutdowns": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "dataWrittenBytes": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "dataReadBytes": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "percentageUsed": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "availableSparePercent": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "availableSpareThresholdPercent": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "criticalWarning": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "mediaErrors": {
+              "status": "unsupported",
+              "source": "ata"
+            },
+            "smartPassed": {
+              "status": "ok",
+              "value": true,
+              "source": "ata"
+            },
+            "reallocatedSectors": {
+              "status": "ok",
+              "value": "8",
+              "source": "ata"
+            },
+            "pendingSectors": {
+              "status": "ok",
+              "value": "0",
+              "source": "ata"
+            },
+            "offlineUncorrectable": {
+              "status": "ok",
+              "value": "0",
+              "source": "ata"
+            },
+            "crcErrors": {
+              "status": "ok",
+              "value": "3",
+              "source": "ata"
+            }
+          },
+          "source": "ata"
+        }
+      },
+      {
+        "index": 2,
+        "model": {
+          "status": "ok",
+          "value": "Example SSD 240GB",
+          "source": "sysfs"
+        },
+        "firmware": {
+          "status": "ok",
+          "value": "S1",
+          "source": "sysfs"
+        },
+        "bus": {
+          "status": "ok",
+          "value": "sata",
+          "source": "sysfs"
+        },
+        "mediaType": {
+          "status": "ok",
+          "value": "ssd",
+          "source": "sysfs"
+        },
+        "capacityBytes": {
+          "status": "ok",
+          "value": 240057409536,
+          "source": "sysfs"
+        },
+        "health": {
+          "status": "timeout",
+          "source": "ata"
+        }
+      }
+    ],
+    "source": "sysfs"
+  },
+  "battery": {
+    "status": "ok",
+    "value": {
+      "present": {
+        "status": "ok",
+        "value": false,
+        "source": "sysfs"
+      },
+      "designMwh": {
+        "status": "unsupported",
+        "source": "sysfs"
+      },
+      "fullMwh": {
+        "status": "unsupported",
+        "source": "sysfs"
+      },
+      "cycleCount": {
+        "status": "unsupported",
+        "source": "sysfs"
+      },
+      "chemistry": {
+        "status": "unsupported",
+        "source": "sysfs"
+      }
+    },
+    "source": "sysfs"
+  },
+  "displays": {
+    "status": "unsupported",
+    "source": "sysfs"
+  },
+  "network": {
+    "status": "ok",
+    "value": [
+      {
+        "kind": {
+          "status": "ok",
+          "value": "ethernet",
+          "source": "sysfs"
+        },
+        "linkSpeedBitsPerSec": {
+          "status": "notCollected",
+          "source": "sysfs"
+        },
+        "wifiStandard": {
+          "status": "unsupported",
+          "source": "sysfs"
+        }
+      }
+    ],
+    "source": "sysfs"
+  },
+  "thermal": {
+    "status": "ok",
+    "value": [
+      {
+        "part": "cpu",
+        "index": 0,
+        "celsius": {
+          "status": "ok",
+          "value": 41.5,
+          "source": "hwmon"
+        }
+      },
+      {
+        "part": "gpu",
+        "index": 0,
+        "celsius": {
+          "status": "unsupported",
+          "source": "hwmon"
+        }
+      }
+    ],
+    "source": "hwmon"
+  },
+  "os": {
+    "name": {
+      "status": "unsupported",
+      "source": "none"
+    },
+    "edition": {
+      "status": "unsupported",
+      "source": "none"
+    },
+    "displayVersion": {
+      "status": "unsupported",
+      "source": "none"
+    }
+  },
+  "checks": []
+}

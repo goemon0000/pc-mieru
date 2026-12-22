@@ -9,6 +9,8 @@
 *.props text eol=lf
 *.slnx text eol=lf
 *.manifest text eol=lf
+# Built and run on Linux: CRLF breaks them.
+usb/** text eol=lf
 *.ico binary
 *.targets text eol=lf
 # The start gate file is exact bytes (LF, no conversion): its SHA-256 is fixed in src/PcMieru.Wire/Gate/GateFile.cs and checked in every bundle.

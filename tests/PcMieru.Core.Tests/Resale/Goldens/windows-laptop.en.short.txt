@@ -1,0 +1,17 @@
+【PC configuration (measured)】
+CPU: Example Core 7 1000U / 8 cores, 16 threads / Max clock: 4800 MHz
+Memory: 16 GB / Total slots: 2
+Memory modules: 2
+GPU: Example Graphics / Vendor: Example / PCI ID: 1234:5678 / Dedicated memory: not measured
+Storage 1: Example NVMe 1TB / Capacity: 1 TB / Bus: NVMe / Media: SSD
+【Storage condition (measured)】
+Storage 1 (NVMe) / Power-on hours: 4321 / Power cycles: 1234 / Data written: 23.4 TB / Data read: 31 TB / Temperature: 38 °C / Unsafe shutdowns: 12
+  Drive warning: none
+  Wear estimate (drive report): 3% / Available spare: 100% / Spare threshold: 10% / Media errors: 0
+【Battery (measured)】
+Present: Yes
+Design capacity: 57 Wh / Full charge capacity: 49.2 Wh / Percent of design capacity: 86.32% / Charge cycles: 212 / Battery chemistry: LiP
+【Items not measured】
+GPU
+Measured: 2026-12-22 / PCMieru 0.10.0 (Measured on Windows)
+These values were measured at the time shown and do not guarantee future operation.

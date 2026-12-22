@@ -1,0 +1,31 @@
+【PC configuration (measured)】
+CPU: Example Core 7 1000U / 8 cores, 16 threads / Max clock: 4800 MHz
+Memory: 16 GB / Total slots: 2
+Memory modules: 2
+GPU: Example Graphics / Vendor: Example / PCI ID: 1234:5678 / Dedicated memory: not measured
+Storage 1: Example NVMe 1TB / Capacity: 1 TB / Bus: NVMe / Media: SSD
+【Storage condition (measured)】
+Storage 1 (NVMe) / Power-on hours: 4321 / Power cycles: 1234 / Data written: 23.4 TB / Data read: 31 TB / Temperature: 38 °C / Unsafe shutdowns: 12
+  Drive warning: none
+  Wear estimate (drive report): 3% / Available spare: 100% / Spare threshold: 10% / Media errors: 0
+【Battery (measured)】
+Present: Yes
+Design capacity: 57 Wh / Full charge capacity: 49.2 Wh / Percent of design capacity: 86.32% / Charge cycles: 212 / Battery chemistry: LiP
+【Checks】
+CPU / 10 min / Completed / No issues reported / 2026-12-20 / 0.9.2
+【System details (measured)】
+  Slot: DIMM A / Capacity: 8 GB / Type: DDR5 / Speed: 5600 MT/s / Manufacturer: Example Memory / Part number: EXM8G56
+  Slot: DIMM B / Capacity: 8 GB / Type: DDR5 / Speed: 5600 MT/s / Manufacturer: Example Memory / Part number: EXM8G56
+Manufacturer: EXAMPLE / Model: Sample Book 14 / Chassis: Notebook
+Board manufacturer: EXAMPLE / Board model: SB14-MB
+BIOS: 1.20 / BIOS date: 2025-03-14 / Secure Boot: On / TPM: 2.0
+OS: Windows 11 / Edition: Pro / Version: 25H2
+Storage 1 / Firmware: EX1.0
+Storage 1 / Temperature: 38 °C
+【Displays and network (measured)】
+Display 1 / Resolution: 1920×1200 / Diagonal (inches): 14 / Type: Built-in
+Network 1 / Type: Wi-Fi / Wi-Fi standard: 802.11ax
+【Items not measured】
+GPU: Dedicated memory
+Measured: 2026-12-22 / PCMieru 0.10.0 (Measured on Windows)
+These values were measured at the time shown and do not guarantee future operation.

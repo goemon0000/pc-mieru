@@ -31,9 +31,14 @@ internal static class NetworkCollector
             var wlan = Wlan.Read(out var wlanError);
             var adapters = raw
                 .Where(a => a.IfType is not RawAdapter.IfTypeLoopback and not RawAdapter.IfTypeTunnel)
-                .Select(a => NetworkBuilder.Build(a, pnp.GetValueOrDefault(NetworkBuilder.NormalizeGuid(a.AdapterGuid)), wlan, wlanError, ConnectionInstanceId(a.AdapterGuid)))
+                .Select(a =>
+                {
+                    var connection = ConnectionInstanceId(a.AdapterGuid);
+                    return NetworkBuilder.Build(a, pnp.Map.GetValueOrDefault(NetworkBuilder.NormalizeGuid(a.AdapterGuid)), wlan, wlanError,
+                        connection.Id, devicesRead: pnp.Complete || connection.Read);
+                })
                 .Select((a, i) => (Adapter: a, Index: i))
-                .OrderBy(x => NetworkBuilder.SortRank(x.Adapter.Kind.Data))
+                .OrderBy(x => x.Adapter.Kind.IsOk ? NetworkBuilder.SortRank(x.Adapter.Kind.Data) : NetworkBuilder.UnreadRank)
                 .ThenBy(x => x.Index)
                 .Select(x => x.Adapter)
                 .ToList();
@@ -48,40 +53,45 @@ internal static class NetworkCollector
     /// <summary>
     /// The PnP instance id Windows keeps next to the connection (Control\Network\{class}\{guid}\Connection). It also exists for adapters
     /// SetupAPI does not list, and is empty for adapters with no device behind them (a Hyper-V virtual switch port).
+    /// Read is false when Windows did not give the value: that says nothing about the device.
     /// </summary>
-    private static string? ConnectionInstanceId(string adapterGuid)
+    private static (string? Id, bool Read) ConnectionInstanceId(string adapterGuid)
     {
         var guid = NetworkBuilder.NormalizeGuid(adapterGuid);
         if (guid.Length == 0)
         {
-            return null;
+            return (null, false);
         }
 
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Network\{{4D36E972-E325-11CE-BFC1-08002BE10318}}\{{{guid}}}\Connection");
-            return key?.GetValue("PnpInstanceId") as string;
+            var id = key?.GetValue("PnpInstanceId") as string;
+            return (id, id is not null);
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
         {
-            return null;
+            return (null, false);
         }
     }
 
-    private static Dictionary<string, NetworkPnp> ReadPnp()
+    /// <summary>The network devices by adapter GUID. Complete is false when some could not be read, so a missing adapter is not proof of no device.</summary>
+    private static (Dictionary<string, NetworkPnp> Map, bool Complete) ReadPnp()
     {
         var map = new Dictionary<string, NetworkPnp>(StringComparer.OrdinalIgnoreCase);
         using var set = DeviceInfoSet.ForClass(NetClass);
         if (set is null)
         {
-            return map;
+            return (map, false);
         }
 
+        var complete = true;
         foreach (var node in set.Devices())
         {
             string? guid;
             using (var key = node.OpenDriverKey())
             {
+                complete &= key is not null;
                 guid = key?.GetValue("NetCfgInstanceId") as string;
             }
 
@@ -97,7 +107,7 @@ internal static class NetworkCollector
                 node.GetString(DevKeys.DriverVersion));
         }
 
-        return map;
+        return (map, complete && set.Complete);
     }
 }
 
@@ -118,16 +128,17 @@ internal static class NetworkBuilder
         NetworkPnp? pnp,
         IReadOnlyDictionary<string, WlanConnection>? wlan,
         uint wlanError,
-        string? connectionInstanceId = null)
+        string? connectionInstanceId = null,
+        bool devicesRead = true)
     {
-        var kind = Classify(raw.IfType, pnp?.InstanceId ?? connectionInstanceId);
+        var kind = Classify(raw.IfType, pnp?.InstanceId ?? connectionInstanceId, devicesRead);
         var name = !string.IsNullOrWhiteSpace(pnp?.DeviceDescription)
             ? Value.Ok(pnp!.DeviceDescription!.Trim(), "setupapi:DEVPKEY_Device_FriendlyName")
             : !string.IsNullOrWhiteSpace(raw.Description)
                 ? Value.Ok(raw.Description!.Trim(), Src)
                 : Value.Unsupported<string>(Src, "adapter has no name");
 
-        var isWifi = kind.Data == NetworkKind.Wifi;
+        var isWifi = kind is { IsOk: true, Data: NetworkKind.Wifi };
         WlanConnection? connection = null;
         if (isWifi && wlan is not null)
         {
@@ -167,14 +178,18 @@ internal static class NetworkBuilder
         NetworkKind.Wifi => 1,
         NetworkKind.Other => 2,
         NetworkKind.Virtual => 3,
-        _ => 4,
+        _ => UnreadRank,
     };
+
+    /// <summary>The place of an adapter whose kind could not be read: after all others.</summary>
+    public const int UnreadRank = 4;
 
     /// <summary>
     /// Wi-Fi by interface type; a wired type is a real card only when its device node sits on PCI or USB. Virtual switches, VPN adapters and
-    /// software NICs sit under ROOT or SWD and are called virtual. An adapter with no device at all (a Hyper-V virtual switch port) is virtual too.
+    /// software NICs sit under ROOT or SWD and are called virtual. An adapter with no device at all (a Hyper-V virtual switch port) is virtual too,
+    /// but only when the device list was read (<paramref name="devicesRead"/>): a real card must not disappear behind a failed read.
     /// </summary>
-    public static Value<NetworkKind> Classify(int ifType, string? instanceId)
+    public static Value<NetworkKind> Classify(int ifType, string? instanceId, bool devicesRead = true)
     {
         const string src = "composite:iftype+devnode";
         if (ifType == RawAdapter.IfTypeLoopback)
@@ -203,6 +218,7 @@ internal static class NetworkBuilder
             return bus switch
             {
                 "PCI" or "USB" => Value.Ok(NetworkKind.Ethernet, src),
+                null when !devicesRead => Value.Failed<NetworkKind>(src, "device list could not be read"),
                 null => Probe.Note(NetworkKind.Virtual, src, "no hardware device behind this adapter"),
                 _ => Probe.Note(NetworkKind.Virtual, src, $"software adapter ({bus})"),
             };
@@ -222,12 +238,15 @@ internal static class NetworkBuilder
         return slash <= 0 ? null : instanceId[..slash].ToUpperInvariant();
     }
 
+    /// <summary>The one reason for everything that exists only while the link is up (speed, addresses in use).</summary>
+    private static Value<T> LinkDown<T>() => Value.Unsupported<T>(Src, "link is down");
+
     private static (Value<long> Speed, Value<long> Transmit, Value<long> Receive) LinkSpeed(RawAdapter raw, WlanConnection? wlan)
     {
         const string how = "negotiated by the adapter, not measured";
         if (!raw.IsUp)
         {
-            var down = Value.Unsupported<long>(Src, "link is down");
+            var down = LinkDown<long>();
             return (down, down, down);
         }
 
@@ -264,7 +283,7 @@ internal static class NetworkBuilder
     {
         if (!isUp)
         {
-            return Value.Unsupported<IReadOnlyList<string>>(Src, "link is down, so nothing is in use");
+            return LinkDown<IReadOnlyList<string>>();
         }
 
         if (addresses.Count == 0)

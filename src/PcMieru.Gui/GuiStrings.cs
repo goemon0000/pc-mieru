@@ -39,6 +39,7 @@ internal static class GuiStrings
         .. BuildCodeStrings.All,
         .. DiagnoseStrings.All,
         .. CheckStrings.All,
+        .. ResalePageStrings.All,
         .. RecordTabStrings.All,
         .. SettingsStrings.All,
         .. UpdateStrings.All,

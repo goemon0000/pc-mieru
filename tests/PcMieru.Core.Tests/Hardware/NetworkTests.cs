@@ -37,6 +37,20 @@ public class NetworkTests
     }
 
     [Fact]
+    public void WiredAdapterWithoutABusIsVirtualOnlyWhenTheWholeDeviceListWasRead()
+    {
+        Assert.Equal(NetworkKind.Virtual, NetworkBuilder.Classify(6, null).Data);
+        var unread = NetworkBuilder.Classify(6, null, devicesRead: false);
+        Assert.Equal(ValueStatus.Error, unread.Status);
+        Assert.Contains("device list", unread.Detail);
+        // What the other sources already say does not need the list.
+        Assert.Equal(NetworkBuilder.Classify(71, null).Data, NetworkBuilder.Classify(71, null, devicesRead: false).Data);
+        Assert.Equal(NetworkKind.Ethernet, NetworkBuilder.Classify(6, Pci().InstanceId, devicesRead: false).Data);
+        Assert.Equal(ValueStatus.Error, NetworkBuilder.Build(Raw(), null, null, 0, devicesRead: false).Kind.Status);
+        Assert.Equal(NetworkKind.Ethernet, NetworkBuilder.Build(Raw(), Pci(), null, 0, devicesRead: false).Kind.Data);
+    }
+
+    [Fact]
     public void WiredAdapterReportsNegotiatedSpeedAndAddresses()
     {
         var a = NetworkBuilder.Build(Raw(tx: 10_000_000_000, rx: 10_000_000_000, ips: ["192.0.2.10", "fe80::1"]), Pci(), null, 0);

@@ -1,0 +1,45 @@
+【PC configuration (measured)】
+CPU: Example Ryzen 5 9999 / 6 cores, 12 threads / Max clock: 4600 MHz
+Memory: 16 GB / Total slots: 4
+Memory modules: not measured
+GPU: Example GPU [1234:abcd] / Vendor: Example / PCI ID: 1234:abcd / Dedicated memory: not measured
+Storage 1: Example NVMe 512GB / Capacity: 512.11 GB / Bus: NVMe / Media: SSD
+Storage 2: Example HDD 2TB / Capacity: 2 TB / Bus: SATA / Media: HDD
+Storage 3: Example SSD 240GB / Capacity: 240.06 GB / Bus: SATA / Media: SSD
+【Storage condition (measured)】
+Storage 1 (NVMe) / Power-on hours: 18000 / Power cycles: 900 / Data written: 340282366920938463463 B / Data read: 5 TB / Temperature: 45 °C / Unsafe shutdowns: 77
+  Drive warning: reported (code 1)
+  Wear estimate (drive report): 104% / Available spare: 8% / Spare threshold: 10% / Media errors: 2
+Storage 2 (ATA) / Power-on time (drive report; usually hours, the unit depends on the model): 28110 / Power cycles: 2050 / Data written: not measured / Data read: not measured / Temperature: 34 °C
+  Drive warning: none
+  Reallocated sectors: 8 / Pending sectors: 0 / Offline uncorrectable sectors: 0 / CRC errors: 3
+Storage 3: not measured
+【Battery (measured)】
+Present: No
+【Checks】
+No check records
+【System details (measured)】
+Manufacturer: not measured / Model: not measured / Chassis: Desktop
+Board manufacturer: Example Board / Board model: EB-B550
+BIOS: F10 / BIOS date: 2021-07-01 / Secure Boot: Off / TPM: not measured
+OS: not measured / Edition: not measured / Version: not measured
+Storage 1 / Firmware: EX2.1
+Storage 2 / Firmware: 0001
+Storage 3 / Firmware: S1
+CPU 1 / Temperature: 41.5 °C
+GPU 1 / Temperature: not measured
+【Displays and network (measured)】
+Display: not measured
+Network 1 / Type: Ethernet
+Caution (device and check reports): Storage 1: Drive reports a warning (1) / Storage 1: Reported wear estimate at least 100% (104%) / Storage 1: Reported spare below threshold / Storage 1: Media errors (2) / Storage 2: Reallocated sectors (8)
+【Items not measured】
+Memory modules
+GPU: Dedicated memory
+Storage 2: Data written / Data read
+Storage 3: Storage condition (measured)
+System details (measured): Manufacturer / Model / TPM
+OS: Edition / Version
+Temperatures (measured): Temperature
+Display
+Measured: 2021-01-01 / PCMieruUsb 0.1.0 (Measured from USB boot) (according to the measured PC's clock)
+These values were measured at the time shown and do not guarantee future operation.

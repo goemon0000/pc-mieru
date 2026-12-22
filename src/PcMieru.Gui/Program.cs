@@ -203,7 +203,7 @@ internal static class Program
 
         if (options.SmokeOutput is { } output)
         {
-            return SmokeRun.Run(form, context, output, options.ScreenshotDirectory, options.OnScreen, options.Dpi, startedAt, options.NetMeter);
+            return SmokeRun.Run(form, context, output, options.ScreenshotDirectory, options.OnScreen, options.Dpi, startedAt, options.NetMeter, options.ResaleSmoke);
         }
 
         // The update check starts only in a real run, once the window is up: never in a smoke run (it drives the fake service itself), never in a
@@ -283,7 +283,8 @@ internal sealed record GuiOptions(
     bool NetMeter = false,
     string? MeasureOutput = null,
     MeasureRecordPlan? MeasureRecord = null,
-    bool FromTaskManager = false)
+    bool FromTaskManager = false,
+    bool ResaleSmoke = false)
 {
     /// <summary>The page to open at start: the process page for <c>--measure</c> (what the marks are about), else <c>--page</c> (null: the first page).</summary>
     public string? StartPage => FromTaskManager || MeasureOutput is not null ? "processes" : Page;
@@ -338,6 +339,7 @@ internal static class GuiArgs
         TextSize? textSize = null;
         var netMeter = false;
         var openChecks = false;
+        var resaleSmoke = false;
         string? measure = null;
         var measureRecord = new Dictionary<string, string>(StringComparer.Ordinal);
         problem = string.Empty;
@@ -386,6 +388,9 @@ internal static class GuiArgs
                     // What the Parts Life window starts this exe with when no main window is open (DESIGN-C 3 item 3): the same as --page checks.
                     openChecks = true;
                     break;
+                case "--smoke-resale":
+                    resaleSmoke = true;
+                    goto case "--smoke";
                 case "--smoke":
                     smoke = Next();
                     if (string.IsNullOrEmpty(smoke))
@@ -494,7 +499,7 @@ internal static class GuiArgs
             return false;
         }
 
-        options = new GuiOptions(language, theme, page, smoke, shots, fakes, onScreen, dpi, textSize, netMeter, measure, recordPlan);
+        options = new GuiOptions(language, theme, page, smoke, shots, fakes, onScreen, dpi, textSize, netMeter, measure, recordPlan, ResaleSmoke: resaleSmoke);
         return true;
     }
 }

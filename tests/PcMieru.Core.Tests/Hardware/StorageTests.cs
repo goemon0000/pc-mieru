@@ -464,6 +464,15 @@ public class NvmeHealthParserTests
     }
 
     [Fact]
+    public void AnAnswerOfAllZerosIsAnErrorNotAnUnusedDrive()
+    {
+        var v = StorageHealthParsers.FromNvmeLogPage(new byte[512]);
+        Assert.Equal(ValueStatus.Error, v.Status);
+        Assert.Null(v.Data);
+        Assert.Contains("all zeros", v.Detail);
+    }
+
+    [Fact]
     public void ADrivesRealZeroCountersAreStillOk()
     {
         var p = new byte[512];

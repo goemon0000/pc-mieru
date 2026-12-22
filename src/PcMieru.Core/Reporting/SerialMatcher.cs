@@ -136,12 +136,12 @@ public sealed partial class SerialMatcher
                 continue;
             }
 
-            if (!seen.Add(core.ToUpperInvariant()))
+            // two serials with the same letters can be written with different separators: each keeps its own pattern
+            var pattern = Pattern(serial);
+            if (seen.Add(pattern.ToUpperInvariant()))
             {
-                continue;
+                patterns.Add((core.Length, pattern));
             }
-
-            patterns.Add((core.Length, string.Join(@"[\s._\-]?", core.Select(c => Regex.Escape(c.ToString())))));
         }
 
         if (patterns.Count == 0)
@@ -150,8 +150,8 @@ public sealed partial class SerialMatcher
         }
 
         // the longest first, so a serial that holds another is cut out whole
-        var pattern = string.Join("|", patterns.OrderByDescending(p => p.Length).Select(p => p.Pattern));
-        return new SerialMatcher(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout), whole);
+        var all = string.Join("|", patterns.OrderByDescending(p => p.Length).Select(p => p.Pattern));
+        return new SerialMatcher(new Regex(all, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout), whole);
     }
 
     /// <summary>
@@ -290,6 +290,45 @@ public sealed partial class SerialMatcher
         }
     }
 
+    /// <summary>A disk's uniqueId is "eui.&lt;hex&gt;" or "naa.&lt;hex&gt;": the prefix is a type, the hex is the identity.</summary>
+    private static string WithoutTypePrefix(string serial)
+    {
+        var text = serial.Trim();
+        return text.StartsWith("eui.", StringComparison.OrdinalIgnoreCase) || text.StartsWith("naa.", StringComparison.OrdinalIgnoreCase)
+            ? text[4..] : text;
+    }
+
+    /// <summary>
+    /// The letters and digits of the serial in order. Between any two of them one space, ".", "_" or "-" may stand, and where the serial itself
+    /// has something else ("PF/2A#41", "AB - 12"), that many characters of any kind that is no letter or digit.
+    /// </summary>
+    private static string Pattern(string serial)
+    {
+        var pattern = new StringBuilder();
+        var gap = 0;
+        var unusual = false;
+        foreach (var c in WithoutTypePrefix(serial))
+        {
+            if (!char.IsLetterOrDigit(c))
+            {
+                gap++;
+                unusual |= gap > 1 || !(char.IsWhiteSpace(c) || c is '.' or '_' or '-');
+                continue;
+            }
+
+            if (pattern.Length > 0)
+            {
+                pattern.Append(unusual ? $@"[^\p{{L}}\p{{Nd}}]{{0,{gap}}}" : @"[\s._\-]?");
+            }
+
+            pattern.Append(Regex.Escape(c.ToString()));
+            gap = 0;
+            unusual = false;
+        }
+
+        return pattern.ToString();
+    }
+
     /// <summary>
     /// The letters and digits of a serial, when it is worth matching: long enough, not one repeated character ("00000000"), not what a maker
     /// writes for "no serial" ("To Be Filled By O.E.M.", "Default string").
@@ -301,13 +340,7 @@ public sealed partial class SerialMatcher
             return null;
         }
 
-        var text = serial.Trim();
-        // a disk's uniqueId is "eui.<hex>" or "naa.<hex>": the prefix is a type, the hex is the identity
-        if (text.StartsWith("eui.", StringComparison.OrdinalIgnoreCase) || text.StartsWith("naa.", StringComparison.OrdinalIgnoreCase))
-        {
-            text = text[4..];
-        }
-
+        var text = WithoutTypePrefix(serial);
         var core = new StringBuilder(text.Length);
         foreach (var c in text)
         {

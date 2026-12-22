@@ -56,6 +56,9 @@ internal sealed class GuiSettings
 
     public GuiSettings(string? path = null) => _path = path;
 
+    internal string? ResaleNotesPath => _path is null ? null :
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_path))!, "resale-listing.json");
+
     public Language Language { get; set; } = Strings.DefaultFromCulture();
 
     public ThemeMode Theme { get; set; } = ThemeMode.System;

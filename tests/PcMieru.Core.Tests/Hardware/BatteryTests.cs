@@ -13,34 +13,70 @@ public class BatteryTests
     private static RawBattery Laptop(uint design = 50_000, uint full = 45_000, uint cycles = 120, string chemistry = "LION", uint? state = 4, uint? voltage = 12_300, uint caps = BatteryNative.CapSystemBattery) =>
         new(caps, chemistry, design, full, cycles, state, voltage);
 
+    private static Value<BatteryHardware> Build(RawPowerStatus power, IReadOnlyList<RawBattery> batteries, bool complete = true) =>
+        BatteryBuilder.Build(power, new BatteryScan(batteries, complete));
+
     private static BatteryHardware Ok(Value<BatteryHardware> v)
     {
         Assert.Equal(ValueStatus.Ok, v.Status);
         return v.Data!;
     }
 
-    [Theory]
-    [InlineData(128)]
-    [InlineData(255)]
-    public void DesktopWithNoBatteryIsOneUnsupportedValueNotZeros(byte flag)
+    [Fact]
+    public void DesktopWithNoBatteryIsOneUnsupportedValueNotZeros()
     {
-        var v = BatteryBuilder.Build(Power(flag: flag, percent: 255), []);
+        var v = Build(Power(flag: 128, percent: 255), []);
         Assert.Equal(ValueStatus.Unsupported, v.Status);
-        Assert.Contains("no battery", v.Detail);
+        Assert.Equal("no battery in this PC", v.Detail);
         Assert.Null(v.Data);
+    }
+
+    [Theory]
+    [InlineData(255, true)]
+    [InlineData(255, false)]
+    [InlineData(128, false)]
+    public void AnUnknownPowerStatusOrAnUnreadDeviceIsNeverSaidToBeNoBattery(byte flag, bool complete)
+    {
+        var v = Build(Power(flag: flag, percent: 255), [], complete);
+        Assert.Equal(ValueStatus.Unsupported, v.Status);
+        Assert.Equal("battery status not reported", v.Detail);
+    }
+
+    [Fact]
+    public void TheTagAnswerTellsAnEmptySlotFromAFailedQuestion()
+    {
+        Assert.Equal(7u, BatteryNative.ReadTag([7, 0, 0, 0], 0));
+        Assert.Equal(0u, BatteryNative.ReadTag([0, 0, 0, 0], 0));
+        Assert.Equal(0u, BatteryNative.ReadTag(null, 2));
+        Assert.Null(BatteryNative.ReadTag(null, 5));
+        Assert.Null(BatteryNative.ReadTag(null, 0));
+        Assert.Null(BatteryNative.ReadTag([1, 0], 0));
+    }
+
+    [Fact]
+    public void AUpsThatAlsoSaysSystemBatteryIsToldApartByItsShortTermFlag()
+    {
+        var ups = Laptop(caps: BatteryNative.CapSystemBattery | BatteryNative.CapShortTerm);
+        Assert.Equal("no battery in this PC", Build(Power(flag: 128), [ups]).Detail);
+        var alone = Ok(Build(Power(flag: 1), [ups]));
+        Assert.True(alone.Details!.SystemBattery.IsOk);
+        Assert.False(alone.Details.SystemBattery.Data);
+        Assert.False(alone.DesignCapacityMilliwattHours.IsOk);
+        // Next to a real battery the UPS adds nothing to it.
+        Assert.Equal(50_000, Ok(Build(Power(flag: 1), [ups, Laptop()])).DesignCapacityMilliwattHours.Data);
     }
 
     [Fact]
     public void UpsIsNotASystemBattery()
     {
         var ups = Laptop(caps: 0);
-        Assert.Equal(ValueStatus.Unsupported, BatteryBuilder.Build(Power(flag: 128), [ups]).Status);
+        Assert.Equal(ValueStatus.Unsupported, Build(Power(flag: 128), [ups]).Status);
     }
 
     [Fact]
     public void ASystemBatteryIsFlaggedAsOneInTheDetails()
     {
-        var b = Ok(BatteryBuilder.Build(Power(flag: 1), [Laptop()]));
+        var b = Ok(Build(Power(flag: 1), [Laptop()]));
         Assert.Equal(ValueStatus.Ok, b.Details!.SystemBattery.Status);
         Assert.True(b.Details.SystemBattery.Data);
     }
@@ -49,7 +85,7 @@ public class BatteryTests
     public void AUsbUpsThatWindowsListsAsABatteryIsNotFlaggedAsTheSystemBattery()
     {
         // The power status of a desktop with a UPS does not say "no battery", so the category is Ok; the flag is what tells it from a laptop.
-        var b = Ok(BatteryBuilder.Build(Power(flag: 1), [Laptop(caps: 0)]));
+        var b = Ok(Build(Power(flag: 1), [Laptop(caps: 0)]));
         Assert.Equal(ValueStatus.Ok, b.Details!.SystemBattery.Status);
         Assert.False(b.Details.SystemBattery.Data);
     }
@@ -57,15 +93,15 @@ public class BatteryTests
     [Fact]
     public void AnythingWhoseDriverGivesNoBatteryDetailsIsNotFlaggedAsTheSystemBattery()
     {
-        var b = Ok(BatteryBuilder.Build(Power(flag: 1), []));
-        Assert.Equal(ValueStatus.Ok, b.Details!.SystemBattery.Status);
-        Assert.False(b.Details.SystemBattery.Data);
+        // Neither true nor false: nothing was read that says what kind of battery it is.
+        Assert.Equal(ValueStatus.Unsupported, Ok(Build(Power(flag: 1), [])).Details!.SystemBattery.Status);
+        Assert.Equal(ValueStatus.Unsupported, Ok(Build(Power(flag: 1), [Laptop(caps: 0)], complete: false)).Details!.SystemBattery.Status);
     }
 
     [Fact]
     public void LaptopBatteryReportsChargeCapacityWearAndCycles()
     {
-        var b = Ok(BatteryBuilder.Build(Power(ac: 0, flag: 1, percent: 63, life: 5400), [Laptop(state: 2)]));
+        var b = Ok(Build(Power(ac: 0, flag: 1, percent: 63, life: 5400), [Laptop(state: 2)]));
         Assert.Equal(63, b.ChargePercent.Data);
         Assert.False(b.OnAc.Data);
         Assert.Equal(50_000, b.DesignCapacityMilliwattHours.Data);
@@ -81,7 +117,7 @@ public class BatteryTests
     [Fact]
     public void ChargingOnAcShowsNoRemainingTime()
     {
-        var b = Ok(BatteryBuilder.Build(Power(ac: 1, flag: 8, percent: 40), [Laptop(state: 5)]));
+        var b = Ok(Build(Power(ac: 1, flag: 8, percent: 40), [Laptop(state: 5)]));
         Assert.True(b.OnAc.Data);
         Assert.Equal("charging", b.Details!.Status.Data);
         Assert.Equal(ValueStatus.Unsupported, b.Details.RemainingMinutes.Status);
@@ -90,7 +126,7 @@ public class BatteryTests
     [Fact]
     public void WearIsNeverNegative()
     {
-        var b = Ok(BatteryBuilder.Build(Power(), [Laptop(design: 40_000, full: 42_000)]));
+        var b = Ok(Build(Power(), [Laptop(design: 40_000, full: 42_000)]));
         Assert.Equal(0.0, b.WearPercent.Data);
         Assert.Contains("at or above", b.WearPercent.Detail);
     }
@@ -98,21 +134,21 @@ public class BatteryTests
     [Fact]
     public void WearIsRoundedToOneDecimal()
     {
-        var b = Ok(BatteryBuilder.Build(Power(), [Laptop(design: 53_000, full: 47_123)]));
+        var b = Ok(Build(Power(), [Laptop(design: 53_000, full: 47_123)]));
         Assert.Equal(11.1, b.WearPercent.Data);
     }
 
     [Fact]
     public void ZeroCycleCountMeansNotReportedNotBrandNew()
     {
-        var b = Ok(BatteryBuilder.Build(Power(), [Laptop(cycles: 0)]));
+        var b = Ok(Build(Power(), [Laptop(cycles: 0)]));
         Assert.Equal(ValueStatus.Unsupported, b.CycleCount.Status);
     }
 
     [Fact]
     public void RelativeCapacityBatteryDoesNotInventMilliwattHours()
     {
-        var b = Ok(BatteryBuilder.Build(Power(), [Laptop(caps: BatteryNative.CapSystemBattery | BatteryNative.CapRelative)]));
+        var b = Ok(Build(Power(), [Laptop(caps: BatteryNative.CapSystemBattery | BatteryNative.CapRelative)]));
         Assert.Equal(ValueStatus.Unsupported, b.DesignCapacityMilliwattHours.Status);
         Assert.Equal(ValueStatus.Unsupported, b.FullChargeCapacityMilliwattHours.Status);
         Assert.Equal(ValueStatus.Unsupported, b.WearPercent.Status);
@@ -121,7 +157,7 @@ public class BatteryTests
     [Fact]
     public void UnknownCapacityAndVoltageAreUnsupported()
     {
-        var b = Ok(BatteryBuilder.Build(Power(), [Laptop(design: BatteryNative.Unknown, full: 0, voltage: BatteryNative.Unknown)]));
+        var b = Ok(Build(Power(), [Laptop(design: BatteryNative.Unknown, full: 0, voltage: BatteryNative.Unknown)]));
         Assert.Equal(ValueStatus.Unsupported, b.DesignCapacityMilliwattHours.Status);
         Assert.Equal(ValueStatus.Unsupported, b.FullChargeCapacityMilliwattHours.Status);
         Assert.Equal(ValueStatus.Unsupported, b.Details!.VoltageMillivolts.Status);
@@ -130,7 +166,7 @@ public class BatteryTests
     [Fact]
     public void BatteryPresentButDriverGivesNoDetailsStillShowsChargeAndSaysWhy()
     {
-        var b = Ok(BatteryBuilder.Build(Power(ac: 0, flag: 1, percent: 55), []));
+        var b = Ok(Build(Power(ac: 0, flag: 1, percent: 55), []));
         Assert.Equal(55, b.ChargePercent.Data);
         Assert.Equal(ValueStatus.Unsupported, b.DesignCapacityMilliwattHours.Status);
         Assert.Equal(ValueStatus.Unsupported, b.WearPercent.Status);
@@ -141,16 +177,50 @@ public class BatteryTests
     [Fact]
     public void ChargeLevelOutOfRangeIsUnsupported()
     {
-        var b = Ok(BatteryBuilder.Build(Power(percent: 255), [Laptop()]));
+        var b = Ok(Build(Power(percent: 255), [Laptop()]));
         Assert.Equal(ValueStatus.Unsupported, b.ChargePercent.Status);
     }
 
     [Fact]
-    public void TwoBatteriesAreSaidSo()
+    public void TwoBatteriesAreAddedUpAndSaidSo()
     {
-        var b = Ok(BatteryBuilder.Build(Power(), [Laptop(), Laptop(design: 10_000, full: 9_000)]));
+        var b = Ok(Build(Power(), [Laptop(), Laptop(design: 10_000, full: 3_000)]));
         Assert.Contains("2 batteries", b.DesignCapacityMilliwattHours.Detail);
-        Assert.Equal(50_000, b.DesignCapacityMilliwattHours.Data);
+        Assert.Equal(60_000, b.DesignCapacityMilliwattHours.Data);
+        Assert.Equal(48_000, b.FullChargeCapacityMilliwattHours.Data);
+        Assert.Equal(20.0, b.WearPercent.Data);
+        Assert.False(b.CycleCount.IsOk);
+        Assert.Contains("2 batteries", b.CycleCount.Detail);
+        Assert.Equal("Lithium-ion", b.Details!.Chemistry.Data);
+        Assert.Contains("first", b.Details.VoltageMillivolts.Detail);
+    }
+
+    [Theory]
+    [InlineData(0u, BatteryNative.CapSystemBattery)]
+    [InlineData(BatteryNative.Unknown, BatteryNative.CapSystemBattery)]
+    [InlineData(9_000u, BatteryNative.CapSystemBattery | BatteryNative.CapRelative)]
+    public void ATotalIsNotGivenWhenOneBatteryDoesNotReportItsPart(uint full, uint caps)
+    {
+        var b = Ok(Build(Power(), [Laptop(), Laptop(design: 10_000, full: full, caps: caps)]));
+        Assert.False(b.FullChargeCapacityMilliwattHours.IsOk);
+        Assert.False(b.WearPercent.IsOk);
+    }
+
+    [Fact]
+    public void TwoKindsOfBatteryHaveNoSingleChemistry() =>
+        Assert.False(Ok(Build(Power(), [Laptop(), Laptop(chemistry: "LiP")])).Details!.Chemistry.IsOk);
+
+    [Fact]
+    public void OneReadBatteryIsNotTheWholePcWhenAnotherCouldNotBeRead()
+    {
+        var b = Ok(Build(Power(flag: 1), [Laptop()], complete: false));
+        Assert.True(b.Details!.SystemBattery.Data);
+        Assert.False(b.DesignCapacityMilliwattHours.IsOk);
+        Assert.Contains("could not be read", b.DesignCapacityMilliwattHours.Detail);
+        Assert.False(b.FullChargeCapacityMilliwattHours.IsOk);
+        Assert.False(b.WearPercent.IsOk);
+        Assert.False(b.CycleCount.IsOk);
+        Assert.False(b.Details.Chemistry.IsOk);
     }
 
     [Theory]
@@ -163,9 +233,9 @@ public class BatteryTests
     [Fact]
     public void UnknownChemistryCodeIsShownAsReported()
     {
-        var b = Ok(BatteryBuilder.Build(Power(), [Laptop(chemistry: "XYZ1")]));
+        var b = Ok(Build(Power(), [Laptop(chemistry: "XYZ1")]));
         Assert.Equal("XYZ1", b.Details!.Chemistry.Data);
-        var none = Ok(BatteryBuilder.Build(Power(), [Laptop(chemistry: "")]));
+        var none = Ok(Build(Power(), [Laptop(chemistry: "")]));
         Assert.Equal(ValueStatus.Unsupported, none.Details!.Chemistry.Status);
     }
 

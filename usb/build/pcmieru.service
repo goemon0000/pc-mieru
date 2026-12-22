@@ -1,0 +1,21 @@
+[Unit]
+Description=PCMieru USB hardware measurement
+After=systemd-udev-trigger.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=root
+ExecStartPre=-/usr/bin/udevadm settle --timeout=20
+TimeoutStartSec=30
+ExecStart=/usr/bin/python3 -B /opt/pcmieru/collector/main.py
+StandardInput=tty
+StandardOutput=tty
+StandardError=null
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

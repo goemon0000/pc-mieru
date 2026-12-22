@@ -16,6 +16,7 @@ internal static class PageCatalog
         new("users", "gui.nav.users", c => new UsersPage(c)),
         new("hardware", "gui.nav.hardware", c => new HardwarePage(c)),
         new("checks", "gui.nav.checks", c => new ChecksPage(c)),
+        new("resale", "gui.nav.resale", c => new ResalePage(c)),
         new("diagnose", "gui.nav.diagnose", c => new DiagnosePage(c)),
         new("settings", "gui.nav.settings", c => new SettingsPage(c)),
         new("party", "gui.nav.party", c => new PartyPage(c)),

@@ -144,6 +144,9 @@ public sealed partial class SimpleRedactor : IRedactor
 
     public string RedactText(string text) => Enabled ? Redact(text, hideIpv4: true) : text;
 
+    /// <summary>True when a rule finds something to hide in <paramref name="text"/>. In a version field, 1.2.3.4 is a version (<see cref="VersionKeys"/>).</summary>
+    internal bool Identifies(string text, bool version) => Redact(text, hideIpv4: !version) != text;
+
     public JsonNode? RedactJson(JsonNode? node)
     {
         if (Enabled && node is not null)

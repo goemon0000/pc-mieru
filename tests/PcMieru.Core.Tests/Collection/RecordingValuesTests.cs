@@ -631,7 +631,7 @@ public sealed class PowerInfoTests
     public void The_sampler_and_the_hardware_page_read_the_same_power_status_the_same_way(int ac, int flag, int percent)
     {
         var raw = Power((byte)ac, (byte)flag, (byte)percent);
-        var page = BatteryBuilder.Build(raw, [new RawBattery(BatteryNative.CapSystemBattery, "LION", 50_000, 45_000, 100, 4, 12_300)]).Data!;
+        var page = BatteryBuilder.Build(raw, new BatteryScan([new RawBattery(BatteryNative.CapSystemBattery, "LION", 50_000, 45_000, 100, 4, 12_300)], true)).Data!;
 
         var sample = BatteryBuilder.BuildPower(raw, null);
 

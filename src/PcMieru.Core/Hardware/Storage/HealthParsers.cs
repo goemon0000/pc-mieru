@@ -48,6 +48,12 @@ public static class StorageHealthParsers
             return Value.Failed<StorageHealth>(NvmeSource, $"health log must be {NvmeHealthLogLength} bytes, got {page.Length}");
         }
 
+        // A bridge or driver that answers success without data leaves the buffer as it was: "0 % used, 0 hours" would be a made-up result.
+        if (page[..NvmeHealthLogLength].IndexOfAnyExcept((byte)0) < 0)
+        {
+            return Value.Failed<StorageHealth>(NvmeSource, "the drive answered with all zeros");
+        }
+
         var kelvin = BinaryPrimitives.ReadUInt16LittleEndian(page.Slice(1, 2));
         var sensors = new List<double>();
         for (var i = 0; i < 8; i++)
@@ -163,12 +169,13 @@ public static class StorageHealthParsers
                 : Value.Ok(new U128(a.Raw.Value & mask), $"{SmartSource} attribute {a.Id}");
 
         var temp = Find(194, 190);
+        var noSpare = Value.Unsupported<double>(SmartSource, "no standard SMART attribute for spare area");
         var health = new StorageHealth(
             StorageHealthKind.Sata,
             TemperatureC: temp is null ? Value.Unsupported<double>(SmartSource, "drive does not report temperature") : Value.Ok((double)(ulong)(temp.Raw.Value & 0xFF), $"{SmartSource} attribute {temp.Id} (low byte)"),
             PercentageUsed: Value.Unsupported<double>(SmartSource, "no standard SMART attribute for wear; see the attribute list"),
-            AvailableSparePercent: Value.Unsupported<double>(SmartSource, "no standard SMART attribute for spare area"),
-            AvailableSpareThresholdPercent: Value.Unsupported<double>(SmartSource, "no standard SMART attribute for spare area"),
+            AvailableSparePercent: noSpare,
+            AvailableSpareThresholdPercent: noSpare,
             CriticalWarning: Value.Unsupported<int>(SmartSource, "NVMe-only field"),
             DataWrittenBytes: Value.Unsupported<U128>(SmartSource, "the unit of the written-data attribute differs per vendor"),
             DataReadBytes: Value.Unsupported<U128>(SmartSource, "the unit of the read-data attribute differs per vendor"),

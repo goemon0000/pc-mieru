@@ -407,8 +407,10 @@ public partial class DataAndPagesTests
                 Assert.Equal(0, resumed.Reads);
                 Assert.Equal(1, Volatile.Read(ref wmiReads));
 
+                // Not "wait until no worker runs": the two old reads end one after the other, and the retry timer of the resumed run may take the first
+                // free slot before the second one is free. The resumed run then never has a moment without a worker (seen on a busy PC, a 20 s hang).
                 release.Set();
-                Assert.True(Ui.PumpUntil(() => CpuLivePanel.SamplingWorkersIdle));
+                Assert.True(Ui.PumpUntil(() => old.Disposed), "the old session was not closed");
                 clock.Advance(panel, 100);
                 Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains("36.9", StringComparison.Ordinal)
                     && panel.RowsText.Split(Environment.NewLine)[0].Contains("Not collected", StringComparison.Ordinal)),

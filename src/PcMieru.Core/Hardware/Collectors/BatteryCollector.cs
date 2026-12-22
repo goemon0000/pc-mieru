@@ -22,17 +22,18 @@ internal static class BatteryCollector
             }
 
             // The scan is cheap and also finds out whether a battery-class device is a UPS rather than a laptop battery.
-            List<RawBattery> batteries;
+            // A scan that fails is said to be unread, never "no battery".
+            BatteryScan scan;
             try
             {
-                batteries = BatteryNative.ReadBatteries() ?? [];
+                scan = BatteryNative.ReadBatteries();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                batteries = [];
+                scan = BatteryScan.Unread;
             }
 
-            return BatteryBuilder.Build(power, batteries);
+            return BatteryBuilder.Build(power, scan);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -71,46 +72,87 @@ internal static class BatteryBuilder
     private const uint Charging = 4;
     private const uint Critical = 8;
 
-    public static Value<BatteryHardware> Build(RawPowerStatus power, IReadOnlyList<RawBattery> batteries)
+    public static Value<BatteryHardware> Build(RawPowerStatus power, BatteryScan scan)
     {
-        var system = batteries.Where(b => (b.Capabilities & BatteryNative.CapSystemBattery) != 0).ToList();
-        // 128 = "no system battery"; 255 = unknown (also has bit 128 set), which is not proof of a battery either.
-        var flagSaysNone = (power.BatteryFlag & FlagNoBattery) != 0;
-        if (system.Count == 0 && flagSaysNone)
+        // A UPS can also say "system battery"; the short-term flag is what tells it apart.
+        var system = scan.Batteries.Where(b => (b.Capabilities & (BatteryNative.CapSystemBattery | BatteryNative.CapShortTerm)) == BatteryNative.CapSystemBattery).ToList();
+        // 128 = "no system battery"; 255 = unknown (also has bit 128 set), which proves neither a battery nor its absence.
+        if (system.Count == 0 && (power.BatteryFlag & FlagNoBattery) != 0)
         {
-            return Value.Unsupported<BatteryHardware>(PowerSrc, "no battery in this PC");
+            return Value.Unsupported<BatteryHardware>(PowerSrc,
+                power.BatteryFlag != Unknown && scan.Complete ? "no battery in this PC" : "battery status not reported");
         }
 
         var battery = system.Count > 0 ? system[0] : null;
-        var noteMany = system.Count > 1 ? $"this PC has {system.Count} batteries; capacity and cycles are for the first" : null;
+        var noteMany = system.Count > 1 ? $"this PC has {system.Count} batteries; this is the first" : null;
+        var pack = Combine(system, scan.Complete);
+        var noteTotal = system.Count > 1 ? $"this PC has {system.Count} batteries; this is the total" : null;
+
+        Value<T> Whole<T>(Value<T> value) =>
+            value.IsOk || scan.Complete || pack is null ? value : Value.Unsupported<T>(InfoSrc, "another battery device in this PC could not be read");
 
         var hardware = new BatteryHardware(
-            power.BatteryPercent == Unknown || power.BatteryPercent > 100
-                ? Value.Unsupported<int>(PowerSrc, "charge level not reported")
-                : Value.Ok((int)power.BatteryPercent, PowerSrc),
-            power.AcLine switch
-            {
-                0 => Value.Ok(false, PowerSrc),
-                1 => Value.Ok(true, PowerSrc),
-                _ => Value.Unsupported<bool>(PowerSrc, "power source not reported"),
-            },
-            Capacity(battery, battery?.DesignedCapacity, noteMany),
-            Capacity(battery, battery?.FullChargedCapacity, noteMany),
-            Wear(battery),
-            Cycles(battery),
+            Charge(power),
+            OnAc(power),
+            Whole(Capacity(pack, pack?.DesignedCapacity, noteTotal)),
+            Whole(Capacity(pack, pack?.FullChargedCapacity, noteTotal)),
+            Whole(Wear(pack)),
+            system.Count > 1 ? Value.Unsupported<int>(InfoSrc, $"this PC has {system.Count} batteries and each has its own count") : Whole(Cycles(pack)),
             new BatteryDetails(
-                Chemistry(battery),
+                Whole(Chemistry(pack)),
                 StateText(battery, power, noteMany),
                 battery?.Voltage is { } v && v != BatteryNative.Unknown && v > 0 && v < 100_000
-                    ? Value.Ok((int)v, StatusSrc)
+                    ? noteMany is null ? Value.Ok((int)v, StatusSrc) : Probe.Note((int)v, StatusSrc, noteMany)
                     : Value.Unsupported<int>(StatusSrc, battery is null ? NoInterface : "voltage not reported"),
                 power.LifeSeconds == BatteryNative.Unknown
                     ? Value.Unsupported<int>(PowerSrc, "only known while running on battery")
                     : Value.Ok((int)((power.LifeSeconds + 30) / 60), PowerSrc),
                 // True only when a battery-class device that says "system battery" was seen. The battery value above is also Ok for a UPS
                 // (Windows reports a USB UPS as a battery and the power status then says "a battery is present"), so Ok alone is not a laptop.
-                Value.Ok(system.Count > 0, InfoSrc)));
+                // False only when every device was read and what Windows calls a battery is something else (a UPS); otherwise it is not known.
+                system.Count > 0 ? Value.Ok(true, InfoSrc)
+                : scan.Complete && scan.Batteries.Count > 0 ? Value.Ok(false, InfoSrc)
+                : Value.Unsupported<bool>(InfoSrc, NoInterface)));
         return Value.Ok(hardware, "composite:battery");
+    }
+
+    /// <summary>
+    /// The system batteries as one: capacities added up, chemistry only when they agree, no cycle count for more than one. A capacity that
+    /// any of them does not report, or a battery device that could not be read, leaves that total unknown rather than too small.
+    /// </summary>
+    private static RawBattery? Combine(List<RawBattery> system, bool complete)
+    {
+        if (system.Count == 0)
+        {
+            return null;
+        }
+
+        uint Total(Func<RawBattery, uint> read)
+        {
+            var sum = 0UL;
+            foreach (var battery in system)
+            {
+                var one = read(battery);
+                if (one is 0 or BatteryNative.Unknown)
+                {
+                    return BatteryNative.Unknown;
+                }
+
+                sum += one;
+            }
+
+            return complete && sum < BatteryNative.Unknown ? (uint)sum : BatteryNative.Unknown;
+        }
+
+        var first = system[0];
+        return first with
+        {
+            Capabilities = system.Aggregate(0u, (all, b) => all | b.Capabilities),
+            Chemistry = complete && system.All(b => b.Chemistry.Equals(first.Chemistry, StringComparison.OrdinalIgnoreCase)) ? first.Chemistry : "",
+            DesignedCapacity = Total(b => b.DesignedCapacity),
+            FullChargedCapacity = Total(b => b.FullChargedCapacity),
+            CycleCount = complete && system.Count == 1 ? first.CycleCount : BatteryNative.Unknown,
+        };
     }
 
     /// <summary>
@@ -126,27 +168,30 @@ internal static class BatteryBuilder
             return new PowerInfo(Value.Failed<bool>(PowerSrc, why), Value.Failed<int>(PowerSrc, why), Value.Failed<string>(PowerSrc, why));
         }
 
-        var ac = power.AcLine switch
-        {
-            0 => Value.Ok(false, PowerSrc),
-            1 => Value.Ok(true, PowerSrc),
-            _ => Value.Unsupported<bool>(PowerSrc, "power source not reported"),
-        };
-
+        var ac = OnAc(power);
         if ((power.BatteryFlag & FlagNoBattery) != 0)
         {
             var why = power.BatteryFlag == Unknown ? "battery status not reported" : "no battery in this PC";
             return new PowerInfo(ac, Value.Unsupported<int>(PowerSrc, why), Value.Unsupported<string>(PowerSrc, why));
         }
 
-        var percent = power.BatteryPercent == Unknown || power.BatteryPercent > 100
-            ? Value.Unsupported<int>(PowerSrc, "charge level not reported")
-            : Value.Ok((int)power.BatteryPercent, PowerSrc);
         var state = CoarseState(power) is { } text
             ? Value.Ok(text, PowerSrc)
             : Value.Unsupported<string>(PowerSrc, "charging state not reported");
-        return new PowerInfo(ac, percent, state);
+        return new PowerInfo(ac, Charge(power), state);
     }
+
+    private static Value<bool> OnAc(RawPowerStatus power) => power.AcLine switch
+    {
+        0 => Value.Ok(false, PowerSrc),
+        1 => Value.Ok(true, PowerSrc),
+        _ => Value.Unsupported<bool>(PowerSrc, "power source not reported"),
+    };
+
+    private static Value<int> Charge(RawPowerStatus power) =>
+        power.BatteryPercent == Unknown || power.BatteryPercent > 100
+            ? Value.Unsupported<int>(PowerSrc, "charge level not reported")
+            : Value.Ok((int)power.BatteryPercent, PowerSrc);
 
     /// <summary>"charging", "plugged in" or "on battery" from the coarse flags; null when Windows reports neither.</summary>
     private static string? CoarseState(RawPowerStatus power) =>

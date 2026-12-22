@@ -140,14 +140,15 @@ public class ChecksPageTests
     // ---- the catalog and the tabs ----
 
     [Fact]
-    public void The_checks_page_is_in_the_catalog_right_before_diagnose()
+    public void The_checks_page_is_in_the_catalog_right_before_resale()
     {
         var ids = PageCatalog.All.Select(static p => p.Id).ToArray();
         var at = Array.IndexOf(ids, "checks");
 
         Assert.True(at > 0, "The checks page is not in the catalog.");
         Assert.Equal(1, ids.Count(static id => id == "checks"));
-        Assert.Equal("diagnose", ids[at + 1]);
+        Assert.Equal("resale", ids[at + 1]);
+        Assert.Equal("diagnose", ids[at + 2]);
         Assert.Equal("gui.nav.checks", PageCatalog.All[at].TitleKey);
     }
 

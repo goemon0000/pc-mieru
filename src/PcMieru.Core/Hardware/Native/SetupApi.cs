@@ -305,6 +305,7 @@ internal sealed class DeviceNode
 /// <summary>A SetupAPI device information set. Dispose closes it.</summary>
 internal sealed class DeviceInfoSet : IDisposable
 {
+    private const int ErrorNoMoreItems = 259;
     private static readonly IntPtr InvalidHandle = new(-1);
     private IntPtr _handle;
 
@@ -330,35 +331,69 @@ internal sealed class DeviceInfoSet : IDisposable
         return h == InvalidHandle ? null : new DeviceInfoSet(h);
     }
 
-    public IEnumerable<DeviceNode> Devices()
-    {
-        for (uint i = 0; ; i++)
+    /// <summary>False when an enumeration of this set stopped early or left an entry out. Look at it after the loop.</summary>
+    public bool Complete { get; private set; } = true;
+
+    public IEnumerable<DeviceNode> Devices() => Walk(
+        i =>
         {
             var data = new SetupApiNative.SpDevInfoData { CbSize = (uint)Marshal.SizeOf<SetupApiNative.SpDevInfoData>() };
-            if (!SetupApiNative.SetupDiEnumDeviceInfo(_handle, i, ref data))
-            {
-                yield break;
-            }
-
-            yield return new DeviceNode(_handle, data);
-        }
-    }
+            return SetupApiNative.SetupDiEnumDeviceInfo(_handle, i, ref data)
+                ? (StepState.Item, new DeviceNode(_handle, data))
+                : (Stopped(), default(DeviceNode)!);
+        },
+        () => Complete = false);
 
     /// <summary>Enumerates device interfaces of a class in this set (the set must have been opened with ForInterface). Path + the device node.</summary>
-    public IEnumerable<(string Path, DeviceNode Node)> Interfaces(Guid interfaceClass)
-    {
-        for (uint i = 0; ; i++)
+    public IEnumerable<(string Path, DeviceNode Node)> Interfaces(Guid interfaceClass) => Walk<(string Path, DeviceNode Node)>(
+        i =>
         {
             var ifData = new SetupApiNative.SpDeviceInterfaceData { CbSize = (uint)Marshal.SizeOf<SetupApiNative.SpDeviceInterfaceData>() };
             if (!SetupApiNative.SetupDiEnumDeviceInterfaces(_handle, IntPtr.Zero, ref interfaceClass, i, ref ifData))
             {
+                return (Stopped(), default);
+            }
+
+            return InterfacePath(_handle, ref ifData, out var devInfo) is { } path
+                ? (StepState.Item, (path, new DeviceNode(_handle, devInfo)))
+                : (StepState.Unread, default);
+        },
+        () => Complete = false);
+
+    internal enum StepState
+    {
+        Item,
+
+        /// <summary>This entry exists but could not be read; the next one can still be.</summary>
+        Unread,
+        End,
+        Failed,
+    }
+
+    /// <summary>Why the enumeration call just made returned false: the list ended, or it broke off.</summary>
+    private static StepState Stopped() => Marshal.GetLastPInvokeError() == ErrorNoMoreItems ? StepState.End : StepState.Failed;
+
+    /// <summary>Steps through a native list. <paramref name="unread"/> is called for each entry left out and when the list breaks off before its end.</summary>
+    internal static IEnumerable<T> Walk<T>(Func<uint, (StepState State, T Item)> step, Action unread)
+    {
+        for (uint i = 0; ; i++)
+        {
+            var (state, item) = step(i);
+            if (state == StepState.Item)
+            {
+                yield return item;
+                continue;
+            }
+
+            if (state == StepState.End)
+            {
                 yield break;
             }
 
-            var path = InterfacePath(_handle, ref ifData, out var devInfo);
-            if (path is not null)
+            unread();
+            if (state == StepState.Failed)
             {
-                yield return (path, new DeviceNode(_handle, devInfo));
+                yield break;
             }
         }
     }
