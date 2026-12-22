@@ -71,20 +71,16 @@ internal static class ManagedChild
         }
     }
 
-    public static bool IsGone(int pid)
+    /// <summary>
+    /// Whether the child that wrote <paramref name="report"/> has ended. Windows gives the id of an ended process to a new one, so an id alone says nothing: a process that started after the child wrote its report is another one.
+    /// </summary>
+    public static bool IsGone(int pid, string report)
     {
+        var reported = File.GetCreationTimeUtc(report);
         var until = Environment.TickCount64 + 30_000; // a safety net: the loop ends the moment the process is gone
         while (Environment.TickCount64 < until)
         {
-            try
-            {
-                using var process = Process.GetProcessById(pid);
-                if (process.HasExited)
-                {
-                    return true;
-                }
-            }
-            catch (ArgumentException)
+            if (!IsRunning(pid, reported))
             {
                 return true;
             }
@@ -93,6 +89,24 @@ internal static class ManagedChild
         }
 
         return false;
+    }
+
+    /// <summary>Whether the process with this id runs and was already there at <paramref name="seen"/> (UTC).</summary>
+    public static bool IsRunning(int pid, DateTime seen)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited && process.StartTime.ToUniversalTime() <= seen;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            return false; // no such process, or it ended between the two questions
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false; // not ours to open: the child runs as this user, so this is another process with its old id
+        }
     }
 }
 
@@ -173,7 +187,7 @@ public sealed class LaunchProcessTests
         Assert.Equal(TxOutcome.Committed, run.Result.Outcome);
         Assert.Single(run.Attempts);
         Assert.True(run.Took.TotalSeconds >= 2, $"the check took {run.Took}"); // at least the two seconds of good answers, then done (no upper bound: a verdict of Failed past its own time is what the outcome above says)
-        Assert.True(ManagedChild.IsGone(run.Attempts[0].Pid), "the verified child must have ended after done");
+        Assert.True(ManagedChild.IsGone(run.Attempts[0].Pid, run.Attempts[0].Report), "the verified child must have ended after done");
         rig.AssertTree(Generation.New, "after a verified swap");
         using var again = rig.Enter();
         Assert.True(again.IsOpen, "the gate must be free once the runner is done: " + again.Reason);
@@ -349,6 +363,15 @@ public sealed class LaunchProcessTests
         }
     }
 
+    [Fact]
+    public void A_process_that_started_after_the_child_was_seen_is_not_the_child()
+    {
+        using var self = Process.GetCurrentProcess();
+        var started = self.StartTime.ToUniversalTime();
+        Assert.True(ManagedChild.IsRunning(self.Id, started.AddSeconds(1)), "a process that was there when it was seen is running");
+        Assert.False(ManagedChild.IsRunning(self.Id, started.AddSeconds(-1)), "the id was given to a later process");
+    }
+
     [Theory]
     [InlineData("hang")]
     [InlineData("nopong")]
@@ -368,7 +391,7 @@ public sealed class LaunchProcessTests
         Assert.Contains("; 2: ", run.Result.Detail, StringComparison.Ordinal);
         Assert.Contains("; 3: ", run.Result.Detail, StringComparison.Ordinal);
         Assert.Contains(" s", run.Result.Detail, StringComparison.Ordinal);
-        Assert.All(run.Attempts, attempt => Assert.True(ManagedChild.IsGone(attempt.Pid), $"attempt {attempt.Number} ({mode}): the child must be killed"));
+        Assert.All(run.Attempts, attempt => Assert.True(ManagedChild.IsGone(attempt.Pid, attempt.Report), $"attempt {attempt.Number} ({mode}): the child must be killed"));
         rig.AssertTree(Generation.Old, "after a failed launch check (" + mode + ")");
         var blocked = BlockedTags.Read(rig.Paths.Blocked);
         Assert.Contains(blocked, tag => tag.BuildId == rig.New.BuildId);

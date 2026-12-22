@@ -8,6 +8,13 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 A section marked "(draft, not released)" is a draft of a version that has not been published.
 
+## 0.9.2
+
+- Windows のタスク マネージャーを PC ミエルに置き換えるバッチと、元に戻すバッチ（`PCMieru-Replace-TaskManager.cmd`・`PCMieru-Restore-TaskManager.cmd`）を zip に入れました。これまではリポジトリから取る必要がありました。実行しなければ何も変わりません。使い方は `docs/TASKMGR.md` にあります。
+- 0.7.3 以前の版は、この版へ自動では更新できません（.cmd の入った zip を受け取らない作りのためです）。zip をダウンロードして、新しいフォルダに展開してください。0.7.4 以降は今までどおり更新できます。
+
+English: 0.9.2 puts the two batches that replace and restore Windows Task Manager in the zip; nothing changes unless you run them (see `docs/TASKMGR.md`). Versions 0.7.3 and older cannot update to this version by themselves, because their updater refuses a zip with a .cmd file: download the zip and unzip it into a new folder. 0.7.4 and newer update as before.
+
 ## 0.9.1
 
 0.9.0 の小さな直しです。
