@@ -47,7 +47,8 @@ Windows 版と USB 版が同じ物を書く。③受け取り検品・④PC カ�
 - `checks[]` は素の値（`Value` で包まない）。`kind`=system/cpu/memory/storage/gpu、`outcome`=completed/stopped/failed、`verdict`=ok/caution/check/unavailable（`pcm-check/1` の語のまま）。
 - 列挙の語（これ以外は `other`。読み取りでは未知の語を拒否する）: `chassis`=notebook/desktop/allInOne/tablet/mini/server/other、`bus`=nvme/sata/usb/emmc/raid/other、`mediaType`=ssd/hdd/emmc/other、`memory type`=ddr3/ddr4/ddr5/lpddr4/lpddr5/other。
 - **空の一覧は「無い」と読まれる。読めない内蔵ディスクを黙って落とさない。** USB 版は、起動の直後に遅れて現れるディスクを落とさないよう、一覧が変わらなくなるまで見直してから読む。種類が分からない物は `bus`=other、ファームウェアの RAID で隠れた NVMe は `bus`=raid とし、中の値は「測れず」で 1 台として載せる。
-- `storage` に載せるのは PC に内蔵の物だけ。USB 接続・仮想・ネットワークのディスクと、USB 版が起動した媒体は載せない。
+- `storage` に載せるのは PC に内蔵の物だけ。USB 接続・仮想・ネットワークのディスク、SD カード、USB 版が起動した媒体は載せない。SD カードと決めるのは、種類が SD と読めた時だけ。
+- Windows 版: 記憶域スペースに入れたドライブは、ふつう個別には見えず、台数も分からない。仮想ディスクの名前や容量は部品の値ではないので載せず、`bus`=other・中の値は「測れず」の行を、仮想ディスクの数によらず 1 つ載せる。
 - 日付（`biosDate`）は `yyyy-MM-dd`。直せない書き方なら `error`。
 
 `health`（`Value<…>`。ドライブごとに読めない事がある）:

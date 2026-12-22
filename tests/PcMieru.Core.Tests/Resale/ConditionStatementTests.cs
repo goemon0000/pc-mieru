@@ -81,6 +81,35 @@ public class ConditionStatementTests
         return document.Storage.Data![0].Health.Data!;
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 2)]
+    [InlineData(2, 2)]
+    public void Drives_behind_storage_spaces_are_one_unread_row_and_never_silently_missing(int spaces, int rows)
+    {
+        var h = FakeHardwareData.Create(Now.UtcDateTime);
+        var disk = h.Storage.Data![0];
+        // Windows shows the virtual disk only: its name and size are not those of a part in the PC, and how many drives are behind it is not known.
+        var pool = Enumerable.Range(0, spaces).Select(n => disk with
+        {
+            PhysicalDriveNumber = 10 + n, Model = Value.Ok("Pool disk", "fake"), Bus = Value.Ok(StorageBus.Spaces, "fake")
+        });
+        var document = ConditionBuilder.Build(h with { Storage = Value.Ok<IReadOnlyList<StorageDevice>>([.. pool, disk], "fake") }, [], [], "1.0.0");
+        var storage = document.Storage.Data!;
+
+        Assert.Equal(rows, storage.Length);
+        Assert.Equal(Enumerable.Range(0, rows), storage.Select(s => s.Index));
+        Assert.Equal(disk.Model.Data, storage[0].Model.Data);
+        Assert.All(storage.Skip(1), s =>
+        {
+            Assert.Equal("other", s.Bus.Data);
+            Assert.All(new[] { s.Model.Status, s.Firmware.Status, s.MediaType.Status, s.CapacityBytes.Status, s.Health.Status },
+                status => Assert.Equal(ValueStatus.NotCollected, status));
+        });
+        Assert.DoesNotContain(storage, s => s.Model.Data == "Pool disk");
+        Assert.Equal(rows, document.Thermal.Data!.Length);
+    }
+
     [Fact]
     public void Unsafe_shutdowns_are_only_what_nvme_defines()
     {

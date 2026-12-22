@@ -479,6 +479,9 @@ class Collector:
             removable = self.optional(base + "/removable")
             if removable == "1":
                 continue
+            # A card in a PCI reader reports removable=0. Its type is the only sign.
+            if name.startswith("mmcblk") and self.optional(base + "/device/type") in ("SD", "SDcombo"):
+                continue
             # Read health only for known local transports. Keep other whole
             # disks in the inventory even when there is no safe SMART query.
             pci = any(re.fullmatch(r"pci[0-9a-f]{4}:[0-9a-f]{2}", p) for p in path.parts)
