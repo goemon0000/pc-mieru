@@ -66,6 +66,57 @@ public class ThemeAndPagesTests
         Assert.True(BuildCodeUiTests.ContrastRatio(palette.TextDisabled, palette.Selection) < 4.5);
     }
 
+    [Theory]
+    [InlineData(false, "PCミエルを開いた日に 1 回記録する", 9f)]
+    [InlineData(true, "PCミエルを開いた日に 1 回記録する", 9f)]
+    [InlineData(true, "PCミエルを開いた日に 1 回記録する", 12f)]
+    [InlineData(false, "Hide my serial numbers", 9f)]
+    [InlineData(true, "Hide my serial numbers", 9f)]
+    [InlineData(true, "Hide my serial numbers", 16f)]
+    public void The_words_of_a_disabled_check_box_can_be_read_and_stay_where_they_are_when_it_is_enabled(bool dark, string text, float points)
+    {
+        using var theme = new ThemeService(dark ? ThemeMode.Dark : ThemeMode.Light);
+        using var font = new Font("Yu Gothic UI", points);
+        using var page = new UserControl { Size = new Size(500, 60), Font = font };
+        var check = new CheckBox { AutoSize = true, Text = text, Location = new Point(5, 5) };
+        page.Controls.Add(check);
+        theme.Apply(page);
+        page.CreateControl();
+
+        var (enabledAt, _) = WordsOf(check);
+        check.Enabled = false;
+        var (disabledAt, contrast) = WordsOf(check);
+
+        // Windows makes its own grey from the background: on the dark window that is almost the background itself.
+        Assert.True(contrast >= 4.0, contrast.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ":1");
+        Assert.True(
+            Math.Abs(enabledAt.Left - disabledAt.Left) <= 1 && Math.Abs(enabledAt.Right - disabledAt.Right) <= 1 && Math.Abs(enabledAt.Top - disabledAt.Top) <= 1 && Math.Abs(enabledAt.Bottom - disabledAt.Bottom) <= 1,
+            $"enabled {enabledAt}, disabled {disabledAt}");
+    }
+
+    /// <summary>Where a check box really painted its words (everything right of the box that is not the background) and the strongest contrast among those pixels.</summary>
+    private static (Rectangle At, double Contrast) WordsOf(CheckBox check)
+    {
+        using var bitmap = new Bitmap(check.Width, check.Height);
+        check.DrawToBitmap(bitmap, new Rectangle(Point.Empty, check.Size));
+        var (left, top, right, bottom, best) = (int.MaxValue, int.MaxValue, -1, -1, 1.0);
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            for (var x = check.LogicalToDeviceUnits(13) + 1; x < bitmap.Width; x++)
+            {
+                var contrast = BuildCodeUiTests.ContrastRatio(bitmap.GetPixel(x, y), check.BackColor);
+                best = Math.Max(best, contrast);
+                if (contrast > 1.2)
+                {
+                    (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x), Math.Max(bottom, y));
+                }
+            }
+        }
+
+        Assert.True(right >= 0, "no words were painted at all");
+        return (Rectangle.FromLTRB(left, top, right + 1, bottom + 1), best);
+    }
+
     [Fact]
     public void A_button_on_the_dark_window_has_an_outline_that_shows_against_the_window_and_against_the_button_itself()
     {
