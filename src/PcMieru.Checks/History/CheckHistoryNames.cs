@@ -24,6 +24,10 @@ internal static class CheckHistoryNames
         "^(?<kind>" + KindPart + ")-(?<stamp>" + StampPart + ")-(?<id>" + IdPart + @")\.json\z",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
+    private static readonly Regex Bad = new(
+        "^(?<final>.+)" + @"\.bad-" + StampPart + @"(-[0-9]{1,3})?\z",
+        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
+
     private static readonly Regex Temp = new(
         "^(?<final>(?<kind>" + KindPart + ")-(?<stamp>" + StampPart + ")-(?<id>" + IdPart + @")\.json)\.pcmtmp-[0-9]{1,10}-[0-9a-f]{8}\.tmp\z",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
@@ -55,10 +59,11 @@ internal static class CheckHistoryNames
     /// "an abandoned temporary file" by shape and age, not "a file this process owns". A foreign .tmp file never matches.
     /// <paramref name="final"/> is the committed name the temporary file was written for (kind, stamp and id taken from the name).
     /// </summary>
-    public static bool TryParseTemp(string name, out HistoryFileName final)
+    /// <param name="kind">The one kind word to accept; null accepts the kinds of the checks.</param>
+    public static bool TryParseTemp(string name, out HistoryFileName final, string? kind = null)
     {
         var match = Temp.Match(name);
-        if (match.Success && SnakeCaseEnum<CheckKind>.TryParse(match.Groups["kind"].Value, out _))
+        if (match.Success && (kind is null ? SnakeCaseEnum<CheckKind>.TryParse(match.Groups["kind"].Value, out _) : match.Groups["kind"].Value == kind))
         {
             final = new HistoryFileName(match.Groups["final"].Value, match.Groups["kind"].Value, match.Groups["stamp"].Value, match.Groups["id"].Value);
             return true;
@@ -70,6 +75,14 @@ internal static class CheckHistoryNames
 
     /// <summary>True when <paramref name="name"/> has the shape of a write in flight (see <see cref="TryParseTemp"/>).</summary>
     public static bool IsOwnTemp(string name) => TryParseTemp(name, out _);
+
+    /// <summary>A file that was moved aside (<see cref="BadName"/>): <paramref name="final"/> is the name it had.</summary>
+    public static bool TryParseBad(string name, out HistoryFileName final)
+    {
+        final = default;
+        var match = Bad.Match(name);
+        return match.Success && TryParse(match.Groups["final"].Value, out final);
+    }
 
     /// <summary>The name a corrupt file is moved to: <c>name.bad-&lt;UTC&gt;</c>, then <c>name.bad-&lt;UTC&gt;-1</c>, <c>-2</c> ... when the name is taken.</summary>
     public static string BadName(string name, DateTimeOffset when, int attempt) =>

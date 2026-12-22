@@ -62,6 +62,9 @@ internal sealed class CheckController : IDisposable
     /// <summary>What the history tab lists and opens.</summary>
     public IReadOnlyCheckHistory History { get; }
 
+    /// <summary>The records of the 「カルテ」 tab. In memory unless <see cref="CheckComposition"/> gives the real folder, so that a test cannot reach it by leaving it out.</summary>
+    internal PcMieru.Checks.IKarteStore Karte { get; init; } = new InMemoryKarteStore();
+
     /// <summary>The way to the GPU check's cards. Null: the GPU check is not offered, and the load tab makes none of its controls.</summary>
     internal GpuOffer? Gpu { get; init; }
 

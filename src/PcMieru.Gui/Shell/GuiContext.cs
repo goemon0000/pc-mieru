@@ -120,6 +120,18 @@ internal sealed class GuiContext
 
     private CheckController? _checks;
 
+    /// <summary>What makes the records of the 「カルテ」 tab. Making it reads and writes nothing.</summary>
+    public KarteHub Karte
+    {
+        get => _karte ??= new KarteHub(Checks.Karte, Settings,
+            (automatic, ct) => PcMieru.Core.Karte.KarteRecorder.MeasureAsync(Services, AppInfo.Version, automatic, ct), Services.UsesFakeData, Services.Options.Clock);
+        internal init => _karte = value;
+    }
+
+    internal KarteHub? ExistingKarte => _karte;
+
+    private KarteHub? _karte;
+
     /// <summary>
     /// The update check of this window: the mode, the two timers, the one check that may run. In Ask and Off it does nothing at all. Owned here, not by the
     /// settings page: the page comes and goes while a check runs.

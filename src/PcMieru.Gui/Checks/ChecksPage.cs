@@ -25,6 +25,7 @@ internal sealed class ChecksPage : PageBase
         _tabs.Add(new TabEntry("storage", "gui.chk.tab.storage", new StorageCheckTab(checks, Px)));
         _tabs.Add(new TabEntry("record", "gui.chk.tab.record", new RecordTab(context, Px)));
         _tabs.Add(new TabEntry("history", "gui.chk.tab.history", new CheckHistoryTab(checks, Px)));
+        _tabs.Add(new TabEntry("karte", "gui.chk.tab.karte", new KarteTab(context, Px)));
 
         var pad = Px(12);
         _strip.Padding = new Padding(pad, pad * 5 / 6, pad, pad / 3);

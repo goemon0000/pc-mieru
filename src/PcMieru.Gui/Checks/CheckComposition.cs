@@ -29,6 +29,7 @@ internal static class CheckComposition
             return new CheckController(() => new FakeCheckRunner(saved: history.Add, hold: hold, gpu: gpuScenario), history)
             {
                 Gpu = offered ? new GpuOffer(static () => new FakeGpuDeviceSource()) : null,
+                Karte = new InMemoryKarteStore(InMemoryKarteStore.Sample),
             };
         }
 
@@ -40,6 +41,7 @@ internal static class CheckComposition
         return new CheckController(live.Get, CheckHistory.OpenReadOnly(checksFolder))
         {
             Gpu = offered ? new GpuOffer(realDevices ?? GpuPickerSources.Live) : null,
+            Karte = new KarteStore(dataRoot is null ? KarteStore.DefaultRoot() : Path.Combine(dataRoot, "karte")),
         };
     }
 

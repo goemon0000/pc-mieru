@@ -17,7 +17,10 @@ public sealed class ResaleImportException(ResaleErrorCode code) : Exception(Resa
     public string Reason(Language language) => ResaleStrings.Error(Code, language);
 }
 
-/// <summary>Validates the entire untrusted document before constructing any result.</summary>
+/// <summary>
+/// Validates the entire untrusted document before constructing any result. The checks themselves are shared with the monthly record
+/// (<see cref="Karte.KarteImporter"/>), which wraps this document.
+/// </summary>
 public static class ConditionImporter
 {
     public const int MaxBytes = 256 * 1024;
@@ -175,9 +178,9 @@ public static class ConditionImporter
 
     public static string NormalizeListingText(string value) => value.ReplaceLineEndings(" ");
 
-    private static JsonDocument Parse(ReadOnlyMemory<byte> bytes, int maxText)
+    internal static JsonDocument Parse(ReadOnlyMemory<byte> bytes, int maxText, int maxBytes = MaxBytes)
     {
-        if (bytes.Length > MaxBytes)
+        if (bytes.Length > maxBytes)
         {
             throw Error(ResaleErrorCode.Size);
         }
@@ -274,7 +277,7 @@ public static class ConditionImporter
         }
     }
 
-    private static void Format(JsonElement root, string expected)
+    internal static void Format(JsonElement root, string expected)
     {
         var element = Required(root, "format");
         Text(element);
@@ -290,11 +293,11 @@ public static class ConditionImporter
             && version > 1 ? ResaleErrorCode.FutureFormat : ResaleErrorCode.Format);
     }
 
-    private static JsonElement Required(JsonElement root, string name) =>
+    internal static JsonElement Required(JsonElement root, string name) =>
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var property)
             ? property : throw Error(ResaleErrorCode.Shape);
 
-    private static void Object(JsonElement root, params (string Name, Action<JsonElement> Validate)[] fields)
+    internal static void Object(JsonElement root, params (string Name, Action<JsonElement> Validate)[] fields)
     {
         foreach (var field in fields)
         {
@@ -310,7 +313,7 @@ public static class ConditionImporter
         }
     }
 
-    private static Action<JsonElement> Wrapped(Action<JsonElement> validate) => root =>
+    internal static Action<JsonElement> Wrapped(Action<JsonElement> validate) => root =>
     {
         var status = Required(root, "status");
         Enum("ok", "unsupported", "denied", "timeout", "error", "gone", "notCollected")(status);
@@ -336,7 +339,7 @@ public static class ConditionImporter
     internal static bool ValidSource(string source) => source.Length is > 0 and <= 32 &&
         source.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '-');
 
-    private static Action<JsonElement> Array(Action<JsonElement> validate) => root =>
+    internal static Action<JsonElement> Array(Action<JsonElement> validate) => root =>
     {
         if (root.ValueKind != JsonValueKind.Array)
         {
@@ -349,7 +352,7 @@ public static class ConditionImporter
         }
     };
 
-    private static void Text(JsonElement e)
+    internal static void Text(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.String)
         {
@@ -376,7 +379,7 @@ public static class ConditionImporter
 
     private static void Integer(JsonElement e) => Long(e, int.MaxValue);
     private static void Capacity(JsonElement e) => Long(e, CapacityLimit - 1);
-    private static void Long(JsonElement e, long maximum)
+    internal static void Long(JsonElement e, long maximum)
     {
         if (e.ValueKind != JsonValueKind.Number)
         {
@@ -389,7 +392,7 @@ public static class ConditionImporter
         }
     }
 
-    private static void Number(JsonElement e, double minimum = 0, double maximum = double.MaxValue)
+    internal static void Number(JsonElement e, double minimum = 0, double maximum = double.MaxValue)
     {
         if (e.ValueKind != JsonValueKind.Number)
         {

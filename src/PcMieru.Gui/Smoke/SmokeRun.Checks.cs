@@ -274,6 +274,15 @@ internal static partial class SmokeRun
                 }).ConfigureAwait(true);
             }
 
+            // ---- the monthly log, with the made-up records ----
+            page.SelectTab("karte");
+            if (page.TabOf("karte") is KarteTab karte)
+            {
+                await Until(() => karte.IsReady && karte.Months.VirtualListSize > 0, 5000).ConfigureAwait(true);
+                Check("checks: the monthly log shows the sample records", karte.Months.VirtualListSize > 0, karte.Months.VirtualListSize + " rows");
+                await ShootChecksTab(page, "karte", async () => await Until(() => karte.IsReady && karte.Months.VirtualListSize > 0, 4000).ConfigureAwait(true)).ConfigureAwait(true);
+            }
+
             var folderAfter = FolderStamp(folder);
             Check("checks: the fake checks wrote nothing under the data folder", !folderBefore.StartsWith(StampUnreadable, StringComparison.Ordinal) && !folderAfter.StartsWith(StampUnreadable, StringComparison.Ordinal) && folderAfter == folderBefore, folderBefore + " -> " + folderAfter);
             Check("checks: nothing is running at the end", !context.Checks.IsBusy, context.Checks.State.ToString());

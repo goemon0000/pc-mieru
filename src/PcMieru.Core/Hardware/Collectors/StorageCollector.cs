@@ -21,16 +21,28 @@ internal static class StorageCollector
     /// <summary><paramref name="Fixed"/> is a local fixed disk (drive type 3), as opposed to removable media (type 2).</summary>
     internal sealed record VolumeInfo(string Letter, string Label, string FileSystem, Value<long> Total, Value<long> Free, IReadOnlyList<(int Disk, long Start, long Length)> Extents, string? Style, bool Fixed = true);
 
-    public static Value<IReadOnlyList<StorageDevice>> Collect()
+    public static Value<IReadOnlyList<StorageDevice>> Collect() => Collect(() =>
+    {
+        var volumes = ReadVolumes();
+        var nodes = DiskDevNodes();
+        return n => ReadDrive(n, volumes, nodes);
+    });
+
+    /// <summary>
+    /// The name of every drive, and the size and the kind of those Windows has not put to sleep. No question about a volume, a partition or TRIM
+    /// is sent. For the once-a-day record, which nobody asked for at that moment.
+    /// </summary>
+    public static Value<IReadOnlyList<StorageDevice>> CollectIdentities() => Collect(() => ReadIdentity);
+
+    private static Value<IReadOnlyList<StorageDevice>> Collect(Func<Func<int, StorageDevice?>> prepare)
     {
         try
         {
-            var volumes = ReadVolumes();
-            var nodes = DiskDevNodes();
+            var read = prepare();
             var list = new List<StorageDevice>();
             for (var n = 0; n < MaxDisks; n++)
             {
-                var device = ReadDrive(n, volumes, nodes);
+                var device = read(n);
                 if (device is not null)
                 {
                     list.Add(device);
@@ -187,7 +199,7 @@ internal static class StorageCollector
         var desc = descRaw is null ? null : StorageProtocol.ParseDeviceDescriptor(descRaw);
         if (desc is null)
         {
-            return Unreadable(number, descRaw is null ? Probe.FromWin32<string>(descError, Source, "the device descriptor") : Value.Failed<string>(Source, "malformed device descriptor"));
+            return Unreadable(number, descRaw is null ? Probe.FromWin32<string>(descError, Source, "the device descriptor") : BadDescriptor);
         }
 
         var bus = MapBus(desc.BusType);
@@ -290,7 +302,7 @@ internal static class StorageCollector
         return new StorageDevice(
             number,
             Probe.Text(Source, model, "the drive reports no model"),
-            serial.Length > 0 ? Value.Ok(serial, Source) : Value.Unsupported<string>(Source, "the drive reports no serial number"),
+            SerialValue(serial),
             Probe.Text(Source, desc.Revision, "the drive reports no firmware revision"),
             Value.Ok(bus, Source + " BusType"),
             size is { } s and > 0 ? Value.Ok(s, "ioctl:IOCTL_DISK_GET_DRIVE_GEOMETRY_EX") : Probe.FromWin32<long>(geoError, "ioctl:IOCTL_DISK_GET_DRIVE_GEOMETRY_EX", "capacity"),
@@ -298,6 +310,63 @@ internal static class StorageCollector
             style,
             myVolumes.Select(v => new StorageVolume(v.Letter, v.Label, v.FileSystem, v.Total, v.Free)).ToList(),
             details);
+    }
+
+    private static readonly Value<string> BadDescriptor = Value.Failed<string>(Source, "malformed device descriptor");
+
+    private static Value<string> SerialValue(string serial) =>
+        serial.Length > 0 ? Value.Ok(serial, Source) : Value.Unsupported<string>(Source, "the drive reports no serial number");
+
+    private static StorageDevice? ReadIdentity(int number)
+    {
+        using var handle = Kernel32.OpenDeviceNoAccess($@"\\.\PhysicalDrive{number}");
+        if (handle.IsInvalid)
+        {
+            var err = Marshal.GetLastPInvokeError();
+            return IsAbsent(err) ? null : Unreadable(number, Probe.FromWin32<string>(err, Source, "the drive"));
+        }
+
+        var asleep = Kernel32.GetDevicePowerState(handle, out var on) && !on;
+        var raw = Ioctl.Call(handle, Ioctl.QueryProperty, StorageProtocol.BuildPropertyQuery(StorageProtocol.StorageDeviceProperty), 1024, out var error);
+        return raw is null ? Unreadable(number, Probe.FromWin32<string>(error, Source, "the device descriptor"))
+            : StorageProtocol.ParseDeviceDescriptor(raw) is not { } desc ? Unreadable(number, BadDescriptor)
+            : Identity(number, desc, asleep, () =>
+            {
+                var geometry = Ioctl.Call(handle, Ioctl.GetDriveGeometryEx, null, 256, out var geoError);
+                return geometry is not null && StorageProtocol.ParseGeometrySize(geometry) is { } size and > 0
+                    ? Value.Ok(size, "ioctl:IOCTL_DISK_GET_DRIVE_GEOMETRY_EX")
+                    : Probe.FromWin32<long>(geoError, "ioctl:IOCTL_DISK_GET_DRIVE_GEOMETRY_EX", "capacity");
+            }, () =>
+            {
+                var seek = Ioctl.Call(handle, Ioctl.QueryProperty, StorageProtocol.BuildPropertyQuery(StorageProtocol.StorageDeviceSeekPenaltyProperty), 64, out var seekError);
+                return seek is null ? Probe.FromWin32<string>(seekError, "ioctl:StorageDeviceSeekPenaltyProperty", "seek penalty")
+                    : StorageProtocol.ParseSeekPenalty(seek) is { } penalty ? Value.Ok(penalty ? "HDD" : "SSD", "ioctl:StorageDeviceSeekPenaltyProperty")
+                    : Value.Failed<string>("ioctl:StorageDeviceSeekPenaltyProperty", "malformed descriptor");
+            });
+    }
+
+    /// <summary>
+    /// A drive from its descriptor, which Windows keeps. The size and the kind can go to the drive itself, so they are not asked of one that is
+    /// asleep (<paramref name="askSize"/> and <paramref name="askKind"/> are then not called).
+    /// </summary>
+    internal static StorageDevice Identity(int number, DeviceDescriptor desc, bool asleep, Func<Value<long>> askSize, Func<Value<string>> askKind)
+    {
+        const string Asleep = "asleep";
+        const string NotAsked = "not asked";
+        var serial = StorageProtocol.CleanSerial(desc.Serial);
+        var none = Value.NotCollected<int>(Source, NotAsked);
+        return new StorageDevice(
+            number,
+            Probe.Text(Source, StorageProtocol.JoinVendorModel(desc.Vendor, desc.Product), "the drive reports no model"),
+            SerialValue(serial),
+            Probe.Text(Source, desc.Revision, "the drive reports no firmware revision"),
+            Value.Ok(MapBus(desc.BusType), Source + " BusType"),
+            asleep ? Value.NotCollected<long>("winapi:GetDevicePowerState", Asleep) : askSize(),
+            Value.NotCollected<bool>(Source, NotAsked),
+            Value.NotCollected<string>(Source, NotAsked),
+            [],
+            new StorageDetails(asleep ? Value.NotCollected<string>("winapi:GetDevicePowerState", Asleep) : askKind(),
+                none, none, Value.Ok(desc.Removable, Source), [], Value.NotCollected<string>(Source, NotAsked), none, none, none, none));
     }
 
     private static StorageDevice Unreadable(int number, Value<string> why) =>

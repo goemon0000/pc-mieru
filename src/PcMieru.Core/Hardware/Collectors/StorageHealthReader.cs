@@ -106,14 +106,18 @@ public sealed class RealStorageHealthProvider(IElevatedStorageReader? elevated =
     /// <summary>One drive's health and, when the bytes behind it were taken, what came with them (identity on the same handle, error log counts).</summary>
     internal sealed record Resolved(DriveHealth Health, ElevatedDriveRead? Evidence);
 
-    public Task<IReadOnlyList<DriveHealth>> ReadAsync(bool allowElevation, CancellationToken ct) =>
+    public Task<IReadOnlyList<DriveHealth>> ReadAsync(bool allowElevation, CancellationToken ct) => ReadAsync(allowElevation, false, ct);
+
+    public Task<IReadOnlyList<DriveHealth>> ReadAwakeAsync(CancellationToken ct) => ReadAsync(false, true, ct);
+
+    private Task<IReadOnlyList<DriveHealth>> ReadAsync(bool allowElevation, bool leaveAsleep, CancellationToken ct) =>
         Task.Run(async () =>
         {
             var steps = new List<Step>();
             foreach (var n in DriveNumbers())
             {
                 ct.ThrowIfCancellationRequested();
-                steps.Add(ReadOne(n, allowElevation));
+                steps.Add(ReadOne(n, allowElevation, leaveAsleep));
             }
 
             return await ResolveAsync(steps, elevated, ct).ConfigureAwait(false);
@@ -187,14 +191,20 @@ public sealed class RealStorageHealthProvider(IElevatedStorageReader? elevated =
         return list;
     }
 
+    /// <summary>What a sleeping drive gets from <see cref="ReadAwakeAsync"/>. The device descriptor above is the class driver's cached copy; the health is not.</summary>
+    internal static readonly Value<StorageHealth> AsleepAnswer =
+        Value.NotCollected<StorageHealth>("winapi:GetDevicePowerState", "asleep");
+
     private static List<int> DriveNumbers() => Collectors.StorageCollector.PhysicalDriveNumbers().ToList();
 
-    private Step ReadOne(int number, bool allowElevation)
+    private Step ReadOne(int number, bool allowElevation, bool leaveAsleep)
     {
         var path = $@"\\.\PhysicalDrive{number}";
         DeviceDescriptor? desc;
+        var asleep = false;
         using (var h = Kernel32.OpenDeviceNoAccess(path))
         {
+            asleep = leaveAsleep && !h.IsInvalid && Kernel32.GetDevicePowerState(h, out var on) && !on;
             var raw = h.IsInvalid ? null : Ioctl.Call(h, Ioctl.QueryProperty, StorageProtocol.BuildPropertyQuery(StorageProtocol.StorageDeviceProperty), 1024, out _);
             desc = raw is null ? null : StorageProtocol.ParseDeviceDescriptor(raw);
         }
@@ -204,7 +214,10 @@ public sealed class RealStorageHealthProvider(IElevatedStorageReader? elevated =
             return new Step(number, string.Empty, StorageHealthKind.Sata, Value.Failed<StorageHealth>("ioctl:StorageDeviceProperty", "could not identify the drive"));
         }
 
-        return ReadByBus(path, number, StorageProtocol.JoinVendorModel(desc.Vendor, desc.Product), desc.BusType, allowElevation, null);
+        var model = StorageProtocol.JoinVendorModel(desc.Vendor, desc.Product);
+        return asleep
+            ? new Step(number, model, StorageHealthKind.Sata, AsleepAnswer)
+            : ReadByBus(path, number, model, desc.BusType, allowElevation, null);
     }
 
     /// <summary>

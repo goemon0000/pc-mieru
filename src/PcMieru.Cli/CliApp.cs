@@ -95,6 +95,9 @@ public sealed class CliContext : IDisposable
     /// <summary>The checks folder (where the results are kept). Only computes the path; nothing is read or created.</summary>
     public string ChecksFolder => _env.Checks?.DataRoot is { } dataRoot ? Path.Combine(dataRoot, "checks") : CheckHistoryStore.DefaultRoot();
 
+    /// <summary>The folder of the monthly records (docs/SPEC-RESALE.md section 9), beside the checks. Only computes the path.</summary>
+    public string KarteFolder => _env.Checks?.DataRoot is { } dataRoot ? Path.Combine(dataRoot, "karte") : KarteStore.DefaultRoot();
+
     /// <summary>
     /// The history, opened for reading only: opening reads and creates nothing, and a folder that is not there is an empty history. This is
     /// the only way the CLI hands a history to anything that does not save (the MCP server gets nothing else).

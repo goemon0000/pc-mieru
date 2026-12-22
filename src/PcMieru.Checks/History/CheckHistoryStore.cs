@@ -48,8 +48,6 @@ internal sealed record CheckTempCleanResult(int Deleted, int Promoted, IReadOnly
 /// </summary>
 public sealed class CheckHistoryStore : ICheckHistoryMaintainer
 {
-    private const int MaxNameAttempts = 64;
-
     /// <summary>
     /// The waits between the tries of the final move: 25, 50, 100, 200 and 400 ms, 775 ms in all. A rename of a file that was just
     /// closed can meet a sharing violation (32) or an access denied (5) for a moment, typically a virus scanner or an indexer that
@@ -66,6 +64,7 @@ public sealed class CheckHistoryStore : ICheckHistoryMaintainer
 
     private readonly CheckHistoryStoreOptions _options;
     private readonly CheckHistoryScanner _scanner;
+    private readonly HistoryFileWriter _writer;
 
     /// <summary>A store on this folder (created at the first save). The default folder is <see cref="DefaultRoot"/>.</summary>
     public CheckHistoryStore(string root)
@@ -79,6 +78,7 @@ public sealed class CheckHistoryStore : ICheckHistoryMaintainer
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _scanner = new CheckHistoryScanner(options.Files, root);
+        _writer = new HistoryFileWriter(root, options);
     }
 
     /// <summary><c>%LOCALAPPDATA%\PCMieru\checks</c>. Only computes the path; nothing is created or read.</summary>
@@ -160,62 +160,19 @@ public sealed class CheckHistoryStore : ICheckHistoryMaintainer
         {
             return CheckSaveState.Failed(
                 CheckSaveFailureCodes.InvalidResult,
-                ex is CheckFormatException or ArgumentException ? ex.Message : Describe(ex));
+                ex is CheckFormatException or ArgumentException ? ex.Message : HistoryFileWriter.Describe(ex));
         }
 
         // 2. Write to a unique .tmp, flush, close, rename without replacing.
-        var files = _options.Files;
-        var finalPath = Path.Combine(Root, finalName);
-        string? tempPath = null;
-        var renaming = false;
-        try
+        var saved = _writer.Commit(finalName, bytes);
+        if (saved.Status != CheckSaveStatus.Saved)
         {
-            files.CreateDirectory(Root);
-            if (files.Exists(finalPath))
-            {
-                return CheckSaveState.Failed(CheckSaveFailureCodes.AlreadyExists, "A file with this name is already in the history.");
-            }
-
-            var (file, path) = CreateTemp(finalName);
-            tempPath = path;
-            using (file)
-            {
-                file.Write(bytes);
-                file.FlushToDisk();
-            }
-
-            renaming = true;
-            MoveDurably(tempPath, finalPath);
-            tempPath = null;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            var finalExists = renaming && SafeExists(finalPath);
-            RemoveOwnTemp(tempPath);
-            return Failure(ex, finalExists);
+            return saved;
         }
 
         // 3. Housekeeping after the commit. Never a failure of the save.
         Housekeeping(result.Kind, finalName);
-        return CheckSaveState.Saved(finalName);
-    }
-
-    // The final move: write-through, no replacing (the file system's Move). A sharing violation (32) or an access denied (5) is
-    // retried with the short waits of MoveRetryDelays; anything else, and the last failure, goes to the caller.
-    private void MoveDurably(string source, string destination)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            try
-            {
-                _options.Files.Move(source, destination);
-                return;
-            }
-            catch (Exception ex) when (attempt < MoveRetryDelays.Length && IsTransientMoveFailure(ex))
-            {
-                _options.Sleep(MoveRetryDelays[attempt]);
-            }
-        }
+        return saved;
     }
 
     /// <summary>ERROR_SHARING_VIOLATION (32) or ERROR_ACCESS_DENIED (5) in the low word of the HRESULT: a rename that may pass in a moment.</summary>
@@ -238,7 +195,7 @@ public sealed class CheckHistoryStore : ICheckHistoryMaintainer
         }
     }
 
-    private static void Guard(Action action)
+    internal static void Guard(Action action)
     {
         try
         {
@@ -250,110 +207,11 @@ public sealed class CheckHistoryStore : ICheckHistoryMaintainer
         }
     }
 
-    // CreateNew with a unique name. A name that is taken (a collision of pid and nonce) is retried with a new nonce; the file
-    // that was there is not touched. Any other failure is the caller's failure.
-    private (ICheckHistoryNewFile File, string Path) CreateTemp(string finalName)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            var path = Path.Combine(Root, CheckHistoryNames.TempName(finalName, _options.ProcessId, _options.Nonce()));
-            try
-            {
-                return (_options.Files.CreateNew(path), path);
-            }
-            catch (IOException) when (attempt < MaxNameAttempts && SafeExists(path))
-            {
-                // Taken: another writer's file (or a leftover). Try another nonce.
-            }
-        }
-    }
-
-    // Only our own .tmp, by the exact path we just made. The committed file is never a candidate here.
-    private void RemoveOwnTemp(string? tempPath)
-    {
-        if (tempPath is null)
-        {
-            return;
-        }
-
-        try
-        {
-            _options.Files.Delete(tempPath);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Left behind: CleanStaleTemps removes (or promotes) it once it is old enough.
-        }
-    }
-
-    private bool SafeExists(string path)
-    {
-        try
-        {
-            return _options.Files.Exists(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
-    private static string Describe(Exception ex) => string.Create(CultureInfo.InvariantCulture, $"{ex.GetType().Name} 0x{ex.HResult:X8}");
-
-    private static CheckSaveState Failure(Exception ex, bool finalExists)
-    {
-        var detail = Describe(ex);
-        return ex switch
-        {
-            UnauthorizedAccessException => CheckSaveState.Failed(CheckSaveFailureCodes.AccessDenied, detail),
-            IOException io when IsDiskFull(io) => CheckSaveState.Failed(CheckSaveFailureCodes.DiskFull, detail),
-            IOException when finalExists => CheckSaveState.Failed(CheckSaveFailureCodes.AlreadyExists, "A file with this name is already in the history."),
-            _ => CheckSaveState.Failed(CheckSaveFailureCodes.IoError, detail),
-        };
-    }
-
     /// <summary>ERROR_HANDLE_DISK_FULL (39) or ERROR_DISK_FULL (112) in the low word of the HRESULT.</summary>
     internal static bool IsDiskFull(IOException ex) => (ex.HResult & 0xFFFF) is 39 or 112;
 
-    /// <summary>
-    /// Moves a corrupt file aside as <c>name.bad-&lt;UTC&gt;</c> (then <c>-1</c>, <c>-2</c> ... when that name is taken) and never
-    /// replaces anything: the destination must not exist (checked, and the rename itself refuses to overwrite). A file that is already gone
-    /// is not a problem. When the rename fails the file stays exactly as it was, and nothing here writes to it.
-    /// </summary>
-    internal QuarantineResult Quarantine(HistoryFileName file)
-    {
-        var files = _options.Files;
-        var source = _scanner.PathOf(file);
-        for (var attempt = 0; attempt < MaxNameAttempts; attempt++)
-        {
-            var badName = CheckHistoryNames.BadName(file.Name, _options.Time.GetUtcNow(), attempt);
-            var destination = Path.Combine(Root, badName);
-            try
-            {
-                if (files.Exists(destination))
-                {
-                    continue;
-                }
-
-                files.Move(source, destination);
-                return QuarantineResult.Moved(badName);
-            }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-            {
-                return QuarantineResult.Vanished;
-            }
-            catch (IOException) when (SafeExists(destination))
-            {
-                // Someone took the name between the check and the rename. Next name.
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return QuarantineResult.Failed;
-            }
-        }
-
-        return QuarantineResult.Failed;
-    }
+    /// <inheritdoc cref="HistoryFileWriter.Quarantine"/>
+    internal QuarantineResult Quarantine(HistoryFileName file) => _writer.Quarantine(file.Name);
 
     /// <summary>
     /// Keeps the newest <see cref="CheckHistoryScanner.KeepPerKind"/> valid files of the kind and deletes the older valid ones.
@@ -484,7 +342,7 @@ public sealed class CheckHistoryStore : ICheckHistoryMaintainer
     private TempFate TryPromote(HistoryFileName final, string tempPath)
     {
         var finalPath = _scanner.PathOf(final);
-        if (SafeExists(finalPath))
+        if (_writer.SafeExists(finalPath))
         {
             return TempFate.Surplus;
         }
@@ -510,13 +368,13 @@ public sealed class CheckHistoryStore : ICheckHistoryMaintainer
 
         try
         {
-            MoveDurably(tempPath, finalPath);
+            _writer.MoveDurably(tempPath, finalPath);
             return TempFate.Promoted;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The final name appeared in the meantime: its content is committed, the leftover is surplus. Anything else: try again later.
-            return SafeExists(finalPath) ? TempFate.Surplus : TempFate.Left;
+            return _writer.SafeExists(finalPath) ? TempFate.Surplus : TempFate.Left;
         }
     }
 }
