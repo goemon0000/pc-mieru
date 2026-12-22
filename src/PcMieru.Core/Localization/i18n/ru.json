@@ -2467,7 +2467,7 @@
     "report.karte.col.temperature": { "t": "Темп.", "src": "007955c0717546de" },
     "report.karte.col.total": { "t": "Всего", "src": "c9b3c38247f744e1" },
     "report.karte.col.used": { "t": "Оценка износа", "src": "4889e0a56fdbdbbd" },
-    "report.karte.col.warning": { "t": "Сигнал", "src": "e981ddae45d8f4ca" },
+    "report.karte.col.warning": { "t": "Предупр.", "src": "e981ddae45d8f4ca" },
     "report.karte.counter.datawritten": { "t": "всего записано", "src": "af40c37aa28ac5ed" },
     "report.karte.counter.powercycles": { "t": "циклы включения", "src": "6ac0fd4daf193f92" },
     "report.karte.counter.poweronhours": { "t": "часы работы", "src": "9ef3e7f22a320458" },

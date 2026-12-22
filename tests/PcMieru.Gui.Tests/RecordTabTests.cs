@@ -2540,4 +2540,54 @@ public class RecordTabTests(ITestOutputHelper output)
             Assert.Equal(tab.ClientSize.Height, footer.Bottom);
         });
     }
+
+    [Fact]
+    public void Choosing_a_recording_that_brings_the_scroll_bar_leaves_its_buttons_whole()
+    {
+        Ui.Run(ui =>
+        {
+            using var rig = new TabRig(Language.En, seed: true, shown: true, size: new Size(900, 600));
+            var tab = rig.Show(ui);
+            var brought = 0;
+            var cut = new List<string>();
+
+            void Choose(int row)
+            {
+                tab.SelectRun(row);
+                Assert.True(ui.Until(() => tab.DetailState == RecordDetailState.Found));
+                ui.Pump();
+            }
+
+            // the bar comes with the choice only where one recording's header wraps and another's does not, and that width goes with the font
+            for (var width = 470; width <= 680 && brought == 0; width += 9)
+            {
+                rig.Host.ClientSize = new Size(width, 700);
+                ui.Pump();
+                var headers = new HashSet<int>();
+                for (var row = 0; row < tab.Runs.Count; row++)
+                {
+                    Choose(row);
+                    headers.Add(tab.DetailHeader.Height);
+                }
+
+                for (var height = 312; headers.Count > 1 && height <= 440; height += 4)
+                {
+                    rig.Host.ClientSize = new Size(width, height);
+                    ui.Pump();
+                    for (var row = 0; row < tab.Runs.Count; row++)
+                    {
+                        var before = tab.VerticalScroll.Visible;
+                        Choose(row);
+                        brought += !before && tab.VerticalScroll.Visible ? 1 : 0;
+                        cut.AddRange(from button in new Control[] { tab.CsvButton, tab.DeleteButton } where !tab.DetailHeader.ClientRectangle.Contains(button.Bounds) select $"{width}x{height} row {row} (bar before {before}, now {tab.VerticalScroll.Visible}): {button.Text} {button.Bounds} in {tab.DetailHeader.ClientSize}");
+                    }
+                }
+
+                output.WriteLine($"{width}: headers {string.Join("/", headers)}, brought {brought}, cut {cut.Count}");
+            }
+
+            Assert.True(cut.Count == 0, string.Join("\n", cut.Take(12)));
+            Assert.True(brought > 0, "No size here made the scroll bar come with the choice: the test looks at nothing.");
+        });
+    }
 }
