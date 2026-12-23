@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
 using PcMieru.Core.Resale;
 
 namespace PcMieru.Gui.Tests;
@@ -217,6 +219,7 @@ public class ResalePageTests
                 page.OnActivated();
                 Assert.True(ui.Until(() => page.IsReady));
                 page.Input("usage").Text = "local\r\nnotes";
+                page.SaveState();
                 var store = new ResaleNotesStore(settings.ResaleNotesPath);
                 Assert.Equal("local notes", store.Read().Usage);
                 var open = page.OpenResultAsync(Fixture("usb-desktop-warnings"));
@@ -416,6 +419,7 @@ public class ResalePageTests
     {
         page.Input("purchasedAt").Text = "last spring";
         page.Input("usage").Text = "kept";
+        page.SaveState();
         Assert.False(page.CopyButton.Enabled);
         var saved = new ResaleNotesStore(context.Settings.ResaleNotesPath).Read();
         Assert.Equal("kept", saved.Usage);
@@ -430,13 +434,140 @@ public class ResalePageTests
         using (new FileStream(path + ".lock", FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
         {
             page.Input("usage").Text = "typed while locked";
+            page.SaveState();
+            Assert.Contains(Strings.Get("gui.resale.saveFailed"), SmokeText.Texts(page));
         }
 
         Assert.False(File.Exists(path));
         Assert.Equal("typed while locked", page.Input("usage").Text);
         page.SaveState();
         Assert.Equal("typed while locked", new ResaleNotesStore(path).Read().Usage);
+        Assert.DoesNotContain(Strings.Get("gui.resale.saveFailed"), SmokeText.Texts(page));
     });
+
+    [Fact]
+    public void Typing_does_not_write_on_every_key_but_is_saved_without_a_pause() => WithPage((_, page, context, _) =>
+    {
+        var path = context.Settings.ResaleNotesPath!;
+        foreach (var text in new[] { "w", "wo", "wor" }) page.Input("usage").Text = text;
+        Assert.False(File.Exists(path));
+        Assert.Contains("wor", page.VisibleDraft);
+        // A key at every turn: a wait that began again at each of them would never end.
+        var keys = 0;
+        Assert.True(Ui.PumpUntil(() =>
+        {
+            page.Input("usage").Text = "key " + ++keys;
+            return File.Exists(path);
+        }));
+        Assert.StartsWith("key ", new ResaleNotesStore(path).Read().Usage);
+    });
+
+    [Theory]
+    [InlineData("another field")]
+    [InlineData("another page")]
+    [InlineData("the window closes")]
+    [InlineData("the page is dropped")]
+    public void Leaving_saves_what_was_typed_at_once(string way) => WithPage((_, page, context, _) =>
+    {
+        page.Input("usage").Select();
+        page.Input("usage").Text = "just typed";
+        Assert.False(File.Exists(context.Settings.ResaleNotesPath));
+        switch (way)
+        {
+            case "another field": page.Input("defects").Select(); break;
+            case "another page": page.OnDeactivated(); break;
+            case "the window closes": page.SaveState(); break;
+            default: page.Dispose(); break;
+        }
+        Assert.Equal("just typed", new ResaleNotesStore(context.Settings.ResaleNotesPath).Read().Usage);
+    });
+
+    [Fact]
+    public void Notes_typed_before_another_result_is_opened_are_saved_with_their_own_result() => WithPage((ui, page, context, _) =>
+    {
+        page.Input("usage").Text = "local";
+        Finish(ui, page.OpenResultAsync(Fixture("usb-desktop-warnings")));
+        page.Input("usage").Text = "opened";
+        page.SaveState();
+        Assert.Equal("local", new ResaleNotesStore(context.Settings.ResaleNotesPath).Read().Usage);
+        Assert.Equal("opened", page.Input("usage").Text);
+    });
+
+    [Fact]
+    public void A_line_of_not_written_yet_goes_to_its_field_in_every_language() => WithPage((_, page, _, _) =>
+    {
+        page.Size = new Size(1200, 1600); // every line in view: a click is always inside the list
+        foreach (var language in Strings.ProvidedLanguages)
+        {
+            using var locale = Harness.Locale(language);
+            page.ApplyLanguage();
+            var list = page.UnfilledList;
+            var reached = new List<string>();
+            var start = 0;
+            foreach (var line in list.Text.Split(Environment.NewLine))
+            {
+                // Once with the key, once with the mouse, from another field each time.
+                list.Select(start, 0);
+                SendMessage(list.Handle, 0x100, 0x0D, 0); // WM_KEYDOWN, VK_RETURN
+                var byKey = page.ActiveControl!;
+                list.Select();
+                RaiseClick(list, list.GetPositionFromCharIndex(start));
+                Assert.True(byKey == page.ActiveControl, $"{language} '{line}' {byKey.Name} / {page.ActiveControl?.Name} at {list.GetPositionFromCharIndex(start)} in {list.ClientSize}");
+                reached.Add(byKey.Name);
+                start += line.Length + Environment.NewLine.Length;
+            }
+            Assert.Equal(ResaleNotesStore.Fields.Select(f => "resale." + f.Name), reached);
+        }
+    });
+
+    [Fact]
+    public void The_field_that_was_asked_for_is_scrolled_into_view() => WithPage((_, page, _, _) =>
+    {
+        page.Size = new Size(900, 550);
+        var list = page.UnfilledList;
+        // The last one and then the first one: down and up again.
+        foreach (var (start, name) in new[] { (list.Text.LastIndexOf('\n') + 1, "wipeMethod"), (0, "purchasedAt") })
+        {
+            list.Select(start, 0);
+            SendMessage(list.Handle, 0x100, 0x0D, 0); // WM_KEYDOWN, VK_RETURN
+            var input = page.Input(name);
+            Assert.Same(input, page.ActiveControl);
+            var shown = page.RectangleToClient(input.RectangleToScreen(input.ClientRectangle));
+            Assert.True(page.ClientRectangle.Contains(shown), name + " " + shown);
+        }
+    });
+
+    [Fact]
+    public void Only_a_click_on_a_line_leaves_the_list() => WithPage((_, page, _, _) =>
+    {
+        page.Size = new Size(1200, 1600);
+        var list = page.UnfilledList;
+        foreach (var (name, _, _) in ResaleNotesStore.Fields.Skip(1))
+        {
+            if (page.Input(name) is ComboBox combo) combo.SelectedIndex = 1;
+            else page.Input(name).Text = name == "warrantyUntil" ? "2027-01" : "x";
+        }
+        Assert.Single(list.Lines);
+        list.Select();
+        Assert.True(list.ClientSize.Height > list.Font.Height * 6, list.ClientSize.ToString());
+        RaiseClick(list, new Point(4, list.Font.Height * 4)); // the empty space under the last line
+        Assert.Same(list, page.ActiveControl);
+        list.SelectAll(); // a drag, to copy the text
+        RaiseClick(list, new Point(4, 4));
+        Assert.Same(list, page.ActiveControl);
+        page.Input("purchasedAt").Text = "2020";
+        list.Select(0, 0);
+        RaiseClick(list, new Point(4, 4)); // "none"
+        Assert.Same(list, page.ActiveControl);
+    });
+
+    // A click needs a window on the screen to reach the control; the handler is what is tested.
+    private static void RaiseClick(Control control, Point at) =>
+        typeof(Control).GetMethod("OnMouseClick", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(control, [new MouseEventArgs(MouseButtons.Left, 1, at.X, at.Y, 0)]);
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
 
     [Fact]
     public void Notes_of_an_opened_result_follow_its_content_not_its_name() => WithPage((ui, page, _, directory) =>
@@ -466,6 +597,7 @@ public class ResalePageTests
         };
         page.ClearNotes();
         Assert.Equal("opened", page.Input("usage").Text);
+        page.SaveState();
         Assert.Equal("local", new ResaleNotesStore(context.Settings.ResaleNotesPath).Read().Usage);
         page.ConfirmClear = () => false;
         page.ClearNotes();

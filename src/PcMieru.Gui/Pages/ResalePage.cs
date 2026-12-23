@@ -9,6 +9,9 @@ namespace PcMieru.Gui;
 
 internal sealed partial class ResalePage : PageBase
 {
+    /// <summary>The longest that typed notes wait before they are written to the disk; leaving the field writes them at once.</summary>
+    internal const int SaveDelayMs = 2000;
+
     private readonly string? _openedNotesFolder;
     private readonly Func<CancellationToken, Task<(ConditionDocument Document, bool HistoryUnread)>> _measure;
     private readonly List<(Control Control, string Key)> _labels = [];
@@ -28,6 +31,7 @@ internal sealed partial class ResalePage : PageBase
     private readonly Button _saveText;
     private readonly Button _saveMeasurement;
     private readonly ScrollColumn _left;
+    private readonly System.Windows.Forms.Timer _saveDelay = new() { Interval = SaveDelayMs };
     private readonly NoteSheet _localNotes;
     private readonly Dictionary<string, NoteSheet> _openedNotes = new(StringComparer.Ordinal);
     private NoteSheet _notes;
@@ -103,6 +107,19 @@ internal sealed partial class ResalePage : PageBase
         right.AddRow(Label("gui.resale.unfilled", section: true), Label("report.resale.notMeasured", section: true));
         right.AddRow(_unfilled, _missing, weight: 35);
         _mode.SelectedIndexChanged += (_, _) => { if (!_updating) RenderDraft(); };
+        _saveDelay.Tick += (_, _) => SaveState();
+        _unfilled.Cursor = Cursors.Hand;
+        _unfilled.MouseClick += (_, e) =>
+        {
+            // A drag selects the text to copy it.
+            if (e.Button == MouseButtons.Left && _unfilled.SelectionLength == 0) GoToField(FieldAt(e.Location));
+        };
+        _unfilled.KeyDown += (_, e) =>
+        {
+            if (e.KeyData != Keys.Enter) return;
+            e.Handled = e.SuppressKeyPress = true;
+            GoToField(FieldOfLineAt(_unfilled.SelectionStart));
+        };
         ApplyLanguage();
     }
 
@@ -114,6 +131,7 @@ internal sealed partial class ResalePage : PageBase
     internal string HistoryText => _historyUnread ? _history.Text : "";
     internal bool IsImported => _openedPath is not null;
     internal Control Input(string field) => _fields[field].Input;
+    internal TextBox UnfilledList => _unfilled;
     public override bool IsReady => _operation is null && _importOperation is null;
 
     public override void OnActivated()
@@ -142,13 +160,17 @@ internal sealed partial class ResalePage : PageBase
         _copy.Enabled = _saveText.Enabled = _saveMeasurement.Enabled = _copyComparison.Enabled = _saveComparison.Enabled = false;
     }
 
-    /// <summary>Tries again what could not be saved while typing.</summary>
+    /// <summary>Writes the notes that are not on the disk yet: typed since the last save, or a save that failed.</summary>
     public override void SaveState()
     {
+        _saveDelay.Stop();
+        var shown = (_notes.Shown, _notes.StatusKey);
         foreach (var notes in _openedNotes.Values.Append(_localNotes).Where(n => n.Dirty))
         {
             SaveNotes(notes);
         }
+        // Only when the save changed what the page shows: the draft may be scrolled or selected by now.
+        if (!IsDisposed && !Disposing && shown != (_notes.Shown, _notes.StatusKey)) RenderDraft();
     }
 
     public override void RefreshNow()
@@ -164,6 +186,7 @@ internal sealed partial class ResalePage : PageBase
         if (disposing)
         {
             OnDeactivated();
+            _saveDelay.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -336,19 +359,22 @@ internal sealed partial class ResalePage : PageBase
             combo.SelectedIndexChanged += (_, _) => NotesChanged();
             input = combo;
         }
+        input.Leave += (_, _) => SaveState();
         input.Name = "resale." + name;
         var warning = new ToneLabel { UseMnemonic = false, Name = "resale.warning." + name };
         warning.SetTone(CellTone.Warning);
         column.Add(input);
         column.Add(warning);
-        _fields.Add(name, new(input, warning, options));
+        _fields.Add(name, new(label, input, warning, options));
     }
 
     private void NotesChanged()
     {
         if (_updating) return;
         _notes.Shown = ReadNotes(normalize: false);
-        SaveNotes(_notes);
+        _notes.Dirty = true;
+        // Every save waits for the disk, so not on every key. Not restarted by the next key: typing without a pause is saved too.
+        _saveDelay.Start();
         RenderDraft();
     }
 
@@ -543,6 +569,32 @@ internal sealed partial class ResalePage : PageBase
         _left.Fit();
     }
 
+    /// <summary>The field that the line of "not written yet" under this point names; null beside the text.</summary>
+    private string? FieldAt(Point point)
+    {
+        var index = _unfilled.GetCharIndexFromPosition(point);
+        // The nearest character is also given for the empty space under the last line.
+        return point.Y < _unfilled.GetPositionFromCharIndex(index).Y + _unfilled.Font.Height ? FieldOfLineAt(index) : null;
+    }
+
+    private string? FieldOfLineAt(int index)
+    {
+        // By line break, not by the lines of the box: those also count where a long name wraps.
+        var text = _unfilled.Text;
+        var line = text[..Math.Min(index, text.Length)].Count(c => c == '\n');
+        var name = text.Split(Environment.NewLine)[line];
+        return _fields.FirstOrDefault(f => f.Value.Label.Text == name).Key;
+    }
+
+    private void GoToField(string? name)
+    {
+        if (name is null) return;
+        var field = _fields[name];
+        field.Input.Select();
+        _left.ScrollControlIntoView(field.Input);
+        _left.ScrollControlIntoView(field.Label);
+    }
+
     private static string ListText(IReadOnlyList<string>? list) => list is null ? "" :
         list.Count == 0 ? Strings.Get("report.resale.none") : string.Join(Environment.NewLine, list);
 
@@ -609,12 +661,12 @@ internal sealed partial class ResalePage : PageBase
         public ListingDocument Shown { get; set; } = new();
         public bool Loaded { get; set; }
 
-        /// <summary>The last save failed: tried again when the page or the window closes.</summary>
+        /// <summary>Not on the disk yet: typed since the last save, or the save failed (tried again at the next one, at the latest when the page or the window closes).</summary>
         public bool Dirty { get; set; }
         public string? StatusKey { get; set; }
     }
 
-    private sealed record Field(Control Input, Label Warning, string[]? Options);
+    private sealed record Field(Label Label, Control Input, Label Warning, string[]? Options);
 
     // The preview, actions and both lists share the visible right column. The
     // preview and lists divide the height that is left after the wrapped labels.
