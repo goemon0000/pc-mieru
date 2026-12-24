@@ -72,6 +72,7 @@ internal sealed partial class ResalePage : PageBase
         left.Add(_heading);
         left.Add(Button("gui.resale.thisPc", () => Run(MeasureAsync)));
         left.Add(Button("gui.resale.open", ChooseResult));
+        left.Add(Button("gui.resale.link", OpenLink));
         left.Add(_chooseSeller);
         left.Add(_status);
         left.Add(_notesStatus);
