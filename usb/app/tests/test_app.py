@@ -1,7 +1,11 @@
+import io
 import json
+import threading
 import types
 import unittest
 from unittest.mock import patch
+
+from PIL import Image
 
 import inputs
 import modules
@@ -64,7 +68,7 @@ class Flow(unittest.TestCase):
     def keep(self, payload, name, identity, step=None, overwrite=False):
         if name in self.files and not overwrite:
             raise FileExistsError()
-        self.files[name] = json.loads(payload)
+        self.files[name] = json.loads(payload) if name.endswith("json") else payload
 
     def test_run_all_saves_the_summary_and_the_details(self):
         found = [fake_module("one"), fake_module("two", "raise", "memory"), fake_module("hand", auto=False)]
@@ -91,6 +95,78 @@ class Flow(unittest.TestCase):
             settle(app)
         self.assertEqual(home.note[0], "home.saveFailed")
         self.assertFalse(session.saved)
+
+    def test_one_broken_output_does_not_lose_the_others(self):
+        app, session, home = make([fake_module()])
+
+        def broken(session):
+            raise KeyError("SECRET")
+        session.outputs = {"broken": ("txt", broken), "listing": ("txt", lambda s: b"text")}
+        press(app, "enter")
+        settle(app)
+        self.assertEqual(home.note[0], "home.saveFailed")
+        self.assertFalse(session.saved)
+        self.assertEqual(sorted(n.split("-")[1] for n in self.files), ["checkup", "condition", "listing"])
+        del session.outputs["broken"]
+        session.save()
+        self.assertTrue(session.saved)
+        self.assertEqual(len(self.files), 3)
+
+    def picture(self, app, *keys):
+        press(app, *keys)
+        for thread in threading.enumerate():
+            if thread is not threading.current_thread():
+                thread.join(5)
+        app.step()
+
+    def test_pictures_of_the_screen(self):
+        app, session, home = make([fake_module()])
+        app.capture = session.save_screen
+        app.draw()
+        self.picture(app, "f12")
+        self.assertEqual(app.notice, ("ui.pictureSaved", "good"))
+        self.picture(app, "print")
+        names = list(self.files)
+        self.assertEqual(len(names), 2)
+        self.assertTrue(all(n.startswith("pcm-screen-") for n in names))
+        image = Image.open(io.BytesIO(self.files[names[0]]))
+        self.assertEqual((image.format, image.size), ("PNG", (1366, 768)))
+        # The place in the header does the same.
+        app.notice = ("", "")
+        app.draw()
+        app.handle(("to", app.corner[0] + 5, app.corner[1] + 5))
+        app.handle(("press",))
+        self.picture(app)
+        self.assertEqual(len(self.files), 2)
+        app.handle(("release",))
+        self.picture(app)
+        self.assertEqual(len(self.files), 3)
+
+    def test_no_picture_of_a_private_page(self):
+        app, session, home = make([fake_module()])
+        app.capture = session.save_screen
+        home.private = True
+        app.draw()
+        self.picture(app, "f12")
+        self.assertEqual(self.files, {})
+        self.assertIsNone(app.corner)
+
+    def test_a_failed_picture_is_not_called_saved(self):
+        app, session, home = make([fake_module()])
+        app.capture = session.save_screen
+        with patch.object(sessions.medium, "save_payload", side_effect=OSError):
+            self.picture(app, "f12")
+        self.assertEqual(app.notice, ("ui.pictureFailed", "danger"))
+
+    def test_a_picture_waits_for_a_save(self):
+        session = sessions.Session(identity=("8:1", "sda"))
+        with session.writing:
+            thread = threading.Thread(target=session.save_screen, args=(Image.new("RGB", (4, 4)),))
+            thread.start()
+            thread.join(0.2)
+            self.assertEqual(self.files, {})
+        thread.join(5)
+        self.assertEqual(len(self.files), 1)
 
     def test_one_check_and_back(self):
         app, session, home = make([fake_module()])
@@ -171,8 +247,14 @@ class Rules(unittest.TestCase):
                 for word in ("title", "about"):
                     self.assertIn(f"{module.KEY}.{word}", module.TEXT)
                 self.assertTrue(all(key.startswith(module.KEY + ".") for key in module.TEXT))
-                self.assertTrue(callable(module.lines))
-                self.assertTrue(callable(module.run) if module.AUTO else True)
+                self.assertIn(getattr(module, "GROUP", "check"), pages.GROUPS)
+                self.assertTrue(callable(getattr(module, "run", None)) or callable(getattr(module, "page", None)))
+                # A module with a result shows it; "All checks" needs a result.
+                self.assertTrue(callable(getattr(module, "lines", None)) or not module.AUTO)
+                for name, (extension, build) in getattr(module, "OUTPUTS", {}).items():
+                    self.assertRegex(name, r"\A[a-z]+\Z")
+                    self.assertIn(extension, ("json", "txt", "png"))
+                    self.assertTrue(callable(build))
 
     def test_texts_promise_nothing(self):
         for table in [ui.COMMON, pages.TEXT] + [m.TEXT for m in modules.load()]:

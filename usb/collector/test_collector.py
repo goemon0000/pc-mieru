@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest.mock import patch
 
@@ -737,6 +738,13 @@ class Saving(unittest.TestCase):
         self.assertEqual(self.remounts, ["remount,rw", "remount,ro"])
         self.assertTrue(self.readonly)
         self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_full_drive_is_refused_before_writing(self):
+        room = types.SimpleNamespace(f_bavail=1, f_frsize=4096)
+        with patch("main.os.statvfs", return_value=room), self.assertRaises(OSError):
+            save(self.document, self.device)
+        self.assertEqual(self.remounts, ["remount,rw", "remount,ro"])
+        self.assertFalse(self.directory.exists())
 
     def test_save_to_existing_results_and_refuse_overwrite(self):
         self.directory.mkdir()

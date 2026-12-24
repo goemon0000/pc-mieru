@@ -19,6 +19,7 @@ KEYS.update({16 + i: c for i, c in enumerate("qwertyuiop")})
 KEYS.update({30 + i: c for i, c in enumerate("asdfghjkl")})
 KEYS.update({44 + i: c for i, c in enumerate("zxcvbnm")})
 KEYS.update({59 + i: f"f{i + 1}" for i in range(10)})
+KEYS.update({87: "f11", 88: "f12", 99: "print"})
 KEYS.update({79: "1", 80: "2", 81: "3", 75: "4", 76: "5", 77: "6", 71: "7", 72: "8", 73: "9", 82: "0"})
 
 try:

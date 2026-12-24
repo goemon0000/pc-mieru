@@ -4,7 +4,13 @@ from ui import Button, Job, Label, Page, Progress, Row
 
 TONE = {"passed": "good", "attention": "warning", "failed": "danger"}
 
+GROUPS = ("check", "hand", "output", "more")
+
 TEXT = {
+    "group.check": ("検査", "Checks"),
+    "group.hand": ("手と目で確かめる", "Checks by hand and eye"),
+    "group.output": ("出品と相談に使う", "For a sale or for advice"),
+    "group.more": ("そのほか", "More"),
     "home.title": ("PCミエル USB", "PCMieru USB"),
     "home.about": ("内蔵ドライブには書き込みません。読み取りと検査だけを行います。",
                    "Nothing is written to the drives in this PC. This only reads and checks."),
@@ -148,9 +154,14 @@ class HomePage(Page):
             widgets.append(Label(self.t("home.unsaved"), 16, "warning"))
         widgets.append(Row(self.t("home.all"), "", "", self.t("home.allAbout"), "all", self.run_all))
         widgets.append(Row(self.t("home.measure"), "", "", "", "measure", self.measure))
-        for module in self.modules:
-            name, tone = self.status(module)
-            widgets.append(Row(self.t(module.KEY + ".title"), name, tone, "", module.KEY, lambda m=module: self.open(m)))
+        for group in GROUPS:
+            found = [m for m in self.modules if getattr(m, "GROUP", "check") == group]
+            if found:
+                widgets.append(Label(self.t("group." + group), 14, "dim", 2))
+            for module in found:
+                # A page without a result of its own, like the text for a sale, shows no "Not yet".
+                name, tone = self.status(module) if hasattr(module, "lines") else ("", "")
+                widgets.append(Row(self.t(module.KEY + ".title"), name, tone, "", module.KEY, lambda m=module: self.open(m)))
         return widgets
 
     def buttons(self):
@@ -189,25 +200,6 @@ class HomePage(Page):
     def run_all(self, after=None):
         modules = [m for m in self.modules if getattr(m, "AUTO", False)]
 
-        def work(progress, cancelled):
-            if not self.session.condition:
-                progress(self.t("measure.running"))
-                self.session.measure()
-            for at, module in enumerate(modules):
-                if cancelled():
-                    break
-                name = f"{at + 1}/{len(modules)}  {self.t(module.KEY + '.title')}"
-                progress(name, at / len(modules))
-                try:
-                    record = module.run(self.session, self.t,
-                                        lambda text, part=None: progress(f"{name}\n{text}", (at + (part or 0)) / len(modules)),
-                                        cancelled)
-                except Exception:  # One broken check must not lose the results of the others.
-                    record = {"status": "error"}
-                self.session.record(module, record)
-            if self.session.identity is not None:
-                self.session.save()
-
         def ended(result, problem):
             if problem:
                 self.note = ("home.saveFailed" if self.session.condition else "measure.failed", "danger")
@@ -216,7 +208,8 @@ class HomePage(Page):
             if after:
                 after()
 
-        self.app.open(JobPage(self.app, self.t("home.all"), work, ended))
+        self.app.open(JobPage(self.app, self.t("home.all"),
+                              lambda progress, cancelled: self.session.run_all(modules, self.t, progress, cancelled), ended))
 
     def save(self):
         def ended(result, problem):

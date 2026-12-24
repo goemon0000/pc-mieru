@@ -196,6 +196,7 @@ class Button(Widget):
 
 class Page:
     fullscreen = False
+    private = False  # True when the page shows something that must not be in a picture, like a serial number
     refresh = None  # seconds between redraws without input
 
     def __init__(self, app):
@@ -263,6 +264,8 @@ class App:
         self.follow = True
         self.cursor, self.pointing, self.pressed = [screen.width // 2, screen.height // 2], False, None
         self.queue, self.done, self.dirty, self.drawn = queue.Queue(), False, True, 0
+        self.capture, self.corner = None, None  # capture(image) saves a picture; corner is its place in the header
+        self.notice, self.notice_ends = ("", ""), 0
 
     # --- pages
     @property
@@ -285,6 +288,26 @@ class App:
     def post(self, call):
         """The only method that another thread may use."""
         self.queue.put(call)
+
+    # --- picture of the screen
+    def take_picture(self):
+        if not self.capture or self.page.private or self.notice[0] == "ui.pictureSaving":
+            return
+
+        def work(image=self.image):
+            try:
+                self.capture(image)
+                result = ("ui.pictureSaved", "good")
+            except Exception:
+                result = ("ui.pictureFailed", "danger")
+            self.post(lambda: self.tell(*result))
+
+        self.tell("ui.pictureSaving", "", 3600)
+        threading.Thread(target=work, daemon=True).start()
+
+    def tell(self, key, tone="", seconds=4):
+        """A short text in the header."""
+        self.notice, self.notice_ends, self.dirty = (key, tone), self.clock() + seconds, True
 
     # --- drawing
     def px(self, size):
@@ -335,6 +358,18 @@ class App:
         self.pen.rectangle((0, 0, width, head), SURFACE)
         self.pen.line((0, head, width, head), BORDER)
         self.pen.text((side, head // 2), page.title(), TEXT, self.fonts.get(20), anchor="lm")
+        self.corner = None
+        text, tone = (self.words(self.notice[0]), TONES[self.notice[1]]) if self.notice[0] else ("", DIM)
+        if not text and self.capture and not page.private:
+            text = self.words("ui.picture")
+        if text:
+            font = self.fonts.get(13)
+            left = width - side - int(font.getlength(text))
+            # A long title wins on a narrow screen. The key works without the text.
+            if left > side + self.fonts.get(20).getlength(page.title()) + self.px(16):
+                self.pen.text((width - side, head // 2), text, tone, font, anchor="rm")
+                if not self.notice[0]:
+                    self.corner = (left - self.px(8), 0, width - side + self.px(8), head)
         self.pen.rectangle((0, height - foot, width, height), SURFACE)
         self.pen.line((0, height - foot, width, height - foot), BORDER)
         if self.most:
@@ -382,6 +417,10 @@ class App:
                 return widget
         return None
 
+    def on_corner(self):
+        box = self.corner
+        return bool(box) and box[0] <= self.cursor[0] < box[2] and box[1] <= self.cursor[1] < box[3]
+
     def move_to(self, x, y):
         old = self.pointer_box() if self.pointing else None
         self.cursor = [max(0, min(self.screen.width - 1, x)), max(0, min(self.screen.height - 1, y))]
@@ -404,6 +443,10 @@ class App:
         if kind == "key":
             _, name, _, down = event
             if not down:
+                return
+            if name in ("f12", "print"):
+                if down == 1:
+                    self.take_picture()
                 return
             if name in ("up", "left"):
                 self.step_focus(-1)
@@ -430,13 +473,18 @@ class App:
             self.scroll += self.px(60) * event[1]
             self.dirty = True
         elif kind == "press":
+            if self.on_corner():
+                self.pressed = self.corner
+                return
             widget = self.hit()
             self.pressed = widget.id if widget else None
             if widget:
                 self.focus, self.dirty = widget.id, True
         elif kind == "release":
             widget = self.hit()
-            if widget and widget.id == self.pressed:
+            if self.pressed and self.pressed == self.corner and self.on_corner():
+                self.take_picture()
+            elif widget and widget.id == self.pressed:
                 self.dirty = True
                 widget.action()
             self.pressed = None
@@ -452,6 +500,8 @@ class App:
                 break
             call()
             self.dirty = True
+        if self.notice[0] and self.clock() >= self.notice_ends:
+            self.notice, self.dirty = ("", ""), True
         refresh = self.page.refresh
         if self.dirty or refresh and self.clock() - self.drawn >= refresh:
             self.draw()
@@ -473,6 +523,10 @@ class Over:
 
 COMMON = {
     "ui.back": ("戻る", "Back"),
+    "ui.picture": ("画面を画像で保存（F12）", "Save a picture (F12)"),
+    "ui.pictureSaving": ("画像を保存しています", "Saving the picture"),
+    "ui.pictureSaved": ("画像を USB に保存しました", "Picture saved to the USB drive"),
+    "ui.pictureFailed": ("画像を保存できませんでした", "Could not save the picture"),
     "ui.cancel": ("中止", "Stop"),
     "ui.next": ("次へ", "Next"),
     "ui.start": ("始める", "Start"),

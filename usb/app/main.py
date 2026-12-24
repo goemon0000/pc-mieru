@@ -40,6 +40,8 @@ def run_screen(options):
         except (OSError, ValueError):
             pass
         session = Session(boot_disk=disk, identity=identity)
+        if identity:
+            app.capture = session.save_screen
         if options.get("mode") == "erase":
             from erase import pages as erase_pages
             home = erase_pages.start(app, session)
@@ -47,6 +49,7 @@ def run_screen(options):
             found = modules.load()
             for module in found:
                 words.add(module.TEXT)
+                session.outputs.update(getattr(module, "OUTPUTS", {}))
             home = HomePage(app, session, found)
         app.open(home)
         app.draw()

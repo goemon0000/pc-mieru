@@ -2,9 +2,11 @@
 import copy
 import datetime as dt
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sys
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -43,7 +45,9 @@ class Session:
         self.sleep, self.clock, self.now = sleep, clock, now
         self.condition, self.records, self.kinds, self.saved = None, {}, {}, True
         self.version = (HERE.parent / "collector/VERSION").read_text(encoding="ascii").strip()
-        self.written = {}
+        self.written, self.pictured = {}, None
+        self.outputs = {}  # name in the file name -> (extension, function(session) -> bytes)
+        self.writing = threading.Lock()  # a screenshot must not switch the USB drive to read-only during a save
 
     def path(self, name):
         return self.root / name.lstrip("/")
@@ -71,6 +75,27 @@ class Session:
         self.saved = False
         return self.condition
 
+    def run_all(self, modules, t, progress, cancelled):
+        """Measures and runs the checks one after another. Saves when the USB drive is known.
+
+        No page is involved, so another way to operate this PC can call it too."""
+        if not self.condition:
+            progress(t("measure.running"))
+            self.measure()
+        for at, module in enumerate(modules):
+            if cancelled():
+                break
+            name = f"{at + 1}/{len(modules)}  {t(module.KEY + '.title')}"
+            progress(name, at / len(modules))
+            try:
+                record = module.run(self, t, lambda text, part=None: progress(f"{name}\n{text}", (at + (part or 0)) / len(modules)),
+                                    cancelled)
+            except Exception:  # One broken check must not lose the results of the others.
+                record = {"status": "error"}
+            self.record(module, record)
+        if self.identity is not None:
+            self.save()
+
     def condition_document(self):
         """The measurement with a short entry for each finished check."""
         document = copy.deepcopy(self.condition)
@@ -90,18 +115,44 @@ class Session:
                 "clockTrusted": False, "checks": self.records}
 
     def save(self, step=lambda name: None):
-        """Writes to the USB drive that this PC started from. Saving again replaces the files of this start."""
+        """Writes to the USB drive that this PC started from. Saving again replaces the files of this start.
+
+        The measurement goes first. A file that cannot be made does not keep the later ones from being written,
+        but then the whole save counts as failed."""
         if self.identity is None:
             raise ValueError()
-        if self.condition:
-            medium.save(self.condition_document(), self.identity, step, overwrite="condition" in self.written)
-            self.written["condition"] = True
-        if self.records:
-            name = self.written.get("checkup") or f"pcm-checkup-{self.now().strftime('%Y%m%d-%H%M%S')}.json"
-            medium.save_payload(serialize(self.checkup_document()), name, self.identity, step,
-                                overwrite="checkup" in self.written)
-            self.written["checkup"] = name
+        problem = None
+        with self.writing:
+            if self.condition:
+                medium.save(self.condition_document(), self.identity, step, overwrite="condition" in self.written)
+                self.written["condition"] = True
+            if self.records:
+                self.put("checkup", "json", serialize(self.checkup_document()), step)
+            for name, (extension, build) in self.outputs.items():
+                try:
+                    self.put(name, extension, build(self), step)
+                except Exception as exc:
+                    problem = exc
+        if problem:
+            raise problem
         self.saved = True
+
+    def put(self, kind, extension, payload, step=lambda name: None):
+        """Writes one file of this start, or replaces it."""
+        name = self.written.get(kind) or f"pcm-{kind}-{self.now().strftime('%Y%m%d-%H%M%S')}.{extension}"
+        medium.save_payload(payload, name, self.identity, step, overwrite=kind in self.written)
+        self.written[kind] = name
+
+    def save_screen(self, image):
+        """A picture of the screen as a new file. Two pictures in one second get different names."""
+        if self.identity is None:
+            raise ValueError()
+        data = io.BytesIO()
+        image.save(data, "PNG")
+        with self.writing:
+            at = max(self.now(), self.pictured + dt.timedelta(seconds=1)) if self.pictured else self.now()
+            medium.save_payload(data.getvalue(), f"pcm-screen-{at.strftime('%Y%m%d-%H%M%S')}.png", self.identity)
+            self.pictured = at
 
 
 def serialize(document):
