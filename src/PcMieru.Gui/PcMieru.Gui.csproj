@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PcMieru.Core\PcMieru.Core.csproj" />
+    <ProjectReference Include="..\PcMieru.Link\PcMieru.Link.csproj" />
     <!-- The checks page (system, load, storage, history) draws the runs of PcMieru.Checks; the checks themselves live there (docs/unify/DESIGN-A.md 7). -->
     <ProjectReference Include="..\PcMieru.Checks\PcMieru.Checks.csproj" />
     <!-- The release feed, the update mode and the first-run choice (docs/unify/DESIGN-B.md 3.1, 4). The one HTTP client of the app lives there, in Feed\UpdateHttp.cs. -->

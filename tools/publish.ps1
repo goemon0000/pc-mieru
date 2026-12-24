@@ -28,6 +28,8 @@
 
   Every file of the required floor is built now (the gate file and PcMieru.Update.dll since step 3, PCMieru.Swap.exe since step 4), so the validator is always asked for the FULL floor
   (--floor full), by CI and by a release alike. There is no partial-floor switch any more: BundleFloor.NotYetBuilt is empty.
+  PcMieru.Link.dll (the GUI's link to a PC booted from USB) is checked here like PcMieru.Party.Core.dll, and is not part of the floor:
+  a bundle without it is one this script refuses to make, not one a client must refuse.
 
   A published folder may hold no Hidden or System file (the zip would carry it and the validator would refuse the name or the
   attributes on the client); the script lists with -Force and stops on one.
@@ -993,7 +995,7 @@ foreach ($config in $runtimeConfigs) {
         throw "A GC heap hard limit is set in $config"
     }
 }
-$expected = @('PCMieru.exe', 'pcmi.exe', 'PCMieru.SensorHost.exe', 'PCMieru.Party.exe', 'PCMieru.Party.runtimeconfig.json', 'PCMieru.Party.deps.json', 'PcMieru.Party.Core.dll', 'PCMieru.Helper.exe', 'PCMieru.NetMeter.exe', 'PCMieru.Swap.exe', 'PCMieru.Core.dll', 'PCMieru.gate.txt', 'PcMieru.Update.dll', 'System.Management.dll', 'System.CodeDom.dll')
+$expected = @('PCMieru.exe', 'pcmi.exe', 'PCMieru.SensorHost.exe', 'PCMieru.Party.exe', 'PCMieru.Party.runtimeconfig.json', 'PCMieru.Party.deps.json', 'PcMieru.Party.Core.dll', 'PCMieru.Helper.exe', 'PCMieru.NetMeter.exe', 'PCMieru.Swap.exe', 'PCMieru.Core.dll', 'PCMieru.gate.txt', 'PcMieru.Update.dll', 'PcMieru.Link.dll', 'System.Management.dll', 'System.CodeDom.dll')
 if ($IncludeTaskManagerBatches) { $expected += $taskManagerScripts }
 foreach ($file in $expected) {
     if (-not (Test-Path -LiteralPath (Join-Path $folder $file))) { throw "missing from the release folder: $file" }
