@@ -80,7 +80,63 @@
 
 ## 5. データの消去（第 2 段）
 
-実装の前に、この節に手法の選び方・確認の画面・記録の言葉を書く。
+中古の PC を手放す人が、その PC の内蔵ドライブを消す。最悪の失敗は、違うドライブを消すことと、消えていないのに消えたと言うこと。分からない事は分からないままにし、低い方の扱いにする。コードは `usb/app/erase/`（`plan.py` は判断だけで機器に触らない。`run.py` が実行する）。消去の起動（`pcmieru.mode=erase`）以外では、命令の実行部を作れない。
+
+### 手法の順
+
+前の手法が失敗した時だけ次へ進む。ドライブがまだ動いているかもしれない時（時間切れ・状態が読めない）は進まない。
+
+| ドライブ | 順（NIST SP 800-88 Rev.2 の区分） |
+|---|---|
+| NVMe | Sanitize Block Erase（Purge）→ Sanitize Crypto Erase（Purge）→ Format NVM `--ses=1`（Clear）→ 全面上書き（Clear） |
+| SATA SSD | SANITIZE BLOCK ERASE（Purge）→ CRYPTO SCRAMBLE（Purge）→ 拡張 SECURITY ERASE（Clear）→ 全面上書き（Clear） |
+| HDD | SANITIZE OVERWRITE 1 回（Purge）→ 全面上書き 1 回（Clear） |
+| 種類の分からない SATA | SANITIZE の対応している物 → 全面上書き |
+| eMMC | Secure Erase と Sanitize の両方に対応と読めれば、その手法（区分は書かない）→ 全面上書き（Clear） |
+
+- ドライブが対応を申告した手法だけを使う。NVMe と SATA の Sanitize が前回失敗したままなら、Sanitize だけを使う。
+- HPA・DCO・AMA がある、または読めない時は、上書きを Clear と呼ばず、「完了」にしない。DCO の復元（DCO restore）はしない。
+- NVMe の消去は、同じ SSD のすべての区画分け（namespace）に及ぶ。
+- 上書きは、代替処理済みの不良セクタや予備領域など、OS から見えない所に届かない。記録にそう書く。
+
+### 消せないドライブ（理由を画面に出す）
+
+起動に使った USB、USB 接続（この段では対象外）、抜き差しできるドライブ、使用中（マウント・swap・holders・排他で開けない）、RAID・Intel RST などの配下で直接届かない物、TCG Locking が有効または確かめられない物、SATA のパスワードでロックされた物、消去の命令の途中の物、情報が読めない物。
+
+電源: AC につながっていると確かめられるか、据え置き型で電池が無い PC だけで消す。ノートで AC が分からない時は消さない。
+
+TCG の確認に、SATA では消去の起動に `libata.allow_tpm=1` と `sg3-utils` が要る。無ければ、TCG に対応する SATA ドライブは「確かめられない」になる。
+
+### 画面が使うもの（`import erase`）
+
+| 名前 | 内容 |
+|---|---|
+| `erase.real_io(session)` | 本物の実行部。消去の起動でなければ例外。試験は偽の物を渡す |
+| `erase.scan(session, io)` | ドライブの一覧 `[{"facts": …, "plan": …}]`。`io` は省けない |
+| `erase.erase_drive(session, drive, io, progress, cancelled)` | 選んだ 1 台を消し、`pcm-erase/1` の記録を返す。`progress(語の鍵, 0〜1 または None)` |
+| `erase.lines(record, t)` | 記録を画面の行 `(項目, 値, 色)` にする |
+| `erase.TEXT` | 日本語と英語の語。鍵は `erase.` で始まる |
+
+- `plan["refusals"]` が空でないドライブは選ばせない（`t("erase.refuse." + 鍵)`）。`plan["methods"]` の先頭が最初の手法。`plan["notes"]` は確認の画面に出す（`erase.note.`）。
+- 確認の画面（`Page.private`）には、型番・容量・シリアル（`facts`）と手法を出し、容量の数字などを打ち込んでもらってから `erase_drive` を呼ぶ。
+- ファームウェアの手法は途中で止められない。`progress` に `erase.stage.cannotStop` が来る。「中止」は終わりを待ってから全面の確認を省く。
+- 凍結（frozen）の SATA では拡張 SECURITY ERASE を使わない。サスペンドでの解除は作らない。
+- 消した後の区画表は作らない（「Windows のインストールの時に作られます」と書く）。
+
+### 実行と確認
+
+1. 命令の直前に、シリアル・WWN・容量・型番・デバイス番号を読み直す。1 つでも違えば止める。拒否の条件も読み直す。
+2. 選んだドライブ（と区画）だけ読み取り専用を解き、終わり方に関係なく戻す。
+3. 消す前の標本を 32 か所、メモリにだけ取る。
+4. 完了はドライブの返事で決める。NVMe は Sanitize Status Log の SSTAT&7 が 1 か 4、SATA の SANITIZE は SD0 かつ「エラー無しで完了」。命令が 0 を返しただけでは成功にしない。
+5. 全面を読む（中止できる）。上書きはすべて 0 であること。ほかの手法は値が決まらないので、全面が同じ値（00 か FF）か、標本がすべて変わっていること。標本が 1 つでも変わっていなければ失敗。
+6. SECURITY ERASE は既知のパスワード `pcmieru` を使う。失敗したら解除（security-disable）を試み、解除できなければ、パスワードと手順を画面と記録に出す。
+
+### 記録 `pcm-erase/1`
+
+言葉は「消去記録」。項目は、日時（PC の時計）・型番・容量・シリアルの末尾 4 桁・手法・命令・ドライブの返事・確認の範囲と結果・注意・道具の版・判定。判定は `completed`・`incomplete`・`failed`・`refused`・`cancelled`。ドライブの返事の成功と全面の確認がそろわない物は `completed` にしない。
+
+「NIST 準拠・認定」「復元不可能」「100%」「DoD」「証明書」は書かない。言うのは「IEEE 2883-2022 が Purge に挙げる手法を実行し、ドライブが成功を返しました」まで。第三者の認証を受けていないことも書く。
 
 ## 6. LAN の中の母艦とつなぐ（第 3 段・遠隔の消去は第 4 段）
 
