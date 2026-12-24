@@ -15,7 +15,6 @@ WAIT = 30  # seconds for a cable and an address
 WIRELESS_WAIT = 25  # seconds for one way of joining a wireless network
 SCAN = 20
 DHCP = 20  # seconds DHCP has before an address that needs none (169.254) is taken; on Wi-Fi, before another way is tried
-NOTES = 60  # lines kept about joining
 
 
 class Problem(Exception):
@@ -160,10 +159,15 @@ class Network:
         except Exception:
             return []
 
-    def note(self, way, said, before, card):
-        """Why a try failed, for the file for analysis: without names, addresses of radios or the password."""
-        self.session.wifi_notes = (self.session.wifi_notes + [
-            f"way: {way}", *said[-12:], *("kernel: " + line for line in self.kernel_said(card)[before:][-12:])])[-NOTES:]
+    def note(self, way, result, before, card):
+        """What one try did, for the file for analysis: without names, addresses of radios or the password."""
+        self.session.wifi_notes += [f"way: {way}", *self.short(self.said()),
+                                    *("kernel: " + line for line in self.short(self.kernel_said(card)[before:])),
+                                    f"result: {result}"]
+
+    @staticmethod
+    def short(lines):
+        return lines if len(lines) <= 14 else lines[:6] + ["..."] + lines[-8:]
 
     def start(self, cancelled, wifi=None):
         """Brings the network up and returns (card, address, length of the subnet). None when cancelled.
@@ -192,25 +196,27 @@ class Network:
         return self.wait(cancelled, None)
 
     def bring_wireless(self, cancelled, wifi):
-        """Tries one way after the other. The word at the end is from the try that came furthest."""
-        reached = ["noWifi", "wifiPassword", "wifiNoAddress"]
+        """Tries one way after the other."""
+        self.session.wifi_notes = []  # of the latest network only
         words = []
         for way in wireless.ways(wifi):
             before = len(self.kernel_said(wifi.card))
             self.join(wifi, way)
             try:
-                return self.wait(cancelled, wifi)
+                found = self.wait(cancelled, wifi)
+                self.note(way, "joined" if found else "cancelled", before, wifi.card)
+                return found
             except Problem as exc:
-                said = self.said()
-                self.note(way, said, before, wifi.card)
-                if exc.word not in reached:
+                word = "wifiPassword" if exc.word == "noWifi" and self.refusals() else exc.word
+                self.note(way, word, before, wifi.card)
+                if word not in ("noWifi", "wifiPassword", "wifiNoAddress"):
                     raise
-                words.append("wifiPassword" if exc.word == "noWifi" and self.refused(said) else exc.word)
-        raise Problem(max(words, key=reached.index))
+                words.append(word)
+        # A weak signal can look like a wrong password once, so that is said only when every try ended so.
+        raise Problem("wifiNoAddress" if "wifiNoAddress" in words else words[0] if len(set(words)) == 1 else "noWifi")
 
-    @staticmethod
-    def refused(said):
-        return any(line in wireless.REFUSED for line in said)
+    def refusals(self):
+        return sum(line.startswith(wireless.REFUSED) for line in self.said())
 
     def wait(self, cancelled, wifi):
         begin, joined, turned_on = self.session.clock(), None, set()
@@ -241,7 +247,7 @@ class Network:
                     self.interface, self.address, self.prefix = name, address, prefix
                     return name, address, prefix
             limit = WAIT if not wifi else WIRELESS_WAIT if joined is None else max(WIRELESS_WAIT, joined + DHCP)
-            if waited >= limit or wifi and not cards and self.refused(self.said()):
+            if waited >= limit or wifi and not cards and self.refusals() > 1:
                 raise Problem("notPrivate" if public else ("wifiNoAddress" if cards else "noWifi") if wifi
                               else "noAddress" if cards else "noCable")
             self.session.sleep(0.5)

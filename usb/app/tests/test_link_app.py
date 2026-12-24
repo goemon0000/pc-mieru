@@ -635,7 +635,7 @@ class Wired(unittest.TestCase):
         if networks.os.name == "posix":
             self.assertEqual(mode, 0o600)
         self.assertEqual(list((self.root / "run").iterdir()), [])
-        self.assertEqual(self.session.wifi_notes, [])
+        self.assertEqual(self.session.wifi_notes, ["way: usual", "result: joined"])
         self.assertNotIn(["ip", "link", "set", "dev", "eth0", "up"], self.run)
         self.assertNotIn("word#1", str(self.run) + repr(home))
         self.assertIsNone(self.network.check())
@@ -656,7 +656,6 @@ class Wired(unittest.TestCase):
         self.addresses = {"wlan0": ["203.0.113.5"]}
         self.assertEqual(self.problem(home), "notPrivate")
         self.assertEqual(list((self.root / "run").iterdir()), [])
-        self.assertLessEqual(len(self.session.wifi_notes), networks.NOTES)
         self.assertEqual(self.problem(wireless.dataclasses.replace(home, card="wlan9")), "noWifiCard")
 
     REFUSAL = ("wlan0: SME: Trying to authenticate with 02:00:00:00:00:02 (SSID='Example Home' freq=2462 MHz)\n"
@@ -690,11 +689,16 @@ class Wired(unittest.TestCase):
         self.assertNotIn("freq_list", usual + simple)
         self.assertIn("freq_list=2412 2417 ", low)
         self.assertEqual(self.session.wifi_notes, [
-            "way: usual", "ASSOC rejected, status 30", "kernel: associate with - (try 1/3)", "way: plain"])
+            "way: usual", "ASSOC rejected, status 30", "kernel: associate with - (try 1/3)", "result: noWifi",
+            "way: plain", "result: noWifi", "way: low", "result: joined"])
 
     def test_a_wrong_password_is_told_and_not_waited_for(self):
         home = wireless.dataclasses.replace(self.found()[0], password="password")
-        self.says = dict.fromkeys((1, 2, 3), self.REFUSAL)
+        self.says = {1: self.REFUSAL}  # once can be a weak signal
+        self.assertEqual(self.problem(home), "noWifi")
+        self.assertGreaterEqual(self.time, 3 * networks.WIRELESS_WAIT)
+        self.joined.clear()
+        self.time, self.says = 0.0, dict.fromkeys((1, 2, 3), self.REFUSAL * 2)
         self.assertEqual(self.problem(home), "wifiPassword")
         self.assertLess(self.time, networks.WIRELESS_WAIT)
         self.assertEqual(self.session.wifi_notes[:7], [
@@ -703,8 +707,9 @@ class Wired(unittest.TestCase):
         self.assertNotRegex(str(self.session.wifi_notes), "Example|02:00|password")
         three = wireless.dataclasses.replace(home, psk=False)
         self.joined.clear()
-        self.says = {1: "wlan0: CTRL-EVENT-AUTH-REJECT 02:00:00:00:00:02 auth_type=3 auth_transaction=2 status_code=15\n"}
+        self.says = {1: "wlan0: CTRL-EVENT-AUTH-REJECT 02:00:00:00:00:02 auth_type=3 auth_transaction=2 status_code=1\n"}
         self.assertEqual(self.problem(three), "wifiPassword")
+        self.assertEqual(self.session.wifi_notes, ["way: usual", "password not accepted, status 1", "result: wifiPassword"])
         self.assertEqual(len(self.joined), 1)  # WPA3 has no simpler way
 
     def test_a_name_cannot_write_into_the_notes(self):

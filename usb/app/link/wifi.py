@@ -119,6 +119,7 @@ def settings(wifi, way="usual"):
 EVENTS = [(re.compile(pattern), text) for pattern, text in (
     (r"(?:SME: )?Trying to (authenticate|associate) with .*freq=(\d{4,5}) MHz", "trying to {} at {} MHz"),
     (r"Associated with ", "associated"),
+    (r"CTRL-EVENT-AUTH-REJECT .*auth_type=3 auth_transaction=2 status_code=(\d+)", "password not accepted, status {}"),
     (r"CTRL-EVENT-(AUTH|ASSOC)-REJECT .*status_code=(\d+)", "{} rejected, status {}"),
     (r"WPA: 4-Way Handshake failed", "handshake failed"),
     (r"WPA: Key negotiation completed ", "keys agreed"),
@@ -129,7 +130,7 @@ EVENTS = [(re.compile(pattern), text) for pattern, text in (
 KERNEL = re.compile(r"(?:\[ *[\d.]+\] )?(\S+): ((?:authenticat|send auth|associat|RX (?:Re)?[Aa]ssoc|deauthenticat|disassociat|"
                     r"aborting|direct probe|Connection to|Limiting TX).*)")
 RADIO = re.compile(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
-REFUSED = ("handshake failed", "paused, WRONG_KEY", "AUTH rejected, status 15")  # what a wrong password looks like
+REFUSED = ("handshake failed", "password not accepted")  # what a wrong password looks like, with WPA2 and WPA3
 
 
 def events(output):
