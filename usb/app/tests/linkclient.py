@@ -99,7 +99,7 @@ def keep(folder, name, data):
 
 def run(client, op, folder="."):
     if op.startswith("erase:"):
-        return client.call("erase", id=op[6:])[0]
+        return client.call("erase", permit=op[6:])[0]
     if op.startswith("start:"):
         return client.call("start", what=op[6:])[0]
     if op == "hello":

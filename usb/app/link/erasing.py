@@ -70,7 +70,7 @@ class EraseOperations(Shared):
             # All of this is one turn of the screen. A turn that runs late, after the other side gave up
             # waiting, passes the same checks.
             page = self.app.page
-            if not (isinstance(page, erase_pages.PermitPage) and page.matches(request.get("id"))
+            if not (isinstance(page, erase_pages.PermitPage) and page.matches(request.get("permit"))
                     and page.allows(state.get("connection"))):
                 raise Refused("notAllowed")
             self.app.close(page)  # used up

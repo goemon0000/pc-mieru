@@ -49,7 +49,7 @@ class OtherSide(screens.Base):
 
         def call():
             try:
-                answer.append(self.ops({"op": op, **fields}, state))
+                answer.append(self.ops({**fields, "id": 1, "op": op}, state))
             except Exception as exc:
                 answer.append(exc)
         thread = threading.Thread(target=call, daemon=True)
@@ -82,7 +82,7 @@ class OtherSide(screens.Base):
 
     def nothing_starts(self, ident, connection=1):
         with patch.object(erase_pages.DrivesPage, "erase") as erased:
-            self.refused("notAllowed", "erase", connection, id=ident)
+            self.refused("notAllowed", "erase", connection, permit=ident)
         self.assertEqual(erased.call_count, 0)
         self.assertEqual(self.wrote(), [])
 
@@ -95,8 +95,8 @@ class OtherSide(screens.Base):
                                   "drive": {"model": page.drive["facts"]["model"], "gb": 256,
                                             "serialLast4": "9Z8Y", "method": page.drive["plan"]["methods"][0]["id"]}})
         with patch.object(erase_pages.DrivesPage, "erase") as erased:
-            self.assertEqual(self.ask("erase", id=page.id), ({}, None))
-            self.refused("notAllowed", "erase", id=page.id)
+            self.assertEqual(self.ask("erase", permit=page.id), ({}, None))
+            self.refused("notAllowed", "erase", permit=page.id)
         self.assertEqual([call.args for call in erased.call_args_list], [(page.drive, ())])
         self.assertIs(self.app.page, self.home)
         self.assertIsNone(self.status()["erase"]["permit"])
@@ -196,7 +196,7 @@ class OtherSide(screens.Base):
         with patch.object(erase_pages.Desk, "erase", slow):
             page = self.allow()
             before = self.session.revision
-            self.ask("erase", id=page.id)
+            self.ask("erase", permit=page.id)
             self.app.link.connection = None
             self.app.step()
             self.app.link.connection = 2
@@ -224,13 +224,13 @@ class OtherSide(screens.Base):
 
     def nothing_starts_while_busy(self, ident):
         with patch.object(erase_pages.DrivesPage, "erase") as erased:
-            self.refused("notAllowed", "erase", 2, id=ident)
+            self.refused("notAllowed", "erase", 2, permit=ident)
         self.assertEqual(erased.call_count, 0)
 
     def test_the_results_are_the_records_and_the_pictures(self):
         page = self.allow()
         self.full = True
-        self.ask("erase", id=page.id)
+        self.ask("erase", permit=page.id)
         self.home.erasing.thread.join(20)
         self.app.step()
         self.assertFalse(self.status()["saved"])
@@ -274,7 +274,7 @@ class OtherSide(screens.Base):
         app, session, _ = make([])
         check = Operations(app, session, NOTHING)
         with self.assertRaisesRegex(Refused, "^unknown$"):
-            check({"op": "erase", "id": "0" * 32}, {"connection": 1})
+            check({"id": 1, "op": "erase", "permit": "0" * 32}, {"connection": 1})
         self.assertFalse(hasattr(check, "op_erase"))
 
     def test_the_name_of_this_pc_is_read_once_by_the_first_look(self):
