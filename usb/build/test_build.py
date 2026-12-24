@@ -31,7 +31,8 @@ class BuildTests(unittest.TestCase):
     def test_every_installed_file_is_copied_into_the_image(self):
         text = (HERE / "build.sh").read_text()
         copied = next(line for line in text.splitlines() if line.startswith('cp "$BASE"/{'))
-        for name in ("99-pcmieru-readonly.rules", "pcmieru.service", "live-medium.sh", "grub.cfg"):
+        for name in ("99-pcmieru-readonly.rules", "pcmieru.service", "pcmieru-link.network",
+                     "live-medium.sh", "grub.cfg"):
             self.assertIn(name, copied)
 
     def test_services_that_write_to_the_pc_are_masked(self):
@@ -46,6 +47,27 @@ class BuildTests(unittest.TestCase):
             self.assertIn(unit, masked)
         self.assertIn("CtrlAltDelBurstAction=none", text)
         self.assertIn("/usr/lib/udev/rules.d/*hdparm*", text)
+
+    def test_the_network_stays_off_until_started_by_hand(self):
+        text = (HERE / "build.sh").read_text()
+        loop = text[text.index("for unit in"):]
+        masked = loop[:loop.index("; do")].replace("\\", " ").split()
+        # The service alone can be started. Nothing that would start it or wait for it.
+        self.assertNotIn("systemd-networkd.service", masked)
+        for unit in ("systemd-networkd.socket", "systemd-networkd-wait-online.service", "systemd-resolved.service",
+                     "systemd-timesyncd.service"):
+            self.assertIn(unit, masked)
+        self.assertIn("rm -f /etc/systemd/system/*.wants/systemd-networkd*", text)
+        self.assertNotRegex(text, r"systemctl (enable|start) systemd-networkd")
+        for word in ("openssl", "iproute2"):
+            self.assertRegex(text, rf"--include=\S*\b{word}\b")
+        settings = [line for line in (HERE / "pcmieru-link.network").read_text().splitlines()
+                    if line and not line.startswith("#")]
+        self.assertEqual(settings, [
+            "[Match]", "Type=ether",
+            "[Network]", "DHCP=ipv4", "LinkLocalAddressing=ipv4", "IPv6AcceptRA=no",
+            "[DHCPv4]", "ClientIdentifier=mac", "SendHostname=no", "UseRoutes=no", "UseGateway=no", "UseDNS=no",
+            "UseNTP=no", "UseHostname=no", "UseDomains=no"])
 
     def test_the_tools_for_erasing_are_in_the_image(self):
         include = next(line for line in (HERE / "build.sh").read_text().splitlines() if "--include=" in line)

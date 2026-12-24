@@ -63,6 +63,7 @@
 | `qr` | 出品用の短い文を QR で画面に出す | 入らない | 出力 |
 | `analysis` | 分析用の 1 ファイル（`pcm-analysis/1`） | 入らない | 出力 |
 | `boot` | 起動しない時の手がかり（区画・起動の登録・ファイルの状態）。読み取りだけ | 入らない | もっと |
+| `link` | 母艦とつなぐ画面（§6）。結果の行は無い | 入らない | もっと |
 
 保存のたびにすべての出力を作り直す。応答しないドライブを読むのは 1 台につき 1 回だけ。
 
@@ -204,15 +205,15 @@ SSH は使わない。欲しいのは決まった操作だけで、SSH はその
 
 | op | 送る物 | 返る物 |
 |---|---|---|
-| `hello` | `language`（`ja`・`en`） | `version`（USB 版）、`vendor`・`product`（読めなければ `null`）、`modules`: `[{"key","title","auto"}]`。以後の `title`・`text` はこの言語 |
-| `status` | | `job`: `null` か `{"what","fraction"（0〜1 か null）,"text"}`、`busy`（人が検品する PC の画面で別の操作をしている）、`measured`、`saved`（USB に保存済み）、`records`: `{"<KEY>":"<status>"}`、`revision`（結果が変わるたびに増える整数） |
-| `start` | `what`: `all` か、`auto` が true の `KEY` | 始めたら `ok`。始められなければ `busy`。検品する PC の画面にも、押した時と同じ進み具合が出る |
+| `hello` | `language`（`ja`・`en`） | `version`（USB 版）、`vendor`・`product`（読めなければ `null`）、`modules`: `[{"key","title","auto"}]`。`title` はこの言語（検品する PC の画面の言葉は変えない） |
+| `status` | | `job`: `null` か `{"what"（`all`・`measure`・`KEY`・`other`）,"fraction"（0〜1 か null）,"text"（検品する PC の画面の言葉）}`、`busy`（今は `start` を受けない。検査中か、人が別の画面を開いている）、`measured`、`saved`（USB に保存済み）、`records`: `{"<KEY>":"<status>"}`、`revision`（結果が変わるたびに増える整数） |
+| `start` | `what`: `all` か、`auto` が true の `KEY` | 最初の画面かつなぐ画面が出ている時だけ始めて `ok`。ほかは `busy`。検品する PC の画面にも、押した時と同じ進み具合が出る |
 | `cancel` | | 動いている検査を止める。無くても `ok` |
 | `results` | | `files`: `[{"name","bytes","sha256"}]`。今の結果から作った全部のファイル。まだ計測していなければ `notMeasured`、検査中は `busy` |
 | `file` | `name`（`results` で返した物だけ） | `bytes`・`sha256` と中身。無ければ `notFound` |
 | `picture` | | 今の画面の PNG。`name`・`bytes`・`sha256` と中身。見せない画面なら `private` |
 
-- `results` は、USB に保存する時と同じ処理で作った同じ中身（`pcm-condition-*.json`・`pcm-checkup-*.json`・出品用・分析用）と、この起動で撮った画面の画像。USB が抜けていても返せる。
+- `results` は、USB に保存する時と同じ処理で作った同じ中身（`pcm-condition-*.json`・`pcm-checkup-*.json`・出品用・分析用）と、この起動で撮った画面の画像（メモリに持つのは 150 枚・合計 16 MiB まで。古い物から捨てる）。USB が抜けていても返せる。
 - 識別情報の決まりは §1-3 のまま。通信にも、シリアル・UUID・MAC アドレス・エラー文を出さない。
 
 ### 母艦の側

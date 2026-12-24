@@ -38,6 +38,27 @@ those source packages from the same snapshot, and fails unless the names
 and versions match one to one. Publish the tar in the same GitHub Release
 as the ZIP it was made from.
 
+## Connection to the main PC
+
+The protocol and its rules are in docs/SPEC-USB-TOOLS.md, section 6; the code
+is in `usb/app/link/`. The network stays off until "Start connection": the
+image keeps the networkd socket and wait-online service masked, does not
+enable the service, and `pcmieru-link.network` takes only an address and a
+subnet on wired cards. The key and certificate are made by the `openssl`
+command in a folder in `/run` that is removed once they are loaded. No NIC
+firmware from non-free-firmware is in the image, so some network cards may
+not work.
+
+`usb/app/tests/linkclient.py` plays the main PC, for example against a
+virtual machine whose network card is reachable from the host:
+
+```sh
+python3 usb/app/tests/linkclient.py <address> <port> <code> hello start:all wait results picture
+```
+
+It saves the result files and the picture into the current folder. The tests
+of the connection itself need the `openssl` command and run on Linux only.
+
 ## Boot chain inspection
 
 The following Debian packages were downloaded and extracted into local

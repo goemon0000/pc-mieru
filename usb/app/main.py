@@ -26,7 +26,7 @@ def run_screen(options):
     from ui import App, Words
     import modules
 
-    screen = Framebuffer()
+    screen, app = Framebuffer(), None
     try:
         inputs = Inputs((screen.width, screen.height))
         words = Words()
@@ -58,6 +58,8 @@ def run_screen(options):
             home.run_all(after=lambda: (medium.display("Saved" if session.saved else "Could not save"), power_off()))
         app.run()
     finally:
+        if hasattr(app, "link"):
+            app.link.close()  # no network and no server without the screen
         screen.close()
 
 

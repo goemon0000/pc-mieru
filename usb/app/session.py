@@ -24,6 +24,8 @@ FORMAT = "pcm-checkup/1"
 STATUSES = {"passed": ("completed", "ok"), "attention": ("completed", "caution"), "failed": ("completed", "check"),
             "unsupported": ("completed", "unavailable"), "cancelled": ("stopped", "unavailable"),
             "error": ("failed", "unavailable")}
+# Pictures of the screen kept in memory for the mothership. The oldest go first; 512 MB is the smallest PC.
+PICTURE_BYTES, PICTURE_COUNT = 16 * 1024 * 1024, 150
 
 
 def cmdline_words(cmdline):
@@ -45,7 +47,11 @@ class Session:
         self.sleep, self.clock, self.now = sleep, clock, now
         self.condition, self.records, self.kinds, self.saved = None, {}, {}, True
         self.version = (HERE.parent / "collector/VERSION").read_text(encoding="ascii").strip()
-        self.written, self.newest = {}, None
+        self.names, self.written = {}, set()  # kind -> file name of this start; names that are on the USB drive
+        self.newest = None
+        self.screens = {}  # file name -> PNG of the pictures of this start
+        self.revision = 0  # counts the changes of the results
+        self.naming = threading.Lock()  # for newest and screens; never held during a write
         self.identifiers = set()  # serial numbers and addresses of this PC, normalized; only in memory, to keep them out of files
         self.outputs = {}  # name in the file name -> (extension, function(session) -> bytes)
         self.language = "ja"  # of the screen, and so of the text and picture for a sale
@@ -71,12 +77,14 @@ class Session:
         self.records[module.KEY] = {**record, "finishedAtUtc": self.stamp()}
         self.kinds[module.KEY] = getattr(module, "KIND", None)
         self.saved = False
+        self.revision += 1
 
     def measure(self, progress=lambda text: None):
         measurement = collector.Collector(self.root, self.command, self.boot_disk)
         self.condition = measurement.collect(progress=progress)
         self.identifiers = measurement.identifiers
         self.saved = False
+        self.revision += 1
         return self.condition
 
     def run_all(self, modules, t, progress, cancelled):
@@ -118,24 +126,56 @@ class Session:
                 "measuredAtUtc": self.condition["measuredAtUtc"] if self.condition else self.stamp(),
                 "clockTrusted": False, "checks": self.records}
 
+    def producers(self):
+        """(kind, extension, function that makes the bytes) of the results as they are, the measurement first."""
+        found = []
+        if self.condition:
+            found.append(("condition", "json", lambda: medium.serialize(self.condition_document())))
+        if self.records:
+            found.append(("checkup", "json", lambda: serialize(self.checkup_document())))
+        return found + [(name, extension, lambda build=build: build(self))
+                        for name, (extension, build) in self.outputs.items()]
+
+    def payloads(self):
+        """{kind: (extension, bytes)}. A file that cannot be made is left out."""
+        found = {}
+        for kind, extension, make in self.producers():
+            try:
+                found[kind] = (extension, make())
+            except Exception:
+                pass
+        return found
+
+    def snapshot(self):
+        """The results as they are now, to make files on another thread while checks go on. Names are shared."""
+        other = copy.copy(self)
+        other.records, other.kinds = dict(self.records), dict(self.kinds)
+        with self.naming:
+            other.screens = dict(self.screens)
+        return other
+
+    def file_name(self, kind, extension):
+        """The same for the USB drive and the mothership."""
+        if kind == "condition":  # as collector/main.py names it
+            stamp = self.condition["measuredAtUtc"].replace("-", "").replace(":", "").replace("T", "-")
+            return f"pcm-condition-{stamp.removesuffix('Z')}.{extension}"
+        return self.names.setdefault(kind, f"pcm-{kind}-{self.now().strftime('%Y%m%d-%H%M%S')}.{extension}")
+
     def save(self, step=lambda name: None):
         """Writes to the USB drive that this PC started from. Saving again replaces the files of this start.
 
-        The measurement goes first. A file that cannot be made does not keep the later ones from being written,
+        The measurement goes first. An output that cannot be made does not keep the later ones from being written,
         but then the whole save counts as failed."""
         if self.identity is None:
             raise ValueError()
         problem = None
         with self.writing:
-            if self.condition:
-                medium.save(self.condition_document(), self.identity, step, overwrite="condition" in self.written)
-                self.written["condition"] = True
-            if self.records:
-                self.put("checkup", "json", serialize(self.checkup_document()), step)
-            for name, (extension, build) in self.outputs.items():
+            for kind, extension, make in self.producers():
                 try:
-                    self.put(name, extension, build(self), step)
+                    self.put(kind, extension, make(), step)
                 except Exception as exc:
+                    if kind not in self.outputs:
+                        raise
                     problem = exc
         if problem:
             raise problem
@@ -143,9 +183,15 @@ class Session:
 
     def put(self, kind, extension, payload, step=lambda name: None):
         """Writes one file of this start, or replaces it."""
-        name = self.written.get(kind) or f"pcm-{kind}-{self.now().strftime('%Y%m%d-%H%M%S')}.{extension}"
-        medium.save_payload(payload, name, self.identity, step, overwrite=kind in self.written)
-        self.written[kind] = name
+        name = self.file_name(kind, extension)
+        medium.save_payload(payload, name, self.identity, step, overwrite=name in self.written)
+        self.written.add(name)
+
+    def unique_stamp(self):
+        """A time for a file name that no earlier new file of this start has."""
+        with self.naming:
+            self.newest = max(self.now(), self.newest + dt.timedelta(seconds=1)) if self.newest else self.now()
+            return self.newest.strftime("%Y%m%d-%H%M%S")
 
     def put_new(self, kind, files, step=lambda name: None):
         """Writes {extension: payload} as new files with one name, which no earlier file of this start has.
@@ -154,16 +200,24 @@ class Session:
         if self.identity is None:
             raise ValueError()
         with self.writing:
-            at = max(self.now(), self.newest + dt.timedelta(seconds=1)) if self.newest else self.now()
-            self.newest = at
+            stamp = self.unique_stamp()
             for extension, payload in files.items():
-                medium.save_payload(payload, f"pcm-{kind}-{at.strftime('%Y%m%d-%H%M%S')}.{extension}", self.identity, step)
+                medium.save_payload(payload, f"pcm-{kind}-{stamp}.{extension}", self.identity, step)
 
     def save_screen(self, image):
-        """A picture of the screen as a new file."""
+        """A picture of the screen: kept for the mothership, then written as a new file."""
         data = io.BytesIO()
         image.save(data, "PNG")
-        self.put_new("screen", {"png": data.getvalue()})
+        payload, name = data.getvalue(), f"pcm-screen-{self.unique_stamp()}.png"
+        with self.naming:
+            self.screens[name] = payload
+            while len(self.screens) > PICTURE_COUNT or sum(map(len, self.screens.values())) > PICTURE_BYTES:
+                del self.screens[next(iter(self.screens))]
+            self.revision += 1
+        if self.identity is None:
+            raise ValueError()
+        with self.writing:
+            medium.save_payload(payload, name, self.identity)
 
 
 def serialize(document):

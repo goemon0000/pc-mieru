@@ -17,6 +17,13 @@ F12 で、その時の画面を画像として USB に保存します。
 画面が乱れる時は、起動メニューで Basic display を選んでください。
 それでも出ない時は Text screen を選ぶと、文字だけの画面で計測して保存します。
 
+[母艦とつなぐ]
+同じ有線 LAN につないだ Windows の PCミエル（母艦）から、この PC の検査を
+始めて結果を取り込めます。最初の画面の「母艦とつなぐ」で「接続を始める」を
+選び、出たアドレス・ポート・8 桁の番号を母艦に入れます。無線 LAN は使えません。
+USB の LAN アダプターは使える場合があります。「終わる」か電源を切ると、
+待ち受けも番号も消え、ネットワークを切ります。
+
 [データの消去]
 起動メニューで Erase drives を選んだ時だけ使えます。選んだドライブの中身は
 すべて消え、元に戻せません。必要なデータは先に別の場所へ移してください。
@@ -30,7 +37,8 @@ F12 で、その時の画面を画像として USB に保存します。
 PC の時計のタイムゾーンは不明なため、時刻は未確認として記録します。
 機器の報告値と検査の結果です。将来の動作を保証するものではありません。
 Erase drives で消去を始めた時のほかは、対象 PC のディスクに書き込みません。
-結果はネットワークへ送信しません。
+ネットワークを使うのは「母艦とつなぐ」で接続を始めた時だけです。その時も
+渡し先は番号を入れた母艦だけで、インターネットへは送信しません。
 ライセンスとソース一覧は PCMieru/licenses にあります。
 
 ----------------------------------------------------------------------
@@ -50,6 +58,13 @@ results. Use the arrow keys, Enter and Esc, or a mouse or touchpad. F12 saves
 a picture of the screen. If the screen looks broken, choose Basic display in
 the boot menu. Text screen measures and saves without graphics.
 
+PCMieru for Windows on another PC (the main PC) on the same wired network
+can start the checks and fetch the results. Choose "Connect to the main PC"
+on the first page, then "Start connection", and enter the address, the port
+and the 8-digit code shown into the main PC. Wireless is not supported; a
+USB network adapter may work. "End" or turning the PC off discards the code
+and disconnects the network.
+
 To erase a drive, choose Erase drives in the boot menu. Everything on the
 drive you choose is lost and cannot be brought back, so move the data you
 need first. Check the model, size and serial number on the screen and type
@@ -62,5 +77,7 @@ Results are stored in PCMieru/results with a date and time. The PC clock's
 time zone is unknown, so the clock is marked untrusted. The files contain
 device-reported values and check results and do not guarantee future
 operation. Nothing is written to internal disks except when you start an
-erasure in Erase drives. Results are not transmitted.
+erasure in Erase drives. The network is used only after you start the
+connection to the main PC. Results go only to the main PC that was given the
+code and are not sent to the internet.
 License texts and source inventories are in PCMieru/licenses.
