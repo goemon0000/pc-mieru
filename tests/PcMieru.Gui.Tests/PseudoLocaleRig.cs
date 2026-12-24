@@ -402,7 +402,7 @@ internal static class PseudoLocaleDialogs
     /// <summary>The names of the windows, in the order <see cref="All"/> walks them.</summary>
     public static readonly string[] Names =
     [
-        "confirm", "confirm-lines", "info", "buildcode", "buildcode-trimmed", "affinity", "displayprotection", "partsshare", "partyimport-life", "partyimport-party", "runtask", "updatechoice",
+        "confirm", "confirm-lines", "info", "buildcode", "buildcode-trimmed", "affinity", "displayprotection", "partsshare", "partyimport-life", "partyimport-party", "runtask", "updatechoice", "linkpcs", "linkpicture",
     ];
 
     public static Dictionary<string, ScreenFindings> All(QpsRig rig, int dpiPercent)
@@ -485,6 +485,10 @@ internal static class PseudoLocaleDialogs
                 return new RunTaskDialog(theme);
             case "updatechoice":
                 return new UpdateChoiceDialog(theme, context.Updates);
+            case "linkpcs":
+                return new LinkPcsDialog(theme, (_, _, _, _, _) => throw new InvalidOperationException("no connection in a test"), _ => { }, @"X:\listing");
+            case "linkpicture":
+                return new LinkPictureDialog(theme, "Maker Alpha", "screen.png", [], new Bitmap(320, 200));
             default:
                 throw new ArgumentOutOfRangeException(nameof(name), name, null);
         }
