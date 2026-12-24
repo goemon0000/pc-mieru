@@ -7,6 +7,7 @@ import tempfile
 from collector import Collector, run, serialize, summary, Unavailable
 
 MEDIUM = Path("/run/live/medium")
+SPARE = 1024 * 1024  # stays free on the USB drive, for the folder and the new file next to the old one
 
 
 def usb_path(path):
@@ -60,18 +61,25 @@ def results_directory(create=False):
     return directory
 
 
-def save(document, identity, step=lambda name: None):
+def save(document, identity, step=lambda name: None, overwrite=False):
     step("check")
     payload = serialize(document)
+    timestamp = document["measuredAtUtc"]
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", timestamp):
+        raise ValueError()
+    name = "pcm-condition-" + timestamp.replace("-", "").replace(":", "").replace("T", "-").removesuffix("Z") + ".json"
+    save_payload(payload, name, identity, step, overwrite)
+
+
+def save_payload(payload, name, identity, step=lambda name: None, overwrite=False):
+    """overwrite is only for a file that this start of the program wrote itself."""
+    if not re.fullmatch(r"pcm-[a-z]+-[0-9]{8}-[0-9]{6}\.(json|txt|png)", name):
+        raise ValueError()
     device, disk, readonly = live_medium()
     if (device, disk) != identity or not readonly:
         raise ValueError()
     # Refuse unexpected directory/mount layouts before remounting.
     directory = results_directory()
-    timestamp = document["measuredAtUtc"]
-    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", timestamp):
-        raise ValueError()
-    name = "pcm-condition-" + timestamp.replace("-", "").replace(":", "").replace("T", "-").removesuffix("Z") + ".json"
     destination = directory / name
     temp = None
     try:
@@ -79,9 +87,13 @@ def save(document, identity, step=lambda name: None):
         run(["mount", "-o", "remount,rw", str(MEDIUM)])
         if live_medium() != (device, disk, False):
             raise ValueError()
+        step("space")
+        room = os.statvfs(MEDIUM)
+        if room.f_bavail * room.f_frsize < len(payload) + SPARE:
+            raise OSError()
         step("write")
         results_directory(create=True)
-        if destination.exists() or destination.is_symlink():
+        if destination.is_symlink() or destination.exists() and not overwrite:
             raise FileExistsError()
         fd, temp_name = tempfile.mkstemp(prefix=".pcm-", suffix=".tmp", dir=directory)
         temp = Path(temp_name)

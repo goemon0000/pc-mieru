@@ -1,0 +1,8 @@
+[
+  {"kind": "cpu", "outcome": "completed", "verdict": "ok", "finishedAtUtc": "2026-12-22T00:00:00Z", "durationSec": 2, "appVersion": "0.10.0"},
+  {"kind": "memory", "outcome": "completed", "verdict": "caution", "finishedAtUtc": "2026-12-22T00:00:00Z", "durationSec": 2, "appVersion": "0.10.0"},
+  {"kind": "storage", "outcome": "completed", "verdict": "check", "finishedAtUtc": "2026-12-22T00:00:00Z", "durationSec": 2, "appVersion": "0.10.0"},
+  {"kind": "system", "outcome": "completed", "verdict": "unavailable", "finishedAtUtc": "2026-12-22T00:00:00Z", "durationSec": 2, "appVersion": "0.10.0"},
+  {"kind": "gpu", "outcome": "stopped", "verdict": "unavailable", "finishedAtUtc": "2026-12-22T00:00:00Z", "durationSec": 2, "appVersion": "0.10.0"},
+  {"kind": "cpu", "outcome": "failed", "verdict": "unavailable", "finishedAtUtc": "2026-12-22T00:00:00Z", "durationSec": 2, "appVersion": "0.10.0"}
+]

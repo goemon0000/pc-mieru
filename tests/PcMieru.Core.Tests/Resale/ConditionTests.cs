@@ -54,6 +54,20 @@ public class ConditionTests
         }
     }
 
+    [Fact]
+    public void Checks_written_by_the_usb_version_are_read()
+    {
+        // usb/app/tests/test_app.py makes sure that the USB version writes exactly this file.
+        var checks = JsonNode.Parse(Fixture("parts/checks-from-usb"))!.AsArray();
+        var json = JsonNode.Parse(Fixture("usb-desktop-warnings"))!;
+        json["checks"] = checks.DeepClone();
+        var document = ConditionImporter.Import(Encoding.UTF8.GetBytes(json.ToJsonString()), Now);
+        Assert.Equal(
+            checks.Select(c => (c!["kind"]!.GetValue<string>(), c["outcome"]!.GetValue<string>(), c["verdict"]!.GetValue<string>())),
+            document.Checks.Select(c => (c.Kind, c.Outcome, c.Verdict)));
+        Assert.DoesNotContain("[report.resale.", ConditionRenderer.Render(document, null, Language.En, timeZone: TimeZoneInfo.Utc).Text);
+    }
+
     [Theory]
     [InlineData(ResaleErrorCode.Size)]
     [InlineData(ResaleErrorCode.Encoding)]

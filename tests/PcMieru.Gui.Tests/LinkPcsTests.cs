@@ -1,0 +1,441 @@
+using System.Text.RegularExpressions;
+using PcMieru.Core.Resale;
+using PcMieru.Link;
+using LinkState = PcMieru.Link.LinkState;
+
+namespace PcMieru.Gui.Tests;
+
+/// <summary>"Connect to PCs started from USB": the list and the window, against fake PCs only (nothing here opens a connection).</summary>
+public class LinkPcsTests
+{
+    private const string Code = "00000000";
+    private const string Root = @"X:\listing";
+
+    // Only a hang guard: the hand-off itself is what is waited for.
+    private static readonly TimeSpan SafetyNet = TimeSpan.FromSeconds(30);
+
+    private sealed class FakePc(string product) : ILinkPc
+    {
+        public LinkInfo Info { get; } = new("1.0", "Maker", product, []);
+        public LinkStatus? Status { get; set; } = Idle();
+        public LinkState State { get; set; } = LinkState.Connected;
+        public LinkError? Error { get; set; }
+        public event Action? Changed;
+
+        public List<string> Asked { get; } = [];
+        public LinkError? Fails { get; set; }
+        public TaskCompletionSource? Holds { get; set; }
+        public Func<ListingResult>? Listing { get; set; }
+        public byte[] Png { get; set; } = [];
+        public ManualResetEventSlim Disposed { get; } = new();
+        public Task DisposeTakes { get; set; } = Task.CompletedTask;
+
+        public void Raise() => Changed?.Invoke();
+
+        private async Task Ask(string what)
+        {
+            Asked.Add(what);
+            if (Holds is { } holds) await holds.Task;
+            if (Fails is { } error) throw new LinkException(error);
+        }
+
+        public Task StartAsync(string what) => Ask("start " + what);
+        public Task CancelAsync() => Ask("cancel");
+
+        public async Task<LinkPicture> PictureAsync()
+        {
+            await Ask("picture");
+            return new LinkPicture("screen.png", Png);
+        }
+
+        public async Task<ListingResult> SaveListingAsync(string root)
+        {
+            await Ask("listing " + root);
+            return Listing?.Invoke() ?? Made(root + "\\" + Info.Product);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await DisposeTakes;
+            Disposed.Set();
+        }
+    }
+
+    private static LinkStatus Idle(LinkJob? job = null, bool busy = false, int records = 0) => new(job, busy, records > 0, false,
+        Enumerable.Range(0, records).ToDictionary(i => "r" + i, _ => LinkRecordStatus.Passed), 1);
+
+    private static ListingResult Made(string folder, IReadOnlyList<ListingMissing>? missing = null,
+        ListingCondition condition = ListingCondition.Accepted, bool text = true, bool card = true) =>
+        new(folder, [], missing ?? [], text, card, condition, null, condition == ListingCondition.Rejected ? ResaleErrorCode.Shape : null);
+
+    private sealed class Rig : IDisposable
+    {
+        private readonly IDisposable _locale;
+        public Queue<FakePc> Next { get; } = new();
+        public List<(string Address, int Port, string Code)> Connects { get; } = [];
+        public List<string> Opened { get; } = [];
+        public List<string> Said { get; } = [];
+        public List<Action> Posted { get; } = [];
+        public int Changes { get; private set; }
+        public LinkPcs Pcs { get; }
+
+        public Rig(Language language = Language.En)
+        {
+            _locale = Harness.Locale(language);
+            Pcs = new LinkPcs(Connect, Posted.Add, Opened.Add, Root);
+            Pcs.Said += Said.Add;
+            Pcs.Changed += () => Changes++;
+        }
+
+        private Task<ILinkPc> Connect(string address, int port, string code, LinkLanguage language, CancellationToken ct)
+        {
+            Connects.Add((address, port, code));
+            return Task.FromResult<ILinkPc>(Next.Dequeue());
+        }
+
+        public async Task<FakePc> Add(string product)
+        {
+            var pc = new FakePc(product);
+            Next.Enqueue(pc);
+            Assert.True(await Pcs.ConnectAsync("192.168.0." + (Pcs.Rows.Count + 1), "5000", Code));
+            return pc;
+        }
+
+        public void Deliver()
+        {
+            var posted = Posted.ToArray();
+            Posted.Clear();
+            foreach (var action in posted) action();
+        }
+
+        public void Dispose()
+        {
+            Pcs.Dispose();
+            _locale.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Several_PCs_are_listed_and_one_that_fails_leaves_the_others_alone()
+    {
+        using var rig = new Rig();
+        var first = await rig.Add("Alpha");
+        var second = await rig.Add("Beta");
+        var third = await rig.Add("Gamma");
+        Assert.Equal(["Maker Alpha", "Maker Beta", "Maker Gamma"], rig.Pcs.Rows.Select(r => r.Name));
+
+        second.Fails = LinkError.Busy;
+        await rig.Pcs.StartAsync(rig.Pcs.Rows);
+
+        Assert.All(new[] { first, second, third }, pc => Assert.Equal(["start all"], pc.Asked));
+        Assert.Equal(["Maker Beta: " + LinkPcs.ErrorText(LinkError.Busy)], rig.Said);
+        Assert.Equal(3, rig.Pcs.Rows.Count);
+    }
+
+    [Fact]
+    public async Task A_failed_connection_adds_no_row_and_says_why()
+    {
+        using var locale = Harness.Locale();
+        var said = new List<string>();
+        using var pcs = new LinkPcs((_, _, _, _, _) => throw new LinkException(LinkError.WrongCode), a => a(), _ => { }, Root);
+        pcs.Said += said.Add;
+
+        Assert.False(await pcs.ConnectAsync("192.168.0.2", "5000", Code));
+
+        Assert.Empty(pcs.Rows);
+        Assert.Equal(["192.168.0.2: " + LinkPcs.ErrorText(LinkError.WrongCode)], said);
+        Assert.DoesNotContain(Code, said[0]);
+    }
+
+    [Fact]
+    public async Task What_a_Japanese_input_method_types_is_accepted_and_a_port_that_is_no_number_is_refused_here()
+    {
+        using var rig = new Rig();
+        rig.Next.Enqueue(new FakePc("Alpha"));
+
+        Assert.True(await rig.Pcs.ConnectAsync(" １９２．１６８．０．２ ", "５０００", "0000 0000"));
+        Assert.Equal(("192.168.0.2", 5000, Code), Assert.Single(rig.Connects));
+
+        Assert.False(await rig.Pcs.ConnectAsync("192.168.0.3", "abc", Code));
+        Assert.Single(rig.Connects);
+        Assert.Equal(LinkPcs.ErrorText(LinkError.BadPort), rig.Said[^1]);
+    }
+
+    [Fact]
+    public async Task The_state_follows_the_connection_and_a_lost_one_is_said_once()
+    {
+        using var rig = new Rig(Language.Ja);
+        var pc = await rig.Add("Alpha");
+        var row = rig.Pcs.Rows[0];
+        Assert.Equal("つないでいる", rig.Pcs.StateText(row));
+
+        pc.State = LinkState.Reconnecting;
+        Assert.Equal("つなぎ直している", rig.Pcs.StateText(row));
+
+        pc.State = LinkState.Connected;
+        pc.Status = Idle(new LinkJob("all", 0.25, "2/8  メモリー\n読み書き"), busy: true);
+        Assert.Equal("検査中 2/8  メモリー", rig.Pcs.StateText(row));
+        pc.Status = Idle(busy: true);
+        Assert.Equal("その PC の画面で操作中", rig.Pcs.StateText(row));
+        pc.Status = Idle(records: 2);
+        Assert.Equal("終わった", rig.Pcs.StateText(row));
+        pc.Status = null;
+        Assert.Equal("つないでいる", rig.Pcs.StateText(row));
+
+        pc.State = LinkState.Closed;
+        pc.Error = LinkError.Disconnected;
+        pc.Raise();
+        pc.Raise();
+        rig.Deliver();
+        Assert.Equal("切れた", rig.Pcs.StateText(row));
+        Assert.Equal(["Maker Alpha: " + LinkPcs.ErrorText(LinkError.Disconnected)], rig.Said);
+    }
+
+    [Fact]
+    public async Task Events_and_answers_that_arrive_after_closing_do_nothing_and_closing_does_not_wait()
+    {
+        using var rig = new Rig();
+        var pc = await rig.Add("Alpha");
+        pc.DisposeTakes = new TaskCompletionSource().Task;
+        var other = await rig.Add("Beta");
+        other.Holds = new TaskCompletionSource();
+        other.Fails = LinkError.Disconnected;
+        var asked = rig.Pcs.SaveAsync([rig.Pcs.Rows[1]], several: false);
+        pc.State = LinkState.Closed;
+        pc.Raise();
+        var changes = rig.Changes;
+
+        rig.Pcs.Dispose();
+        other.Holds.SetResult();
+        await asked;
+        rig.Deliver();
+        other.Raise();
+        rig.Deliver();
+
+        Assert.Empty(rig.Said);
+        Assert.Empty(rig.Opened);
+        Assert.Equal(changes, rig.Changes);
+        Assert.True(other.Disposed.Wait(SafetyNet));
+        Assert.False(await rig.Pcs.ConnectAsync("192.168.0.9", "5000", Code));
+        Assert.Equal(2, rig.Connects.Count);
+    }
+
+    [Fact]
+    public async Task A_PC_that_answers_after_the_window_closed_is_disconnected()
+    {
+        using var locale = Harness.Locale();
+        var answer = new TaskCompletionSource<ILinkPc>();
+        var cancelled = default(CancellationToken);
+        var pcs = new LinkPcs((_, _, _, _, ct) => { cancelled = ct; return answer.Task; }, a => a(), _ => { }, Root);
+        var connecting = pcs.ConnectAsync("192.168.0.2", "5000", Code);
+
+        pcs.Dispose();
+        Assert.True(cancelled.IsCancellationRequested);
+        var late = new FakePc("Alpha");
+        answer.SetResult(late);
+
+        Assert.False(await connecting);
+        Assert.True(late.Disposed.Wait(SafetyNet));
+    }
+
+    [Fact]
+    public async Task One_listing_folder_opens_itself_and_several_open_the_folder_above_once()
+    {
+        using var rig = new Rig();
+        await rig.Add("Alpha");
+        var second = await rig.Add("Beta");
+        await rig.Add("Gamma");
+
+        await rig.Pcs.SaveAsync([rig.Pcs.Rows[0]], several: false);
+        Assert.Equal([Root + "\\Alpha"], rig.Opened);
+
+        rig.Opened.Clear();
+        rig.Said.Clear();
+        second.Fails = LinkError.Folder;
+        await rig.Pcs.SaveAsync(rig.Pcs.Rows.ToArray(), several: true);
+        Assert.Equal([Root], rig.Opened);
+        Assert.Equal(3, rig.Said.Count);
+        Assert.Contains("Maker Beta: " + LinkPcs.ErrorText(LinkError.Folder), rig.Said);
+        Assert.All(rig.Pcs.Rows, row => Assert.False(row.Saving));
+    }
+
+    [Fact]
+    public async Task What_could_not_be_fetched_is_named_with_the_reason_and_a_rejected_record_is_told()
+    {
+        using var rig = new Rig(Language.Ja);
+        var pc = await rig.Add("Alpha");
+        pc.Listing = () => Made(Root + "\\Alpha 2026",
+            Enum.GetValues<ListingMissingReason>().Select(r => new ListingMissing(r + ".png", r)).ToArray(),
+            ListingCondition.Rejected, text: false, card: false);
+
+        await rig.Pcs.SaveAsync(rig.Pcs.Rows.ToArray(), several: false);
+
+        var said = Assert.Single(rig.Said);
+        Assert.Contains("出品フォルダを作りました: Alpha 2026", said);
+        foreach (var reason in Enum.GetValues<ListingMissingReason>())
+        {
+            var key = "gui.link.missing." + char.ToLowerInvariant(reason.ToString()[0]) + reason.ToString()[1..];
+            Assert.Contains(reason + ".png  " + Strings.Get(key), said);
+            Assert.DoesNotContain("[" + key + "]", said);
+        }
+
+        Assert.Contains(Strings.Get("gui.link.listing.rejected"), said);
+        Assert.Contains(ResaleStrings.Error(ResaleErrorCode.Shape, Language.Ja), said);
+        Assert.Contains(Strings.Get("gui.link.listing.noText"), said);
+        Assert.Contains(Strings.Get("gui.link.listing.noCard"), said);
+    }
+
+    [Fact]
+    public void Every_failure_has_words_in_every_language_and_every_text_is_translated()
+    {
+        using var locale = Harness.Locale();
+        foreach (var language in Strings.ProvidedLanguages)
+        {
+            foreach (var error in Enum.GetValues<LinkError>())
+            {
+                var key = "gui.link.error." + char.ToLowerInvariant(error.ToString()[0]) + error.ToString()[1..];
+                Assert.Contains(LinkPcsStrings.All, e => e.Key == key);
+                Assert.DoesNotContain("[" + key + "]", Strings.Get(key, language));
+            }
+
+            foreach (var entry in LinkPcsStrings.All)
+            {
+                var text = Strings.Get(entry.Key, language);
+                if (language != Language.En) Assert.NotEqual(entry.En, text);
+                Assert.DoesNotContain("SRP", text);
+                Assert.DoesNotContain("TLS", text);
+                Assert.Equal(Placeholders(entry.En), Placeholders(text));
+            }
+        }
+
+        Assert.Equal("番号が違うか、別の PC につながっています。画面の番号を確かめてください。", Strings.Get("gui.link.error.wrongCode", Language.Ja));
+    }
+
+    private static string Placeholders(string text) => string.Join(",", Regex.Matches(text, @"\{\w+\}").Select(m => m.Value).Order(StringComparer.Ordinal));
+
+    // The address and the number must not reach the settings, a log or a history: the files of this window have no way to write one.
+    [Fact]
+    public void The_window_writes_nothing_but_a_picture_the_person_saves()
+    {
+        var files = Directory.GetFiles(Path.Combine(Harness.GuiSource, "Pages"), "*Link*.cs");
+        Assert.Equal(5, files.Length);
+        foreach (var file in files)
+        {
+            var code = Regex.Replace(File.ReadAllText(file), @"//.*", string.Empty);
+            if (Path.GetFileName(file) == "LinkPictureDialog.cs") code = code.Replace("File.WriteAllBytes(path, png);", string.Empty);
+            Assert.DoesNotMatch(@"\b(GuiSettings|Context\.Settings|Registry|StreamWriter|File\.(Write|Append|Create|Open)\w*|Trace|Debug|Console|Logger|Clipboard)\b", code);
+        }
+    }
+
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    [InlineData(Language.De)]
+    public void The_window_fits_its_smallest_and_first_size(Language language)
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale(language);
+            using var theme = new ThemeService(ThemeMode.Light);
+            var pcs = new Queue<FakePc>();
+            var first = new FakePc("Alpha 14 Laptop") { Status = Idle(new LinkJob("all", 0.25, "2/8  Memory\nwriting"), busy: true) };
+            pcs.Enqueue(first);
+            pcs.Enqueue(new FakePc("Beta Tower") { Status = Idle(records: 8) });
+            using var dialog = new LinkPcsDialog(theme, (_, _, _, _, _) => Task.FromResult<ILinkPc>(pcs.Dequeue()), _ => { }, Root)
+            {
+                StartPosition = FormStartPosition.Manual, Location = new Point(-24000, -24000),
+            };
+            dialog.Show();
+            var start = Find<Button>(dialog, "linkStart");
+            Assert.False(start.Enabled);
+            foreach (var n in new[] { 2, 3 })
+            {
+                Find<TextBox>(dialog, "linkAddress").Text = "192.168.0." + n;
+                Find<TextBox>(dialog, "linkPort").Text = "5000";
+                Find<TextBox>(dialog, "linkCode").Text = Code;
+                Find<Button>(dialog, "linkConnect").PerformClick();
+            }
+
+            Assert.True(Ui.PumpUntil(() => dialog.Pcs.Rows.Count == 2 && dialog.Pcs.Rows.All(r => r.Pc is not null)));
+            Assert.All(new[] { "linkAddress", "linkPort", "linkCode" }, name => Assert.Equal(string.Empty, Find<TextBox>(dialog, name).Text));
+            Assert.True(start.Enabled);
+            start.PerformClick();
+            Assert.Equal(["start all"], first.Asked);
+            Find<Button>(dialog, "linkListingAll").PerformClick();
+            Assert.True(Ui.PumpUntil(() => Find<TextBox>(dialog, "linkMessages").Lines.Length >= 2));
+
+            Assert.Empty(SmokeText.Missing(dialog));
+            Assert.Empty(SmokeTheme.Mismatches(dialog, theme.Palette));
+            Assert.All(Descendants(dialog).Where(c => c is TextBox or GridView), c => Assert.False(string.IsNullOrEmpty(c.AccessibleName), c.Name));
+            foreach (var size in new[] { dialog.Size, dialog.MinimumSize })
+            {
+                dialog.Size = size;
+                dialog.PerformLayout();
+                var faults = SmokeRun.ResaleLayoutProblems(dialog).ToArray();
+                Assert.True(faults.Length == 0, $"{size}: {string.Join("; ", faults)}");
+                Shot(dialog, $"{language}-{size.Width}x{size.Height}");
+            }
+
+            // An event from a pool thread while the window is open reaches the window; one after closing does nothing.
+            first.State = LinkState.Closed;
+            first.Error = LinkError.Disconnected;
+            Task.Run(first.Raise).Wait();
+            Assert.True(Ui.PumpUntil(() => Find<TextBox>(dialog, "linkMessages").Text.Contains(LinkPcs.ErrorText(LinkError.Disconnected))));
+            dialog.Close();
+            Task.Run(first.Raise).Wait();
+            Assert.True(first.Disposed.Wait(SafetyNet));
+            Assert.Empty(dialog.Pcs.Rows);
+        });
+    }
+
+    [Theory]
+    [InlineData(Language.Ja)]
+    [InlineData(Language.En)]
+    public void The_picture_window_fits_and_bytes_that_are_no_screen_are_not_shown(Language language)
+    {
+        Ui.Run(_ =>
+        {
+            using var locale = Harness.Locale(language);
+            using var theme = new ThemeService(ThemeMode.Light);
+            using var source = new Bitmap(320, 200);
+            using (var g = Graphics.FromImage(source)) g.Clear(Color.SteelBlue);
+            using var stream = new MemoryStream();
+            source.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+            var png = stream.ToArray();
+            var huge = (byte[])png.Clone();
+            huge[16] = huge[20] = 0x7F;
+
+            Assert.Null(LinkPictureDialog.Decode([1, 2, 3]));
+            Assert.Null(LinkPictureDialog.Decode(huge));
+            Assert.Null(LinkPictureDialog.Decode(png[..30]));
+            using var dialog = new LinkPictureDialog(theme, "Maker Alpha", "screen.png", png, LinkPictureDialog.Decode(png)!)
+            {
+                StartPosition = FormStartPosition.Manual, Location = new Point(-24000, -24000),
+            };
+            dialog.Show();
+            Assert.Empty(SmokeText.Missing(dialog));
+            Assert.Empty(SmokeTheme.Mismatches(dialog, theme.Palette));
+            foreach (var size in new[] { dialog.Size, dialog.MinimumSize })
+            {
+                dialog.Size = size;
+                dialog.PerformLayout();
+                Assert.Empty(SmokeRun.ResaleLayoutProblems(dialog));
+                Shot(dialog, $"{language}-picture-{size.Width}x{size.Height}");
+            }
+        });
+    }
+
+    private static T Find<T>(Control root, string name) where T : Control => Assert.IsType<T>(Assert.Single(root.Controls.Find(name, true)));
+
+    private static IEnumerable<Control> Descendants(Control root) =>
+        root.Controls.Cast<Control>().SelectMany(c => new[] { c }.Concat(Descendants(c)));
+
+    private static void Shot(Form form, string name)
+    {
+        if (Environment.GetEnvironmentVariable("PCM_LINK_SHOTS") is not { Length: > 0 } directory) return;
+        Directory.CreateDirectory(directory);
+        using var bitmap = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+        bitmap.Save(Path.Combine(directory, name + ".png"));
+    }
+}

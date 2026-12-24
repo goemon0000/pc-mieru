@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import unicodedata
 
 LIMIT = 2**53
@@ -100,22 +101,29 @@ def temperature(raw):
     return n
 
 
-def run(args, accepted=lambda code: code == 0, binary=False):
-    """Never log command output, paths or command errors."""
+def run(args, accepted=lambda code: code == 0, binary=False, timeout=None, cancelled=lambda: False):
+    """Never log command output, paths or command errors.
+
+    timeout: seconds for a command that takes long on purpose. cancelled: asked twice a second; ends the command."""
     try:
         process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    env={**os.environ, "LC_ALL": "C"})
     except OSError as exc:
         raise Unavailable(failure(exc)) from None
-    try:
-        stdout, stderr = process.communicate(timeout=TIMEOUT)
-    except subprocess.TimeoutExpired:
-        # A command stuck on a failing drive may not die even when killed. Do
-        # not wait for it (subprocess.run would); go on with the other parts.
-        process.kill()
-        process.stdout.close()
-        process.stderr.close()
-        raise Unavailable("timeout") from None
+    limit, reason = time.monotonic() + (TIMEOUT if timeout is None else timeout), None
+    while True:
+        try:
+            stdout, stderr = process.communicate(timeout=max(0, min(0.5, limit - time.monotonic())))
+            break
+        except subprocess.TimeoutExpired:
+            reason = "cancelled" if cancelled() else "timeout" if time.monotonic() >= limit else None
+        if reason:
+            # A command stuck on a failing drive may not die even when killed. Do
+            # not wait for it (subprocess.run would); go on with the other parts.
+            process.kill()
+            process.stdout.close()
+            process.stderr.close()
+            raise Unavailable(reason)
     if not accepted(process.returncode):
         if b"Permission denied" in stderr or b"Operation not permitted" in stderr:
             raise Unavailable("denied")

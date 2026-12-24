@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest.mock import patch
 
@@ -738,6 +739,13 @@ class Saving(unittest.TestCase):
         self.assertTrue(self.readonly)
         self.assertEqual(list(target.iterdir()), [])
 
+    def test_a_full_drive_is_refused_before_writing(self):
+        room = types.SimpleNamespace(f_bavail=1, f_frsize=4096)
+        with patch("main.os.statvfs", return_value=room), self.assertRaises(OSError):
+            save(self.document, self.device)
+        self.assertEqual(self.remounts, ["remount,rw", "remount,ro"])
+        self.assertFalse(self.directory.exists())
+
     def test_save_to_existing_results_and_refuse_overwrite(self):
         self.directory.mkdir()
         readme = self.directory / "README.txt"
@@ -765,6 +773,17 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, "timeout")
         self.assertLess(time.monotonic() - start, 5)
 
+    def test_long_command_has_its_own_limit_and_can_be_cancelled(self):
+        with patch.object(collector, "TIMEOUT", 0.2):
+            self.assertEqual(collector.run([sys.executable, "-c", "import time; time.sleep(1.2); print('done')"],
+                                           timeout=20).strip(), "done")
+        start = time.monotonic()
+        with self.assertRaises(Unavailable) as caught:
+            collector.run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=60,
+                          cancelled=lambda: time.monotonic() - start > 0.3)
+        self.assertEqual(caught.exception.status, "cancelled")
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_unkillable_command_is_not_waited_for(self):
         class Stuck:
             def __init__(self, *args, **kwargs):
@@ -777,7 +796,7 @@ class ScreenTest(unittest.TestCase):
                 pass
             def wait(self, timeout=None):
                 raise AssertionError("waited for a process that cannot die")
-        with patch.object(collector.subprocess, "Popen", Stuck):
+        with patch.object(collector.subprocess, "Popen", Stuck), patch.object(collector, "TIMEOUT", 0.2):
             with self.assertRaises(Unavailable) as caught:
                 collector.run(["x"])
         self.assertEqual(caught.exception.status, "timeout")
