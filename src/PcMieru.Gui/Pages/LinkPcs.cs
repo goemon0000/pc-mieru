@@ -327,6 +327,13 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
             return Strings.Get("gui.link.state.connecting");
         }
 
+        // Before all that follows, also without a connection: it is not over, and the PC must stay on.
+        if (pc.Status?.Erase is { Running: null } erase
+            && erase.Done.FirstOrDefault(d => d.Warnings.HasFlag(LinkEraseWarnings.StillRunning)) is { } still)
+        {
+            return Strings.Format("gui.link.state.eraseStill", Fmt.Dict(("model", Model(still.Drive))));
+        }
+
         if (pc.State == LinkState.Reconnecting)
         {
             return Strings.Get("gui.link.state.reconnecting");
@@ -380,12 +387,6 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
                 : job?.Text.Split('\n')[0].Trim();
             return string.IsNullOrEmpty(progress) ? Strings.Get("gui.link.state.erasing")
                 : Strings.Format("gui.link.state.erasingProgress", Fmt.Dict(("progress", progress)));
-        }
-
-        // Before all that follows: it is not over, and the PC must stay on.
-        if (erase.Done.FirstOrDefault(d => d.Warnings.HasFlag(LinkEraseWarnings.StillRunning)) is { } still)
-        {
-            return Strings.Format("gui.link.state.eraseStill", Fmt.Dict(("model", Model(still.Drive))));
         }
 
         if (row.Sending || erase.Permit is { } sent && sent.Id == row.Used)

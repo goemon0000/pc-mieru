@@ -231,6 +231,25 @@ class OtherSide(screens.Base):
             self.refused("notAllowed", "erase", 2, permit=ident)
         self.assertEqual(erased.call_count, 0)
 
+    def test_a_record_saved_while_it_is_being_asked_for_keeps_its_name(self):
+        page = self.allow()
+        self.full = True
+        self.ask("erase", permit=page.id)
+        self.home.erasing.thread.join(20)
+        self.app.step()
+        self.full = False
+        stamp = self.session.unique_stamp
+
+        def meanwhile():
+            with patch.object(self.session, "unique_stamp", stamp):
+                self.home.desk.save()
+            return "20000101-000000"
+
+        with patch.object(self.session, "unique_stamp", meanwhile):
+            told = self.home.desk.results()
+        self.assertEqual(sorted(told), sorted(self.files))
+        self.assertEqual(self.home.desk.results(), told)
+
     def test_the_results_are_the_records_and_the_pictures(self):
         page = self.allow()
         self.full = True

@@ -467,6 +467,14 @@ public class LinkPcsTests
             ],
             rig.Said);
 
+        // Also without a connection: the PC must stay on.
+        foreach (var state in new[] { LinkState.Reconnecting, LinkState.Closed })
+        {
+            pc.State = state;
+            Assert.Equal("まだ消している可能性がある（Contoso SSD 512）", rig.Pcs.StateText(row));
+        }
+
+        pc.State = LinkState.Connected;
         rig.Said.Clear();
         pc.Status = With(null, first, plain, first with { At = "2026-01-01 02:00:00", Warnings = LinkEraseWarnings.ReadOnlyNotRestored });
         pc.Raise();

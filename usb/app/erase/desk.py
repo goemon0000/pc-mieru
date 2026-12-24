@@ -12,7 +12,8 @@ class Entry:
 
     def __init__(self, record):
         self.record, self.saved = record, False
-        self.written = None  # (stamp of the file names, {extension: payload}) as saved, or as told before that
+        self.written = None  # (stamp of the file names, {extension: payload}) as saved. Only save() sets it.
+        self.told = None  # the same, as told to who is connected before it was saved
 
     @property
     def running(self):
@@ -128,9 +129,9 @@ class Desk:
         """{file name: payload} of the records of this start: as saved, or under a name of their own if not saved yet."""
         files = {}
         for entry in list(self.entries):
-            if not entry.written:  # The next question gets the same names. Saving gives the final one.
-                entry.written = self.session.unique_stamp(), self.payloads(entry)
-            stamp, payloads = entry.written
+            if not (entry.written or entry.told):  # The next question gets the same names. Saving gives the final one.
+                entry.told = self.session.unique_stamp(), self.payloads(entry)
+            stamp, payloads = entry.written or entry.told  # Another thread may have saved it meanwhile.
             files.update({f"pcm-erase-{stamp}.{extension}": data for extension, data in payloads.items()})
         return files
 
