@@ -19,7 +19,7 @@ import session as sessions
 import ui
 
 # ConditionTests.cs reads the same file.
-SAMPLE = Path(__file__).resolve().parents[3] / "tests/Shared/condition/usb-checks.json"
+SAMPLE = Path(__file__).resolve().parents[3] / "tests/Shared/condition/parts/checks-from-usb.json"
 BANNED = ("保証", "診断", "guarantee", "diagnos")
 
 

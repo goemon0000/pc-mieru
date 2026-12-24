@@ -58,7 +58,7 @@ public class ConditionTests
     public void Checks_written_by_the_usb_version_are_read()
     {
         // usb/app/tests/test_app.py makes sure that the USB version writes exactly this file.
-        var checks = JsonNode.Parse(Fixture("usb-checks"))!.AsArray();
+        var checks = JsonNode.Parse(Fixture("parts/checks-from-usb"))!.AsArray();
         var json = JsonNode.Parse(Fixture("usb-desktop-warnings"))!;
         json["checks"] = checks.DeepClone();
         var document = ConditionImporter.Import(Encoding.UTF8.GetBytes(json.ToJsonString()), Now);
