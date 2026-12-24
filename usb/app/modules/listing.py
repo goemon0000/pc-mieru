@@ -339,6 +339,9 @@ class Facts:
             text = self.value(raw, part, part)
         elif ok(battery.get("present")) is False:
             text = self.s("none")
+        elif not any(ok(battery.get(name)) is not None for name in ("present", "designMwh", "fullMwh", "cycleCount")):
+            # One line, not one "could not measure" for every number.
+            text = self.value(battery.get("present"), part, part)
         else:
             design, full = ok(battery.get("designMwh")), ok(battery.get("fullMwh"))
             wh = lambda name: self.value(battery.get(name + "Mwh"), part, self.s(name), lambda v: f"{v / 1000:.1f} Wh")

@@ -123,6 +123,12 @@ class TextTest(unittest.TestCase):
         battery = v({"present": v(True), "designMwh": v(50000), "fullMwh": v(52000), "cycleCount": v(1)})
         self.assertIn("（104%）", text_of(make(condition(battery=battery))))
 
+    def test_battery_that_cannot_be_seen_is_one_short_line(self):
+        battery = v({"present": gone("unsupported"), "designMwh": gone(), "fullMwh": gone(), "cycleCount": gone()})
+        text = text_of(make(condition(battery=battery)))
+        self.assertIn("【電池（計測）】\n測れませんでした\n", text)
+        self.assertNotIn("設計 測れませんでした", text)
+
     def test_bad_results_are_not_hidden(self):
         text = text_of(bad())
         caution = text.split("【注意（機器・点検の報告）】")[1].split("【")[0]
