@@ -123,8 +123,7 @@ internal sealed partial class ProcessesPage
         }
 
         var details = result.Details ?? [];
-        var ok = details.Count(d => d.Code == OperationCode.Ok);
-        var failed = details.Count - ok;
+        var (ok, failed) = CountEnded(details);
         var lines = details.Select(d => d.Code == OperationCode.Ok
             ? Strings.Format("gui.op.result", Fmt.Dict(("target", d.Target), ("result", OperationText(d.Code))))
             : Strings.Format("gui.op.result.detail", Fmt.Dict(("target", d.Target), ("result", OperationText(d.Code)), ("message", d.Message)))).ToList();
@@ -133,6 +132,13 @@ internal sealed partial class ProcessesPage
             : OperationText(result.Code);
         Dialogs.Info(FindForm(), Context.Theme, Strings.Get("gui.proc.result.tree.title"), summary, null, lines);
         await Context.Pump.TickAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>A process that was already gone (it ends by itself once its child is ended) is not one that could not be ended.</summary>
+    internal static (int Ended, int Failed) CountEnded(IReadOnlyList<OperationDetail> details)
+    {
+        var ended = details.Count(d => d.Code is OperationCode.Ok or OperationCode.Gone);
+        return (ended, details.Count - ended);
     }
 
     internal async Task CloseWindowSelectedAsync()

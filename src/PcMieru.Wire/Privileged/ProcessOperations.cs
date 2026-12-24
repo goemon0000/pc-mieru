@@ -35,6 +35,9 @@ public static class ProcessGuard
     internal static ProcessFacts ReadFacts(SafeKernelHandle handle, uint pid) =>
         new(pid, ReadImagePath(handle), ReadCritical(handle), ReadProtection(handle));
 
+    /// <summary>How long a process that is ending is given to be gone. The same time whether it was asked to end here or was already on its way out.</summary>
+    internal const uint EndingWaitMs = 3000;
+
     /// <summary>
     /// Opens for <paramref name="access"/> (plus query and synchronize). Returns null on success; otherwise the reason
     /// nothing may be done (gone, replaced, protected, unknown, denied, error).
@@ -101,8 +104,10 @@ public static class ProcessGuard
             var verdict = ProtectionRules.Evaluate(facts, self, systemDirectory);
             if (!verdict.MayOperate)
             {
+                // The facts of a process that is on its way out cannot be read any more. Refused either way; only the reason told differs.
+                var gone = verdict.Outcome == ProtectionOutcome.Unknown && Native.WaitForSingleObject(handle, EndingWaitMs) == Native.WAIT_OBJECT_0;
                 handle.Dispose();
-                return Protected(verdict.Reason);
+                return gone ? ActionResult.Of(OperationCode.Gone, MessageKeys.ProcessGone) : Protected(verdict.Reason);
             }
 
             if (denied)
@@ -196,7 +201,7 @@ public sealed record EfficiencyRestore(uint PriorityClass, uint ThrottleControl,
 public static class ProcessOperations
 {
     private const uint ExitCodeWeUse = 1;
-    private const uint TerminateWaitMs = 3000;
+    private const uint TerminateWaitMs = ProcessGuard.EndingWaitMs;
 
     public static SelfIdentity CurrentSelf() =>
         new(Native.GetCurrentProcessId(), Path.GetDirectoryName(Environment.ProcessPath));
@@ -215,7 +220,11 @@ public static class ProcessOperations
             if (!Native.TerminateProcess(handle, ExitCodeWeUse))
             {
                 var error = Marshal.GetLastPInvokeError();
-                if (Native.WaitForSingleObject(handle, 0) == Native.WAIT_OBJECT_0)
+
+                // The handle was opened with the right to terminate, so "access denied" here is normally what Windows says of a process that is already ending
+                // (a cmd whose child was ended a moment ago). It is not gone yet: give it the time a terminated one gets before calling it a refusal.
+                var wait = error == Native.ERROR_ACCESS_DENIED ? TerminateWaitMs : 0;
+                if (Native.WaitForSingleObject(handle, wait) == Native.WAIT_OBJECT_0)
                 {
                     return ActionResult.Of(OperationCode.Gone, MessageKeys.ProcessGone);
                 }

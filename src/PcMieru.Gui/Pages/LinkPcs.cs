@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using PcMieru.Core.Resale;
 using PcMieru.Link;
@@ -20,6 +21,8 @@ internal interface ILinkPc : IAsyncDisposable
     Task CancelAsync();
     Task<LinkPicture> PictureAsync();
     Task<ListingResult> SaveListingAsync(string root);
+    Task EraseAsync(LinkPermit permit);
+    Task<RecordsResult> SaveRecordsAsync(string folder);
 }
 
 internal delegate Task<ILinkPc> LinkConnector(string address, int port, string code, LinkLanguage language, CancellationToken ct);
@@ -49,6 +52,8 @@ internal sealed class LinkedPcAdapter : ILinkPc
     public Task CancelAsync() => _pc.CancelAsync();
     public Task<LinkPicture> PictureAsync() => _pc.PictureAsync();
     public Task<ListingResult> SaveListingAsync(string root) => _pc.SaveListingAsync(root);
+    public Task EraseAsync(LinkPermit permit) => _pc.EraseAsync(permit);
+    public Task<RecordsResult> SaveRecordsAsync(string folder) => _pc.SaveRecordsAsync(folder);
     public ValueTask DisposeAsync() => _pc.DisposeAsync();
 }
 
@@ -64,6 +69,21 @@ internal sealed class LinkRow(string address, string code)
     public bool Saving { get; set; }
     public bool Removed { get; set; }
     public bool ToldClosed { get; set; }
+
+    /// <summary>The erase request is out and not answered yet.</summary>
+    public bool Sending { get; set; }
+
+    /// <summary>Started for erasing: it takes no checks and has no listing folder.</summary>
+    public bool Erases => Pc?.Info.Mode == LinkMode.Erase;
+
+    /// <summary>The permit that was used here. The state shows it until the next answer comes.</summary>
+    public string? Used { get; set; }
+
+    /// <summary>Finished erasures whose warnings were said.</summary>
+    public HashSet<LinkErased> Warned { get; } = [];
+
+    /// <summary>The leave to erase that this PC gives right now, or null.</summary>
+    public LinkPermit? Permit => Erases && Connected && !Sending && Pc?.Status?.Erase?.Permit is { } p && p.Id != Used ? p : null;
 
     public bool Connected => Pc is { State: LinkState.Connected };
 
@@ -146,9 +166,81 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
         }
     }
 
-    public Task StartAsync(IEnumerable<LinkRow> rows) => EachAsync(rows, pc => pc.StartAsync("all"));
+    public Task StartAsync(IEnumerable<LinkRow> rows) => EachAsync(rows.Where(r => !r.Erases), pc => pc.StartAsync("all"));
 
-    public Task CancelAsync(LinkRow row) => EachAsync([row], pc => pc.CancelAsync());
+    public Task CancelAsync(LinkRow row) => row.Erases ? Task.CompletedTask : EachAsync([row], pc => pc.CancelAsync());
+
+    /// <summary>
+    /// Sends the permit the person was shown, and only while it is still the one the PC gives: a newer one is never used in its place.
+    /// </summary>
+    public async Task EraseAsync(LinkRow row, LinkPermit shown)
+    {
+        if (_closed || row.Removed)
+        {
+            return;
+        }
+
+        if (row.Permit is not { } now || now.Id != shown.Id || now.Drive != shown.Drive)
+        {
+            Say(row.Name + ": " + ErrorText(LinkError.NotAllowed));
+            return;
+        }
+
+        row.Sending = true;
+        Changed?.Invoke();
+        await EachAsync([row], async pc =>
+        {
+            row.Used = shown.Id;
+            try
+            {
+                await pc.EraseAsync(shown);
+            }
+            catch (LinkException e) when (e.Error != LinkError.StartUnknown)
+            {
+                row.Used = null; // it did not start
+                throw;
+            }
+
+            if (!_closed)
+            {
+                Say(row.Name + ": " + Strings.Get("gui.link.erase.started"));
+            }
+        });
+        row.Sending = false;
+        if (!_closed)
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    public async Task SaveRecordsAsync(LinkRow row, string folder)
+    {
+        if (!row.Erases || !row.Connected || row.Saving)
+        {
+            return;
+        }
+
+        string? made = null;
+        row.Saving = true;
+        Changed?.Invoke();
+        await EachAsync([row], async pc =>
+        {
+            var result = await pc.SaveRecordsAsync(folder);
+            made = result.Written.Count + result.Kept.Count > 0 ? result.Folder : null;
+            Say(RecordsReport(row.Name, result));
+        });
+        row.Saving = false;
+        if (_closed)
+        {
+            return;
+        }
+
+        Changed?.Invoke();
+        if (made is not null)
+        {
+            Open(made);
+        }
+    }
 
     public async Task<LinkPicture?> PictureAsync(LinkRow row)
     {
@@ -161,7 +253,7 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
     public async Task SaveAsync(IReadOnlyList<LinkRow> rows, bool several)
     {
         var made = new List<string>();
-        await Task.WhenAll(rows.Where(r => r.Connected && !r.Saving).ToArray().Select(async row =>
+        await Task.WhenAll(rows.Where(r => r.Connected && !r.Saving && !r.Erases).ToArray().Select(async row =>
         {
             row.Saving = true;
             Changed?.Invoke();
@@ -186,13 +278,18 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
             return;
         }
 
+        Open(several ? listingRoot : made[0]);
+    }
+
+    private void Open(string folder)
+    {
         try
         {
-            openFolder(several ? listingRoot : made[0]);
+            openFolder(folder);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            Say(Strings.Get("gui.link.listing.openFailed"));
+            Say(Strings.Format("gui.link.listing.openFailed", Fmt.Dict(("folder", folder))));
         }
     }
 
@@ -230,6 +327,13 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
             return Strings.Get("gui.link.state.connecting");
         }
 
+        // Before all that follows, also without a connection: it is not over, and the PC must stay on.
+        if (pc.Status?.Erase is { Running: null } erase
+            && erase.Done.FirstOrDefault(d => d.Warnings.HasFlag(LinkEraseWarnings.StillRunning)) is { } still)
+        {
+            return Strings.Format("gui.link.state.eraseStill", Fmt.Dict(("model", Model(still.Drive))));
+        }
+
         if (pc.State == LinkState.Reconnecting)
         {
             return Strings.Get("gui.link.state.reconnecting");
@@ -238,6 +342,11 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
         if (pc.State == LinkState.Closed)
         {
             return Strings.Get("gui.link.state.closed");
+        }
+
+        if (row.Erases)
+        {
+            return row.Saving ? Strings.Get("gui.link.state.savingRecords") : EraseText(row, pc.Status);
         }
 
         if (row.Saving)
@@ -262,11 +371,67 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
         });
     }
 
-    public static string ErrorText(LinkError error)
+    // A verdict is never left out: "finished" alone would read as success after a failure.
+    private static string EraseText(LinkRow row, LinkStatus? status)
     {
-        var name = error.ToString();
-        return Strings.Get("gui.link.error." + char.ToLowerInvariant(name[0]) + name[1..]);
+        if (status?.Erase is not { } erase)
+        {
+            return Strings.Get("gui.link.state.eraseUnknown");
+        }
+
+        if (erase.Running is not null)
+        {
+            var job = status.Job is { What: "erase" } j ? j : null;
+            // Not 100 before there is a verdict.
+            var progress = job?.Fraction is { } f ? UnitText.With("core.unit.percent", Math.Min(99, (int)(f * 100)).ToString(CultureInfo.InvariantCulture))
+                : job?.Text.Split('\n')[0].Trim();
+            return string.IsNullOrEmpty(progress) ? Strings.Get("gui.link.state.erasing")
+                : Strings.Format("gui.link.state.erasingProgress", Fmt.Dict(("progress", progress)));
+        }
+
+        if (row.Sending || erase.Permit is { } sent && sent.Id == row.Used)
+        {
+            return Strings.Get("gui.link.state.eraseSent");
+        }
+
+        if (erase.Permit is { } permit)
+        {
+            return Strings.Format("gui.link.state.eraseReady", Fmt.Dict(("model", Model(permit.Drive))));
+        }
+
+        if (erase.Done.Count == 0)
+        {
+            return Strings.Get("gui.link.state.eraseWaiting");
+        }
+
+        var (model, verdict) = (Model(erase.Done[^1].Drive), VerdictText(erase.Done[^1].Verdict));
+        var others = erase.Done.SkipLast(1).Count(d => d.Verdict != LinkVerdict.Completed);
+        return others == 0 ? Strings.Format("gui.link.state.erased", Fmt.Dict(("model", model), ("verdict", verdict)))
+            : Strings.Format("gui.link.state.erasedOthers", Fmt.Dict(("model", model), ("verdict", verdict), ("others", others.ToString(CultureInfo.InvariantCulture))));
     }
+
+    private static string VerdictText(LinkVerdict verdict) => Strings.Get("gui.link.verdict." + Camel(verdict.ToString()));
+
+    public static string Model(LinkDrive drive) => drive.Model ?? Strings.Get("gui.link.erase.unknownModel");
+
+    /// <summary>The method in the words of the USB screen. The names of the standards are the same in every language.</summary>
+    public static string MethodText(string? method) => method switch
+    {
+        "nvme-sanitize-block" => "NVMe Sanitize (Block Erase)",
+        "nvme-sanitize-crypto" => "NVMe Sanitize (Crypto Erase)",
+        "nvme-format" => "NVMe Format (User Data Erase)",
+        "ata-sanitize-block" => "SATA SANITIZE BLOCK ERASE",
+        "ata-sanitize-crypto" => "SATA SANITIZE CRYPTO SCRAMBLE",
+        "ata-sanitize-overwrite" => Strings.Get("gui.link.method.ataOverwrite"),
+        "ata-secure-erase" => Strings.Get("gui.link.method.ataSecureErase"),
+        "emmc-secure-erase" => Strings.Get("gui.link.method.emmc"),
+        "overwrite" => Strings.Get("gui.link.method.overwrite"),
+        _ => Strings.Get("gui.link.erase.unknown"),
+    };
+
+    private static string Camel(string name) => char.ToLowerInvariant(name[0]) + name[1..];
+
+    public static string ErrorText(LinkError error) => Strings.Get("gui.link.error." + Camel(error.ToString()));
 
     private static string FailureText(Exception e) => e is LinkException link ? ErrorText(link.Error) : Strings.Get("gui.link.error.other");
 
@@ -279,13 +444,7 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
             .Append(Strings.Format("gui.link.listing.done", Fmt.Dict(("folder", Path.GetFileName(result.Folder)))));
         if (result.Missing.Count > 0)
         {
-            text.Append('\n').Append(Strings.Get("gui.link.listing.missing"));
-            foreach (var missing in result.Missing)
-            {
-                var reason = missing.Reason.ToString();
-                text.Append("\n  ").Append(missing.Name).Append("  ")
-                    .Append(Strings.Get("gui.link.missing." + char.ToLowerInvariant(reason[0]) + reason[1..]));
-            }
+            AppendMissing(text, result.Missing);
         }
 
         if (result.ConditionState == ListingCondition.Rejected)
@@ -308,6 +467,35 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
         }
 
         return text.ToString();
+    }
+
+    private static string RecordsReport(string name, RecordsResult result)
+    {
+        var text = new StringBuilder(name).Append(": ");
+        if (result.Written.Count + result.Kept.Count + result.Missing.Count == 0)
+        {
+            return text.Append(Strings.Get("gui.link.records.none")).ToString();
+        }
+
+        text.Append(Strings.Format("gui.link.records.done", Fmt.Dict(
+            ("written", result.Written.Count.ToString(CultureInfo.InvariantCulture)),
+            ("kept", result.Kept.Count.ToString(CultureInfo.InvariantCulture)))));
+        if (result.Missing.Count > 0)
+        {
+            AppendMissing(text, result.Missing);
+        }
+
+        return text.ToString();
+    }
+
+    private static void AppendMissing(StringBuilder text, IReadOnlyList<ListingMissing> list)
+    {
+        text.Append('\n').Append(Strings.Get("gui.link.listing.missing"));
+        foreach (var missing in list)
+        {
+            text.Append("\n  ").Append(missing.Name).Append("  ")
+                .Append(Strings.Get("gui.link.missing." + Camel(missing.Reason.ToString())));
+        }
     }
 
     private async Task EachAsync(IEnumerable<LinkRow> rows, Func<ILinkPc, Task> ask) =>
@@ -345,9 +533,28 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
                 row.ToldClosed = true;
                 Say(row.Name + ": " + ErrorText(pc.Error ?? LinkError.Closed));
             }
+
+            foreach (var done in row.Pc?.Status?.Erase?.Done ?? [])
+            {
+                if (done.Warnings != LinkEraseWarnings.None && row.Warned.Add(done))
+                {
+                    SayWarnings(row, done);
+                }
+            }
         }
 
         Changed?.Invoke();
+    }
+
+    private void SayWarnings(LinkRow row, LinkErased done)
+    {
+        foreach (var warning in new[] { LinkEraseWarnings.StillRunning, LinkEraseWarnings.PasswordLeft, LinkEraseWarnings.ReadOnlyNotRestored })
+        {
+            if (done.Warnings.HasFlag(warning))
+            {
+                Say($"{row.Name}: {Model(done.Drive)}: {Strings.Get("gui.link.erase.warning." + Camel(warning.ToString()))}");
+            }
+        }
     }
 
     private void Say(string text)

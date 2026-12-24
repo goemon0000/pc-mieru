@@ -11,6 +11,11 @@ TEXT = {
                    "始めるまで、ネットワークは使いません。",
                    "PCMieru for Windows on the same wired network can start the checks of this PC and fetch the results. "
                    "The network is not used until you start."),
+    "link.aboutErase": ("同じ有線 LAN の Windows の PCミエルから、消去記録を取り込めます。消去を始められるのは、"
+                        "この PC で 1 台ずつ許可した時だけです。始めるまで、ネットワークは使いません。",
+                        "PCMieru for Windows on the same wired network can fetch the erase records. It can start an "
+                        "erasure only for a drive you allow here, one at a time. The network is not used until you "
+                        "start."),
     "link.start": ("接続を始める", "Start connection"),
     "link.end": ("終わる", "End"),
     "link.renew": ("番号を作り直す", "New code"),
@@ -47,9 +52,9 @@ class LinkPage(Page):
     refresh = 1
     remote_start = True  # checks asked for from the other side may start while this page is shown
 
-    def __init__(self, app, link):
+    def __init__(self, app, link, about="link.about"):
         super().__init__(app)
-        self.link = link
+        self.link, self.about = link, about
 
     def title(self):
         return self.t("link.title")
@@ -69,7 +74,7 @@ class LinkPage(Page):
             return widgets + [Label(self.t("link.connected"), 16, "good") if server.connected
                               else Label(self.t("link.waiting")),
                               Label(self.t("link.keeps"), 13, "dim")]
-        widgets = [Label(self.t("link.about"))]
+        widgets = [Label(self.t(self.about))]
         if self.link.problem:
             widgets.append(Label(self.t("link." + self.link.problem), 16, "warning"))
         return widgets

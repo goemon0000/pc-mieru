@@ -91,10 +91,16 @@ internal static partial class LinkReplies
             .Select(m => new LinkModule(
                 Key(Token(m, "key", 64)), Shown(Get(m, "title", JsonValueKind.String), 200), Bool(m, "auto")))
             .ToArray();
-        return new LinkInfo(Shown(Get(o, "version", JsonValueKind.String), 64), ShownOrNull(o, "vendor"), ShownOrNull(o, "product"), modules);
+        var mode = Token(o, "mode", 8) switch
+        {
+            "check" => LinkMode.Check,
+            "erase" => LinkMode.Erase,
+            _ => throw Bad(),
+        };
+        return new LinkInfo(Shown(Get(o, "version", JsonValueKind.String), 64), ShownOrNull(o, "vendor"), ShownOrNull(o, "product"), modules, mode);
     }
 
-    public static LinkStatus Status(JsonElement o)
+    public static LinkStatus Status(JsonElement o, LinkMode mode)
     {
         LinkJob? job = null;
         if (!o.TryGetProperty("job", out var j))
@@ -138,9 +144,96 @@ internal static partial class LinkReplies
             };
         }
 
+        LinkErase? erase = null;
+        if (mode == LinkMode.Erase)
+        {
+            erase = Erase(Get(o, "erase", JsonValueKind.Object));
+        }
+        else if (o.TryGetProperty("erase", out _))
+        {
+            throw Bad();
+        }
+
         var revision = Long(o, "revision");
         return new LinkStatus(
-            job, Bool(o, "busy"), Bool(o, "measured"), Bool(o, "saved"), records, revision >= 0 ? revision : throw Bad());
+            job, Bool(o, "busy"), Bool(o, "measured"), Bool(o, "saved"), records, revision >= 0 ? revision : throw Bad(), erase);
+    }
+
+    private static JsonElement? ObjectOrNull(JsonElement o, string name) =>
+        !o.TryGetProperty(name, out var v) ? throw Bad()
+        : v.ValueKind == JsonValueKind.Null ? null
+        : v.ValueKind == JsonValueKind.Object ? v : throw Bad();
+
+    private static LinkErase Erase(JsonElement o)
+    {
+        LinkPermit? permit = null;
+        if (ObjectOrNull(o, "permit") is { } p)
+        {
+            var id = Token(p, "id", 32);
+            var seconds = Long(p, "seconds");
+            permit = id.Length == 32 && id.All(char.IsAsciiHexDigitLower) && seconds is >= 0 and <= 86400
+                ? new LinkPermit(id, Drive(Get(p, "drive", JsonValueKind.Object)), (int)seconds)
+                : throw Bad();
+        }
+
+        var running = ObjectOrNull(o, "running") is { } r ? Drive(r) : null;
+        var list = Get(o, "done", JsonValueKind.Array);
+        if (list.GetArrayLength() > 32)
+        {
+            throw Bad();
+        }
+
+        var done = list.EnumerateArray().Select(d =>
+        {
+            var drive = Drive(Get(d, "drive", JsonValueKind.Object));
+            var verdict = Token(d, "verdict", 16) switch
+            {
+                "completed" => LinkVerdict.Completed,
+                "incomplete" => LinkVerdict.Incomplete,
+                "failed" => LinkVerdict.Failed,
+                "refused" => LinkVerdict.Refused,
+                "cancelled" => LinkVerdict.Cancelled,
+                _ => throw Bad(),
+            };
+            var warnings = LinkEraseWarnings.None;
+            foreach (var word in Get(d, "warnings", JsonValueKind.Array).EnumerateArray())
+            {
+                warnings |= (word.ValueKind == JsonValueKind.String ? word.GetString() : null) switch
+                {
+                    "stillRunning" => LinkEraseWarnings.StillRunning,
+                    "passwordLeft" => LinkEraseWarnings.PasswordLeft,
+                    "readOnlyNotRestored" => LinkEraseWarnings.ReadOnlyNotRestored,
+                    _ => throw Bad(),
+                };
+            }
+
+            return new LinkErased(drive, verdict, ShownOrNull(d, "at"), warnings);
+        }).ToArray();
+        return new LinkErase(permit, running, done);
+    }
+
+    private static LinkDrive Drive(JsonElement o)
+    {
+        double? gb = null;
+        if (!o.TryGetProperty("gb", out var g))
+        {
+            throw Bad();
+        }
+
+        if (g.ValueKind != JsonValueKind.Null)
+        {
+            gb = g.ValueKind == JsonValueKind.Number && g.TryGetDouble(out var d) && d is >= 0 and <= 1_000_000 ? d : throw Bad();
+        }
+
+        var method = ShownOrNull(o, "method");
+        if (method is not (null or "nvme-sanitize-block" or "nvme-sanitize-crypto" or "nvme-format" or "ata-sanitize-block"
+            or "ata-sanitize-crypto" or "ata-sanitize-overwrite" or "ata-secure-erase" or "emmc-secure-erase" or "overwrite"))
+        {
+            throw Bad();
+        }
+
+        var serial = ShownOrNull(o, "serialLast4");
+        return serial is { Length: > 4 } ? throw Bad() : new LinkDrive(ShownOrNull(o, "model"), gb, serial, method);
     }
 
     public static int FileLength(JsonElement o)

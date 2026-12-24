@@ -77,6 +77,38 @@ public sealed class LinkedPc : IAsyncDisposable
     public Task CancelAsync(CancellationToken ct = default) =>
         AskAsync("cancel", null, false, _settings.Request, _ => true, ct);
 
+    /// <summary>
+    /// Starts the erase that was allowed at that PC. Sent once and never again. <see cref="LinkError.StartUnknown"/> when it was
+    /// sent and not answered, or went wrong there; every other failure means that it did not start.
+    /// </summary>
+    public Task EraseAsync(LinkPermit permit, CancellationToken ct = default) => SendEraseAsync(
+        permit.Id, () => Status.Erase?.Permit?.Id == permit.Id ? null : LinkError.NotAllowed, ct);
+
+    /// <summary>The request itself. The tests send it without a look at the permit, because the device has to refuse it too.</summary>
+    internal async Task SendEraseAsync(string permit, Func<LinkError?>? look, CancellationToken ct = default)
+    {
+        var sent = false;
+        try
+        {
+            await AskAsync("erase", ("permit", permit), false, _settings.Request, _ => true, ct, () =>
+            {
+                if (look?.Invoke() is { } error)
+                {
+                    throw new LinkException(error);
+                }
+
+                sent = true;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception e) when (sent && e is not LinkException
+        {
+            Error: LinkError.NotAllowed or LinkError.Busy or LinkError.NotMeasured or LinkError.NotFound or LinkError.Private or LinkError.Refused,
+        })
+        {
+            throw new LinkException(LinkError.StartUnknown);
+        }
+    }
+
     public Task<IReadOnlyList<LinkFile>> ResultsAsync(CancellationToken ct = default) =>
         AskAsync("results", null, false, _settings.Transfer, r => LinkReplies.Files(r.Body), ct);
 
@@ -95,8 +127,17 @@ public sealed class LinkedPc : IAsyncDisposable
         return await ListingFolder.SaveAsync(root, Info.Product ?? Info.Vendor, DateTime.Now, files, FileAsync, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Puts the erase records and screen pictures of this PC into the records folder under <paramref name="folder"/>.</summary>
+    /// <exception cref="LinkException">The list could not be had, or the folder cannot be made.</exception>
+    public async Task<RecordsResult> SaveRecordsAsync(string folder, CancellationToken ct = default)
+    {
+        var files = await ResultsAsync(ct).ConfigureAwait(false);
+        return await ListingFolder.SaveRecordsAsync(folder, files, FileAsync, ct).ConfigureAwait(false);
+    }
+
     private async Task<T> AskAsync<T>(
-        string op, (string, string)? argument, bool content, TimeSpan timeout, Func<LinkReply, T> read, CancellationToken ct)
+        string op, (string, string)? argument, bool content, TimeSpan timeout, Func<LinkReply, T> read, CancellationToken ct,
+        Action? sending = null)
     {
         if (_closed)
         {
@@ -108,6 +149,7 @@ public sealed class LinkedPc : IAsyncDisposable
         try
         {
             var connection = Current ?? throw new LinkException(_closed ? LinkError.Closed : LinkError.Disconnected);
+            sending?.Invoke(); // outside the try below: refusing here must not drop the connection
             LinkReply reply;
             try
             {
@@ -173,7 +215,7 @@ public sealed class LinkedPc : IAsyncDisposable
             var hello = await connection.RequestAsync("hello", ("language", _language), false, _settings.Request, ct).ConfigureAwait(false);
             var info = hello.Refusal is { } a ? throw new LinkException(a) : LinkReplies.Info(hello.Body);
             var status = await connection.RequestAsync("status", null, false, _settings.Request, ct).ConfigureAwait(false);
-            return (connection, info, status.Refusal is { } b ? throw new LinkException(b) : LinkReplies.Status(status.Body));
+            return (connection, info, status.Refusal is { } b ? throw new LinkException(b) : LinkReplies.Status(status.Body, info.Mode));
         }
         catch
         {
@@ -193,7 +235,7 @@ public sealed class LinkedPc : IAsyncDisposable
                 {
                     try
                     {
-                        var status = await AskAsync("status", null, false, _settings.Request, r => LinkReplies.Status(r.Body), _life.Token)
+                        var status = await AskAsync("status", null, false, _settings.Request, r => LinkReplies.Status(r.Body, Info.Mode), _life.Token)
                             .ConfigureAwait(false);
                         Take(status);
                     }

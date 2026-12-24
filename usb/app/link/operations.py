@@ -4,6 +4,7 @@ Called on the thread of a connection. Pages and the session are touched only thr
 import hashlib
 import io
 import queue
+import threading
 
 import collector
 from pages import CheckPage, JobPage
@@ -27,30 +28,43 @@ def about_machine(session):
     return {"vendor": found["manufacturer"].get("value"), "product": found["product"].get("value")}
 
 
-class Operations:
-    """machine: what about_machine returned, read before anyone can connect."""
+class Shared:
+    """What both starts answer. Each names its own OPS, and has no method for those of the other.
+
+    machine: what about_machine returned, read before anyone can connect."""
+    MODE, OPS = None, ()
 
     def __init__(self, app, session, machine, patience=10):
         self.app, self.session, self.machine, self.patience = app, session, machine, patience
 
     def __call__(self, request, state):
         op = request["op"]
-        if op not in ("hello", "status", "start", "cancel", "results", "file", "picture"):
+        if op not in self.OPS:
             raise Refused("unknown")
         return getattr(self, "op_" + op)(request, state)
 
     def on_screen(self, call):
-        """Runs call on the thread of the screen and returns what it returns."""
-        answer = queue.Queue()
+        """Runs call on the thread of the screen and returns what it returns.
+
+        A call that the screen did not begin in time never runs, and "busy" says so. One that began and gave no
+        answer raises something else: what it did is not known."""
+        answer, begun = queue.Queue(), threading.Lock()  # The one who takes the lock decides; it is never released.
 
         def work():
+            if not begun.acquire(blocking=False):
+                return
             try:
                 answer.put((call(), None))
             except Exception as exc:
                 answer.put((None, exc))
 
         self.app.post(work)
-        result, problem = answer.get(timeout=self.patience)
+        try:
+            result, problem = answer.get(timeout=self.patience)
+        except queue.Empty:
+            if begun.acquire(blocking=False):
+                raise Refused("busy") from None
+            raise
         if problem:
             raise problem
         return result
@@ -58,18 +72,51 @@ class Operations:
     def home(self):
         return self.app.pages[0][0]
 
-    def may_start(self):
-        """Only from the first screen or the connection screen: a person may be busy with another page."""
-        return self.app.page is self.home() or getattr(self.app.page, "remote_start", False)
-
     def op_hello(self, request, state):
         language = request.get("language")
         if language not in ("ja", "en"):
             raise Refused("invalid")
-        at = 0 if language == "ja" else 1
-        modules = [{"key": m.KEY, "title": m.TEXT[m.KEY + ".title"][at], "auto": bool(getattr(m, "AUTO", False))}
-                   for m in self.on_screen(lambda: list(self.home().modules))]
-        return {"version": self.session.version, **self.machine, "modules": modules}, None
+        modules = self.modules(0 if language == "ja" else 1)
+        return {"mode": self.MODE, "version": self.session.version, **self.machine, "modules": modules}, None
+
+    def offer(self, state, files):
+        state["files"] = {name: data for name, data in files.items() if len(data) <= LARGEST}
+        return {"files": [described(name, data) for name, data in state["files"].items()]}, None
+
+    def op_file(self, request, state):
+        name = request.get("name")
+        data = state.get("files", {}).get(name) if isinstance(name, str) else None
+        if data is None:
+            raise Refused("notFound")
+        return described(name, data), data
+
+    def op_picture(self, request, state):
+        def take():
+            if self.app.dirty:  # The image may still be that of the page before.
+                self.app.draw()
+            # The mark belongs to the image, not to the page on top.
+            image, secret = self.app.image, self.app.secret
+            if secret:
+                raise Refused("private")
+            return image
+
+        data = io.BytesIO()
+        self.on_screen(take).save(data, "PNG")
+        data = data.getvalue()
+        return described(f"pcm-screen-{self.session.unique_stamp()}.png", data), data
+
+
+class Operations(Shared):
+    """The checking start: nothing here erases anything."""
+    MODE, OPS = "check", ("hello", "status", "start", "cancel", "results", "file", "picture")
+
+    def modules(self, language):
+        return [{"key": m.KEY, "title": m.TEXT[m.KEY + ".title"][language], "auto": bool(getattr(m, "AUTO", False))}
+                for m in self.on_screen(lambda: list(self.home().modules))]
+
+    def may_start(self):
+        """Only from the first screen or the connection screen: a person may be busy with another page."""
+        return self.app.page is self.home() or getattr(self.app.page, "remote_start", False)
 
     def what(self, name):
         """The word for a job, found by the title of its page."""
@@ -128,27 +175,4 @@ class Operations:
         files = {results.file_name(kind, extension): payload
                  for kind, (extension, payload) in results.payloads().items()}
         files.update(results.screens)
-        state["files"] = {name: data for name, data in files.items() if len(data) <= LARGEST}
-        return {"files": [described(name, data) for name, data in state["files"].items()]}, None
-
-    def op_file(self, request, state):
-        name = request.get("name")
-        data = state.get("files", {}).get(name) if isinstance(name, str) else None
-        if data is None:
-            raise Refused("notFound")
-        return described(name, data), data
-
-    def op_picture(self, request, state):
-        def take():
-            if self.app.dirty:  # The image may still be that of the page before.
-                self.app.draw()
-            # The mark belongs to the image, not to the page on top.
-            image, secret = self.app.image, self.app.secret
-            if secret:
-                raise Refused("private")
-            return image
-
-        data = io.BytesIO()
-        self.on_screen(take).save(data, "PNG")
-        data = data.getvalue()
-        return described(f"pcm-screen-{self.session.unique_stamp()}.png", data), data
+        return self.offer(state, files)

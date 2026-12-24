@@ -11,14 +11,23 @@ MISSES = 5  # checks in a row without the network before it ends: a cable that s
 class Link:
     """state: off, starting, on, stopping. problem: the word for why it ended by itself.
 
-    Other keywords go to Server."""
+    operations: what may be asked for. machine: the name of this PC if it is known already, so that no drive
+    is asked here. Other keywords go to Server."""
 
-    def __init__(self, app, session, network=None, pause=2, **options):
+    def __init__(self, app, session, network=None, pause=2, operations=Operations, machine=None, **options):
         self.app, self.session, self.network = app, session, network or Network(session)
-        self.pause, self.options = pause, options
+        self.pause, self.options, self.operations = pause, options, operations
         self.state, self.problem, self.server, self.thread = "off", None, None, None
         self.ending, self.wake, self.renewing = threading.Event(), threading.Event(), False
-        self.lock, self.machine = threading.Lock(), None  # lock: for state, which two threads change
+        self.lock, self.machine = threading.Lock(), machine  # lock: for state, which two threads change
+
+    @property
+    def connection(self):
+        """The number of the connection that is open now, or None."""
+        server = self.server
+        if self.state != "on" or server is None or server.closed:
+            return None
+        return server.connection
 
     def start(self):
         if self.state != "off":
@@ -57,7 +66,7 @@ class Link:
             self.redraw()
 
         options = {"device": card, **self.options}
-        return Server(self.session.command, Operations(self.app, self.session, self.machine), address, prefix,
+        return Server(self.session.command, self.operations(self.app, self.session, self.machine), address, prefix,
                       changed=changed, **options)
 
     def check(self):

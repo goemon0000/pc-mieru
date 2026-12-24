@@ -89,7 +89,7 @@ class Screen(unittest.TestCase):
         self.files[name] = payload
 
     def ask(self, op, **fields):
-        return self.operations({"op": op, **fields}, self.state)
+        return self.operations({**fields, "id": 1, "op": op}, self.state)
 
     def refused(self, word, op, **fields):
         with self.assertRaises(Refused) as caught:

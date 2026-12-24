@@ -765,6 +765,11 @@ def _tool_versions(session, io, kind):
     return {"app": "PCMieruUsb", "version": session.version, tool[0]: lines[0][:80] if code == 0 and lines else None}
 
 
+def last4(serial):
+    """What is told of a serial number, or None. The whole of a very short one is never told."""
+    return serial[-4:] if serial and len(serial) > 4 else None
+
+
 def erase_drive(session, drive, io, progress=lambda key, part=None: None, cancelled=lambda: False, agreed=()):
     """Erases the drive that scan() returned and gives back its pcm-erase/1 record.
     `agreed`: the entries of plan["confirm"] that the person ticked.
@@ -774,7 +779,7 @@ def erase_drive(session, drive, io, progress=lambda key, part=None: None, cancel
     record = {"format": FORMAT, "at": session.stamp(), "clockTrusted": False, "tool": None,
               "drive": {"kind": expected.get("kind"), "connection": expected.get("connection"),
                         "media": expected.get("media"), "model": expected.get("model"),
-                        "bytes": expected.get("bytes"), "serialLast4": (expected.get("serial") or "")[-4:] or None},
+                        "bytes": expected.get("bytes"), "serialLast4": last4(expected.get("serial"))},
               "method": None, "category": None, "attempts": [], "verify": {"result": "notDone"},
               "security": None, "notes": list(drive["plan"]["notes"]), "verdict": "refused", "reason": None}
     erasure = _Erasure(session, io, progress, cancelled)
