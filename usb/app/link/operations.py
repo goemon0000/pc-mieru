@@ -141,7 +141,7 @@ class Operations:
             if self.app.dirty:  # The image may still be that of the page before.
                 self.app.draw()
             # The mark belongs to the image, not to the page on top.
-            image, secret = self.app.image, getattr(self.app, "secret", self.app.page.private)
+            image, secret = self.app.image, self.app.secret
             if secret:
                 raise Refused("private")
             return image

@@ -214,8 +214,17 @@ class Screen(unittest.TestCase):
         self.assertEqual(Image.open(io.BytesIO(data)).convert("RGB").tobytes(), shown.tobytes())
 
     def test_the_mark_of_the_image_decides(self):
-        self.on_screen(lambda: setattr(self.app, "secret", True))
-        self.refused("private", "picture")
+        real = self.operations.on_screen
+
+        def marked(call):
+            def both():
+                self.app.draw()
+                self.app.secret = True
+                return call()  # in one turn: the page on top is not private, the image is
+            return real(both)
+
+        with patch.object(self.operations, "on_screen", marked):
+            self.refused("private", "picture")
 
     def test_no_identifier_leaves(self):
         self.session.outputs = {"listing": ("txt", lambda s: b"text")}
