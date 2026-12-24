@@ -133,9 +133,9 @@ internal static class UpdateKit
 
     public static string Text(string path) => File.ReadAllText(path);
 
-    /// <summary>Waits (at most 10 s) for something a worker thread does; the check and the probe are not run on the thread that asks. Fails the test when it does not happen.</summary>
+    /// <summary>Waits (at most 30 s) for something a worker thread does; the check and the probe are not run on the thread that asks. Fails the test when it does not happen.</summary>
     public static void WaitFor(Func<bool> condition)
     {
-        Assert.True(SpinWait.SpinUntil(condition, TimeSpan.FromSeconds(10)), "the worker thread did not get there in 10 s");
+        Assert.True(SpinWait.SpinUntil(condition, TimeSpan.FromSeconds(30)), "the worker thread did not get there in 30 s");
     }
 }

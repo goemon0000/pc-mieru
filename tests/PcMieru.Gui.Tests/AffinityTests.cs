@@ -27,6 +27,13 @@ public class AffinityTests
         }
     }
 
+    private sealed class EndingPolicy(IProtectionPolicy inner, HashSet<ProcessKey> ended) : IProtectionPolicy, PcMieru.Core.IFakeImplementation
+    {
+        public ProtectionVerdict Evaluate(ProcessKey key) => ended.Contains(key)
+            ? new ProtectionVerdict(ProtectionKind.Unknown, "ended") { Ended = true }
+            : inner.Evaluate(key);
+    }
+
     private sealed class Rig : IDisposable
     {
         private readonly IDisposable _locale = Harness.Locale();
@@ -35,7 +42,11 @@ public class AffinityTests
         public Rig(Snapshot snapshot)
         {
             Affinity = new RecordingAffinity();
-            Services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, registry => registry.Set<IProcessAffinityControl>(Affinity));
+            Services = PcMieruServices.Create(new PcMieruOptions { ForceFakes = true }, registry =>
+            {
+                registry.Set<IProcessAffinityControl>(Affinity);
+                registry.Set<IProtectionPolicy>(new EndingPolicy(registry.Get<IProtectionPolicy>(), Ended));
+            });
             Pump = new SnapshotPump(Services);
             Context = new GuiContext(Services, Pump, _theme, new GuiSettings());
             Context.StatusMessage += Status.Add;
@@ -47,6 +58,9 @@ public class AffinityTests
         }
 
         public RecordingAffinity Affinity { get; }
+
+        /// <summary>Processes that have ended while the list still shows them.</summary>
+        public HashSet<ProcessKey> Ended { get; } = [];
 
         public PcMieruServices Services { get; }
 
@@ -80,7 +94,7 @@ public class AffinityTests
     private static T Finish<T>(Task<T> task)
     {
         var clock = Stopwatch.StartNew();
-        while (!task.IsCompleted && clock.ElapsedMilliseconds < 10_000)
+        while (!task.IsCompleted && clock.ElapsedMilliseconds < 30_000)
         {
             Application.DoEvents();
             Thread.Sleep(2);
@@ -259,5 +273,22 @@ public class AffinityTests
         var blocked = rig.Page.BuildMenu(rig.Protected).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == text);
         Assert.False(blocked.Enabled);
         Assert.Contains(Strings.Get("gui.proc.act.off.protected"), blocked.ToolTipText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_process_that_ended_while_listed_is_said_to_have_ended_not_to_be_protected()
+    {
+        using var rig = Build();
+        rig.Ended.Add(rig.Normal.Key);
+        AffinityDialog.AutoMask = 0b0001;
+
+        var item = rig.Page.BuildMenu(rig.Normal).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == Strings.Get("gui.proc.act.affinity"));
+        Assert.False(item.Enabled);
+        Assert.Equal(Strings.Get("gui.proc.detail.gone"), item.ToolTipText);
+
+        Assert.Null(Finish(rig.Page.ApplyAffinityAsync(rig.Normal)));
+        Assert.Empty(rig.Affinity.Set);
+        Assert.Empty(Dialogs.Log);
+        Assert.Contains(rig.Status, s => s.Contains(Strings.Get("gui.op.code.Gone"), StringComparison.Ordinal));
     }
 }

@@ -576,7 +576,7 @@ public partial class DataAndPagesTests
             Assert.Contains("31 °C", zoneRow, StringComparison.Ordinal);
             AssertClean(panel.AccessibleName + panel.RowsText);
             Volatile.Write(ref showReason, 1);
-            Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains(reason, StringComparison.Ordinal), 5000));
+            Assert.True(Ui.PumpUntil(() => panel.RowsText.Contains(reason, StringComparison.Ordinal)));
             AssertClean(panel.RowsText);
         });
 

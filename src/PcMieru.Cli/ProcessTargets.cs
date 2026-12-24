@@ -91,6 +91,11 @@ public static class ProcessTargets
     /// <summary>The words printed for what the protection policy said. An unknown answer is never "allowed".</summary>
     public static string ProtectionText(CliContext context, ProtectionVerdict verdict)
     {
+        if (verdict.Ended)
+        {
+            return OperationText.Describe(context, OperationCode.Gone);
+        }
+
         switch (verdict.Kind)
         {
             case ProtectionKind.None:
@@ -160,7 +165,13 @@ public static class ProcessTargets
     /// <summary>The line printed when the policy says no. The operation is never offered to the control service.</summary>
     public static ExitCode Refuse(CliContext context, ProcessInfo process, ProtectionVerdict verdict)
     {
-        context.Out.WriteLine(Label(process) + ": " + OperationText.Describe(context, OperationCode.Protected) + " (" + ProtectionText(context, verdict) + ")");
-        return ExitCode.Protected;
+        var code = RefusalCode(verdict);
+        context.Out.WriteLine(
+            Label(process) + ": " + OperationText.Describe(context, code)
+            + (code == OperationCode.Protected ? " (" + ProtectionText(context, verdict) + ")" : string.Empty));
+        return ExitCodes.From(code);
     }
+
+    /// <summary>What a "no" from the policy is reported as: already gone when that is certain, protected in every other case.</summary>
+    public static OperationCode RefusalCode(ProtectionVerdict verdict) => verdict.Ended ? OperationCode.Gone : OperationCode.Protected;
 }

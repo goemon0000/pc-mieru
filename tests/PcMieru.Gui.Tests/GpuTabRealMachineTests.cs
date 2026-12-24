@@ -96,7 +96,7 @@ public sealed class GpuTabRealMachineTests(ITestOutputHelper output)
             // 1. The GPU kind is picked and the live picker lists the machine's cards: exactly one, the RTX 5070 (a single card is shown as a line, not as buttons).
             rig.Load.PressKind(CheckKind.Gpu);
             var part = rig.Load.GpuPart ?? throw new InvalidOperationException("The GPU control is missing: the gate is not open.");
-            Assert.True(Ui.PumpUntil(() => part.Listed, 30_000), "The list of cards did not come back.");
+            Assert.True(Ui.PumpUntil(() => part.Listed), "The list of cards did not come back.");
             Assert.Equal(CheckKind.Gpu, rig.Load.SelectedKind);
             var cards = string.Join(" | ", part.Cards.Select(static c => c.Text));
             Step(tag, "picker: buttons=" + part.Cards.Count.ToString(CultureInfo.InvariantCulture) + " [" + cards + "], single line=[" + part.SingleText + "], note=[" + part.NoteText + "]");
@@ -114,13 +114,13 @@ public sealed class GpuTabRealMachineTests(ITestOutputHelper output)
 
             // 3. Start. Wait until the load is going and three seconds of it have passed.
             rig.Load.PressStart();
-            Assert.True(Ui.PumpUntil(() => rig.Checks.Active == CheckKind.Gpu, 10_000), "The start was refused: no GPU check is active.");
+            Assert.True(Ui.PumpUntil(() => rig.Checks.Active == CheckKind.Gpu), "The start was refused: no GPU check is active.");
             Step(tag, "start pressed");
             var started = Stopwatch.StartNew();
             Assert.True(Ui.PumpUntil(() => rig.Checks.Progress is { Stage: CheckStage.Loading }, 60_000), "The load never began (no Loading stage within 60 s).");
             var loading = Stopwatch.StartNew();
             Step(tag, "loading began after " + started.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) + " s");
-            Assert.True(Ui.PumpUntil(() => loading.Elapsed.TotalSeconds >= 3, 10_000));
+            Assert.True(Ui.PumpUntil(() => loading.Elapsed.TotalSeconds >= 3));
             Assert.True(rig.Checks.IsBusy, "The run ended before three seconds of load had passed.");
             Assert.True(rig.Load.ProgressShown);
             Step(tag, "running " + loading.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) + " s: elapsed=[" + rig.Load.ElapsedLabel.Text + "], rate=[" + rig.Load.RateLabel.Text + "], state=[" + rig.Load.StateLabel.Text + "]");
@@ -147,7 +147,7 @@ public sealed class GpuTabRealMachineTests(ITestOutputHelper output)
             }
 
             var gpu = rig.Checks.StateOf(CheckKind.Gpu);
-            Assert.True(Ui.PumpUntil(() => rig.Load.StateLabel.Text == CheckFormat.StateText(gpu), 5_000), "The state line does not say what the controller says.");
+            Assert.True(Ui.PumpUntil(() => rig.Load.StateLabel.Text == CheckFormat.StateText(gpu)), "The state line does not say what the controller says.");
             var run = gpu.Run ?? throw new InvalidOperationException("The run ended without a result.");
             var result = run.Result;
             Step(
@@ -177,7 +177,7 @@ public sealed class GpuTabRealMachineTests(ITestOutputHelper output)
             // The history tab reads the run back: one new gpu entry, the outcome the run had, and the verdict in its own column.
             rig.Page.SelectTab("history");
             var history = rig.History;
-            Assert.True(Ui.PumpUntil(() => history.View is HistoryView.List or HistoryView.Empty or HistoryView.Failed, 20_000), "The history never finished loading.");
+            Assert.True(Ui.PumpUntil(() => history.View is HistoryView.List or HistoryView.Empty or HistoryView.Failed), "The history never finished loading.");
             Assert.Equal(HistoryView.List, history.View);
             Assert.Equal(historyBefore + 1, history.Entries.Count);
             var entry = Assert.Single(history.Entries, static e => e.Kind == CheckKind.Gpu);

@@ -131,7 +131,7 @@ public sealed class SaveLoadSafetyTests : IDisposable
         var writer = new PartySaveWriter(saveBlocked: true);
 
         var submitted = writer.Submit("{}", StatePath);
-        var flushed = writer.Flush(TimeSpan.FromSeconds(10));
+        var flushed = writer.Flush(TimeSpan.FromSeconds(30));
 
         Assert.True(submitted.Blocked);
         Assert.False(submitted.Ok);

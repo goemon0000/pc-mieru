@@ -179,6 +179,32 @@ public class ProtectionPolicyTests
     }
 
     [Fact]
+    public void An_unknown_one_that_certainly_ended_says_so_and_stays_refused()
+    {
+        Strings.Register(ManagementStrings.All);
+        var key = new ProcessKey(10, 1);
+        ProtectionPolicy Policy(ProtectionOutcome outcome, Func<ProcessKey, bool> isGone) =>
+            new(_ => new ProtectionAssessment(outcome, ProtectionReason.CannotConfirm), isGone);
+
+        var ended = Policy(ProtectionOutcome.Unknown, _ => true).Evaluate(key);
+        Assert.True(ended.Ended);
+        Assert.False(ended.MayOperate);
+        Assert.Equal(ProtectionKind.Unknown, ended.Kind);
+        Assert.Equal(Strings.Get(MessageKeys.ProcessGone), ended.Reason);
+
+        // Not certain, or the question itself failed: only "cannot be confirmed".
+        Assert.False(Policy(ProtectionOutcome.Unknown, _ => false).Evaluate(key).Ended);
+        var failed = Policy(ProtectionOutcome.Unknown, _ => throw new InvalidOperationException("boom")).Evaluate(key);
+        Assert.False(failed.Ended);
+        Assert.False(failed.MayOperate);
+
+        // A protected one is protected, whatever the second question would say.
+        var guarded = Policy(ProtectionOutcome.Protected, _ => true).Evaluate(key);
+        Assert.Equal(ProtectionKind.Protected, guarded.Kind);
+        Assert.False(guarded.Ended);
+    }
+
+    [Fact]
     public void A_throwing_inspection_is_unknown_never_allowed()
     {
         var policy = new ProtectionPolicy(_ => throw new InvalidOperationException("boom"));
@@ -194,7 +220,9 @@ public class ProtectionPolicyTests
         var policy = new ProtectionPolicy();
         Assert.False(policy.Evaluate(new ProcessKey(4, 1)).MayOperate);
         Assert.False(policy.Evaluate(new ProcessKey(0, 1)).MayOperate);
-        Assert.False(policy.Evaluate(new ProcessKey(0x7FFF_FFF0, 123)).MayOperate);
+        var vanished = policy.Evaluate(new ProcessKey(0x7FFF_FFF0, 123));
+        Assert.False(vanished.MayOperate);
+        Assert.True(vanished.Ended);
 
         using var self = Process.GetCurrentProcess();
         var selfVerdict = policy.Evaluate(new ProcessKey((uint)self.Id, self.StartTime.ToFileTimeUtc()));
@@ -203,7 +231,9 @@ public class ProtectionPolicyTests
         using var ping = new OwnPing();
         Assert.True(policy.Evaluate(new ProcessKey(ping.Pid, ping.CreateTime)).MayOperate);
         // The same PID with another creation time is not the same process: never "allowed".
-        Assert.False(policy.Evaluate(new ProcessKey(ping.Pid, ping.CreateTime + 10_000_000)).MayOperate);
+        var replaced = policy.Evaluate(new ProcessKey(ping.Pid, ping.CreateTime + 10_000_000));
+        Assert.False(replaced.MayOperate);
+        Assert.True(replaced.Ended);
     }
 
     [Trait("Category", "RealMachine")]
@@ -521,6 +551,48 @@ public class ProcessControlTests : IDisposable
         Assert.Equal(gone ? 0 : 1, plan.SkippedProtected.Count);
         Assert.Equal(gone ? OperationCode.Gone : OperationCode.Protected, (await control.TerminateTreeAsync(plan)).Code);
         Assert.Empty(actions.Terminated);
+    }
+
+    [Fact]
+    public async Task A_child_that_ends_while_the_plan_is_made_is_neither_a_target_nor_said_to_be_protected()
+    {
+        var table = Tree();
+        var policy = new ProtectionPolicy(key =>
+        {
+            if (key.Pid != 103)
+            {
+                return new ProtectionAssessment(ProtectionOutcome.Allowed, ProtectionReason.None);
+            }
+
+            table.Dead.Add(103);
+            return new ProtectionAssessment(ProtectionOutcome.Unknown, ProtectionReason.CannotConfirm);
+        });
+
+        var plan = await new ProcessControl(policy, new ScriptedActions(), table, Store()).PlanTerminateTreeAsync(new ProcessKey(100, 1000));
+
+        Assert.Contains(103u, table.Dead);
+        Assert.Equal([100u, 101u, 102u], plan.Targets.Select(k => k.Pid));
+        Assert.Empty(plan.SkippedProtected);
+    }
+
+    [Fact]
+    public async Task A_skipped_one_that_ended_after_the_plan_is_reported_as_gone()
+    {
+        Strings.Register(ManagementStrings.All);
+        var gone = false;
+        var policy = new ProtectionPolicy(
+            key => key.Pid == 103
+                ? new ProtectionAssessment(ProtectionOutcome.Unknown, ProtectionReason.CannotConfirm)
+                : new ProtectionAssessment(ProtectionOutcome.Allowed, ProtectionReason.None),
+            _ => gone);
+        var control = new ProcessControl(policy, new ScriptedActions(), Tree(), Store());
+        var plan = await control.PlanTerminateTreeAsync(new ProcessKey(100, 1000));
+        Assert.Equal([103u], plan.SkippedProtected.Select(k => k.Pid));
+
+        gone = true;
+        var result = await control.TerminateTreeAsync(plan);
+        Assert.Contains(result.Details!, d => d.Target == "103" && d.Code == OperationCode.Gone);
+        Assert.DoesNotContain(result.Details!, d => d.Code == OperationCode.Protected);
     }
 
     [Fact]

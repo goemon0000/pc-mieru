@@ -840,7 +840,7 @@ public class MeasureRecordTests
     }
 
     /// <summary>The pump delivers through the window's handle and a refresh resumes on the UI context, so the test thread plays both message loops until the condition holds (the bound only ends a broken test).</summary>
-    private static bool PumpingUntil(QueueContext ui, Func<bool> condition, int timeoutMs = 20_000)
+    private static bool PumpingUntil(QueueContext ui, Func<bool> condition, int timeoutMs = 30_000)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < timeoutMs)

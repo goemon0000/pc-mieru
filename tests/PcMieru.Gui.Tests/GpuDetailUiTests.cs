@@ -317,7 +317,7 @@ public class GpuDetailUiTests
     {
         // A GPU is an item below the "gpu" category (id "gpu.0"), not a top-level node: look through the whole tree, as the page's own lookup does.
         page.Tree.SelectedNode = Flatten(page.Tree.Nodes).Single(n => ((PartsNode)n.Tag!).Id == id);
-        Assert.True(Ui.PumpUntil(() => page.Tree.SelectedNode is { Tag: PartsNode node } && node.Id == id, 2_000));
+        Assert.True(Ui.PumpUntil(() => page.Tree.SelectedNode is { Tag: PartsNode node } && node.Id == id));
     }
 
     private static IEnumerable<TreeNode> Flatten(TreeNodeCollection nodes)

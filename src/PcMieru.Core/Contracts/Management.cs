@@ -107,7 +107,13 @@ public enum ProtectionKind
 
 public sealed record ProtectionVerdict(ProtectionKind Kind, string? Reason)
 {
-    public bool MayOperate => Kind == ProtectionKind.None;
+    /// <summary>
+    /// The answer is Unknown because it is certain that this exact process has ended. Refused like any Unknown; only the
+    /// words differ ("already gone", not "protected"). A process we merely may not look at is never said to have ended.
+    /// </summary>
+    public bool Ended { get; init; }
+
+    public bool MayOperate => Kind == ProtectionKind.None && !Ended;
 }
 
 /// <summary>What "terminate tree" will touch, shown to the user before confirmation. Descendants are fixed at plan time.</summary>

@@ -120,13 +120,13 @@ public class LinkLabTests
         // The other PC still shows the number to type in, and that screen is never copied. Somebody presses "back" there.
         Find<Button>(dialog, "linkPicture").PerformClick();
         Step("WAITING FOR ANOTHER SCREEN");
-        var next = Environment.TickCount64 + 5000;
+        var next = Environment.TickCount64 + 5000; // short-wait-ok: how often to look, not a limit
         var copied = until(
             () =>
             {
                 if (picture is null && Environment.TickCount64 > next)
                 {
-                    next = Environment.TickCount64 + 5000;
+                    next = Environment.TickCount64 + 5000; // short-wait-ok: how often to look, not a limit
                     Find<Button>(dialog, "linkPicture").PerformClick();
                 }
 

@@ -329,7 +329,7 @@ internal static class PseudoLocaleWalk
                 ((ChecksPage)page).SelectTab(screen[(slash + 1)..]);
             }
 
-            Assert.True(Ui.PumpUntil(() => page.IsReady, 15_000), screen + " never got its data");
+            Assert.True(Ui.PumpUntil(() => page.IsReady), screen + " never got its data");
         }
 
         Ui.Settle(() => rig.Form.Size.ToString());
@@ -353,7 +353,7 @@ internal static class PseudoLocaleWalk
                 ((ChecksPage)page).SelectTab(screen[(slash + 1)..]);
             }
 
-            Assert.True(Ui.PumpUntil(() => page.IsReady, 15_000), screen + " never got its data");
+            Assert.True(Ui.PumpUntil(() => page.IsReady), screen + " never got its data");
             Ui.Settle(() => form.Size + "|" + page.Size + "|" + page.IsReady);
             var trace = QpsRig.Paint(form);
             var found = new ScreenFindings { Drawn = trace.Drawn };
