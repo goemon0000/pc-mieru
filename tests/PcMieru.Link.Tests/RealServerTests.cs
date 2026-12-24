@@ -26,6 +26,8 @@ public sealed class RealServerTests
         {
             await using (var pc = await device.ConnectAsync(Settings))
             {
+                Assert.Equal(LinkMode.Check, pc.Info.Mode);
+                Assert.Null(pc.Status.Erase);
                 Assert.Equal("Example Maker", pc.Info.Vendor);
                 Assert.Equal("Example Model", pc.Info.Product);
                 Assert.NotEmpty(pc.Info.Version);
@@ -171,6 +173,100 @@ public sealed class RealServerTests
         await Refused(LinkError.Closed, () => pc.ResultsAsync());
     }
 
+    [RealServerFact]
+    public async Task One_permission_erases_one_drive_once_and_the_record_comes_home()
+    {
+        await using var device = await RealServer.StartAsync("--erase");
+        await using var pc = await device.ConnectAsync(Settings);
+        var states = new ConcurrentQueue<LinkState>();
+        pc.StateChanged += (state, _) => states.Enqueue(state);
+        Assert.Equal(LinkMode.Erase, pc.Info.Mode);
+        Assert.Equal("Example Model", pc.Info.Product);
+        Assert.Empty(pc.Info.Modules);
+        Assert.Null(pc.Status.Erase!.Permit);
+        Assert.Empty(pc.Status.Erase.Done);
+
+        await device.SendAsync("home");
+        await device.SendAsync("allow");
+        await Until(() => pc.Status.Erase?.Permit is not null);
+        var permit = pc.Status.Erase.Permit!;
+        Assert.Equal(256, permit.Drive.Gb);
+        Assert.Equal(4, permit.Drive.SerialLast4!.Length);
+        Assert.InRange(permit.Seconds, 7100, 7200);
+        await Refused(LinkError.Private, () => pc.PictureAsync()); // the whole serial number is near
+        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(permit with { Id = new string('0', 32) }));
+
+        await pc.EraseAsync(permit);
+        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(permit)); // used up
+        await Until(() => pc.Status.Erase is { Permit: null, Running: not null });
+        Assert.Equal(permit.Drive, pc.Status.Erase.Running);
+        Assert.Equal("erase", pc.Status.Job?.What);
+
+        // The erasure belongs to the device: it goes on without the connection.
+        await device.SendAsync("cut");
+        await Until(() => states.Contains(LinkState.Connected));
+        Assert.Equal(permit.Drive, pc.Status.Erase!.Running);
+        await device.SendAsync("release");
+        await Until(() => pc.Status is { Job: null, Saved: true, Erase: { Running: null, Done.Count: 1 } });
+        var done = pc.Status.Erase.Done[0];
+        Assert.Equal(LinkVerdict.Completed, done.Verdict);
+        Assert.Equal(permit.Drive with { Method = done.Drive.Method }, done.Drive);
+
+        var folder = Directory.CreateTempSubdirectory("pcmieru-link-real-");
+        try
+        {
+            var first = await pc.SaveRecordsAsync(folder.FullName);
+            Assert.Equal([".json", ".txt"], first.Written.Select(Path.GetExtension).Order());
+            Assert.Empty(first.Missing);
+            var json = first.Written.Single(name => name.EndsWith(".json", StringComparison.Ordinal));
+            using var record = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(first.Folder, json)));
+            Assert.Equal("completed", record.RootElement.GetProperty("verdict").GetString());
+
+            var again = await pc.SaveRecordsAsync(folder.FullName);
+            Assert.Empty(again.Written);
+            Assert.Equal(first.Written, again.Kept);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [RealServerFact]
+    public async Task A_permission_ends_with_its_screen_and_with_its_connection()
+    {
+        await using var device = await RealServer.StartAsync("--erase");
+        await using var pc = await device.ConnectAsync(Settings);
+        var states = new ConcurrentQueue<LinkState>();
+        pc.StateChanged += (state, _) => states.Enqueue(state);
+        await device.SendAsync("release"); // an erasure that starts by mistake would end, and show below
+        await device.SendAsync("home");
+
+        await device.SendAsync("allow");
+        await Until(() => pc.Status.Erase?.Permit is not null);
+        var cancelled = pc.Status.Erase!.Permit!;
+        await device.SendAsync("back");
+        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(cancelled));
+
+        // The drive and its size are confirmed, but nothing is allowed.
+        await device.SendAsync("confirm");
+        await Until(() => pc.Status.Erase?.Permit is null);
+        await device.SendAsync("back");
+
+        await device.SendAsync("allow");
+        await Until(() => pc.Status.Erase?.Permit is not null);
+        var cut = pc.Status.Erase.Permit!;
+        Assert.NotEqual(cancelled.Id, cut.Id);
+        await device.SendAsync("cut");
+        await Until(() => states.Contains(LinkState.Connected));
+        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(cut));
+
+        Assert.Null(pc.Status.Erase.Permit);
+        Assert.Null(pc.Status.Erase.Running);
+        Assert.Empty(pc.Status.Erase.Done);
+        Assert.Equal(LinkState.Connected, pc.State);
+    }
+
     private static async Task Refused(LinkError why, Func<Task> ask) =>
         Assert.Equal(why, (await Assert.ThrowsAsync<LinkException>(ask)).Error);
 
@@ -213,9 +309,9 @@ internal sealed class RealServer : IAsyncDisposable
 
     public string Code { get; private set; } = "";
 
-    public static async Task<RealServer> StartAsync()
+    public static async Task<RealServer> StartAsync(params string[] more)
     {
-        var (process, errors) = Run(Tools.Value.Python!, Tools.Value.Openssl!);
+        var (process, errors) = Run(Tools.Value.Python!, Tools.Value.Openssl!, more);
         var server = new RealServer(process, errors);
         try
         {
