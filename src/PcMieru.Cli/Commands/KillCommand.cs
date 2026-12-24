@@ -156,21 +156,21 @@ public sealed class KillCommand : ICliCommand
 
         if (targets.Count > 1)
         {
-            // One that was already gone when its turn came (ended with its parent, say) is not one that could not be ended.
-            if (codes.Contains(OperationCode.Ok))
-            {
-                codes = codes.ConvertAll(c => c == OperationCode.Gone ? OperationCode.Ok : c);
-            }
-
+            var gone = codes.Count(c => c == OperationCode.Gone);
             context.Out.WriteLine(context.Format(
                 "cli.kill.summary",
                 ("ok", codes.Count(c => c == OperationCode.Ok).ToString(CultureInfo.InvariantCulture)),
                 ("protected", codes.Count(c => c == OperationCode.Protected).ToString(CultureInfo.InvariantCulture)),
-                ("failed", codes.Count(c => c is not (OperationCode.Ok or OperationCode.Protected)).ToString(CultureInfo.InvariantCulture))));
+                ("failed", codes.Count(c => c is not (OperationCode.Ok or OperationCode.Protected or OperationCode.Gone)).ToString(CultureInfo.InvariantCulture)))
+                + (gone == 0 ? string.Empty : " (" + OperationText.Describe(context, OperationCode.Gone) + ": " + gone.ToString(CultureInfo.InvariantCulture) + ")"));
         }
 
-        return OperationText.Combine(codes);
+        return Combine(codes);
     }
+
+    /// <summary>One that was already gone when its turn came (ended with its parent, say) is not a failure next to one that was ended.</summary>
+    private static ExitCode Combine(List<OperationCode> codes) =>
+        OperationText.Combine(codes.Contains(OperationCode.Ok) ? codes.FindAll(c => c != OperationCode.Gone) : codes);
 
     private static async Task<ExitCode> KillTreesAsync(
         CliContext context,
@@ -228,7 +228,7 @@ public sealed class KillCommand : ICliCommand
             }
         }
 
-        return OperationText.Combine(codes);
+        return Combine(codes);
     }
 
     private static ProcessInfo Describe(Dictionary<ProcessKey, ProcessInfo> byKey, ProcessKey key) =>

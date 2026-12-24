@@ -159,7 +159,7 @@ public sealed class KillCommandTests
 
         Assert.Equal(0, r.ExitCode);
         Assert.Contains("already gone", r.Out, StringComparison.Ordinal);
-        Assert.Contains("4 terminated, 0 left alone (protected), 0 failed", r.Out, StringComparison.Ordinal);
+        Assert.Contains("1 terminated, 0 left alone (protected), 0 failed (The target is already gone: 3)", r.Out, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public sealed class KillCommandTests
         var r = await rig.RunAsync("kill", "--name", "chrome.exe", "--all");
 
         Assert.Equal(1, r.ExitCode);
-        Assert.Contains("3 terminated, 0 left alone (protected), 1 failed", r.Out, StringComparison.Ordinal);
+        Assert.Contains("1 terminated, 0 left alone (protected), 1 failed (The target is already gone: 2)", r.Out, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class KillCommandTests
         var r = await rig.RunAsync("kill", "--name", "chrome.exe", "--all");
 
         Assert.Equal(3, r.ExitCode);
-        Assert.Contains("0 terminated, 0 left alone (protected), 4 failed", r.Out, StringComparison.Ordinal);
+        Assert.Contains("0 terminated, 0 left alone (protected), 0 failed (The target is already gone: 4)", r.Out, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -315,6 +315,23 @@ public sealed class KillCommandTests
 
         Assert.Equal(0, r.ExitCode);
         Assert.Equal(["plan:7200", "tree:7200:4"], rig.Control.Calls);
+    }
+
+    // Discord and Steam under one name: two trees, neither inside the other.
+    [Theory]
+    [InlineData(OperationCode.Ok, OperationCode.Gone, 0)]
+    [InlineData(OperationCode.Gone, OperationCode.Ok, 0)]
+    [InlineData(OperationCode.Gone, OperationCode.Gone, 3)]
+    [InlineData(OperationCode.Ok, OperationCode.Denied, 1)]
+    public async Task A_tree_that_was_gone_next_to_one_that_was_ended_is_not_a_failure(OperationCode first, OperationCode second, int exit)
+    {
+        using var rig = new Rig { EditProcess = p => p.Key.Pid is 9600 or 9900 ? p with { Name = "twice.exe" } : p };
+        rig.TerminateAnswer = root => (root.Pid == 9600 ? first : second) is var code && code == OperationCode.Ok ? null : OperationResult.Fail(code, "scripted");
+
+        var r = await rig.RunAsync("kill", "--name", "twice", "--all", "--tree");
+
+        Assert.Equal(exit, r.ExitCode);
+        Assert.Equal(["plan:9600", "tree:9600:1", "plan:9900", "tree:9900:1"], rig.Control.Calls);
     }
 
     [Fact]

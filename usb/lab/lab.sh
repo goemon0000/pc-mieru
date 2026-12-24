@@ -5,17 +5,19 @@
 # lab.sh net   <name>                        - gives the main PC its address and a DHCP server (it needs about two minutes to start first)
 # lab.sh check <name>                        - internal drives unchanged? identifiers in the results? copies the results to <lab>/results
 # lab.sh zero  <file>...                     - is each erased drive image all zero?
-# lab.sh stop  <name>
+# lab.sh stop  <name>                        - ends both machines at once, as a power cut does
 # Work folder: PCM_LAB. Debian 13 "genericcloud" amd64 qcow2 image: PCM_LAB_BASE (only for main). Only image files are ever used as drives.
 set -euo pipefail
+PATH=$PATH:/usr/sbin:/sbin  # mkfs.ext4 is there, and Debian leaves it out for ordinary users
 self=$(cd "$(dirname "$0")" && pwd)
 do=${1:?start, erase, main, net, check, zero or stop}
 work=${PCM_LAB:?set PCM_LAB to a work folder outside the repository}
 work=$(realpath "$work")
 if [ "$do" = zero ]; then
   shift; bad=0
+  [ $# -gt 0 ] || { echo "FAIL no file given" >&2; exit 2; }
   for file in "$@"; do
-    first=$(cmp -n "$(stat -c %s "$file")" "$file" /dev/zero 2>&1 || true)
+    first=$(cmp -n "$(stat -L -c %s "$file")" "$file" /dev/zero 2>&1 || true)
     if [ -s "$file" ] && [ -z "$first" ]; then echo "PASS all zero: $file"; else echo "FAIL ${first:-empty file}: $file"; bad=1; fi
   done
   exit "$bad"
@@ -84,9 +86,18 @@ check)
   if sha256sum "$lab/nvme.raw" "$lab/sata.raw" | cut -c1-64 | cmp -s - "$lab/before"; then echo "PASS internal drives unchanged"
   else echo "FAIL internal drives CHANGED"; bad=1; fi
   rm -rf -- "$lab/results"; mcopy -n -s -i "$lab/stick.img" ::/PCMieru/results "$lab/"; ls "$lab/results"
+  [ -n "$(find "$lab/results" -type f -size +0 -print -quit)" ] || { echo "FAIL no results on the stick"; exit 1; }
   if grep -rqiE "SECRET|11111111-2222" "$lab/results"; then echo "FAIL identifiers in the results"; bad=1; else echo "PASS no identifiers in the results"; fi
   exit "$bad" ;;
 stop)
-  for file in "$main/pid" "$lab/pid"; do [ ! -f "$file" ] || kill -TERM "$(cat "$file")" 2>/dev/null || true; done ;;
+  for machine in "$main/pid:lab-$name-main" "$lab/pid:lab-$name"; do
+    file=${machine%:*}; [ -f "$file" ] || continue
+    pid=$(cat "$file")
+    # Only our own machine: once it has ended, its number may belong to another program.
+    ours() { grep -qzxF -- "${machine##*:}" "/proc/$pid/cmdline" 2>/dev/null; }
+    ! ours || kill -TERM "$pid" || true
+    for _ in $(seq 50); do ours || break; sleep .2; done
+    ! ours || { echo "still running: ${machine##*:} ($pid)" >&2; exit 1; }
+  done ;;
 *) echo "unknown: $do" >&2; exit 2 ;;
 esac

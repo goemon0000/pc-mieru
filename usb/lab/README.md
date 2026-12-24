@@ -9,8 +9,8 @@ Nothing here touches a real drive. The stick and the internal drives are image
 files in the work folder, and the stick image is copied first. Keep it that way:
 do not pass a device to these scripts.
 
-The host needs Linux on amd64 with KVM, qemu-system-x86, ovmf, mtools, genisoimage and
-Python 3. The main PC also needs the Debian 13 "genericcloud" amd64 qcow2 image from
+The host needs Linux on amd64 with KVM, qemu-system-x86, qemu-utils, ovmf, mtools,
+e2fsprogs, genisoimage and Python 3. The main PC also needs the Debian 13 "genericcloud" amd64 qcow2 image from
 https://cloud.debian.org/images/cloud/trixie/ (check it against the SHA512SUMS there).
 
 ```sh
@@ -36,23 +36,27 @@ eight-digit number. If another line of the menu is selected, take pictures with
 
 ```sh
 python3 labctl.py a "m!cd /m/o && python3 /m/app/tests/linkclient.py <address> <port> <number> hello start:all wait results"   # about ten minutes
-python3 labctl.py a power
-./lab.sh check a                                          # once the machine is off
 ./lab.sh stop a
+./lab.sh check a                                          # only once the machine is off
 ```
+
+The power button of the stick PC does nothing, on purpose. "Power off" on its screen
+or `stop` turns it off. The folder `$PCM_LAB/lab-a` stays for a look afterwards.
+Delete it yourself before the next `start a`, and `$PCM_LAB/slow-b.raw` as well before
+the next `erase b`.
 
 ## Erasing
 
 ```sh
 ./lab.sh erase b $PCM_LAB/out/pcmieru-usb.img             # third drive: full of marks, 20 MB/s
-python3 labctl.py b mouse:40:30.7,wait:2,ret,3,wait:1,shot:confirm   # the slow drive; on mains power; its size
+python3 labctl.py b mouse:40:39.6,wait:2,ret,3,wait:1,shot:confirm   # the slow drive; on mains power; its size
 python3 labctl.py b mouse:84.9:95.7,wait:3,shot:started   # "erase"; about eight minutes
 ./lab.sh zero $PCM_LAB/slow-b.raw                         # after the erasure
 ```
 
 `check` then reports the two other drives as unchanged, unless they were chosen.
-Pull the stick (`unplug`), the cable (`cable:off`) or the power (`power`) in the middle
-to see what the record says.
+Pull the stick (`unplug`), the cable (`cable:off`) or the power (`./lab.sh stop b`) in the
+middle to see what the record says.
 
 ## The window of PCMieru against the lab
 
@@ -71,6 +75,7 @@ PCMIERU_LINK_LAB="127.0.0.1 17000 <number>" PCMIERU_LINK_LAB_OUT=<new folder> \
     dotnet test tests/PcMieru.Gui.Tests -c Release --filter FullyQualifiedName~LinkLabTests
 ```
 
+Give a new folder every time: the test takes a record that is already there for its own.
 `steps.log` in that folder says what the test waits for. At WAITING FOR ANOTHER SCREEN
 press "back" on the stick PC, because the page with the number is never copied. At
 WAITING FOR A PERMIT give the permit there. The window sees the PC through a tunnel, so this does

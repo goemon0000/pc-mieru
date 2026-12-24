@@ -8,7 +8,6 @@
   log:<text>                   wait until the text is in the serial log
   cable:off, cable:on          pull and plug the network cable
   unplug                       pull the USB stick
-  power                        press the power button
   m!<command>                  run a shell command on the main PC (an argument of its own)
 
 PCM_LAB is the work folder.
@@ -21,6 +20,7 @@ import sys
 import time
 
 LOG_LIMIT = 240
+CONNECT_LIMIT = 10
 
 
 def on_main(lab, line):
@@ -42,11 +42,23 @@ def on_main(lab, line):
 class Machine:
     def __init__(self, lab):
         self.lab = lab
-        port = socket.socket(socket.AF_UNIX)
-        port.connect(lab + "/qmp")
-        self.stream = port.makefile("rw")
+        self.stream = self.connect(lab + "/qmp").makefile("rw")
         self.stream.readline()
         self.send("qmp_capabilities")
+
+    @staticmethod
+    def connect(path):
+        end = time.time() + CONNECT_LIMIT
+        while True:
+            port = socket.socket(socket.AF_UNIX)
+            try:
+                port.connect(path)
+                return port
+            except (FileNotFoundError, ConnectionRefusedError):  # a machine started a moment ago has no socket yet
+                port.close()
+                if time.time() > end:
+                    sys.exit(f"no machine answers at {path}")
+                time.sleep(.2)
 
     def send(self, command, /, **arguments):
         self.stream.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
@@ -98,8 +110,6 @@ class Machine:
         elif name == "unplug":
             self.send("device_del", id="stick")
             time.sleep(2)
-        elif name == "power":
-            self.send("system_powerdown")
         elif name == "mouse":
             self.click(value)
         elif name.startswith("nx"):
