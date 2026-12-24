@@ -9,7 +9,8 @@ namespace PcMieru.Update.Tests;
 /// <list type="bullet">
 /// <item>The HTTP library (<c>System.Net.Http</c>) is named by one file, <c>src/PcMieru.Update/Feed/UpdateHttp.cs</c>, and by nothing else. The Cli (and so the MCP server) cannot reach it: it does
 /// not reference the Update project.</item>
-/// <item>A raw socket is named by one file, the smoke run's loopback load for the network meter, which binds 127.0.0.1 and nothing else.</item>
+/// <item>A raw socket is named by two files: the smoke run's loopback load for the network meter, which binds 127.0.0.1 and nothing else, and <c>src/PcMieru.Link/LinkSocket.cs</c>, the one
+/// connection to a PC started from the USB stick (docs/REDACTION.md). That one only connects: it does not listen, resolves no name, speaks no HTTP and asks for a private address first.</item>
 /// <item>No <c>WebRequest</c>, <c>WebClient</c>, <c>HttpWebRequest</c>, <c>WebSocket</c> or <c>HttpListener</c> anywhere.</item>
 /// <item>Brotli is never enabled: <c>Directory.Build.props</c> suppresses an audit advisory on the Brotli decoder on exactly that promise, and the one handler keeps AutomaticDecompression at None
 /// (a test of <c>FeedHttpTests</c> reads that from the real handler, and this one reads the line).</item>
@@ -20,6 +21,7 @@ public partial class NoNetworkTests
 {
     private const string HttpFile = "src/PcMieru.Update/Feed/UpdateHttp.cs";
     private const string LoopbackFile = "src/PcMieru.Gui/Smoke/SmokeRun.NetMeter.cs";
+    private const string LinkFile = "src/PcMieru.Link/LinkSocket.cs";
     private const string UpdateServiceFile = "src/PcMieru.Update/Feed/UpdateService.cs";
 
     [Fact]
@@ -74,17 +76,51 @@ public partial class NoNetworkTests
     }
 
     [Fact]
-    public void Raw_sockets_are_named_only_by_the_smoke_runs_loopback_load_and_it_stays_on_127_0_0_1()
+    public void Raw_sockets_are_named_only_by_the_smoke_runs_loopback_load_and_the_usb_link_and_the_load_stays_on_127_0_0_1()
     {
         var hits = Scan(SocketWords());
 
         Assert.True(hits.Count > 0, "the scan did not see " + LoopbackFile + " at all");
-        var elsewhere = hits.Where(h => h.File != LoopbackFile).Select(h => h.ToString()).ToArray();
-        Assert.True(elsewhere.Length == 0, "a raw socket outside " + LoopbackFile + ":\n" + string.Join("\n", elsewhere));
+        Assert.Contains(hits, h => h.File == LinkFile);
+        var elsewhere = hits.Where(h => h.File != LoopbackFile && h.File != LinkFile).Select(h => h.ToString()).ToArray();
+        Assert.True(elsewhere.Length == 0, "a raw socket outside " + LoopbackFile + " and " + LinkFile + ":\n" + string.Join("\n", elsewhere));
 
         var code = string.Join('\n', File.ReadAllLines(Path.Combine(RepoRoot(), LoopbackFile)).Select(WithoutComments));
         Assert.Contains("IPAddress.Loopback", code, StringComparison.Ordinal);
         Assert.DoesNotMatch(NotLoopback(), code);
+    }
+
+    [Fact]
+    public void The_usb_link_only_connects_and_only_after_asking_for_a_private_address()
+    {
+        var code = string.Join('\n', File.ReadAllLines(Path.Combine(RepoRoot(), LinkFile)).Select(WithoutComments));
+
+        Assert.DoesNotMatch(Listening(), code);
+        Assert.DoesNotMatch(NameResolution(), code);
+        Assert.DoesNotContain("http", code, StringComparison.OrdinalIgnoreCase);
+
+        var check = code.IndexOf("LinkAddress.Require(", StringComparison.Ordinal);
+        var connect = code.IndexOf(".ConnectAsync(", StringComparison.Ordinal);
+        Assert.True(check >= 0 && connect > check, "the address is checked before the connection is made");
+        Assert.Equal(connect, code.LastIndexOf(".ConnectAsync(", StringComparison.Ordinal));
+        // What is connected to is what the check returned, not the text the caller gave.
+        Assert.Matches(CheckedAddress(), code);
+
+        Assert.Matches(Listening(), "new TcpListener(IPAddress.Any, 0)"); // the patterns do see what they forbid
+        Assert.Matches(Listening(), "socket.Bind(endPoint); socket.Listen(1);");
+        Assert.Matches(NameResolution(), "await Dns.GetHostAddressesAsync(host)");
+    }
+
+    [Fact]
+    public void Only_the_gui_references_the_usb_link()
+    {
+        var src = Path.Combine(RepoRoot(), "src");
+        var referencing = Directory.EnumerateFiles(src, "*.csproj", SearchOption.AllDirectories)
+            .Where(f => File.ReadAllText(f).Contains("PcMieru.Link.csproj", StringComparison.Ordinal))
+            .Select(f => Path.GetFileNameWithoutExtension(f))
+            .ToArray();
+
+        Assert.Empty(referencing.Except(["PcMieru.Gui"]));
     }
 
     [Fact]
@@ -341,6 +377,15 @@ public partial class NoNetworkTests
     // What a loopback-only file must not contain: any other address, a name lookup, or a way to listen on every interface.
     [GeneratedRegex(@"IPAddress\s*\.\s*(Any|IPv6Any|Parse|TryParse|Broadcast)|\bDns\s*\.|\bIPv6Loopback\b.*\bAny\b")]
     private static partial Regex NotLoopback();
+
+    [GeneratedRegex(@"\bTcpListener\b|\.\s*(Listen|Bind|Accept\w*)\s*\(")]
+    private static partial Regex Listening();
+
+    [GeneratedRegex(@"\bDns\b")]
+    private static partial Regex NameResolution();
+
+    [GeneratedRegex(@"\bvar ip = LinkAddress\.Require\([\s\S]*\.ConnectAsync\(ip,")]
+    private static partial Regex CheckedAddress();
 
     /// <summary>Every code line (comments removed) of every .cs file of src/ and tools/ that matches <paramref name="pattern"/>.</summary>
     private static List<Hit> Scan(Regex pattern)

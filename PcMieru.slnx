@@ -3,6 +3,7 @@
     <Project Path="src/PcMieru.Wire/PcMieru.Wire.csproj" />
     <Project Path="src/PcMieru.Party.Core/PcMieru.Party.Core.csproj" />
     <Project Path="src/PcMieru.Core/PcMieru.Core.csproj" />
+    <Project Path="src/PcMieru.Link/PcMieru.Link.csproj" />
     <Project Path="src/PcMieru.Checks/PcMieru.Checks.csproj" />
     <Project Path="src/PcMieru.Update/PcMieru.Update.csproj" />
     <Project Path="src/PcMieru.Gui/PcMieru.Gui.csproj" />
@@ -15,6 +16,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PcMieru.Core.Tests/PcMieru.Core.Tests.csproj" />
+    <Project Path="tests/PcMieru.Link.Tests/PcMieru.Link.Tests.csproj" />
     <Project Path="tests/PcMieru.Party.Core.Tests/PcMieru.Party.Core.Tests.csproj" />
     <Project Path="tests/PcMieru.Checks.Tests/PcMieru.Checks.Tests.csproj" />
     <Project Path="tests/PcMieru.Update.Tests/PcMieru.Update.Tests.csproj" />
