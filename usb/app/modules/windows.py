@@ -23,7 +23,7 @@ TEXT = {
     "windows.uefi": ("UEFI で起動している", "Started with UEFI"),
     "windows.secureBoot": ("セキュアブートに対応", "Secure Boot capable"),
     "windows.tpm": ("TPM 2.0", "TPM 2.0"),
-    "windows.instructions": ("SSE4.2 と POPCNT（24H2 以降）", "SSE4.2 and POPCNT (24H2 and later)"),
+    "windows.instructions": ("SSE4.2 と POPCNT", "SSE4.2 and POPCNT"),
     "windows.met": ("満たす", "Met"),
     "windows.unmet": ("満たさない", "Not met"),
     "windows.unknown": ("分からない", "Unknown"),
