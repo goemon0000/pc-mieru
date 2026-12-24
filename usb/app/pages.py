@@ -1,5 +1,6 @@
 """The start page, the page of one check, and the unattended run of all checks."""
-from session import STATUSES, collector
+import contents
+from session import STATUSES
 from ui import Button, Job, Label, Page, Progress, Row
 
 TONE = {"passed": "good", "attention": "warning", "failed": "danger"}
@@ -25,6 +26,10 @@ TEXT = {
     "home.saveFailed": ("USB メモリに保存できませんでした。", "Could not save to the USB drive."),
     "home.noUsb": ("起動した USB メモリが見つからないため、保存できません。",
                    "Cannot save because the USB drive this PC started from was not found."),
+    "home.usbGone": ("USB メモリが見つかりません。抜けている場合は、差し直しても続けて保存できないことがあります。"
+                     "電源を切る前に、画面を写真に撮っておいてください。",
+                     "The USB drive was not found. If it was pulled out, saving may not work again even after "
+                     "you put it back. Before you power off, take photos of the screens."),
     "home.power": ("電源を切る", "Power off"),
     "home.powerAsk": ("電源を切りますか？", "Power off?"),
     "home.language": ("English", "日本語"),
@@ -39,6 +44,7 @@ TEXT = {
     "status.running": ("検査中", "Checking"),
     "measure.running": ("計測しています", "Measuring"),
     "measure.failed": ("計測できませんでした。", "The measurement did not work."),
+    **contents.TEXT,
 }
 
 
@@ -46,6 +52,11 @@ def status_key(record):
     """What a person looked at is "seen", not "no fault found" by a measurement."""
     seen = record["status"] == "passed" and record.get("by") == "person"
     return "status.seen" if seen else "status." + record["status"]
+
+
+def usb_gone(session):
+    """Whether the USB drive this PC started from is no longer there, by its device number at the start."""
+    return session.identity is not None and not session.path("/sys/dev/block/" + session.identity[0]).exists()
 
 
 class MessagePage(Page):
@@ -133,13 +144,29 @@ class MeasurePage(Page):
         self.session = session
 
     def body(self):
-        return [Label(collector.summary(self.session.condition), 15)]
+        return contents.widgets(self.session.condition, self.t)
+
+    def raw(self, event):
+        # Nothing here takes the focus, so the arrows are free to move through a long list.
+        if event[0] != "key" or event[1] not in ("up", "down"):
+            return False
+        if event[3]:
+            self.app.scroll += self.app.px(80) * (1 if event[1] == "down" else -1)
+        return True
 
 
 class HomePage(Page):
     def __init__(self, app, session, modules):
         super().__init__(app)
         self.session, self.modules, self.note = session, modules, ("", "")
+        app.picture_failure = self.picture_failure
+
+    def save_failure(self):
+        return ("home.usbGone" if usb_gone(self.session) else "home.saveFailed"), "danger"
+
+    def picture_failure(self):
+        # Longer in the header than a usual notice: there is something to do before the power goes off.
+        return ("home.usbGone", "danger", 30) if usb_gone(self.session) else ("ui.pictureFailed", "danger")
 
     def title(self):
         return self.t("home.title")
@@ -209,7 +236,7 @@ class HomePage(Page):
 
         def ended(result, problem):
             if problem:
-                self.note = ("home.saveFailed" if self.session.condition else "measure.failed", "danger")
+                self.note = self.save_failure() if self.session.condition else ("measure.failed", "danger")
             else:
                 self.note = ("home.saved", "good") if self.session.identity is not None else ("home.noUsb", "warning")
             if after:
@@ -220,7 +247,7 @@ class HomePage(Page):
 
     def save(self):
         def ended(result, problem):
-            self.note = ("home.saveFailed", "danger") if problem else ("home.saved", "good")
+            self.note = self.save_failure() if problem else ("home.saved", "good")
         self.app.open(JobPage(self.app, self.t("home.save"), lambda progress, cancelled: self.session.save(), ended))
 
 
