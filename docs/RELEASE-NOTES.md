@@ -8,6 +8,43 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 A section marked "(draft, not released)" is a draft of a version that has not been published.
 
+## 0.10.0
+
+中古の PC を売る人・買った人のための機能と、自分の PC の記録（PC カルテ）を足しました。計測結果や記録をインターネットへ送ることはありません。
+
+**中古販売（新しいページ・`pcmi resale`）**
+
+- この PC を計測して、中古で売る時の説明文の下書きを作ります。詳しい版と、1000 文字以内の短い版があり、10 言語で出せます。
+- 購入時期・傷・付属品など、売る人しか知らないことは、記入欄に書きます。書いた内容はこの PC に保存します。
+- 読めなかった値は「測れず」と出します。「無い」や 0 とは書きません。良し悪しの判定・診断・保証はしません。
+- シリアル番号・PC 名・ユーザー名を書く欄は、計測結果の形式にありません。
+
+**届いた PC を見比べる（`pcmi resale --compare`）**
+
+- 売り手が PC ミエルで作った計測結果（.json）と、届いた PC を 1 行ずつ比べます。違う所が先に出ます。
+- シリアル番号を含まないので、同じ 1 台であることの証明にはなりません。
+
+**PC カルテ（点検ページの「カルテ」タブ・`pcmi karte`）**
+
+- ドライブの書き込み量・使用時間・消耗、温度、GPU のファンを記録して、月ごとの変化を見られます。寿命の予測や診断はしません。
+- 開いた日に 1 回だけ自動で記録する設定があります。初めは切ってあります。
+- 記録はこの PC の `%LOCALAPPDATA%\PCMieru\karte` に置きます。
+
+**直した所**
+
+- 暗い画面で、押せないチェック欄と選択欄の文字がほとんど読めなかったのを直しました。文字の欄・一覧・ページのスクロールバーも暗い色になります。
+- 終わりかけのプロセスを終了しようとした時に「権限がない」と出ることがあったのを直しました。終わったことを伝えます。`pcmi kill` も同じです。
+
+**まだ使えない所・確かめていないこと**
+
+- 中古販売のページにある「USB の結果を開く」と「USB で起動した PC とつなぐ」は、USB から起動する版で使うボタンです。USB 版はまだ配布していません。本物の PC での確認が済んでから出します。
+- 止まっているハードディスクが、PC カルテの自動の記録で回り出さないかは、本物のハードディスクで確かめていません。
+- 記憶域プール（複数のドライブをまとめる Windows の機能）のある本物の PC では確かめていません。
+- 足した文の訳は AI が作りました。その言語を母語とする人による確認はしていません。
+- 一覧を出した直後に終わったプロセスが「保護」と出ることがあります。害はありません。
+
+English: 0.10.0 adds a "Resale summary" page (`pcmi resale`) that measures this PC and drafts a listing text in 10 languages, a line-by-line comparison of a PC that arrived with the seller's file (`pcmi resale --compare`), and a log of your own PC month by month (`pcmi karte`; automatic recording is off by default). Measurements and records are never sent to the internet. Values that could not be read are shown as not measured, and nothing is graded, diagnosed or guaranteed. It also fixes unreadable disabled check boxes and drop-downs in the dark theme, and "no permission" shown for a process that was already closing. The two USB buttons on the new page need the USB edition, which is not released yet. Not checked: whether automatic recording leaves a sleeping hard disk asleep, a real PC with Storage Spaces, and the new translations, which were made by AI.
+
 ## 0.9.2
 
 - Windows のタスク マネージャーを PC ミエルに置き換えるバッチと、元に戻すバッチ（`PCMieru-Replace-TaskManager.cmd`・`PCMieru-Restore-TaskManager.cmd`）を zip に入れました。これまではリポジトリから取る必要がありました。実行しなければ何も変わりません。使い方は `docs/TASKMGR.md` にあります。
