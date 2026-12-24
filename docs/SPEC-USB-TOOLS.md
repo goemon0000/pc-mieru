@@ -44,7 +44,7 @@
 - `failed` は、その検査が確かに見つけた誤り（計算の答え違い・メモリの不一致・読み取りエラー）だけ。温度が高い、速度が落ちた、は `attention`。調べる手段が無い時は `unsupported`、調べようとして失敗した時は `error`。
 - `unsupported`・`error` には、分かる時だけ `"reason"` に決まった英語の語（例 `noSensor`・`commandFailed`）を入れる。機器やコマンドの文は入れない。
 - 検査の条件（時間・スレッド数・調べた量・AC につながっていたか）と、時間で変わる値の記録（1 秒ごとまで）も record に入れてよい。画面に出さない値も、後で詳しく調べる人や AI のために残す。checkup の全体で 1 MiB まで。
-- `/sys`・`/proc` は `session.path()`・`session.read()`、コマンドは `session.command()`、時間は `session.clock()`・`session.sleep()` を通す。試験が差し替えられるようにするため。
+- `/sys`・`/proc` は `session.path()`・`session.read()`、コマンドは `session.command()`、時間は `session.clock()`・`session.sleep()` を通す。試験が差し替えられるようにするため。長くかかるコマンドは `timeout=秒` と `cancelled=cancelled` を渡す（既定は 12 秒で切れる。中止は状態 `cancelled` の `Unavailable` になる）。
 - `run` が例外で終わった時は、呼ぶ側が `{"status": "error"}` を記録し、`lines` は呼ばれない。
 - `import` した時に機器を触らない。
 - 試験は `usb/app/tests/test_<KEY>.py`。機器の無い CI の Linux で動き、壊した版（判定を逆にするなど）で赤くなることを確かめる。
