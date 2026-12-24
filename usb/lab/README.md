@@ -1,0 +1,80 @@
+# PCMieru USB lab
+
+Two virtual machines with a network cable between them: a PC that is started
+from the USB stick, and a main PC. They are used by hand before a change of the
+USB edition is merged. CI only checks that these scripts can be read; it starts
+no machine.
+
+Nothing here touches a real drive. The stick and the internal drives are image
+files in the work folder, and the stick image is copied first. Keep it that way:
+do not pass a device to these scripts.
+
+The host needs Linux on amd64 with KVM, qemu-system-x86, ovmf, mtools, genisoimage and
+Python 3. The main PC also needs the Debian 13 "genericcloud" amd64 qcow2 image from
+https://cloud.debian.org/images/cloud/trixie/ (check it against the SHA512SUMS there).
+
+```sh
+export PCM_LAB=~/pcm-lab                                  # work folder, outside the repository
+export PCM_LAB_BASE=$PCM_LAB/debian-13-genericcloud-amd64.qcow2
+cd usb/lab
+./build-vm.sh $PCM_LAB/out                                # or usb/build/build.sh on the host
+```
+
+## Checks, and the connection to a main PC
+
+```sh
+./lab.sh start a $PCM_LAB/out/pcmieru-usb.img
+./lab.sh main a                                           # then wait about two minutes
+./lab.sh net a
+python3 labctl.py a "log:Screen ready" cable:off,wait:1,cable:on,wait:4
+python3 labctl.py a nxdown:14,ret,wait:1,ret,wait:12,shot:number
+```
+
+The last picture, `$PCM_LAB/lab-a/number.png`, shows the address, the port and the
+eight-digit number. If another line of the menu is selected, take pictures with
+`shot:` and press other keys; the steps are listed at the top of `labctl.py`.
+
+```sh
+python3 labctl.py a "m!cd /m/o && python3 /m/app/tests/linkclient.py <address> <port> <number> hello start:all wait results"   # about ten minutes
+python3 labctl.py a power
+./lab.sh check a                                          # once the machine is off
+./lab.sh stop a
+```
+
+## Erasing
+
+```sh
+./lab.sh erase b $PCM_LAB/out/pcmieru-usb.img             # third drive: full of marks, 20 MB/s
+python3 labctl.py b mouse:40:30.7,wait:2,ret,3,wait:1,shot:confirm   # the slow drive; on mains power; its size
+python3 labctl.py b mouse:84.9:95.7,wait:3,shot:started   # "erase"; about eight minutes
+./lab.sh zero $PCM_LAB/slow-b.raw                         # after the erasure
+```
+
+`check` then reports the two other drives as unchanged, unless they were chosen.
+Pull the stick (`unplug`), the cable (`cable:off`) or the power (`power`) in the middle
+to see what the record says.
+
+## The window of PCMieru against the lab
+
+`LinkLabTests` (tests/PcMieru.Gui.Tests) plays the real window with the real connection.
+It is skipped unless these are set. Give the main PC a port on this host, start the
+relay in it, and open a tunnel from the Windows PC:
+
+```sh
+FWD=17000 ./lab.sh main a                                 # instead of "main" above
+python3 labctl.py a "m!setsid nohup python3 /m/relay.py 0.0.0.0 7000 <address> <port> > /m/o/relay.log 2>&1 < /dev/null &"
+```
+
+```sh
+ssh -N -L 127.0.0.1:17000:127.0.0.1:17000 <lab host> &
+PCMIERU_LINK_LAB="127.0.0.1 17000 <number>" PCMIERU_LINK_LAB_OUT=<new folder> \
+    dotnet test tests/PcMieru.Gui.Tests -c Release --filter FullyQualifiedName~LinkLabTests
+```
+
+`steps.log` in that folder says what the test waits for. At WAITING FOR ANOTHER SCREEN
+press "back" on the stick PC, because the page with the number is never copied. At
+WAITING FOR A PERMIT give the permit there. The window sees the PC through a tunnel, so this does
+not test the rule that only an address of the same network is accepted; the
+tests of PcMieru.Link do.
+
+`pcap.py <lab>/net.pcap` lists what went over the cable, one line for every frame.

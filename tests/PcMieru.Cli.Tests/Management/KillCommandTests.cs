@@ -150,6 +150,48 @@ public sealed class KillCommandTests
     }
 
     [Fact]
+    public async Task One_that_was_gone_when_its_turn_came_is_not_a_failure()
+    {
+        using var rig = new Rig();
+        rig.TerminateAnswer = key => key.Pid == 7200 ? null : OperationResult.Fail(OperationCode.Gone, "already gone");
+
+        var r = await rig.RunAsync("kill", "--name", "chrome.exe", "--all");
+
+        Assert.Equal(0, r.ExitCode);
+        Assert.Contains("already gone", r.Out, StringComparison.Ordinal);
+        Assert.Contains("4 terminated, 0 left alone (protected), 0 failed", r.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refusal_is_still_reported_next_to_one_that_was_gone()
+    {
+        using var rig = new Rig();
+        rig.TerminateAnswer = key => key.Pid switch
+        {
+            7200 => null,
+            7340 => OperationResult.Fail(OperationCode.Denied, "denied"),
+            _ => OperationResult.Fail(OperationCode.Gone, "already gone"),
+        };
+
+        var r = await rig.RunAsync("kill", "--name", "chrome.exe", "--all");
+
+        Assert.Equal(1, r.ExitCode);
+        Assert.Contains("3 terminated, 0 left alone (protected), 1 failed", r.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nothing_is_reported_as_ended_when_all_of_them_were_gone()
+    {
+        using var rig = new Rig();
+        rig.TerminateAnswer = _ => OperationResult.Fail(OperationCode.Gone, "already gone");
+
+        var r = await rig.RunAsync("kill", "--name", "chrome.exe", "--all");
+
+        Assert.Equal(3, r.ExitCode);
+        Assert.Contains("0 terminated, 0 left alone (protected), 4 failed", r.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Dry_run_shows_the_targets_and_ends_nothing()
     {
         using var rig = new Rig();

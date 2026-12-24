@@ -219,19 +219,8 @@ public static class ProcessOperations
             var handle = guarded!.Handle;
             if (!Native.TerminateProcess(handle, ExitCodeWeUse))
             {
-                var error = Marshal.GetLastPInvokeError();
-
-                // The handle was opened with the right to terminate, so "access denied" here is normally what Windows says of a process that is already ending
-                // (a cmd whose child was ended a moment ago). It is not gone yet: give it the time a terminated one gets before calling it a refusal.
-                var wait = error == Native.ERROR_ACCESS_DENIED ? TerminateWaitMs : 0;
-                if (Native.WaitForSingleObject(handle, wait) == Native.WAIT_OBJECT_0)
-                {
-                    return ActionResult.Of(OperationCode.Gone, MessageKeys.ProcessGone);
-                }
-
-                return error == Native.ERROR_ACCESS_DENIED
-                    ? ActionResult.Of(OperationCode.Denied, MessageKeys.ProcessDenied)
-                    : ActionResult.Of(OperationCode.Error, MessageKeys.ProcessError, ("code", ProcessGuard.Code(error)));
+                // A cmd whose child was ended a moment ago, for example, is on its way out by itself.
+                return FromLastError(handle);
             }
 
             return Native.WaitForSingleObject(handle, TerminateWaitMs) == Native.WAIT_OBJECT_0
@@ -264,11 +253,17 @@ public static class ProcessOperations
             var handle = guarded!.Handle;
             if (!Native.SetPriorityClass(handle, wanted))
             {
-                return FromLastError();
+                return FromLastError(handle);
             }
 
             // Windows clamps what it will not give (for example high for a job with a limit): say what really happened.
-            return Native.GetPriorityClass(handle) == wanted
+            var now = Native.GetPriorityClass(handle);
+            if (now == 0)
+            {
+                return FromLastError(handle);
+            }
+
+            return now == wanted
                 ? ActionResult.Of(OperationCode.Ok, MessageKeys.ProcessPrioritySet, ("priority", priority.ToString()))
                 : ActionResult.Of(OperationCode.Error, MessageKeys.ProcessError, ("code", "priority-not-applied"));
         }
@@ -316,13 +311,18 @@ public static class ProcessOperations
         {
             return error is Native.ERROR_INVALID_PARAMETER or 50
                 ? ActionResult.Of(OperationCode.Unsupported, MessageKeys.EfficiencyUnsupported)
-                : FromError(error);
+                : FromError(handle, error);
         }
 
         if (!Native.SetPriorityClass(handle, Native.IDLE_PRIORITY_CLASS))
         {
             var priorityError = Marshal.GetLastPInvokeError();
             var back = previousKnown ? TrySetThrottle(handle, previous.ControlMask, previous.StateMask, out _) : TrySetThrottle(handle, 0, 0, out _);
+            if (FromError(handle, priorityError) is { Code: OperationCode.Gone } gone)
+            {
+                return gone;
+            }
+
             return ActionResult.Of(
                 OperationCode.PartialSuccess,
                 back ? MessageKeys.EfficiencyRolledBack : MessageKeys.EfficiencyRollbackFailed,
@@ -345,12 +345,17 @@ public static class ProcessOperations
         {
             return error is Native.ERROR_INVALID_PARAMETER or 50
                 ? ActionResult.Of(OperationCode.Unsupported, MessageKeys.EfficiencyUnsupported)
-                : FromError(error);
+                : FromError(handle, error);
         }
 
         if (!Native.SetPriorityClass(handle, restore.PriorityClass))
         {
             var priorityError = Marshal.GetLastPInvokeError();
+            if (FromError(handle, priorityError) is { Code: OperationCode.Gone } gone)
+            {
+                return gone;
+            }
+
             return ActionResult.Of(OperationCode.PartialSuccess, MessageKeys.ProcessError, ("code", ProcessGuard.Code(priorityError)));
         }
 
@@ -386,7 +391,7 @@ public static class ProcessOperations
 
             if (!Native.GetProcessAffinityMask(handle, out _, out var systemMask))
             {
-                return FromLastError();
+                return FromLastError(handle);
             }
 
             if (mask == 0 || (mask & ~(ulong)systemMask) != 0)
@@ -396,7 +401,7 @@ public static class ProcessOperations
 
             return Native.SetProcessAffinityMask(handle, (nuint)mask)
                 ? ActionResult.Of(OperationCode.Ok, MessageKeys.AffinitySet)
-                : FromLastError();
+                : FromLastError(handle);
         }
     }
 
@@ -462,9 +467,22 @@ public static class ProcessOperations
         return false;
     }
 
-    private static ActionResult FromLastError() => FromError(Marshal.GetLastPInvokeError());
+    private static ActionResult FromLastError(SafeKernelHandle handle) => FromError(handle, Marshal.GetLastPInvokeError());
 
-    private static ActionResult FromError(int error) => error == Native.ERROR_ACCESS_DENIED
-        ? ActionResult.Of(OperationCode.Denied, MessageKeys.ProcessDenied)
-        : ActionResult.Of(OperationCode.Error, MessageKeys.ProcessError, ("code", ProcessGuard.Code(error)));
+    /// <summary>
+    /// What a refused call on a handle that was opened with the needed right means. "Access denied" is then normally a process that is already ending:
+    /// it gets the time a terminated one gets before this is called a refusal, which would send the user to run as administrator for nothing.
+    /// </summary>
+    private static ActionResult FromError(SafeKernelHandle handle, int error)
+    {
+        var denied = error == Native.ERROR_ACCESS_DENIED;
+        if (Native.WaitForSingleObject(handle, denied ? ProcessGuard.EndingWaitMs : 0) == Native.WAIT_OBJECT_0)
+        {
+            return ActionResult.Of(OperationCode.Gone, MessageKeys.ProcessGone);
+        }
+
+        return denied
+            ? ActionResult.Of(OperationCode.Denied, MessageKeys.ProcessDenied)
+            : ActionResult.Of(OperationCode.Error, MessageKeys.ProcessError, ("code", ProcessGuard.Code(error)));
+    }
 }

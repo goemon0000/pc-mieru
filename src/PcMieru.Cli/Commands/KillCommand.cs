@@ -156,6 +156,12 @@ public sealed class KillCommand : ICliCommand
 
         if (targets.Count > 1)
         {
+            // One that was already gone when its turn came (ended with its parent, say) is not one that could not be ended.
+            if (codes.Contains(OperationCode.Ok))
+            {
+                codes = codes.ConvertAll(c => c == OperationCode.Gone ? OperationCode.Ok : c);
+            }
+
             context.Out.WriteLine(context.Format(
                 "cli.kill.summary",
                 ("ok", codes.Count(c => c == OperationCode.Ok).ToString(CultureInfo.InvariantCulture)),

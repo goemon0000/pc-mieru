@@ -699,4 +699,43 @@ public class ProcessControlTests : IDisposable
 
         Assert.All(codes, code => Assert.True(code is OperationCode.Ok or OperationCode.Gone, string.Join(" ", codes.CountBy(c => c))));
     }
+
+    // The same for the other changes: "run as administrator" would be the wrong advice for a process that ends at that moment.
+    [Trait("Category", "RealMachine")]
+    [Fact]
+    public async Task Real_changes_to_a_process_that_is_ending_never_say_denied()
+    {
+        Strings.Register(ManagementStrings.All);
+        var control = new ProcessControl(new ProtectionPolicy(), Store());
+        var codes = new List<(string Call, OperationCode Code)>();
+        for (var round = 0; round < 36; round++)
+        {
+            using var ping = new OwnPing();
+            var key = new ProcessKey(ping.Pid, ping.CreateTime);
+
+            // One change at a time next to the end: efficiency mode sets the priority too, so the two would undo each other.
+            (string Name, Func<Task<OperationResult>> Run) change = (round % 3) switch
+            {
+                0 => ("priority", () => control.SetPriorityAsync(key, SettablePriority.BelowNormal)),
+                1 => ("efficiency", () => control.SetEfficiencyModeAsync(key, true)),
+                _ => ("affinity", () => control.SetAffinityAsync(key, 1)),
+            };
+            (string Name, Func<Task<OperationResult>> Run)[] calls = [("end", () => control.TerminateAsync(key)), change, change, change];
+            using var together = new Barrier(calls.Length);
+            codes.AddRange(await Task.WhenAll(calls.Select(call => Task.Factory.StartNew(
+                () =>
+                {
+                    together.SignalAndWait();
+                    return (call.Name, call.Run().GetAwaiter().GetResult().Code);
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default))));
+            Assert.True(ping.HasExited);
+        }
+
+        Assert.True(
+            !codes.Exists(c => c.Code is not (OperationCode.Ok or OperationCode.Gone)),
+            string.Join(" ", codes.CountBy(c => c)));
+    }
 }

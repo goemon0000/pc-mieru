@@ -36,7 +36,8 @@ jobs:
         working-directory: usb/build
         run: |
           python3 -m unittest -v test_build
-          for script in *.sh; do bash -n "$script"; done
+          for script in *.sh ../lab/*.sh; do bash -n "$script"; done
+          python3 -m py_compile ../lab/*.py
 
   test:
     runs-on: windows-latest
