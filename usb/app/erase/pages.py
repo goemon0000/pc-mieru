@@ -1,7 +1,7 @@
 """The pages of the erase mode: the drives, the confirmation, the progress, and the record."""
 from pages import HomePage, JobPage, MessagePage, save_failure
 from ui import Button, Check, Job, Label, Page, Progress, Row
-from . import TEXT as ERASE_TEXT, lines, real_io
+from . import TEXT as ERASE_TEXT, Stop, lines, real_io
 from .desk import Desk
 
 DIGITS = "0123456789"
@@ -65,9 +65,33 @@ TEXT = {
     "erase.page.record": ("PCミエル 消去記録", "PCMieru erasure record"),
     "erase.page.at": ("日時（UTC）: {at}（PC の時計。合っているかは確かめていません）",
                       "Time (UTC): {at} (clock of the PC, not checked)"),
+    "erase.page.canRelease": ("選ぶと、パスワードを外す画面が開きます", "Choose it to open the page that removes the password"),
+    "erase.page.triedRelease": ("この起動では、パスワードを外せませんでした",
+                                "The password could not be removed since this start"),
+    "erase.page.release": ("パスワードを外す", "Remove password"),
+    "erase.page.releaseAbout": ("このドライブにはパスワードがかかっています。この USB の消去が途中で止まって残った"
+                                "パスワードなら、ここで外せます。ほかの人が付けたパスワードは外せません。"
+                                "外しても中身は消えません。",
+                                "This drive has a password. If it was left when an erasure by this USB drive was "
+                                "interrupted, it can be removed here. A password that someone else set cannot be "
+                                "removed. Removing it erases nothing."),
+    "erase.page.releasing": ("パスワードを外しています", "Removing the password"),
+    "erase.page.releaseWait": ("終わるまで電源を切らないでください。", "Do not turn the power off until it ends."),
+    "erase.page.released": ("パスワードを外しました。前の消去は終わっていないかもしれないので、もう一度消してください。",
+                            "The password was removed. The earlier erasure may not have finished, so erase the drive "
+                            "again."),
+    "erase.page.stillSet": ("パスワードを外せませんでした。この USB が付けたパスワードではないかもしれません。"
+                            "この起動では、このドライブでもう一度は試せません。",
+                            "The password could not be removed. This USB drive may not have set it. It cannot be "
+                            "tried again on this drive since this start."),
+    "erase.page.releaseUnknown": ("パスワードを外せたか確かめられません。", "Could not confirm whether the password was removed."),
+    "erase.page.releaseNot": ("ドライブを確かめ直すと、選んだ時と違っていました。何もしていません。",
+                              "The drive was not as it was when it was chosen. Nothing was done."),
     "erase.page.saved": ("この記録を USB メモリに保存しました。", "This record was saved to the USB drive."),
     "erase.page.notSaved": ("この記録はまだ USB メモリに保存していません。", "This record is not saved to the USB drive yet."),
 }
+RELEASED = {"disabled": ("erase.page.released", "good"), "enabled": ("erase.page.stillSet", "danger"),
+            "unknown": ("erase.page.releaseUnknown", "warning")}
 CONNECTIONS = {"pcie": "NVMe（PCIe）", "sata": "SATA", "mmc": "eMMC", "usb": "USB", "raid": "RAID / RST"}
 
 
@@ -177,8 +201,14 @@ class DrivesPage(HomePage):
         detail = [self.last4(facts.get("serial"))] + [self.t("erase.refuse." + key) for key in refusals]
         closed = refusals or self.desk.running
         state, tone = ("erase.page.cannot", "warning") if closed else ("erase.page.can", "")
-        return Row(label(facts, self.t), self.t(state), tone, "\n".join(filter(None, detail)), f"drive{at}",
-                   None if closed else lambda: self.app.open(ConfirmPage(self, drive)))
+        action = None if closed else lambda: self.app.open(ConfirmPage(self, drive))
+        if drive["plan"]["release"] and not self.desk.running:
+            if not self.desk.releasable(drive):
+                detail.append(self.t("erase.page.triedRelease"))
+            elif closed:  # Locked: it cannot be erased before the password is gone.
+                detail.append(self.t("erase.page.canRelease"))
+                action = lambda: self.app.open(ReleasePage(self, drive))
+        return Row(label(facts, self.t), self.t(state), tone, "\n".join(filter(None, detail)), f"drive{at}", action)
 
     def buttons(self):
         idle = not self.refresh
@@ -200,6 +230,16 @@ class DrivesPage(HomePage):
         def ended(result, problem):
             self.note = save_failure(self.session) if problem else ("home.saved", "good")
         self.app.open(JobPage(self.app, self.t("home.save"), lambda progress, cancelled: self.desk.save(), ended))
+
+    def release(self, drive):
+        def ended(result, problem):
+            # Anything but a refusal may have reached the drive.
+            key, tone = (("erase.page.releaseNot", "warning") if isinstance(problem, Stop)
+                         else RELEASED["unknown" if problem else result])
+            self.app.open(ReleasedPage(self.app, drive, key, tone))
+            self.look()
+        self.note = ("", "")
+        self.app.open(ReleasingPage(self.app, drive, lambda progress, cancelled: self.desk.release(drive), ended))
 
     def erase(self, drive, agreed):
         def ended(entry, problem):
@@ -258,7 +298,11 @@ class ConfirmPage(Page):
         return self.typed == self.number and set(self.drive["plan"].get("confirm", ())) <= self.agreed
 
     def buttons(self):
-        return super().buttons() + [
+        release = []
+        if self.home.desk.releasable(self.drive):
+            release = [Button(self.t("erase.page.release"),
+                              lambda: self.app.open(ReleasePage(self.home, self.drive)), "release")]
+        return super().buttons() + release + [
             Button(self.t("erase.page.erase"), self.erase, "erase", danger=True, enabled=self.ready)]
 
     def raw(self, event):
@@ -276,17 +320,73 @@ class ConfirmPage(Page):
         self.home.erase(self.drive, tuple(sorted(self.agreed)))
 
 
+def which(drive, t):
+    serial = drive["facts"].get("serial")
+    return [Label(label(drive["facts"], t), 20)] + (
+        [Label(t("erase.page.last4", last=serial[-4:]), 14, "dim")] if serial else [])
+
+
+class ReleasePage(Page):
+    """Says what removing the password can and cannot do. Enter goes back."""
+    private = True
+
+    def __init__(self, home, drive):
+        super().__init__(home.app)
+        self.home, self.drive = home, drive
+
+    def title(self):
+        return self.t("erase.page.release")
+
+    def body(self):
+        return which(self.drive, self.t) + [Label(self.t("erase.page.releaseAbout"), 16)]
+
+    def buttons(self):
+        return super().buttons() + [Button(self.t("erase.page.release"), self.release, "release")]
+
+    def release(self):
+        # A button of a page that is gone must not send a second try.
+        if self.app.page is not self or not self.home.desk.releasable(self.drive):
+            return
+        self.app.close(self.app.pages[1][0])  # Back to the drives: what was confirmed before is stale.
+        self.home.release(self.drive)
+
+
+class ReleasingPage(JobPage):
+    """Nothing can be done until the drive has answered."""
+
+    def __init__(self, app, drive, run, done):
+        self.drive = drive
+        super().__init__(app, app.words("erase.page.releasing"), run, done)
+
+    def body(self):
+        return which(self.drive, self.t) + [Progress(None), Label(self.t("erase.page.releaseWait"), 16, "warning")]
+
+    def buttons(self):
+        return []
+
+
+class ReleasedPage(Page):
+    private = True
+
+    def __init__(self, app, drive, key, tone):
+        super().__init__(app)
+        self.drive, self.key, self.tone = drive, key, tone
+
+    def title(self):
+        return self.t("erase.page.release")
+
+    def body(self):
+        return which(self.drive, self.t) + [Label(self.t(self.key), 16, self.tone)]
+
+
 class ErasePage(JobPage):
     def __init__(self, app, drive, run, done):
         self.drive, self.began = drive, app.clock()
         super().__init__(app, app.words("erase.page.busy"), run, done)
 
     def body(self):
-        facts = self.drive["facts"]
         minutes = int((self.app.clock() - self.began) // 60)
-        serial = facts.get("serial")
-        last4 = [Label(self.t("erase.page.last4", last=serial[-4:]), 14, "dim")] if serial else []
-        return [Label(label(facts, self.t), 20)] + last4 + super().body() + [
+        return which(self.drive, self.t) + super().body() + [
             Label(self.t("erase.page.minutes", minutes=minutes), 14, "dim"),
             Label(self.t("erase.page.wait"), 16, "warning")]
 

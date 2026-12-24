@@ -1,5 +1,5 @@
 """Erasing drives (docs/SPEC-USB-TOOLS.md 5): what a page needs."""
-from .run import erase_drive, real_io, scan
+from .run import Stop, erase_drive, real_io, release, scan
 
 _METHODS = {
     "nvme-sanitize-block": ("NVMe Sanitize（Block Erase）", "NVMe Sanitize (Block Erase)"),
@@ -74,10 +74,12 @@ _NOTES = {
                        "Overwriting does not reach areas the system cannot see, such as remapped or spare sectors"),
     "readOnlyNotRestored": ("読み取り専用に戻せませんでした。PC を再起動してください",
                             "Could not make the drive read-only again. Restart the PC"),
-    "passwordLeft": ("ドライブにパスワード pcmieru が残っている可能性があります。この USB で起動し直し、"
-                     "hdparm --user-master u --security-disable pcmieru /dev/sdX で解除します（sdX はそのドライブ）",
-                     "The password pcmieru may remain on the drive. Start from this USB drive again and run "
-                     "hdparm --user-master u --security-disable pcmieru /dev/sdX (sdX is that drive)"),
+    "passwordLeft": ("ドライブにパスワード pcmieru が残っている可能性があります。まだ消去中かもしれないと出ている間は、"
+                     "電源を切らないでください。そうでなければ、電源を切って入れ直し、この USB の Erase drives で"
+                     "起動して、そのドライブを選ぶと外せます",
+                     "The password pcmieru may remain on the drive. While the screen says the drive may still be "
+                     "erasing, do not turn the power off. Otherwise turn the power off and on, start Erase drives "
+                     "from this USB drive and choose that drive to remove the password"),
 }
 
 TEXT = {

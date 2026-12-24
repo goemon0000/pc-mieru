@@ -256,6 +256,14 @@ def hidden_areas(facts):
     return True if True in values else None if None in values else False
 
 
+def releasable(facts, refused):
+    """An ATA password this program may try to remove. It knows only its own, so the try can fail."""
+    security = facts.get("security") or {}
+    return (facts["kind"] == "ata" and not set(refused) - {"locked"}
+            and bool(security.get("enabled") or security.get("locked"))
+            and not security.get("frozen") and not security.get("expired"))
+
+
 def make_plan(facts, power):
     notes = []
     refused = refusals(facts, power)
@@ -277,4 +285,4 @@ def make_plan(facts, power):
         if any(one["id"] == "overwrite" for one in methods):
             notes.append("overwriteReach")
     return {"refusals": refused, "methods": methods, "notes": notes,
-            "confirm": [] if refused else power_confirm(power)}
+            "confirm": [] if refused else power_confirm(power), "release": releasable(facts, refused)}
