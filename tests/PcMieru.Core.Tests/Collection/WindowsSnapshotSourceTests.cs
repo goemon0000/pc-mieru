@@ -52,6 +52,12 @@ public sealed class WindowsSnapshotSourceTests : IDisposable
         return child;
     }
 
+    private static TimeSpan CpuTime(Process process)
+    {
+        process.Refresh();
+        return process.TotalProcessorTime;
+    }
+
     private static WindowsSnapshotSource NewSource() => new(static () => DateTime.UtcNow);
 
     [Fact]
@@ -153,7 +159,16 @@ public sealed class WindowsSnapshotSourceTests : IDisposable
 
         child.Kill(true);
         await child.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token);
+
+        // The exit is signalled a little before Windows takes the process off its list, longer on a loaded machine.
+        var limit = Stopwatch.StartNew();
         var after = await source.SampleAsync();
+        while (after.Processes.Any(p => p.Key == info.Key) && limit.Elapsed < Pulse.SafetyNet)
+        {
+            await Task.Delay(100);
+            after = await source.SampleAsync();
+        }
+
         Assert.DoesNotContain(after.Processes, p => p.Key == info.Key);
     }
 
@@ -197,27 +212,41 @@ public sealed class WindowsSnapshotSourceTests : IDisposable
         snapshot.Processes.Single(p => p.Key.Pid == (uint)child.Id).State.Data;
 
     [Fact]
-    public async Task A_busy_child_reads_about_one_core_and_an_idle_child_reads_about_zero()
+    public async Task A_busy_child_reads_what_it_used_and_an_idle_child_reads_about_zero()
     {
         using var source = NewSource();
         var idle = StartPing();
-        var busy = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"$e=[Diagnostics.Stopwatch]::StartNew(); while($e.Elapsed.TotalSeconds -lt 20){}\"")
+        var busy = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"$e=[Diagnostics.Stopwatch]::StartNew(); while($e.Elapsed.TotalSeconds -lt 90){}\"")
         {
             CreateNoWindow = true,
             UseShellExecute = false,
         })!;
         _children.Add(busy);
-        await Task.Delay(2500); // let PowerShell start and settle into the loop
+        var oneCore = 100.0 / MachineProcessors;
 
+        // What the child really used is read from Windows beside each sample, so other work on the machine cannot fail the test:
+        // wait for a stretch in which the child ran for a fair part of a core, then the reading must agree with it.
+        var limit = Stopwatch.StartNew();
         await source.SampleAsync();
-        await Task.Delay(1500);
-        var snap = await source.SampleAsync();
+        var used = CpuTime(busy);
+        var at = Stopwatch.GetTimestamp();
+        Snapshot snap;
+        double cores;
+        do
+        {
+            await Task.Delay(1500);
+            snap = await source.SampleAsync();
+            var (usedNow, now) = (CpuTime(busy), Stopwatch.GetTimestamp());
+            cores = (usedNow - used) / Stopwatch.GetElapsedTime(at, now);
+            (used, at) = (usedNow, now);
+        }
+        while (cores < 0.3 && limit.Elapsed < TimeSpan.FromSeconds(60));
 
-        var expectedOneCore = 100.0 / MachineProcessors;
+        Assert.True(cores >= 0.3, $"The busy child hardly ran (last: {cores:0.00} of a core); the machine is too loaded to tell.");
         var b = snap.Processes.Single(p => p.Key.Pid == (uint)busy.Id).CpuPercent;
         var i = snap.Processes.Single(p => p.Key.Pid == (uint)idle.Id).CpuPercent;
         Assert.True(b.IsOk);
-        Assert.InRange(b.Data, expectedOneCore * 0.6, expectedOneCore * 1.4);
+        Assert.InRange(b.Data, oneCore * cores * 0.6, oneCore * cores * 1.4);
         Assert.True(i.IsOk);
         Assert.InRange(i.Data, 0, 1.0);
     }
