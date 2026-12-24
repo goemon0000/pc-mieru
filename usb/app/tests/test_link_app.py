@@ -11,13 +11,13 @@ from unittest.mock import patch
 
 from PIL import Image
 
+import session as sessions  # first: it adds the folder of the collector
 from link import network as networks
 from link.operations import Operations
 from link.server import Refused
 from link.service import Link
 import modules.link
 import pages
-import session as sessions
 import collector
 
 from tests.test_app import fake_module, make

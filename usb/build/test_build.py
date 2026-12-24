@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from manifest import inventories
 from verify import dual_signatures
@@ -48,6 +48,19 @@ class BuildTests(unittest.TestCase):
         self.assertIn("CtrlAltDelBurstAction=none", text)
         self.assertIn("'kernel.sysrq = 0\\n' > /etc/sysctl.d/zz-", text)
         self.assertIn("/usr/lib/udev/rules.d/*hdparm*", text)
+
+    def test_folders_that_settings_are_written_to_are_made_first(self):
+        # The minimal system has no /etc/sysctl.d: the build stopped there once, after three minutes.
+        lines = (HERE / "build.sh").read_text().splitlines()
+        made = {"/etc"}
+        for line in lines:
+            if line.strip().startswith("mkdir -p /etc/"):
+                for folder in line.split()[2:]:
+                    made.update([folder, *map(str, PurePosixPath(folder).parents)])
+            if "> /etc/" in line:
+                folder = line.split("> ")[1].rsplit("/", 1)[0]
+                self.assertIn(folder, made, line)
+        self.assertIn("/etc/sysctl.d", made)
 
     def test_the_network_stays_off_until_started_by_hand(self):
         text = (HERE / "build.sh").read_text()

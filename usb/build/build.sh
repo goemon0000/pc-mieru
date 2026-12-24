@@ -43,7 +43,7 @@ if [[ ${1:-} == --configure ]]; then
     install -D -m 644 pcmieru-link.network /etc/systemd/network/20-pcmieru-link.network
     # Erasing a drive takes hours. Closing the lid, the power key (logind) and
     # Ctrl+Alt+Del, even pressed many times, must not end it.
-    mkdir -p /etc/systemd/system.conf.d
+    mkdir -p /etc/systemd/system.conf.d /etc/sysctl.d
     printf '[Manager]\nCtrlAltDelBurstAction=none\n' > /etc/systemd/system.conf.d/pcmieru.conf
     # The same for Alt+SysRq. The name sorts after the default of Debian.
     printf 'kernel.sysrq = 0\n' > /etc/sysctl.d/zz-pcmieru.conf
