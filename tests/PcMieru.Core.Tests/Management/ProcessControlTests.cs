@@ -654,7 +654,7 @@ public class ProcessControlTests : IDisposable
             Assert.Empty(plan.SkippedProtected);
 
             var result = await control.TerminateTreeAsync(plan);
-            Assert.Equal(OperationCode.Ok, result.Code);
+            Assert.True(result.Code == OperationCode.Ok, result.Code + ": " + string.Join(" | ", result.Details!.Select((d, i) => names.ElementAtOrDefault(plan.Targets.Count - 2 - i) + " " + d.Code + " " + d.Message)));
             Assert.True(cmd.WaitForExit(5000));
             foreach (var target in plan.Targets)
             {
@@ -668,5 +668,35 @@ public class ProcessControlTests : IDisposable
                 cmd.Kill(entireProcessTree: true);
             }
         }
+    }
+
+    // A process that is already on its way out (its child was ended a moment ago, or somebody else ended it) refuses to be ended with "access denied" until it is gone.
+    // That is not a refusal a person has to act on, so no caller may hear "denied".
+    [Trait("Category", "RealMachine")]
+    [Fact]
+    public async Task Real_terminate_of_a_process_that_is_already_ending_never_says_denied()
+    {
+        Strings.Register(ManagementStrings.All);
+        var control = new ProcessControl(new ProtectionPolicy(), Store());
+        var codes = new List<OperationCode>();
+        for (var round = 0; round < 25; round++)
+        {
+            using var ping = new OwnPing();
+            var key = new ProcessKey(ping.Pid, ping.CreateTime);
+            using var together = new Barrier(4);
+            var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(
+                () =>
+                {
+                    together.SignalAndWait();
+                    return control.TerminateAsync(key).GetAwaiter().GetResult().Code;
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default)));
+            codes.AddRange(results);
+            Assert.True(ping.HasExited);
+        }
+
+        Assert.All(codes, code => Assert.True(code is OperationCode.Ok or OperationCode.Gone, string.Join(" ", codes.CountBy(c => c))));
     }
 }
