@@ -162,7 +162,7 @@ public sealed class KillCommand : ICliCommand
                 ("ok", codes.Count(c => c == OperationCode.Ok).ToString(CultureInfo.InvariantCulture)),
                 ("protected", codes.Count(c => c == OperationCode.Protected).ToString(CultureInfo.InvariantCulture)),
                 ("failed", codes.Count(c => c is not (OperationCode.Ok or OperationCode.Protected or OperationCode.Gone)).ToString(CultureInfo.InvariantCulture)))
-                + (gone == 0 ? string.Empty : " (" + OperationText.Describe(context, OperationCode.Gone) + ": " + gone.ToString(CultureInfo.InvariantCulture) + ")"));
+                + (gone == 0 ? string.Empty : " (" + OperationText.Describe(context, OperationCode.Gone).TrimEnd('.', '。') + ": " + gone.ToString(CultureInfo.InvariantCulture) + ")"));
         }
 
         return Combine(codes);

@@ -105,6 +105,7 @@ internal static unsafe partial class ManagementNative
     internal const uint SERVICE_QUERY_CONFIG = 0x1;
     internal const uint SERVICE_WIN32 = 0x30;
     internal const uint SERVICE_STATE_ALL = 3;
+    internal const int ERROR_INVALID_PARAMETER = 87;
     internal const int ERROR_MORE_DATA = 234;
     internal const int ERROR_CANCELLED = 1223;
 

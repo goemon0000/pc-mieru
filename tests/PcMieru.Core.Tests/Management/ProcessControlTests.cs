@@ -57,6 +57,9 @@ internal sealed class FakeTable : IProcessTable
 
     public HashSet<uint> Dead { get; } = [];
 
+    /// <summary>Running, but not to be opened by us.</summary>
+    public HashSet<uint> Closed { get; } = [];
+
     public FakeTable Add(uint pid, uint parent, long created, string name = "x.exe")
     {
         Table.Add(new ProcessRow(pid, parent, name));
@@ -66,9 +69,11 @@ internal sealed class FakeTable : IProcessTable
 
     public IReadOnlyList<ProcessRow> Rows() => Table;
 
-    public long? CreateTime(uint pid) => !Dead.Contains(pid) && Created.TryGetValue(pid, out var c) ? c : null;
+    public long? CreateTime(uint pid) => !Dead.Contains(pid) && !Closed.Contains(pid) && Created.TryGetValue(pid, out var c) ? c : null;
 
     public bool IsAlive(ProcessKey key) => CreateTime(key.Pid) == key.CreateTime;
+
+    public bool IsGone(ProcessKey key) => !Closed.Contains(key.Pid) && !IsAlive(key);
 }
 
 public class OperationMapperTests
@@ -489,6 +494,35 @@ public class ProcessControlTests : IDisposable
         Assert.Equal(OperationCode.Gone, (await gone.TerminateTreeAsync(plan)).Code);
     }
 
+    [Theory]
+    [InlineData(100u, 1000L, false, true)] // it has ended
+    [InlineData(100u, 999L, false, true)] // its PID belongs to another process now
+    [InlineData(100u, 1000L, true, false)] // it runs, but we may not look at it: not "gone"
+    public async Task A_root_that_cannot_be_confirmed_is_gone_only_when_that_is_certain(uint pid, long created, bool closed, bool gone)
+    {
+        var table = Tree();
+        if (closed)
+        {
+            table.Closed.Add(pid);
+        }
+        else if (created == 1000)
+        {
+            table.Dead.Add(pid);
+        }
+
+        // As the real rules do: a process that is not there (or not to be opened) is "unknown", never "allowed".
+        var policy = new ProtectionPolicy(key => table.IsAlive(key)
+            ? new ProtectionAssessment(ProtectionOutcome.Allowed, ProtectionReason.None)
+            : new ProtectionAssessment(ProtectionOutcome.Unknown, ProtectionReason.CannotConfirm));
+        var actions = new ScriptedActions();
+        var control = new ProcessControl(policy, actions, table, Store());
+        var plan = await control.PlanTerminateTreeAsync(new ProcessKey(pid, created));
+        Assert.Empty(plan.Targets);
+        Assert.Equal(gone ? 0 : 1, plan.SkippedProtected.Count);
+        Assert.Equal(gone ? OperationCode.Gone : OperationCode.Protected, (await control.TerminateTreeAsync(plan)).Code);
+        Assert.Empty(actions.Terminated);
+    }
+
     [Fact]
     public async Task The_tree_is_ended_leaves_first_and_the_skipped_ones_are_reported()
     {
@@ -598,6 +632,52 @@ public class ProcessControlTests : IDisposable
         var right = await control.TerminateAsync(new ProcessKey(ping.Pid, ping.CreateTime));
         Assert.Equal(OperationCode.Ok, right.Code);
         Assert.True(ping.HasExited);
+    }
+
+    [Trait("Category", "RealMachine")]
+    [Fact]
+    public async Task Real_tree_plan_of_a_process_that_has_ended_says_gone_and_not_protected()
+    {
+        Strings.Register(ManagementStrings.All);
+        var table = new ToolhelpProcessTable();
+        var control = new ProcessControl(new ProtectionPolicy(), Store());
+        ProcessKey key;
+        using (var ping = new OwnPing())
+        {
+            key = new ProcessKey(ping.Pid, ping.CreateTime);
+            Assert.False(table.IsGone(key));
+            Assert.True(table.IsGone(key with { CreateTime = key.CreateTime + 10_000_000 }));
+            Assert.Equal(OperationCode.Ok, (await control.TerminateAsync(key)).Code);
+            Assert.True(ping.WaitForExit(5000));
+
+            // The test still holds a handle here, so Windows keeps the PID.
+            await SaysGone();
+        }
+
+        // And here nobody does.
+        await SaysGone();
+
+        async Task SaysGone()
+        {
+            Assert.True(table.IsGone(key));
+            var plan = await control.PlanTerminateTreeAsync(key);
+            Assert.Empty(plan.Targets);
+            Assert.Empty(plan.SkippedProtected);
+            Assert.Equal(OperationCode.Gone, (await control.TerminateTreeAsync(plan)).Code);
+        }
+    }
+
+    [Trait("Category", "RealMachine")]
+    [Fact]
+    public void Real_processes_we_may_not_open_are_not_called_gone()
+    {
+        var table = new ToolhelpProcessTable();
+        Assert.False(table.IsGone(new ProcessKey(0, 0)));
+        var csrss = table.Rows().First(r => r.Name.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase));
+        if (table.CreateTime(csrss.Pid) is null)
+        {
+            Assert.False(table.IsGone(new ProcessKey(csrss.Pid, 1)));
+        }
     }
 
     // The image name of a process of the plan, lower case without ".exe"; "" when it is already gone.

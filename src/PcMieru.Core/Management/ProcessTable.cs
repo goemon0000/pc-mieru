@@ -15,6 +15,12 @@ internal interface IProcessTable
 
     /// <summary>True while that exact process (PID and creation time) is still running.</summary>
     bool IsAlive(ProcessKey key);
+
+    /// <summary>
+    /// True only when it is certain that this exact process has ended. Not the opposite of <see cref="IsAlive"/>: a process
+    /// that cannot be opened is neither known to be alive nor known to be gone.
+    /// </summary>
+    bool IsGone(ProcessKey key);
 }
 
 /// <summary>Toolhelp32 for the list, <c>PROCESS_QUERY_LIMITED_INFORMATION</c> for the creation time. Read-only.</summary>
@@ -62,6 +68,25 @@ internal sealed unsafe class ToolhelpProcessTable : IProcessTable
     }
 
     public bool IsAlive(ProcessKey key) => CreateTime(key.Pid) == key.CreateTime;
+
+    public bool IsGone(ProcessKey key)
+    {
+        if (key.Pid == 0)
+        {
+            return false;
+        }
+
+        using var handle = ManagementNative.OpenProcess(ManagementNative.PROCESS_QUERY_LIMITED_INFORMATION | ManagementNative.SYNCHRONIZE, false, key.Pid);
+        if (handle.IsInvalid)
+        {
+            // Windows says "invalid parameter" for a PID nobody has; anything else (access denied) means somebody is there.
+            return Marshal.GetLastPInvokeError() == ManagementNative.ERROR_INVALID_PARAMETER;
+        }
+
+        // Still openable: it has ended but someone holds a handle to it, or the PID now belongs to another process.
+        return ManagementNative.WaitForSingleObject(handle, 0) == ManagementNative.WAIT_OBJECT_0
+            || (ManagementNative.GetProcessTimes(handle, out var created, out _, out _, out _) && created != key.CreateTime);
+    }
 }
 
 /// <summary>

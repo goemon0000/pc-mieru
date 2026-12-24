@@ -86,10 +86,12 @@ check)
   if sha256sum "$lab/nvme.raw" "$lab/sata.raw" | cut -c1-64 | cmp -s - "$lab/before"; then echo "PASS internal drives unchanged"
   else echo "FAIL internal drives CHANGED"; bad=1; fi
   rm -rf -- "$lab/results"; mcopy -n -s -i "$lab/stick.img" ::/PCMieru/results "$lab/"; ls "$lab/results"
-  [ -n "$(find "$lab/results" -type f -size +0 -print -quit)" ] || { echo "FAIL no results on the stick"; exit 1; }
+  # README.txt is on every stick from the start.
+  [ -n "$(find "$lab/results" -type f -size +0 ! -name README.txt -print -quit)" ] || { echo "FAIL no results on the stick"; exit 1; }
   if grep -rqiE "SECRET|11111111-2222" "$lab/results"; then echo "FAIL identifiers in the results"; bad=1; else echo "PASS no identifiers in the results"; fi
   exit "$bad" ;;
 stop)
+  bad=0
   for machine in "$main/pid:lab-$name-main" "$lab/pid:lab-$name"; do
     file=${machine%:*}; [ -f "$file" ] || continue
     pid=$(cat "$file")
@@ -97,7 +99,8 @@ stop)
     ours() { grep -qzxF -- "${machine##*:}" "/proc/$pid/cmdline" 2>/dev/null; }
     ! ours || kill -TERM "$pid" || true
     for _ in $(seq 50); do ours || break; sleep .2; done
-    ! ours || { echo "still running: ${machine##*:} ($pid)" >&2; exit 1; }
-  done ;;
+    ! ours || { echo "still running: ${machine##*:} ($pid)" >&2; bad=1; }
+  done
+  exit "$bad" ;;
 *) echo "unknown: $do" >&2; exit 2 ;;
 esac
