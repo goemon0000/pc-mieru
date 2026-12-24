@@ -129,7 +129,22 @@ internal static class Ui
         }
 
         Application.ThreadException += static (_, e) => (_uiErrors ?? (_strayErrors ??= [])).Add(e.Exception);
+        Application.AddMessageFilter(new RealInputFilter());
         _threadHandlerAttached = true;
+    }
+
+    /// <summary>
+    /// A shown or restored window can come to the front while somebody works on this PC, and then takes their keys and clicks: one key in the page list
+    /// changes the page under a test. Real input is posted to the thread's queue and is dropped here; the tests call handlers or use SendMessage, which
+    /// does not pass through a filter.
+    /// </summary>
+    private sealed class RealInputFilter : IMessageFilter
+    {
+        public bool PreFilterMessage(ref Message m) => m.Msg
+            is (>= 0x00A0 and <= 0x00AD) // mouse outside the client area
+            or (>= 0x0100 and <= 0x0109) // keyboard
+            or (>= 0x0200 and <= 0x020E) // mouse
+            or (>= 0x0240 and <= 0x0257); // touch and pen
     }
 
     /// <summary>Runs the body with a queue context installed as the thread's UI context; the old one is put back afterwards.</summary>
