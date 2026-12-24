@@ -81,7 +81,7 @@ main)
     echo "  - {path: /m/agent.py, encoding: b64, content: $(base64 -w0 "$self/labagent.py")}"
     echo 'runcmd:'; echo '  - [bash, -c, "tar -xf /dev/disk/by-id/virtio-app -C /m; exec python3 /m/agent.py"]'; } > "$main/user-data"
   genisoimage -quiet -output "$main/seed.iso" -volid cidata -joliet -rock "$main/user-data" "$main/meta-data" "$main/network-config"
-  tar -C "$self/.." --exclude=__pycache__ -cf "$main/app.tar" app; truncate -s %512 "$main/app.tar"
+  tar -C "$self/.." --exclude=__pycache__ -cf "$main/app.tar" app collector dev; truncate -s %512 "$main/app.tar"
   forward=()
   [ -z "${FWD:-}" ] || forward=(-netdev "user,id=h,restrict=on,hostfwd=tcp:127.0.0.1:$FWD-10.0.2.15:7000"
     -device virtio-net-pci,netdev=h,mac=52:54:00:aa:bb:03)
