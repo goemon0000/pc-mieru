@@ -129,6 +129,27 @@ class BuildTests(unittest.TestCase):
         self.assertIn("trixie main non-free-firmware", text)
         self.assertIn("trixie main non-free-firmware", (HERE / "sources.sh").read_text())
 
+    def test_only_a_development_build_obeys_commands(self):
+        lines = (HERE / "build.sh").read_text().splitlines()
+        inside, found = None, []
+        for line in lines:
+            if line.strip().startswith("if "):
+                inside = line.strip()
+            elif line.strip() == "fi":
+                inside = None
+            elif "/dev/start.py" in line or "pcmieru/dev" in line:
+                found.append(inside)
+        self.assertEqual(len(found), 4)
+        self.assertEqual(set(found), {"if [[ -d dev ]]; then  # only in an image made with PCM_DEV=1",
+                                      "if [[ -n ${PCM_DEV:-} ]]; then"})
+        self.assertIn("NAME=pcmieru-usb-dev", "\n".join(lines))
+        # The program that everyone gets knows nothing of it.
+        self.assertIn("ExecStart=/usr/bin/python3 -B /opt/pcmieru/app/main.py",
+                      (HERE / "pcmieru.service").read_text().splitlines())
+        for path in [*(HERE.parent / "app").rglob("*.py"), *(HERE.parent / "collector").glob("*.py")]:
+            if "tests" not in path.parts:
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"pcmieru-dev|PCM_DEV|pcmieru/dev|op_run", str(path))
+
     def test_the_tools_for_erasing_are_in_the_image(self):
         include = next(line for line in (HERE / "build.sh").read_text().splitlines() if "--include=" in line)
         packages = include.split("=", 1)[1].split()[0].split(",")

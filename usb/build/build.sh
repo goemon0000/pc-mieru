@@ -12,6 +12,10 @@ if [[ ${1:-} == --configure ]]; then
     cd /opt/pcmieru
     install -m 644 live-medium.sh /usr/lib/live/boot/9999-pcmieru
     install -m 644 pcmieru.service /etc/systemd/system/pcmieru.service
+    if [[ -d dev ]]; then  # only in an image made with PCM_DEV=1
+        sed -i 's|/opt/pcmieru/app/main.py|/opt/pcmieru/dev/start.py|' /etc/systemd/system/pcmieru.service
+        grep -q '^ExecStart=.*/opt/pcmieru/dev/start.py$' /etc/systemd/system/pcmieru.service
+    fi
     mkdir -p /etc/initramfs-tools/conf.d /etc/modprobe.d /etc/systemd/system /etc/udev/rules.d
     printf 'RESUME=none\n' > /etc/initramfs-tools/conf.d/resume
     printf 'MODULES=most\n' > /etc/initramfs-tools/conf.d/pcmieru
@@ -81,6 +85,8 @@ if [[ ${1:-} == --configure ]]; then
     exit
 fi
 
+# A development stick obeys commands of the main PC (usb/dev/README.md). It is never given to others.
+case "${PCM_DEV:-}" in '') NAME=pcmieru-usb ;; 1) NAME=pcmieru-usb-dev ;; *) echo 'PCM_DEV is 1 or not set.' >&2; exit 2 ;; esac
 MODE=${1:-auto}
 case "$MODE" in auto|root|unshare) ;; *) echo "Usage: $0 [auto|root|unshare] [output-directory]" >&2; exit 2 ;; esac
 OUT=${2:-"$BASE/out"}
@@ -106,6 +112,11 @@ mkdir "$WORK/pcmieru/collector"
 cp "$BASE/../collector/"{collector.py,main.py,VERSION} "$WORK/pcmieru/collector/"
 tar -C "$BASE/.." --exclude=__pycache__ --exclude=tests -c app | tar -C "$WORK/pcmieru" -x
 cp "$BASE/../../LICENSE" "$WORK/pcmieru/LICENSE"
+if [[ -n ${PCM_DEV:-} ]]; then
+    mkdir "$WORK/pcmieru/dev"
+    cp "$BASE/../dev/start.py" "$WORK/pcmieru/dev/"
+    sed -i '1s/$/+dev/' "$WORK/pcmieru/collector/VERSION"
+fi
 # mmdebstrap exports the real uid/gid metadata in tar even in unshare mode.
 # shellcheck disable=SC2016 # Hooks expand $1 inside mmdebstrap.
 mmdebstrap --mode="$MODE" --architectures=amd64 --variant=minbase \
@@ -139,15 +150,15 @@ SIZE=$(stat -c %s "$STICK/live/filesystem.squashfs")
 # Allow 256 MiB for result files, FAT metadata, and the other boot files.
 BYTES=$(du -sb "$STICK" | cut -f1)
 MIB=$(( (BYTES + 1048575) / 1048576 + 256 ))
-truncate -s "${MIB}M" "$WORK/pcmieru-usb.img"
-mkfs.fat -F 32 -n PCMIERU "$WORK/pcmieru-usb.img"
-mcopy -i "$WORK/pcmieru-usb.img" -s "$STICK/"* ::/
+truncate -s "${MIB}M" "$WORK/$NAME.img"
+mkfs.fat -F 32 -n PCMIERU "$WORK/$NAME.img"
+mcopy -i "$WORK/$NAME.img" -s "$STICK/"* ::/
 (
     cd "$STICK"
-    zip -q -r "$WORK/pcmieru-usb.zip" .
+    zip -q -r "$WORK/$NAME.zip" .
 )
-if (( $(stat -c %s "$WORK/pcmieru-usb.zip") > 600000000 )); then
+if (( $(stat -c %s "$WORK/$NAME.zip") > 600000000 )); then
     echo 'ZIP exceeds the 600 MB target' >&2
 fi
-mv "$WORK/pcmieru-usb.img" "$WORK/pcmieru-usb.zip" "$OUT/"
+mv "$WORK/$NAME.img" "$WORK/$NAME.zip" "$OUT/"
 printf 'Artifacts in %s\n' "$OUT"
