@@ -1,4 +1,4 @@
-# PCMieru USB build (B1)
+# PCMieru USB build
 
 Run on the department's Ubuntu 24.04 amd64 build machine. The build needs
 Debian archive keys, mmdebstrap, squashfs-tools (with `-tar`), dosfstools,
@@ -91,25 +91,25 @@ Existing timestamp files cause a save failure. Module blacklists, empty
 fstab, disabled resume/GPT/swap/persistence, service masks and a block
 read-only udev rule provide additional protections.
 
-The first prototype uses English tty1 because the Linux virtual console
-cannot render Japanese and a KMS terminal would add graphics/font packages
-and another runtime dependency. The distribution instructions are bilingual.
-Progress and summary are also written to ttyS0 when present.
+The program draws on `/dev/fb0` itself (Python, Pillow and evdev; no X or
+Wayland). When it cannot, it falls back to the English text screen, because
+the Linux console has no Japanese letters. The erase entry does not fall
+back; it stops. Progress and summary also go to ttyS0 when present.
 
 ## QEMU / OVMF Secure Boot test
 
 Run on the department machine after building. Ubuntu 24.04 OVMF package
 paths below assume the 4 MiB firmware with Microsoft keys pre-enrolled.
 Use a private writable copy of the enrolled variables. Do not reuse
-physical drive paths. Add the test-only kernel argument to the copy of
-the GRUB config in the image, so the VM powers off by itself.
+physical drive paths. For a run without a person, change the first menu entry in
+the copy of the GRUB config inside the image: text screen, then power off.
 
 ```sh
 mkdir -p usb/build/vm
 cd usb/build/vm
 cp ../out/pcmieru-usb.img usb.img
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
-sed 's/ loglevel=3$/ loglevel=3 pcmieru.autopoweroff/' ../grub.cfg > grub.cfg
+sed 's/ loglevel=3$/ loglevel=3 pcmieru.mode=text pcmieru.autopoweroff/' ../grub.cfg > grub.cfg
 mcopy -o -i usb.img grub.cfg ::/EFI/debian/grub.cfg
 mcopy -o -i usb.img grub.cfg ::/EFI/BOOT/grub.cfg
 truncate -s 2G nvme.raw
@@ -138,45 +138,53 @@ grep -E 'PCM-UNIQUE-(NVME|SATA)' pcm-condition-*.json serial.log
 
 Inspect secureBoot (ok/true), both internal drive rows, absent USB,
 `clockTrusted: false`, measurement values/statuses, Saved and successful
-poweroff. For B2 also
-prepare partitioned internal disk images with filesystem/swap/RAID
-signatures, repeat hash comparison, inject NVMe critical warning with the
-available QEMU test mechanism, and import the result in the Windows reader.
-The synthetic unit tests already cover the flag and percent-used >100.
+poweroff. To drive the graphical screen, start QEMU with `-qmp unix:<socket>,server,nowait`
+and send keys with `send-key`; `screendump` takes the pictures.
 
-## Verified and remaining
+For the erase entry use disk images that hold a known mark in every MiB,
+and check afterwards that the erased image is all zero and the other one is
+unchanged. QEMU's NVMe drive accepts Format but ignores its erase setting
+and has no Sanitize, and its SATA drive has no SECURITY ERASE, so those
+commands need a real drive whose contents may be lost.
+
+## Tests
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s usb/collector -v
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s usb/build -v
-bash -n usb/build/build.sh
-sh -n usb/build/live-medium.sh
-shellcheck usb/build/build.sh usb/build/live-medium.sh
+(cd usb/collector && python3 -m unittest)
+(cd usb/build && python3 -m unittest test_build)
+(cd usb/app && python3 -W ignore -m unittest)
+shellcheck usb/build/*.sh
 ```
 
-The initial B1 pass had 17 pure tests, including a deliberate leak mutation detected
-by the privacy assertion, and both fixtures were checked without edits.
-The USB fixture uses producer.version 0.1.0; the spec uses 0.10.0 and the
-writer follows the spec. Mixed battery energy totals are summed only when
-all values are available. With multiple batteries cycle count is unsupported
-because there is no single cycle counter; chemistry is reported only when
-all agree. ATA byte counters are unsupported without known units. NVMe
-uses raw 512-byte SMART logs and exact little-endian counters (see the
-[NVM Express Base Specification, revision 2.0a](https://nvmexpress.org/wp-content/uploads/NVMe-Base-Specification-2.0a-2021.07.26-Ratified-3.pdf)).
-Emulated PCI NVMe/SATA in QEMU intentionally exercise the same paths.
-GPU names use the PCI ID database; VRAM only where exposed.
-The writer checks known serial/UUID/MAC/asset/hostname echoes before
-emitting model text; firmware strings without a discoverable identifier
-source cannot be proven identifier-free on arbitrary hardware.
+CI runs them on Linux. On Windows the collector tests cannot run, and the
+tests that need `openssl` or Linux files are skipped.
 
-The image build, final ZIP size, initramfs behavior, FAT32 boot, actual
-Secure Boot validation, disk-hash comparison, remount and poweroff,
-Windows import, and real machines remain unverified. No build, image
-mount or VM run was attempted here. Battery, temperature, real SMART,
-physical USB/Secure Boot and RTC behavior require hardware tests.
+## Checked, and not checked
 
-## Department review follow-up
+Checked in virtual machines with Secure Boot on: start-up, the checks, saving
+to the stick and importing the result, internal disks unchanged after the
+checks and after a connection, NVMe Format, overwriting, cancelling, the stick
+pulled out during an erasure, Ctrl+Alt+Del, SysRq and the power button during
+an erasure, and the connection to the main PC over DHCP and a direct cable.
+On one real PC (2026-12-24, an earlier build without the graphical screen): start
+with Secure Boot on, measuring, saving, and Windows starting afterwards.
 
+Not checked: Sanitize, NVMe secure erase and SECURITY ERASE on real drives,
+removing a leftover password on a real drive, drives behind Intel RST/VMD or
+a RAID card, SAS, eMMC, more than one real PC, and the connection between two
+real PCs.
+
+## Rules of the records
+
+- Mixed battery energy totals are summed only when all values are available.
+  With several batteries the cycle count is unsupported, because there is no
+  single counter; the chemistry is reported only when all agree.
+- ATA byte counters are unsupported without known units. NVMe uses the raw
+  512-byte SMART log (see the
+  [NVM Express Base Specification, revision 2.0a](https://nvmexpress.org/wp-content/uploads/NVMe-Base-Specification-2.0a-2021.07.26-Ratified-3.pdf)).
+- The writer checks known serial, UUID, MAC, asset and hostname echoes before
+  it writes model text. A firmware string that repeats an identifier the
+  program cannot find elsewhere cannot be proven free of it.
 - Identifier echo matching ignores normalized markers containing only one
   distinct character (including single-character placeholders). Markers
   shorter than five characters match the entire normalized field; longer
@@ -204,13 +212,3 @@ physical USB/Secure Boot and RTC behavior require hardware tests.
   corresponding app release. The build bundles this file beside the
   collector, and the collector reads it for `producer.version`. The
   builder contains no separate app-version literal.
-
-Follow-up verification on the development machine: 29 collector tests and
-3 build tests passed (32 total). These include actual temporary-file
-save/re-read and mocked remount checks, missing directory, existing results,
-symlinks before and after remount, unsupported block-device inventory,
-multiple AHCI remapping counts, and reading a changed release version.
-The original fixture and privacy mutation tests still pass. Bash syntax
-checks and ShellCheck 0.10.0 passed. No image build, actual remount or
-QEMU test was run. Real Intel RST remapping, SAS/RAID/virtio sysfs and
-SAT SMART behavior remain to be verified on the department machine.
