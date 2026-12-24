@@ -95,7 +95,7 @@ mmdebstrap --mode="$MODE" --architectures=amd64 --variant=minbase \
     --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --aptopt='APT::Install-Recommends "false"' \
-    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,nvme-cli,smartmontools,dmidecode,util-linux,iproute2,pci.ids \
+    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,smartmontools,dmidecode,util-linux,iproute2,pci.ids \
     --customize-hook="copy-in $WORK/pcmieru /opt" \
     --customize-hook='chroot "$1" /bin/bash /opt/pcmieru/build.sh --configure' \
     --customize-hook="copy-out /export $WORK" \

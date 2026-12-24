@@ -1,5 +1,7 @@
 import io
 import json
+from pathlib import Path
+import tempfile
 import threading
 import types
 import unittest
@@ -303,6 +305,29 @@ class Devices(unittest.TestCase):
         touch = inputs.Pointer("screen", (0, 1000), (0, 1000), (101, 101))
         self.assertEqual(self.feed(touch, (1, 0x14A, 1), (3, 0, 1000), (3, 1, 500), (0, 0, 0)),
                          [("to", 100, 50), ("press",)])
+
+    def test_right_button_is_not_a_left_press(self):
+        mouse = inputs.Pointer("mouse")
+        self.assertEqual(self.feed(mouse, (1, 0x111, 1), (0, 0, 0), (1, 0x111, 0), (0, 0, 0)), [("right", 1), ("right", 0)])
+
+    def test_dropped_events_do_not_leave_a_key_held(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = inputs.Inputs((100, 100), Path(folder))
+        source.devices[7] = ("event7", inputs.Pointer("mouse"))
+        self.assertEqual(source.take(7, 1, 42, 1), [("key", "shift", 42, 1)])
+        self.assertTrue(source.shift)
+        source.take(7, 1, 30, 1)
+        self.assertEqual(source.take(7, 0, inputs.SYN_DROPPED, 0), [])
+        self.assertEqual(source.take(7, 1, 31, 1), [], "Half a report was used.")
+        with patch.object(inputs, "_released", lambda fd, down: sorted(down - {30})):
+            self.assertEqual(source.take(7, 0, 0, 0), [("key", "shift", 42, 0)])
+        self.assertFalse(source.shift)
+        self.assertEqual(source.take(7, 1, 30, 0), [("key", "a", 30, 0)])
+
+    def test_what_a_person_saw_is_not_called_a_measurement(self):
+        self.assertEqual(pages.status_key({"status": "passed", "by": "person"}), "status.seen")
+        self.assertEqual(pages.status_key({"status": "passed"}), "status.passed")
+        self.assertEqual(pages.status_key({"status": "attention", "by": "person"}), "status.attention")
 
 
 if __name__ == "__main__":

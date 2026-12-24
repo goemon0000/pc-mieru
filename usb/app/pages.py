@@ -30,6 +30,7 @@ TEXT = {
     "home.language": ("English", "日本語"),
     "home.none": ("まだ", "Not yet"),
     "status.passed": ("異常を検出せず", "No fault found"),
+    "status.seen": ("問題なし（目視）", "No problem seen"),
     "status.attention": ("注意", "Attention"),
     "status.failed": ("異常を検出", "Fault found"),
     "status.unsupported": ("調べられない", "Cannot be checked"),
@@ -39,6 +40,12 @@ TEXT = {
     "measure.running": ("計測しています", "Measuring"),
     "measure.failed": ("計測できませんでした。", "The measurement did not work."),
 }
+
+
+def status_key(record):
+    """What a person looked at is "seen", not "no fault found" by a measurement."""
+    seen = record["status"] == "passed" and record.get("by") == "person"
+    return "status.seen" if seen else "status." + record["status"]
 
 
 class MessagePage(Page):
@@ -103,7 +110,7 @@ class CheckPage(Page):
         widgets = [Label(self.t(self.module.KEY + ".about"), tone="dim")]
         record = self.session.records.get(self.module.KEY)
         if record:
-            widgets.append(Label(self.t("status." + record["status"]), 20, TONE.get(record["status"], "")))
+            widgets.append(Label(self.t(status_key(record)), 20, TONE.get(record["status"], "")))
             if record["status"] != "error":  # A check that broke left no values.
                 widgets += [Row(name, value, tone) for name, value, tone in self.module.lines(record, self.t)]
         return widgets
@@ -144,7 +151,7 @@ class HomePage(Page):
         record = self.session.records.get(module.KEY)
         if not record:
             return self.t("home.none"), "dim"
-        return self.t("status." + record["status"]), TONE.get(record["status"], "")
+        return self.t(status_key(record)), TONE.get(record["status"], "")
 
     def body(self):
         widgets = [Label(self.t("home.about"), 14, "dim")]

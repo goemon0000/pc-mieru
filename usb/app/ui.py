@@ -3,6 +3,7 @@
 A page describes itself again on every redraw (body and buttons), so it holds only its own state.
 Everything works from the keyboard alone: arrows or Tab move, Enter or Space presses, Esc goes back.
 """
+import functools
 import queue
 import threading
 import time
@@ -47,6 +48,7 @@ class Fonts:
         return self.cache[pixels]
 
 
+@functools.lru_cache(maxsize=2048)
 def wrap(text, font, width):
     """Breaks at spaces for words and anywhere for Japanese. Never drops a character."""
     lines = []
@@ -65,7 +67,7 @@ def wrap(text, font, width):
                         continue
             line += char
         lines.append(line)
-    return lines
+    return tuple(lines)
 
 
 class Widget:
@@ -395,6 +397,9 @@ class App:
         self.shown = self.image
         if box:
             self.screen.show(self.image, box)
+        if self.pointing and self.page.fullscreen:
+            # No arrow here, so take away the one of the page before. On white it would look like a dead pixel.
+            self.screen.show(self.image, self.pointer_box())
         self.draw_pointer()
 
     def pointer_box(self):

@@ -37,6 +37,11 @@ def _bits(fd, request, size):
     return {i * 8 + b for i, byte in enumerate(buffer) for b in range(8) if byte >> b & 1}
 
 
+def _released(fd, down):
+    """Which of these keys are up now. Asked after the kernel dropped events, so no key looks held forever."""
+    return sorted(down - _bits(fd, 0x18, 96))
+
+
 def _absolute(fd, axis):
     buffer = array.array("i", [0] * 6)
     fcntl.ioctl(fd, (2 << 30) | (24 << 16) | (0x45 << 8) | (0x40 + axis), buffer)
@@ -61,8 +66,8 @@ class Pointer:
         elif kind == EV_ABS and code in (ABS_X, ABS_Y):
             self.at[code] = number
         elif kind == EV_KEY and code in (BTN_LEFT, BTN_RIGHT):
-            if number in (0, 1) and code == BTN_LEFT:
-                self.out.append(("press" if number else "release",))
+            if number in (0, 1):
+                self.out.append(("press" if number else "release",) if code == BTN_LEFT else ("right", number))
         elif kind == EV_KEY and code == BTN_DOUBLETAP:
             self.fingers, self.last = (2 if number else 1), None
             self.moved = 1 << 20
@@ -119,7 +124,7 @@ class Inputs:
 
     def __init__(self, screen, folder=Path("/dev/input")):
         self.screen, self.folder, self.devices, self.scanned = screen, folder, {}, 0
-        self.shift = False
+        self.shift, self.down, self.dropped = False, {}, set()
         self.scan()
 
     def scan(self):
@@ -158,24 +163,43 @@ class Inputs:
         events = []
         ready, _, _ = select.select(list(self.devices), [], [], timeout)
         for fd in ready:
-            _, pointer = self.devices[fd]
-            try:
-                data = os.read(fd, EVENT.size * 64)
-            except BlockingIOError:
-                continue
-            except OSError:
-                del self.devices[fd]
-                os.close(fd)
-                continue
-            for _, _, kind, code, number in EVENT.iter_unpack(data[:len(data) // EVENT.size * EVENT.size]):
-                if kind == EV_KEY and code < 0x100:
-                    name = KEYS.get(code, "")
-                    if name == "shift":
-                        self.shift = number != 0
-                    events.append(("key", name, code, number))
-                else:
-                    events += pointer.feed(kind, code, number)
+            # Slow drawing lets a fast mouse queue up. Read all of it, but come back to draw in between.
+            for _ in range(32):
+                try:
+                    data = os.read(fd, EVENT.size * 64)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    del self.devices[fd]
+                    os.close(fd)
+                    # A keyboard pulled out with a key down never says that the key came up.
+                    events += [self.key(fd, code, 0) for code in sorted(self.down.pop(fd, ()))]
+                    self.dropped.discard(fd)
+                    break
+                for _, _, kind, code, number in EVENT.iter_unpack(data[:len(data) // EVENT.size * EVENT.size]):
+                    events += self.take(fd, kind, code, number)
         return events
+
+    def take(self, fd, kind, code, number):
+        if kind == EV_SYN and code == SYN_DROPPED:
+            self.dropped.add(fd)
+        elif fd in self.dropped:
+            # What comes before the next report is incomplete.
+            if kind == EV_SYN:
+                self.dropped.discard(fd)
+                return [self.key(fd, c, 0) for c in _released(fd, self.down.get(fd, set()))]
+        elif kind == EV_KEY and code < 0x100:
+            return [self.key(fd, code, number)]
+        else:
+            return self.devices[fd][1].feed(kind, code, number)
+        return []
+
+    def key(self, fd, code, number):
+        name, down = KEYS.get(code, ""), self.down.setdefault(fd, set())
+        (down.add if number else down.discard)(code)
+        if name == "shift":
+            self.shift = number != 0
+        return "key", name, code, number
 
     def close(self):
         for fd in self.devices:
