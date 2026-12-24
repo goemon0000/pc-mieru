@@ -122,18 +122,29 @@ TCG の確認に、SATA では消去の起動に `libata.allow_tpm=1` と `sg3-u
 | `erase.real_io(session)` | 本物の実行部。消去の起動でなければ例外。試験は偽の物を渡す |
 | `erase.scan(session, io)` | ドライブの一覧 `[{"facts": …, "plan": …}]`。`io` は省けない |
 | `erase.erase_drive(session, drive, io, progress, cancelled, agreed=())` | 選んだ 1 台を消し、`pcm-erase/1` の記録を返す。`progress(語の鍵, 0〜1 または None)` |
+| `erase.release(session, drive, io)` | 下の「残ったパスワードを外す」。`disabled`・`enabled`・`unknown` を返し、何も送らずに断る時は `erase.Stop` |
 | `erase.lines(record, t)` | 記録を画面の行 `(項目, 値, 色)` にする |
 | `erase.TEXT` | 日本語と英語の語。鍵は `erase.` で始まる |
 
-- `plan["refusals"]` が空でないドライブは選ばせない（`t("erase.refuse." + 鍵)`）。`plan["methods"]` の先頭が最初の手法。`plan["notes"]` は確認の画面に出す（`erase.note.`）。`plan["confirm"]` はいつもあり、`agreed` に無い鍵が残れば `refused` / `power` で始めない。
+- `plan["refusals"]` が空でないドライブは、消すためには選ばせない（`t("erase.refuse." + 鍵)`）。例外は `plan["release"]` が真のロックされたドライブで、パスワードを外す画面だけを開く。`plan["methods"]` の先頭が最初の手法。`plan["notes"]` は確認の画面に出す（`erase.note.`）。`plan["confirm"]` はいつもあり、`agreed` に無い鍵が残れば `refused` / `power` で始めない。
 - 確認の画面（`Page.private`）には、型番・容量・シリアル（`facts`）と手法を出し、容量の数字などを打ち込んでもらってから `erase_drive` を呼ぶ。
 - ファームウェアの手法は途中で止められない。`progress` に `erase.stage.cannotStop` が来る。「中止」は終わりを待ってから全面の確認を省く。
 - 凍結（frozen）の SATA では拡張 SECURITY ERASE を使わない。サスペンドでの解除は作らない。
 - 消した後の区画表は作らない（「Windows のインストールの時に作られます」と書く）。
 
+### 残ったパスワードを外す
+
+SECURITY ERASE の途中で電源が落ちると、パスワード `pcmieru` が残り、次に電源を入れた時ドライブはロックされる。消去の画面から外せる。
+
+- 対象（`plan["release"]`）は、パスワードが有効な SATA で、凍結・試行回数切れ（expired）が無く、拒否が `locked` だけか無い物。ロックされた物は一覧の行から、そうでない物は確認の画面から行く。
+- 命令の直前に、消去と同じく同じドライブかと拒否の条件を読み直す。
+- ロックされていれば、先に SECURITY UNLOCK を送る（ロック中の SECURITY DISABLE PASSWORD は ATA の決まりで断られる）。ロックが外れたと読めた時だけ SECURITY DISABLE PASSWORD を送る。
+- どちらも 1 回だけ。違うパスワードはドライブの試行回数（5 回）を減らすので、外せなかったドライブはこの起動では再び試さない。パスワードは `pcmieru` だけで、人に入力させない。
+- 結果は、後で読み直した状態だけで決める。外せたら、消去は終わっていないかもしれないので、もう一度消すよう案内する。
+
 ### 画面と起動
 
-- 起動メニューの「Erase a drive」（`pcmieru.mode=erase libata.allow_tpm=1`）だけが消去の画面を開く。検査の部品はこの起動では読み込まない。
+- 起動メニューの「PCMieru USB - Erase drives」（`pcmieru.mode=erase libata.allow_tpm=1`）だけが消去の画面を開く。検査の部品はこの起動では読み込まない。
 - 起動した USB のドライブを特定できない時は、一覧を出さずに止まる。
 - 順: 注意 → ドライブの一覧 → 1 台の確認（型番・容量・シリアル・手法・注意・画面に出た数字の打ち込み）→ 実行 → 消去記録。確認の画面は画像に残せない。
 - 一度に消すのは 1 台。実行中は、戻る・電源を切る・別のドライブの操作を受けない。ドライブが自分で消去を続けているかもしれない時（`stillRunning`）は、電源を切ってよいとは書かず、その旨を出し続ける。起動し直すまで、調べ直しも次の消去も始めない。

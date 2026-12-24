@@ -4,7 +4,7 @@ No page is involved, so another way to operate this PC can use it too."""
 import threading
 
 from session import serialize
-from . import erase_drive, lines, scan
+from . import Stop, erase_drive, lines, release, scan
 
 
 class Entry:
@@ -19,10 +19,16 @@ class Entry:
         return self.record["reason"] == "stillRunning"
 
 
+def _who(drive):
+    """The same drive in another place, or after it was looked for again."""
+    return tuple(drive["facts"].get(key) for key in ("serial", "wwn", "bytes", "model"))
+
+
 class Desk:
     def __init__(self, session, io, t):
         self.session, self.io, self.t = session, io, t
         self.drives, self.entries, self.busy = [], [], threading.Lock()
+        self.tried = set()  # drives whose password this start could not remove
 
     @property
     def ready(self):
@@ -32,6 +38,28 @@ class Desk:
     @property
     def running(self):
         return any(entry.running for entry in self.entries)
+
+    def releasable(self, drive):
+        return drive["plan"]["release"] and _who(drive) not in self.tried and not self.running
+
+    def release(self, drive):
+        """Tries to remove the password of a drive of the last scan. Once per start unless it worked: the
+        drive counts the wrong attempts."""
+        lock = self.alone()
+        try:
+            if _who(drive) in self.tried:
+                raise Stop("tried")
+            self.tried.add(_who(drive))
+            try:
+                result = release(self.session, drive, self.io)
+            except Stop:  # Nothing was sent.
+                self.tried.discard(_who(drive))
+                raise
+            if result == "disabled":
+                self.tried.discard(_who(drive))
+            return result
+        finally:
+            lock.release()
 
     def alone(self):
         """One thing at a time: a scan sends commands to the drives, and an erasure must not be disturbed.

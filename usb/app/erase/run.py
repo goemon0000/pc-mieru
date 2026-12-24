@@ -385,7 +385,7 @@ def _identity(facts):
     return tuple(facts.get(key) for key in ("serial", "wwn", "bytes", "model", "dev"))
 
 
-def _same_drive(session, io, expected, agreed):
+def _same_drive(session, io, expected, agreed, allowed=()):
     """Reads the drive again right before something is done to it."""
     nodes = dict(_drives(session)).get(expected["name"])
     facts = _probe(session, io, expected["name"], nodes) if nodes else None
@@ -395,8 +395,9 @@ def _same_drive(session, io, expected, agreed):
     io.command(["udevadm", "settle", "--timeout=10"], 15)
     facts["inUse"] = _used(session, nodes)
     current = plan.make_plan(facts, read_power(session))
-    if current["refusals"]:
-        raise Stop(current["refusals"][0])
+    refused = [one for one in current["refusals"] if one not in allowed]
+    if refused:
+        raise Stop(refused[0])
     if set(current["confirm"]) - set(agreed):
         raise Stop("power")
     for node in nodes:
@@ -405,6 +406,50 @@ def _same_drive(session, io, expected, agreed):
         except OSError:
             raise Stop("inUse") from None
     return facts, current
+
+
+# --- The password of an ATA drive ---
+
+def _security(io, device):
+    _, words = _identify_words(io, device)
+    return plan.ata_facts(words)["security"] if words else None
+
+
+def _password(state):
+    return "unknown" if not state else "enabled" if state["enabled"] else "disabled"
+
+
+def _remove_password(io, send, device, state):
+    """The state the drive reports afterwards, None when it cannot be read.
+
+    A locked drive aborts SECURITY DISABLE PASSWORD, so it is unlocked first. Each command is sent once: a
+    wrong password uses up one of the drive's few attempts."""
+    hdparm = ["hdparm", "--user-master", "u"]
+    if state and state["locked"]:
+        send(hdparm + ["--security-unlock", PASSWORD, device])
+        state = _security(io, device)
+        if not state or state["locked"]:
+            return state
+    send(hdparm + ["--security-disable", PASSWORD, device])
+    return _security(io, device)
+
+
+def release(session, drive, io):
+    """Removes the password that an interrupted SECURITY ERASE of this program left on a drive of scan().
+
+    "disabled", "enabled" (it is still there) or "unknown". Raises Stop, having sent the drive nothing, when
+    it is no longer the drive that was chosen or may not be tried."""
+    if not _security(io, f"/dev/{drive['facts']['name']}"):
+        return "unknown"
+    # A locked drive is what this is for. No mains power is asked about: nothing runs for long.
+    facts, current = _same_drive(session, io, drive["facts"], ("mainsPower",), allowed=("locked",))
+    if not current["release"]:
+        raise Stop("changed")
+    device = f"/dev/{facts['name']}"
+    state = _security(io, device)
+    if not state:
+        return "unknown"
+    return _password(_remove_password(io, lambda args: io.command(args, 60), device, state))
 
 
 class _Erasure:
@@ -517,8 +562,7 @@ class _Erasure:
         return self.watch(lambda: _sanitize_status(self.io, device), code == 0, limit)
 
     def security_state(self):
-        _, words = _identify_words(self.io, f"/dev/{self.facts['name']}")
-        return plan.ata_facts(words)["security"] if words else None
+        return _security(self.io, f"/dev/{self.facts['name']}")
 
     def secure_erase(self):
         device = f"/dev/{self.facts['name']}"
@@ -549,9 +593,8 @@ class _Erasure:
     def release_password(self, device):
         state = self.security_state()
         if not state or state["enabled"]:
-            self.quick(["hdparm", "--user-master", "u", "--security-disable", PASSWORD, device])
-            state = self.security_state()
-        return "unknown" if not state else "enabled" if state["enabled"] else "disabled"
+            state = _remove_password(self.io, self.quick, device, state)
+        return _password(state)
 
     def emmc_secure_erase(self):
         device = f"/dev/{self.facts['name']}"

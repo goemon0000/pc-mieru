@@ -479,6 +479,168 @@ class Screens(Base):
         self.assertIsNone(row.action)
         self.assertIn(erase.TEXT["erase.refuse.boot"][0], row.detail)
 
+    # --- the password that an interrupted erasure left
+
+    def lock(self):
+        self.fake.enabled, self.fake.ata["128"] = True, 0x04
+
+    def sent(self):
+        return [call.split()[3] for call in self.fake.calls if "--security-" in call]
+
+    def released(self):
+        """Ends the release that was started, and the scan after it."""
+        self.app.pages[1][0].job.thread.join(20)
+        self.app.step()
+        self.home.job.thread.join(20)
+        self.app.step()
+        self.app.draw()
+
+    def said(self, key):
+        return erase_pages.TEXT[key][self.app.words.language == "en"]
+
+    def test_a_locked_drive_is_freed_from_the_list(self):
+        for language in ("ja", "en"):
+            for size in ((640, 480), (1366, 768)):
+                with self.subTest((language, size)):
+                    self.fake.calls.clear()
+                    self.lock()
+                    self.open(size)
+                    self.app.words.language = language
+                    self.app.draw()
+                    self.assertIn(self.said("erase.page.canRelease"), self.widget("drive0").detail)
+                    self.choose()
+                    self.assertIsInstance(self.app.page, erase_pages.ReleasePage)
+                    self.assertIn(self.said("erase.page.releaseAbout"), self.words())
+                    self.assertTrue(self.app.page.private)
+                    self.fits(size)
+                    press(self.app, "enter")  # Enter goes back and sends nothing.
+                    self.assertIs(self.app.page, self.home)
+                    self.assertEqual(self.sent(), [])
+                    self.choose()
+                    self.widget("release").action()
+                    self.released()
+                    self.assertIsInstance(self.app.page, erase_pages.ReleasedPage)
+                    self.assertIn(self.said("erase.page.released"), self.words())
+                    self.fits(size)
+                    press(self.app, "enter")
+                    self.assertIs(self.app.page, self.home)
+                    self.assertEqual(self.home.desk.drives[0]["plan"]["refusals"], [])
+                    self.choose()
+                    self.assertIsInstance(self.app.page, erase_pages.ConfirmPage)
+                    self.assertIsNone(self.widget("release"))
+                    self.assertEqual(self.sent(), ["--security-unlock", "--security-disable"])
+
+    def fits(self, size):
+        for widget, box in self.app.hits:
+            if box:
+                self.assertGreaterEqual(box[0], 0, (size, widget.id))
+                self.assertLessEqual(box[2], size[0], (size, widget.id))
+
+    def test_a_password_without_a_lock_is_removed_from_the_confirmation(self):
+        self.fake.enabled = True
+        for language in ("ja", "en"):
+            for size in ((640, 480), (1366, 768)):
+                self.open(size)
+                self.app.words.language = language
+                self.choose()
+                self.assertIsInstance(self.app.page, erase_pages.ConfirmPage)
+                self.fits(size)
+                self.assertIn("release", [widget.id for widget, box in self.app.hits])
+        press(self.app, "enter")  # Enter still goes back.
+        self.assertIs(self.app.page, self.home)
+        self.choose()
+        self.widget("release").action()
+        self.app.draw()
+        self.widget("release").action()
+        self.released()
+        press(self.app, "esc")
+        self.assertIs(self.app.page, self.home)
+        self.assertEqual(self.sent(), ["--security-disable"])
+
+    def test_a_password_that_stays_is_not_tried_again(self):
+        self.lock()
+        self.fake.foreign = True
+        self.open()
+        self.choose()
+        old = self.app.page
+        self.widget("release").action()
+        old.release()  # the button of a page that is gone
+        self.released()
+        self.assertIn(self.said("erase.page.stillSet"), self.words())
+        press(self.app, "esc")
+        row = self.widget("drive0")
+        self.assertIsNone(row.action)
+        self.assertIn(self.said("erase.page.triedRelease"), row.detail)
+        self.widget("again").action()
+        settle(self.app)
+        self.app.draw()
+        self.assertIsNone(self.widget("drive0").action)
+        with self.assertRaises(erase.Stop):
+            self.home.desk.release(self.home.desk.drives[0])
+        self.assertEqual(self.sent(), ["--security-unlock"])
+
+    def test_a_release_that_cannot_be_confirmed(self):
+        self.lock()
+        self.open()
+        self.choose()
+        with patch.object(erase_pages.Desk, "release", side_effect=OSError("SECRET")):
+            self.widget("release").action()
+            self.released()
+        self.assertIn(self.said("erase.page.releaseUnknown"), self.words())
+        self.assertNotIn("SECRET", self.words())
+
+    def test_a_drive_that_changed_is_left_alone(self):
+        self.lock()
+        self.open()
+        self.choose()
+        self.fake.serial = "FAKE-OTHER-0000"
+        self.widget("release").action()
+        self.released()
+        self.assertIn(self.said("erase.page.releaseNot"), self.words())
+        self.assertEqual(self.sent(), [])
+        press(self.app, "esc")  # Nothing was sent, so the drive that is there now may be tried.
+        self.choose()
+        self.assertIsInstance(self.app.page, erase_pages.ReleasePage)
+
+    def test_a_frozen_locked_drive_cannot_be_chosen(self):
+        self.lock()
+        self.fake.ata["128"] |= 0x08
+        self.open()
+        self.assertIsNone(self.widget("drive0").action)
+
+    def test_nothing_else_happens_while_the_password_is_removed(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        real = erase_pages.Desk.release
+        self.lock()
+
+        def slow(desk, drive):
+            lock = desk.alone()
+            try:
+                gate.wait(20)
+            finally:
+                lock.release()
+            return real(desk, drive)
+        for size in ((640, 480), (1366, 768)):
+            with patch.object(erase_pages.Desk, "release", slow):
+                self.open(size)
+                self.choose()
+                self.widget("release").action()
+                self.app.draw()
+                page = self.app.page
+                self.assertIsInstance(page, erase_pages.ReleasingPage)
+                press(self.app, "esc", "enter")
+                self.assertIs(self.app.page, page)
+                self.assertEqual(page.buttons(), [])
+                self.assertEqual(self.app.hits, [])
+                for what in (self.home.desk.scan, lambda: self.home.desk.erase(self.home.desk.drives[0])):
+                    with self.assertRaises(RuntimeError):
+                        what()
+                gate.set()
+                self.released()
+                self.lock()
+                gate.clear()
+
     def test_every_page_fits_small_screens(self):
         for size in ((640, 480), (800, 600), (1920, 1080)):
             for language in (0, 1):

@@ -92,7 +92,7 @@ class Fake:
         self.does = {}
         self.pending, self.status, self.action = 0, "never", 0
         self.read_error, self.write_stops, self.write_exception = None, SIZE, OSError
-        self.disable_works = True
+        self.disable_works, self.foreign = True, False  # foreign: the password is not this program's
         self.read_bad, self.write_bad, self.on_write_error = None, (0, 0), lambda: None
         self.on_settle = lambda: 0
         self.oacs, self.namespaces, self.protocols = 0x02, 1, None
@@ -159,10 +159,16 @@ class Fake:
                     return 5, b""
                 self.enabled = True
                 return 0, b""
-            if "--security-disable" in args:
-                if self.disable_works:
+            if "--security-unlock" in args:
+                if self.foreign or self.ata["128"] & 0x08:
+                    return 5, b""
+                self.ata["128"] &= ~0x04
+                return 0, b""
+            if "--security-disable" in args:  # a locked or frozen drive aborts it
+                works = self.disable_works and not self.foreign and not self.ata["128"] & 0x0C
+                if works:
                     self.enabled = False
-                return (0 if self.disable_works else 5), b""
+                return (0 if works else 5), b""
         if tool == "nvme":
             if args[1] == "id-ctrl":
                 data = bytearray(4096)
@@ -942,6 +948,136 @@ class Others(Base):
         self.assertEqual([(d["facts"]["connection"], d["plan"]["refusals"]) for d in found],
                          [("mmc", ["boot"]), ("usb", ["usb"]), ("raid", ["raid"])])
         self.assertEqual([c for c in self.fake.calls if "sdb" in c], [])
+
+class Release(Base):
+    """The password that an interrupted SECURITY ERASE left behind."""
+
+    def lock(self, bits=0x04):
+        self.fake.enabled, self.fake.ata["128"] = True, bits
+
+    def sent(self):
+        return [call.split()[3] for call in self.fake.calls if "--security-" in call]
+
+    def release(self, drive=None):
+        return erase.release(self.session, drive or self.scan(), self.fake)
+
+    def refused(self, drive):
+        with self.assertRaises(erase.Stop) as stop:
+            self.release(drive)
+        self.assertEqual(self.sent(), [])
+        return str(stop.exception)
+
+    def test_a_locked_drive_is_unlocked_then_freed(self):
+        self.lock()
+        drive = self.scan()
+        self.assertEqual((drive["plan"]["refusals"], drive["plan"]["release"]), (["locked"], True))
+        self.assertEqual(self.release(drive), "disabled")
+        self.assertEqual(self.sent(), ["--security-unlock", "--security-disable"])
+        self.assertIn("hdparm --user-master u --security-unlock pcmieru /dev/sda", self.fake.calls)
+        self.assertIn("hdparm --user-master u --security-disable pcmieru /dev/sda", self.fake.calls)
+        self.assertEqual(self.scan()["plan"]["refusals"], [])
+
+    def test_a_password_without_a_lock_is_only_disabled(self):
+        self.fake.enabled = True
+        self.assertEqual(self.release(), "disabled")
+        self.assertEqual(self.sent(), ["--security-disable"])
+
+    def test_the_password_of_someone_else_is_tried_once(self):
+        self.lock()
+        self.fake.foreign = True
+        self.assertEqual(self.release(), "enabled")
+        self.assertEqual(self.sent(), ["--security-unlock"])
+        self.fake.calls.clear()
+        self.fake.ata["128"] = 0
+        self.assertEqual(self.release(), "enabled")
+        self.assertEqual(self.sent(), ["--security-disable"])
+
+    def test_only_the_disable_fails(self):
+        self.lock()
+        self.fake.disable_works = False
+        self.assertEqual(self.release(), "enabled")
+        self.assertEqual(self.sent(), ["--security-unlock", "--security-disable"])
+
+    def test_the_exit_code_is_not_believed(self):
+        self.lock()
+        real = self.fake.command
+        self.fake.command = lambda args, *a, **more: (
+            (self.fake.calls.append(" ".join(args)), (0, b""))[1] if "--security-unlock" in args
+            else real(args, *a, **more))
+        self.assertEqual(self.release(), "enabled")
+        self.assertEqual(self.sent(), ["--security-unlock"])
+
+    def test_a_drive_that_stops_answering(self):
+        for after in (None, "--security-unlock", "--security-disable"):
+            with self.subTest(after):
+                self.fake = Fake()
+                self.lock()
+                drive, real = self.scan(), self.fake.command
+
+                def mute(args, *a, **more):
+                    seen = after is None or any(after in call for call in self.fake.calls)
+                    if "--Istdout" in args and seen:
+                        return 1, b""
+                    return real(args, *a, **more)
+                self.fake.command = mute
+                self.assertEqual(self.release(drive), "unknown")
+                self.assertEqual(self.sent(), {None: [], "--security-unlock": ["--security-unlock"],
+                                               "--security-disable": ["--security-unlock", "--security-disable"]}[after])
+
+    def test_nothing_is_sent_when_it_may_not_be_tried(self):
+        for bits in (0x04 | 0x08, 0x04 | 0x10):
+            self.lock(bits)
+            drive = self.scan()
+            self.assertFalse(drive["plan"]["release"], bits)
+            self.assertEqual(self.refused(drive), "changed", bits)
+        self.lock()
+        drive = self.scan()
+        self.fake.ata["128"] = 0x04 | 0x08  # frozen since the list was made
+        self.assertEqual(self.refused(drive), "changed")
+        self.fake.enabled, self.fake.ata["128"] = False, 0
+        self.assertEqual(self.refused(drive), "changed")
+
+    def test_nothing_is_sent_to_another_drive(self):
+        self.lock()
+        drive = self.scan()
+        for name, value in (("serial", "FAKE-OTHER-0000"), ("wwn", 4)):
+            setattr(self.fake, name, value)
+            self.assertEqual(self.refused(drive), "changed", name)
+            self.fake.serial, self.fake.wwn = SERIAL, 3
+
+    def test_nothing_is_sent_to_a_drive_in_use_or_a_boot_drive(self):
+        self.lock()
+        drive = self.scan()
+        self.put("proc/swaps", "Filename Type\n/dev/sda1 partition")
+        self.assertEqual(self.refused(drive), "inUse")
+        self.put("proc/swaps", "Filename Type")
+        self.fake.claimed = True
+        self.assertEqual(self.refused(drive), "inUse")
+        self.fake.claimed = False
+        self.session.boot_disk = "sda"
+        self.assertEqual(self.refused(drive), "boot")
+        self.assertFalse(self.scan()["plan"]["release"])
+
+    def test_an_external_drive_is_not_offered(self):
+        self.lock()
+        self.put("sys/class/block/sda/removable", "1")
+        drive = self.scan()
+        self.assertFalse(drive["plan"]["release"])
+        self.assertEqual(self.refused(drive), "removable")
+
+    def test_after_an_erasure_that_left_it_locked(self):
+        self.fake.ata["sanitize"] = 0
+        real = self.fake.start
+
+        def cut(args):  # the erasure fails and leaves the drive locked
+            self.fake.ata["128"] = 0x04
+            self.fake.does = {"secure": "fail"}
+            return real(args)
+        self.fake.start = cut
+        record = self.erase()
+        self.assertNotIn("passwordLeft", record["notes"])
+        self.assertEqual(self.sent(), ["--security-set-pass", "--security-erase-enhanced", "--security-unlock",
+                                       "--security-disable"])
 
 
 if __name__ == "__main__":
