@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace PcMieru.Gui.Tests;
 
 /// <summary>
@@ -98,4 +100,51 @@ public class UiRunTests
 
         Assert.IsType<Ui.UiHandlerException>(thrown);
     }
+
+    /// <summary>
+    /// Keys and clicks of somebody working on this PC are posted to a window that came to the front. One Down key in the page list changed the page
+    /// under a test that had restored its window.
+    /// </summary>
+    [Fact]
+    public void Keys_and_clicks_that_are_posted_to_a_window_do_not_reach_it()
+    {
+        var thrown = RunWatched(() => Ui.Run(_ =>
+        {
+            using var form = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-24000, -24000), ClientSize = new Size(200, 200), ShowInTaskbar = false };
+            using var list = new ListBox { Dock = DockStyle.Fill };
+            list.Items.AddRange(["one", "two", "three"]);
+            form.Controls.Add(list);
+            form.Show();
+            list.SelectedIndex = 0;
+
+            Assert.True(PostMessage(list.Handle, WmKeyDown, (IntPtr)Keys.Down, IntPtr.Zero));
+            Assert.True(PostMessage(list.Handle, WmKeyUp, (IntPtr)Keys.Down, IntPtr.Zero));
+            var last = list.GetItemRectangle(2);
+            var point = (IntPtr)(((last.Top + (last.Height / 2)) << 16) | 5);
+            Assert.True(PostMessage(list.Handle, WmLeftDown, 1, point));
+            Assert.True(PostMessage(list.Handle, WmLeftUp, 0, point));
+            var after = false;
+            form.BeginInvoke(new Action(() => after = true));
+            Assert.True(Ui.PumpUntil(() => after));
+            Assert.Equal(0, list.SelectedIndex);
+
+            // The way the tests press a key themselves still works.
+            SendMessage(list.Handle, WmKeyDown, (IntPtr)Keys.Down, IntPtr.Zero);
+            Assert.Equal(1, list.SelectedIndex);
+        }));
+
+        Assert.Null(thrown);
+    }
+
+    private const int WmKeyDown = 0x0100;
+    private const int WmKeyUp = 0x0101;
+    private const int WmLeftDown = 0x0201;
+    private const int WmLeftUp = 0x0202;
+
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 }
