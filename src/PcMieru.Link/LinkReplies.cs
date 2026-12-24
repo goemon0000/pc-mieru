@@ -195,8 +195,19 @@ internal static partial class LinkReplies
                 "cancelled" => LinkVerdict.Cancelled,
                 _ => throw Bad(),
             };
-            _ = ShownOrNull(d, "at"); // not shown, but it has to be what the specification says
-            return new LinkErased(drive, verdict);
+            var warnings = LinkEraseWarnings.None;
+            foreach (var word in Get(d, "warnings", JsonValueKind.Array).EnumerateArray())
+            {
+                warnings |= (word.ValueKind == JsonValueKind.String ? word.GetString() : null) switch
+                {
+                    "stillRunning" => LinkEraseWarnings.StillRunning,
+                    "passwordLeft" => LinkEraseWarnings.PasswordLeft,
+                    "readOnlyNotRestored" => LinkEraseWarnings.ReadOnlyNotRestored,
+                    _ => throw Bad(),
+                };
+            }
+
+            return new LinkErased(drive, verdict, ShownOrNull(d, "at"), warnings);
         }).ToArray();
         return new LinkErase(permit, running, done);
     }

@@ -1,5 +1,6 @@
 """What the other side can do with the erasing start: one erasure that was allowed here, and nothing else."""
 import json
+import queue
 import threading
 import time
 import types
@@ -10,6 +11,8 @@ import erase.pages as erase_pages
 import pages
 import session as sessions
 import ui
+from erase import last4
+from erase.desk import Entry
 from link.erasing import EraseOperations
 from link.operations import Operations
 from link.server import Refused
@@ -94,10 +97,11 @@ class OtherSide(screens.Base):
         self.assertEqual(permit, {"id": page.id, "seconds": 7200,
                                   "drive": {"model": page.drive["facts"]["model"], "gb": 256,
                                             "serialLast4": "9Z8Y", "method": page.drive["plan"]["methods"][0]["id"]}})
+        page.agreed = ("agreed here",)
         with patch.object(erase_pages.DrivesPage, "erase") as erased:
             self.assertEqual(self.ask("erase", permit=page.id), ({}, None))
             self.refused("notAllowed", "erase", permit=page.id)
-        self.assertEqual([call.args for call in erased.call_args_list], [(page.drive, ())])
+        self.assertEqual([call.args for call in erased.call_args_list], [(page.drive, ("agreed here",))])
         self.assertIs(self.app.page, self.home)
         self.assertIsNone(self.status()["erase"]["permit"])
 
@@ -220,7 +224,7 @@ class OtherSide(screens.Base):
         self.assertIsNone(done["erase"]["running"])
         self.assertEqual(done["erase"]["done"], [{"drive": {"model": entry.record["drive"]["model"], "gb": 256,
                                                             "serialLast4": "9Z8Y", "method": entry.record["method"]},
-                                                  "verdict": "completed", "at": entry.record["at"]}])
+                                                  "verdict": "completed", "at": entry.record["at"], "warnings": []}])
 
     def nothing_starts_while_busy(self, ident):
         with patch.object(erase_pages.DrivesPage, "erase") as erased:
@@ -237,6 +241,7 @@ class OtherSide(screens.Base):
         state = {"connection": 1}
         unsaved = self.ask("results", state=state)[0]["files"]
         self.assertEqual(sorted(one["name"][-4:] for one in unsaved), [".txt", "json"])
+        self.assertEqual(self.ask("results", state=state)[0]["files"], unsaved)  # not another copy each time
         self.assertTrue(all(one["name"].startswith("pcm-erase-") for one in unsaved))
         self.full = False
         before = self.session.revision
@@ -254,6 +259,50 @@ class OtherSide(screens.Base):
             self.assertNotIn(SERIAL.encode(), data)
         self.assertNotIn(SERIAL, json.dumps([self.status(), files]))
         self.assertNotIn("/dev", json.dumps(self.status()))
+
+    def test_a_request_that_the_screen_did_not_begin_never_starts_anything(self):
+        page = self.allow()
+        self.ops.patience = 0.05
+        with patch.object(erase_pages.DrivesPage, "erase") as erased:
+            with self.assertRaisesRegex(Refused, "^busy$"):  # The screen takes no step meanwhile.
+                self.ops({"id": 1, "op": "erase", "permit": page.id}, {"connection": 1})
+            self.app.step()
+            self.assertEqual(erased.call_count, 0)
+            self.assertIs(self.app.page, page)
+            self.ops.patience = 10
+            self.ask("erase", permit=page.id)
+            self.assertEqual(erased.call_count, 1)
+
+    def test_a_request_that_began_is_never_said_to_be_refused(self):
+        def broken(home, *rest):
+            raise ValueError()
+
+        def slow(home, *rest):
+            time.sleep(1)
+        for act, problem in ((broken, ValueError), (slow, queue.Empty)):
+            self.setUp()
+            page = self.allow()
+            self.ops.patience = 0.5
+            with patch.object(erase_pages.DrivesPage, "erase", act), self.assertRaises(problem):
+                self.ask("erase", permit=page.id)
+
+    def test_what_the_person_has_to_know_is_told_with_the_verdict(self):
+        self.open()
+        self.connect()
+        for reason, notes, wanted in ((None, [], []), ("stillRunning", ["passwordLeft"], ["stillRunning", "passwordLeft"]),
+                                      ("passwordLeft", ["passwordLeft"], ["passwordLeft"]),
+                                      ("error", ["hpa", "readOnlyNotRestored"], ["readOnlyNotRestored"])):
+            record = {"drive": {"model": "Example Disk", "bytes": 0, "serialLast4": None}, "method": None,
+                      "verdict": "incomplete", "at": "2026-01-01T00:00:00Z", "reason": reason, "notes": notes}
+            self.home.desk.entries = [Entry(record)]
+            self.assertEqual(self.status()["erase"]["done"][0]["warnings"], wanted)
+
+    def test_a_very_short_serial_number_is_not_told(self):
+        self.assertEqual([last4(serial) for serial in (None, "", "AB12", "AB123")], [None, None, None, "B123"])
+
+    def test_no_picture_is_taken_while_waiting_for_the_other_side(self):
+        self.allow()
+        self.refused("private", "picture")
 
     def test_nothing_of_a_drive_that_is_waiting_tells_who_it_is(self):
         page = self.allow()

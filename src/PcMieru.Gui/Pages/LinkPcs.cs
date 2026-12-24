@@ -76,8 +76,14 @@ internal sealed class LinkRow(string address, string code)
     /// <summary>Started for erasing: it takes no checks and has no listing folder.</summary>
     public bool Erases => Pc?.Info.Mode == LinkMode.Erase;
 
+    /// <summary>The permit that was used here. The state shows it until the next answer comes.</summary>
+    public string? Used { get; set; }
+
+    /// <summary>Finished erasures whose warnings were said.</summary>
+    public HashSet<LinkErased> Warned { get; } = [];
+
     /// <summary>The leave to erase that this PC gives right now, or null.</summary>
-    public LinkPermit? Permit => Erases && Connected && !Sending ? Pc?.Status?.Erase?.Permit : null;
+    public LinkPermit? Permit => Erases && Connected && !Sending && Pc?.Status?.Erase?.Permit is { } p && p.Id != Used ? p : null;
 
     public bool Connected => Pc is { State: LinkState.Connected };
 
@@ -184,7 +190,17 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
         Changed?.Invoke();
         await EachAsync([row], async pc =>
         {
-            await pc.EraseAsync(shown);
+            row.Used = shown.Id;
+            try
+            {
+                await pc.EraseAsync(shown);
+            }
+            catch (LinkException e) when (e.Error != LinkError.StartUnknown)
+            {
+                row.Used = null; // it did not start
+                throw;
+            }
+
             if (!_closed)
             {
                 Say(row.Name + ": " + Strings.Get("gui.link.erase.started"));
@@ -273,7 +289,7 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            Say(Strings.Get("gui.link.listing.openFailed"));
+            Say(Strings.Format("gui.link.listing.openFailed", Fmt.Dict(("folder", folder))));
         }
     }
 
@@ -323,7 +339,7 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
 
         if (row.Erases)
         {
-            return row.Saving ? Strings.Get("gui.link.state.savingRecords") : EraseText(pc.Status);
+            return row.Saving ? Strings.Get("gui.link.state.savingRecords") : EraseText(row, pc.Status);
         }
 
         if (row.Saving)
@@ -349,7 +365,7 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
     }
 
     // A verdict is never left out: "finished" alone would read as success after a failure.
-    private static string EraseText(LinkStatus? status)
+    private static string EraseText(LinkRow row, LinkStatus? status)
     {
         if (status?.Erase is not { } erase)
         {
@@ -366,6 +382,17 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
                 : Strings.Format("gui.link.state.erasingProgress", Fmt.Dict(("progress", progress)));
         }
 
+        // Before all that follows: it is not over, and the PC must stay on.
+        if (erase.Done.FirstOrDefault(d => d.Warnings.HasFlag(LinkEraseWarnings.StillRunning)) is { } still)
+        {
+            return Strings.Format("gui.link.state.eraseStill", Fmt.Dict(("model", Model(still.Drive))));
+        }
+
+        if (row.Sending || erase.Permit is { } sent && sent.Id == row.Used)
+        {
+            return Strings.Get("gui.link.state.eraseSent");
+        }
+
         if (erase.Permit is { } permit)
         {
             return Strings.Format("gui.link.state.eraseReady", Fmt.Dict(("model", Model(permit.Drive))));
@@ -376,10 +403,10 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
             return Strings.Get("gui.link.state.eraseWaiting");
         }
 
-        var verdict = VerdictText(erase.Done[^1].Verdict);
+        var (model, verdict) = (Model(erase.Done[^1].Drive), VerdictText(erase.Done[^1].Verdict));
         var others = erase.Done.SkipLast(1).Count(d => d.Verdict != LinkVerdict.Completed);
-        return others == 0 ? Strings.Format("gui.link.state.erased", Fmt.Dict(("verdict", verdict)))
-            : Strings.Format("gui.link.state.erasedOthers", Fmt.Dict(("verdict", verdict), ("others", others.ToString(CultureInfo.InvariantCulture))));
+        return others == 0 ? Strings.Format("gui.link.state.erased", Fmt.Dict(("model", model), ("verdict", verdict)))
+            : Strings.Format("gui.link.state.erasedOthers", Fmt.Dict(("model", model), ("verdict", verdict), ("others", others.ToString(CultureInfo.InvariantCulture))));
     }
 
     private static string VerdictText(LinkVerdict verdict) => Strings.Get("gui.link.verdict." + Camel(verdict.ToString()));
@@ -505,9 +532,28 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
                 row.ToldClosed = true;
                 Say(row.Name + ": " + ErrorText(pc.Error ?? LinkError.Closed));
             }
+
+            foreach (var done in row.Pc?.Status?.Erase?.Done ?? [])
+            {
+                if (done.Warnings != LinkEraseWarnings.None && row.Warned.Add(done))
+                {
+                    SayWarnings(row, done);
+                }
+            }
         }
 
         Changed?.Invoke();
+    }
+
+    private void SayWarnings(LinkRow row, LinkErased done)
+    {
+        foreach (var warning in new[] { LinkEraseWarnings.StillRunning, LinkEraseWarnings.PasswordLeft, LinkEraseWarnings.ReadOnlyNotRestored })
+        {
+            if (done.Warnings.HasFlag(warning))
+            {
+                Say($"{row.Name}: {Model(done.Drive)}: {Strings.Get("gui.link.erase.warning." + Camel(warning.ToString()))}");
+            }
+        }
     }
 
     private void Say(string text)

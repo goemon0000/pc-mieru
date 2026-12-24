@@ -3,7 +3,7 @@ import secrets
 
 from pages import HomePage, JobPage, MessagePage, save_failure
 from ui import Button, Check, Job, Label, Page, Progress, Row
-from . import TEXT as ERASE_TEXT, Stop, lines, real_io
+from . import TEXT as ERASE_TEXT, Stop, last4, lines, real_io
 from .desk import Desk
 
 DIGITS = "0123456789"
@@ -212,7 +212,7 @@ class DrivesPage(HomePage):
         for at, entry in enumerate(self.desk.entries):
             widgets.append(Row(label({"name": "", **entry.record["drive"]}, self.t),
                                self.t("erase.verdict." + entry.record["verdict"]),
-                               TONE.get(entry.record["verdict"], "warning"), self.last4(entry.record["drive"]["serialLast4"]),
+                               TONE.get(entry.record["verdict"], "warning"), self.ending(entry.record["drive"]["serialLast4"]),
                                f"record{at}", lambda e=entry: self.app.open(RecordPage(self, e))))
         if self.link:  # Last, so that Enter does not open it by itself.
             widgets.append(Row(self.t("link.title"), "", "", "", "link", None if self.refresh else self.connect))
@@ -239,12 +239,12 @@ class DrivesPage(HomePage):
         except Exception:
             return None
 
-    def last4(self, serial):
-        return self.t("erase.page.last4", last=serial[-4:]) if serial else ""
+    def ending(self, last):
+        return self.t("erase.page.last4", last=last) if last else ""
 
     def row(self, at, drive):
         facts, refusals = drive["facts"], drive["plan"]["refusals"]
-        detail = [self.last4(facts.get("serial"))] + [self.t("erase.refuse." + key) for key in refusals]
+        detail = [self.ending(last4(facts.get("serial")))] + [self.t("erase.refuse." + key) for key in refusals]
         closed = refusals or self.desk.running
         state, tone = ("erase.page.cannot", "warning") if closed else ("erase.page.can", "")
         action = None if closed else lambda: self.app.open(ConfirmPage(self, drive))
@@ -424,9 +424,9 @@ class PermitPage(Page):
 
 
 def which(drive, t):
-    serial = drive["facts"].get("serial")
+    last = last4(drive["facts"].get("serial"))
     return [Label(label(drive["facts"], t), 20)] + (
-        [Label(t("erase.page.last4", last=serial[-4:]), 14, "dim")] if serial else [])
+        [Label(t("erase.page.last4", last=last), 14, "dim")] if last else [])
 
 
 class ReleasePage(Page):

@@ -1,5 +1,5 @@
 """Erasing drives (docs/SPEC-USB-TOOLS.md 5): what a page needs."""
-from .run import Stop, erase_drive, real_io, release, scan
+from .run import Stop, erase_drive, last4, real_io, release, scan
 
 _METHODS = {
     "nvme-sanitize-block": ("NVMe Sanitize（Block Erase）", "NVMe Sanitize (Block Erase)"),

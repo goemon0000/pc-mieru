@@ -194,10 +194,11 @@ public sealed class RealServerTests
         Assert.Equal(4, permit.Drive.SerialLast4!.Length);
         Assert.InRange(permit.Seconds, 7100, 7200);
         await Refused(LinkError.Private, () => pc.PictureAsync()); // the whole serial number is near
-        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(permit with { Id = new string('0', 32) }));
+        // Without the look of this side, so that it is the device that refuses.
+        await Refused(LinkError.NotAllowed, () => pc.SendEraseAsync(new string('0', 32), look: null));
 
         await pc.EraseAsync(permit);
-        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(permit)); // used up
+        await Refused(LinkError.NotAllowed, () => pc.SendEraseAsync(permit.Id, look: null)); // used up
         await Until(() => pc.Status.Erase is { Permit: null, Running: not null });
         Assert.Equal(permit.Drive, pc.Status.Erase.Running);
         Assert.Equal("erase", pc.Status.Job?.What);
@@ -246,20 +247,22 @@ public sealed class RealServerTests
         await Until(() => pc.Status.Erase?.Permit is not null);
         var cancelled = pc.Status.Erase!.Permit!;
         await device.SendAsync("back");
-        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(cancelled));
+        await Refused(LinkError.NotAllowed, () => pc.SendEraseAsync(cancelled.Id, look: null));
+        await Until(() => pc.Status.Erase?.Permit is null);
 
         // The drive and its size are confirmed, but nothing is allowed.
         await device.SendAsync("confirm");
-        await Until(() => pc.Status.Erase?.Permit is null);
+        await Refused(LinkError.NotAllowed, () => pc.SendEraseAsync(cancelled.Id, look: null));
+        Assert.Null(pc.Status.Erase?.Permit);
         await device.SendAsync("back");
 
         await device.SendAsync("allow");
         await Until(() => pc.Status.Erase?.Permit is not null);
-        var cut = pc.Status.Erase.Permit!;
+        var cut = pc.Status.Erase!.Permit!;
         Assert.NotEqual(cancelled.Id, cut.Id);
         await device.SendAsync("cut");
         await Until(() => states.Contains(LinkState.Connected));
-        await Refused(LinkError.NotAllowed, () => pc.EraseAsync(cut));
+        await Refused(LinkError.NotAllowed, () => pc.SendEraseAsync(cut.Id, look: null));
 
         Assert.Null(pc.Status.Erase.Permit);
         Assert.Null(pc.Status.Erase.Running);

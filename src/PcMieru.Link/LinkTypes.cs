@@ -28,6 +28,9 @@ public enum LinkError
 
     /// <summary>The erase request may have reached the device and no answer came back: it may or may not be erasing.</summary>
     StartUnknown,
+
+    /// <summary>The device began what was asked and it went wrong there: how much of it was done is not known.</summary>
+    Failed,
 }
 
 /// <summary>The message is the name of the reason only: nothing that was typed or received goes into it.</summary>
@@ -75,7 +78,20 @@ public sealed record LinkPermit(string Id, LinkDrive Drive, int Seconds);
 
 public enum LinkVerdict { Completed, Incomplete, Failed, Refused, Cancelled }
 
-public sealed record LinkErased(LinkDrive Drive, LinkVerdict Verdict);
+/// <summary>What the person has to know or do besides the verdict.</summary>
+[Flags]
+public enum LinkEraseWarnings
+{
+    None = 0,
+
+    /// <summary>The drive may still be erasing by itself: its PC must stay on.</summary>
+    StillRunning = 1,
+    PasswordLeft = 2,
+    ReadOnlyNotRestored = 4,
+}
+
+/// <param name="At">When it started, by the clock of that PC. Tells two erasures of one drive apart.</param>
+public sealed record LinkErased(LinkDrive Drive, LinkVerdict Verdict, string? At = null, LinkEraseWarnings Warnings = LinkEraseWarnings.None);
 
 /// <param name="Done">In the order they were started.</param>
 public sealed record LinkErase(LinkPermit? Permit, LinkDrive? Running, IReadOnlyList<LinkErased> Done)

@@ -1,30 +1,33 @@
 """What the other side may ask of the erasing start (SPEC-USB-TOOLS.md, section 6, stage 4).
 
 It can start one erasure that a person at this PC allowed, and fetch the records. Nothing starts a check."""
-from erase import pages as erase_pages
+from erase import last4, pages as erase_pages
 from pages import JobPage
 
 from .operations import Shared
 from .server import Refused
 
 HISTORY = 32  # erasures of this start that are told
+# What the person has to know or do besides the verdict: of the reasons and notes of a record.
+WARNINGS = ("stillRunning", "passwordLeft", "readOnlyNotRestored")
 
 
 def told(model, gigabytes, serial, method):
-    """A drive as it is sent: never the whole serial number, the WWN or a name of /dev."""
-    return {"model": model or None, "gb": gigabytes, "serialLast4": (serial or "")[-4:] or None, "method": method}
+    """A drive as it is sent, with last4 of its serial number: never the whole one, the WWN or a name of /dev."""
+    return {"model": model or None, "gb": gigabytes, "serialLast4": serial, "method": method}
 
 
 def scanned(drive):
     facts, methods = drive["facts"], drive["plan"]["methods"]
-    return told(facts.get("model"), erase_pages.gigabytes(facts), facts.get("serial"),
+    return told(facts.get("model"), erase_pages.gigabytes(facts), last4(facts.get("serial")),
                 methods[0]["id"] if methods else None)
 
 
 def finished(record):
     drive = record["drive"]
     return {"drive": told(drive["model"], erase_pages.gigabytes(drive), drive["serialLast4"], record["method"]),
-            "verdict": record["verdict"], "at": record["at"]}
+            "verdict": record["verdict"], "at": record["at"],
+            "warnings": [word for word in WARNINGS if word == record["reason"] or word in record["notes"]]}
 
 
 class EraseOperations(Shared):
@@ -67,8 +70,7 @@ class EraseOperations(Shared):
 
     def op_erase(self, request, state):
         def erase():
-            # All of this is one turn of the screen. A turn that runs late, after the other side gave up
-            # waiting, passes the same checks.
+            # All of this is one turn of the screen.
             page = self.app.page
             if not (isinstance(page, erase_pages.PermitPage) and page.matches(request.get("permit"))
                     and page.allows(state.get("connection"))):

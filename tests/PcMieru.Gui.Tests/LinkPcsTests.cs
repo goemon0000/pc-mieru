@@ -424,12 +424,12 @@ public class LinkPcsTests
         Is("消去中（42%）", Erasing(running: Drive, job: new LinkJob("erase", 0.42, "x")));
         Is("消去中（99%）", Erasing(running: Drive, job: new LinkJob("erase", 1, "x")));
         Is("消去中（3 分経過）", Erasing(running: Drive, job: new LinkJob("erase", null, "3 分経過")));
-        Is("終わった（完了）", Erasing(done: LinkVerdict.Completed));
-        Is("終わった（失敗）", Erasing(done: LinkVerdict.Failed));
-        Is("終わった（中止）", Erasing(done: LinkVerdict.Cancelled));
-        Is("終わった（完了と確かめられません）", Erasing(done: LinkVerdict.Incomplete));
-        Is("終わった（始めませんでした）", Erasing(done: LinkVerdict.Refused));
-        Is("終わった（完了）。前に完了でない物: 1", Erasing(done: [LinkVerdict.Failed, LinkVerdict.Completed]));
+        Is("終わった（Contoso SSD 512: 完了）", Erasing(done: LinkVerdict.Completed));
+        Is("終わった（Contoso SSD 512: 失敗）", Erasing(done: LinkVerdict.Failed));
+        Is("終わった（Contoso SSD 512: 中止）", Erasing(done: LinkVerdict.Cancelled));
+        Is("終わった（Contoso SSD 512: 完了と確かめられません）", Erasing(done: LinkVerdict.Incomplete));
+        Is("終わった（Contoso SSD 512: 始めませんでした）", Erasing(done: LinkVerdict.Refused));
+        Is("終わった（Contoso SSD 512: 完了）。前に完了でない物: 1", Erasing(done: [LinkVerdict.Failed, LinkVerdict.Completed]));
         Is("状態が分からない", Idle());
 
         foreach (var entry in LinkPcsStrings.All)
@@ -437,6 +437,77 @@ public class LinkPcsTests
             Assert.DoesNotMatch("完全に消|復元できない|復元不可能|100%|NIST|DoD|証明書", entry.Ja);
             Assert.DoesNotMatch("(?i)completely erased|unrecoverable|cannot be recovered|100%|NIST|DoD|certificat", entry.En);
         }
+    }
+
+    [Fact]
+    public async Task A_drive_that_may_still_be_erasing_comes_before_everything_and_is_said_once()
+    {
+        using var rig = new Rig(Language.Ja);
+        var pc = await rig.Add("Alpha", LinkMode.Erase);
+        var row = rig.Pcs.Rows[0];
+        var other = Drive with { Model = "Fabrikam HDD" };
+        LinkStatus With(string? permit, params LinkErased[] done) => Erasing(permit) with
+        {
+            Erase = new LinkErase(permit is null ? null : new LinkPermit(permit, other, 7200), null, done),
+        };
+        var first = new LinkErased(Drive, LinkVerdict.Failed, "2026-01-01 00:00:00", LinkEraseWarnings.StillRunning | LinkEraseWarnings.PasswordLeft);
+        var plain = new LinkErased(other, LinkVerdict.Completed, "2026-01-01 01:00:00");
+
+        pc.Status = With(IdB, first, plain);
+        pc.Raise();
+        rig.Deliver();
+        pc.Raise();
+        rig.Deliver();
+
+        Assert.Equal("まだ消している可能性がある（Contoso SSD 512）", rig.Pcs.StateText(row));
+        Assert.Equal(
+            [
+                "Maker Alpha: Contoso SSD 512: " + Strings.Get("gui.link.erase.warning.stillRunning"),
+                "Maker Alpha: Contoso SSD 512: " + Strings.Get("gui.link.erase.warning.passwordLeft"),
+            ],
+            rig.Said);
+
+        rig.Said.Clear();
+        pc.Status = With(null, first, plain, first with { At = "2026-01-01 02:00:00", Warnings = LinkEraseWarnings.ReadOnlyNotRestored });
+        pc.Raise();
+        rig.Deliver();
+        Assert.Equal(["Maker Alpha: Contoso SSD 512: " + Strings.Get("gui.link.erase.warning.readOnlyNotRestored")], rig.Said);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(LinkError.StartUnknown, true)]
+    [InlineData(LinkError.Busy, false)]
+    [InlineData(LinkError.NotAllowed, false)]
+    public async Task A_used_permit_is_not_offered_again_unless_it_surely_did_not_start(LinkError? error, bool used)
+    {
+        using var rig = new Rig(Language.Ja);
+        var pc = await rig.Add("Alpha", LinkMode.Erase);
+        var row = rig.Pcs.Rows[0];
+        pc.Status = Erasing(IdA);
+        pc.Fails = error;
+
+        await rig.Pcs.EraseAsync(row, new LinkPermit(IdA, Drive, 7200));
+
+        Assert.Equal(used, row.Permit is null);
+        Assert.Equal(used ? "消去の開始を送った" : "始められる（Contoso SSD 512）", rig.Pcs.StateText(row));
+        pc.Status = Erasing(IdB);
+        Assert.Equal(IdB, row.Permit?.Id);
+    }
+
+    [Fact]
+    public async Task A_folder_that_does_not_open_is_named()
+    {
+        using var locale = Harness.Locale(Language.Ja);
+        var pcs = new LinkPcs((_, _, _, _, _) => Task.FromResult<ILinkPc>(new FakePc("Alpha")), a => a(),
+            _ => throw new System.ComponentModel.Win32Exception(), Root);
+        var said = new List<string>();
+        pcs.Said += said.Add;
+        Assert.True(await pcs.ConnectAsync("192.168.0.2", "5000", Code));
+
+        await pcs.SaveAsync(pcs.Rows.ToArray(), several: false);
+
+        Assert.Contains(said, s => s.EndsWith(": " + Root + "\\Alpha", StringComparison.Ordinal));
     }
 
     [Fact]

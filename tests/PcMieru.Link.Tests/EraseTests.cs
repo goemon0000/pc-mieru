@@ -21,7 +21,7 @@ public sealed class EraseTests : IDisposable
 
     private static JsonObject Drive() => new() { ["model"] = "Contoso SSD", ["gb"] = 512.1, ["serialLast4"] = "0000", ["method"] = "overwrite" };
 
-    private static JsonObject Done(string verdict = "failed") => new() { ["drive"] = Drive(), ["verdict"] = verdict, ["at"] = "2026-01-01 00:00:00" };
+    private static JsonObject Done(string verdict = "failed") => new() { ["drive"] = Drive(), ["verdict"] = verdict, ["at"] = "2026-01-01 00:00:00", ["warnings"] = new JsonArray() };
 
     private static JsonObject Status(string? permit, int seconds = 7200)
     {
@@ -49,6 +49,22 @@ public sealed class EraseTests : IDisposable
         Assert.Equal(LinkVerdict.Failed, Assert.Single(erase.Done).Verdict);
     }
 
+    [Fact]
+    public async Task What_the_person_has_to_know_is_read_with_the_verdict()
+    {
+        var done = Done();
+        done["warnings"] = new JsonArray("stillRunning", "passwordLeft", "readOnlyNotRestored");
+        var status = Status(null);
+        status["erase"]!["done"] = new JsonArray(Done("completed"), done);
+        _device.Status = status;
+        await using var pc = await _device.ConnectAsync();
+
+        Assert.Equal(
+            [LinkEraseWarnings.None, LinkEraseWarnings.StillRunning | LinkEraseWarnings.PasswordLeft | LinkEraseWarnings.ReadOnlyNotRestored],
+            pc.Status.Erase!.Done.Select(d => d.Warnings));
+        Assert.Equal("2026-01-01 00:00:00", pc.Status.Erase.Done[0].At);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("Erase")]
@@ -65,6 +81,7 @@ public sealed class EraseTests : IDisposable
     [
         "check with erase", "erase without", "no permit", "upper id", "short id", "long serial", "gb text", "gb negative",
         "method", "no model", "verdict", "too many", "seconds", "running text",
+        "no warnings", "warnings text", "warning number", "unknown warning",
     ];
 
     [Theory]
@@ -91,6 +108,10 @@ public sealed class EraseTests : IDisposable
             case "too many": erase["done"] = new JsonArray([.. Enumerable.Range(0, 33).Select(_ => (JsonNode)Done())]); break;
             case "seconds": permit["seconds"] = -1; break;
             case "running text": erase["running"] = "yes"; break;
+            case "no warnings": erase["done"]![0]!.AsObject().Remove("warnings"); break;
+            case "warnings text": erase["done"]![0]!["warnings"] = "stillRunning"; break;
+            case "warning number": erase["done"]![0]!["warnings"] = new JsonArray(1); break;
+            case "unknown warning": erase["done"]![0]!["warnings"] = new JsonArray("stillrunning"); break;
         }
 
         _device.Status = status;
@@ -125,7 +146,7 @@ public sealed class EraseTests : IDisposable
     }
 
     [Fact]
-    public async Task Erase_is_sent_with_the_id_and_an_old_or_missing_permit_is_not_sent()
+    public async Task Erase_is_sent_with_the_permit_and_an_old_or_missing_permit_is_not_sent()
     {
         await using var pc = await _device.ConnectAsync();
         var permit = pc.Status.Erase!.Permit!;
@@ -163,6 +184,17 @@ public sealed class EraseTests : IDisposable
 
         var e = await Assert.ThrowsAsync<LinkException>(() => pc.EraseAsync(pc.Status.Erase!.Permit!));
         Assert.Equal(expected, e.Error);
+    }
+
+    [Fact]
+    public async Task A_failure_after_it_began_is_not_called_a_refusal()
+    {
+        _device.On = (op, _, id) => op == "erase" ? FakeDevice.Refuse(id, "failed") : null;
+        await using var pc = await _device.ConnectAsync();
+
+        var e = await Assert.ThrowsAsync<LinkException>(() => pc.EraseAsync(pc.Status.Erase!.Permit!));
+        Assert.Equal(LinkError.StartUnknown, e.Error);
+        Assert.Equal(1, Erases);
     }
 
     [Theory]

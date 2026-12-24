@@ -131,6 +131,7 @@ internal sealed class LinkConnection : IDisposable
                     "notFound" => LinkError.NotFound,
                     "private" => LinkError.Private,
                     "notAllowed" => LinkError.NotAllowed,
+                    "failed" => LinkError.Failed,
                     _ => LinkError.Refused,
                 };
                 return new LinkReply(body, refusal, []);

@@ -274,14 +274,15 @@ SSH は使わない。欲しいのは決まった操作だけで、SSH はその
 | op | 送る物 | 返る物 |
 |---|---|---|
 | `hello` | 上と同じ | 上と同じ。`modules` は空、`mode` は `erase`（検査の起動では `check`） |
-| `status` | | 上と同じ形。`job.what` は消去中 `erase`・ほか `other`、`busy` は何か動いている間、`measured` は `false`、`saved` は消去記録が全部 USB にある、`records` は空。加えて `erase`: `{"permit": null か {"id":"<16 進 32 桁>","drive","seconds":<残り>}, "running": null か drive, "done":[{"drive","verdict","at"}]}`。`drive` は `{"model","gb","serialLast4","method"}`（分からない物は `null`。`method` は §5 の id）、`verdict` は §5 の語、`done` は始めた順・新しい方から 32 件まで |
-| `erase` | `permit`（`status` の許可の `id`。要求の番号の `id` とは別の鍵） | 始めて `ok`。許可が無い・違う・消えた時は `notAllowed` |
+| `status` | | 上と同じ形。`job.what` は消去中 `erase`・ほか `other`、`busy` は何か動いている間、`measured` は `false`、`saved` は消去記録が全部 USB にある、`records` は空。加えて `erase`: `{"permit": null か {"id":"<16 進 32 桁>","drive","seconds":<残り>}, "running": null か drive, "done":[{"drive","verdict","at","warnings"}]}`。`drive` は `{"model","gb","serialLast4","method"}`（分からない物は `null`。製造番号が 4 文字以下なら `serialLast4` も `null`。`method` は §5 の id）、`verdict` は §5 の語、`done` は始めた順・新しい方から 32 件まで。`warnings` は人が知らないと困る事の一覧で、`stillRunning`（ドライブがまだ消しているかもしれない）・`passwordLeft`（パスワードが残っているかもしれない）・`readOnlyNotRestored`（読み取り専用に戻せなかった）。無ければ空 |
+| `erase` | `permit`（`status` の許可の `id`。要求の番号の `id` とは別の鍵） | 始めて `ok`。許可が無い・違う・消えた時は `notAllowed`。画面が 10 秒以内に取りかかれなければ取り消して `busy`（後から始まることは無い）。取りかかった後でうまくいかなければ `failed` |
 | `results`・`file` | 上と同じ | この起動の消去記録（`pcm-erase-*.json`・`txt`）と撮った画面。まだ記録も画面も無ければ `files` は空。消去中でも返す |
 | `picture` | | 上と同じ |
 
 - 検査の起動の `status` に `erase` は無く、操作 `erase` は `unknown`。
 - 機種名は、最初にドライブを調べる時に一緒に読む。つなぐ時や消去中に、ドライブへ問い合わせない。
 - 消去が始まったら、接続が切れても、母艦が終わっても、消去と記録は検品する PC の側で最後まで進む。画面が壊れた時は、待ち受けを先にやめてから消去の終わりを待つ。
-- 母艦は `erase` を自動で送り直さない。答えが届かなかった時は「始まったか分からない」と出し、次の `status` を見せる。
+- 母艦は `erase` を自動で送り直さない。答えが届かなかった時と `failed` の時は「始まったか分からない」と出し、次の `status` を見せる。
+- 母艦は `warnings` を 1 度ずつ文で出す。`stillRunning` がある間は、一覧の状態をほかの何よりも先にそれにする。
 - 母艦の画面の「消去を始める」は 1 台ずつ。まとめて始めるボタンは作らない。コマンド版と AI からは呼べない。
 - 消去記録は、人が選んだフォルダー（最初に開くのは出品フォルダの置き場）の `記録\` に入れる。同じ名前で同じ中身ならそのまま、違う中身なら上書きせずに断る。

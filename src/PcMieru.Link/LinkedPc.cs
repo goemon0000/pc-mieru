@@ -79,18 +79,22 @@ public sealed class LinkedPc : IAsyncDisposable
 
     /// <summary>
     /// Starts the erase that was allowed at that PC. Sent once and never again. <see cref="LinkError.StartUnknown"/> when it was
-    /// sent and not answered; every other failure means that it did not start.
+    /// sent and not answered, or went wrong there; every other failure means that it did not start.
     /// </summary>
-    public async Task EraseAsync(LinkPermit permit, CancellationToken ct = default)
+    public Task EraseAsync(LinkPermit permit, CancellationToken ct = default) => SendEraseAsync(
+        permit.Id, () => Status.Erase?.Permit?.Id == permit.Id ? null : LinkError.NotAllowed, ct);
+
+    /// <summary>The request itself. The tests send it without a look at the permit, because the device has to refuse it too.</summary>
+    internal async Task SendEraseAsync(string permit, Func<LinkError?>? look, CancellationToken ct = default)
     {
         var sent = false;
         try
         {
-            await AskAsync("erase", ("permit", permit.Id), false, _settings.Request, _ => true, ct, () =>
+            await AskAsync("erase", ("permit", permit), false, _settings.Request, _ => true, ct, () =>
             {
-                if (Status.Erase?.Permit?.Id != permit.Id)
+                if (look?.Invoke() is { } error)
                 {
-                    throw new LinkException(LinkError.NotAllowed);
+                    throw new LinkException(error);
                 }
 
                 sent = true;

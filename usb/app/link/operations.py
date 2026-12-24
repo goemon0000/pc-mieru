@@ -4,6 +4,7 @@ Called on the thread of a connection. Pages and the session are touched only thr
 import hashlib
 import io
 import queue
+import threading
 
 import collector
 from pages import CheckPage, JobPage
@@ -43,17 +44,27 @@ class Shared:
         return getattr(self, "op_" + op)(request, state)
 
     def on_screen(self, call):
-        """Runs call on the thread of the screen and returns what it returns."""
-        answer = queue.Queue()
+        """Runs call on the thread of the screen and returns what it returns.
+
+        A call that the screen did not begin in time never runs, and "busy" says so. One that began and gave no
+        answer raises something else: what it did is not known."""
+        answer, begun = queue.Queue(), threading.Lock()  # The one who takes the lock decides; it is never released.
 
         def work():
+            if not begun.acquire(blocking=False):
+                return
             try:
                 answer.put((call(), None))
             except Exception as exc:
                 answer.put((None, exc))
 
         self.app.post(work)
-        result, problem = answer.get(timeout=self.patience)
+        try:
+            result, problem = answer.get(timeout=self.patience)
+        except queue.Empty:
+            if begun.acquire(blocking=False):
+                raise Refused("busy") from None
+            raise
         if problem:
             raise problem
         return result
