@@ -260,7 +260,16 @@ internal sealed partial class ProcessesPage
             return true;
         }
 
-        Dialogs.Info(FindForm(), Context.Theme, Strings.Get(titleKey), ProcessDetailPane.ProtectionText(verdict), Facts(target));
+        if (verdict.Ended)
+        {
+            // The same quiet line as when the operation itself finds it gone: there is nothing left to explain.
+            ReportResult(target, titleKey, OperationResult.Fail(OperationCode.Gone, string.Empty));
+        }
+        else
+        {
+            Dialogs.Info(FindForm(), Context.Theme, Strings.Get(titleKey), ProcessDetailPane.ProtectionText(verdict), Facts(target));
+        }
+
         ShowSelected();
         return false;
     }
@@ -307,7 +316,9 @@ internal sealed partial class ProcessesPage
         _verdict = verdict;
         var details = _details.TryGet(process.Key);
         var may = verdict.MayOperate;
-        var blocked = may ? null : Strings.Get("gui.proc.act.off.protected") + " " + ProcessDetailPane.ProtectionText(verdict);
+        var blocked = may ? null
+            : verdict.Ended ? ProcessDetailPane.ProtectionText(verdict)
+            : Strings.Get("gui.proc.act.off.protected") + " " + ProcessDetailPane.ProtectionText(verdict);
 
         _menu.Items.Clear();
         AddItem(_menu.Items, Strings.Get("gui.proc.act.terminate"), may, blocked, () => Run(TerminateSelectedAsync), "Del");

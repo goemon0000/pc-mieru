@@ -32,6 +32,9 @@ internal sealed class Rig : IDisposable
     /// <summary>Changes the process list the command sees.</summary>
     public Func<ProcessInfo, ProcessInfo>? EditProcess { get; set; }
 
+    /// <summary>Processes that end between the list and the check, as the real policy reports them.</summary>
+    public HashSet<uint> Ended { get; } = [];
+
     public ScriptedServices? Services { get; set; }
 
     public ScriptedStartup? Startup { get; set; }
@@ -46,6 +49,11 @@ internal sealed class Rig : IDisposable
             {
                 Control = new RecordingControl(registry.Get<IProcessControl>()) { Forced = Forced, TerminateAnswer = TerminateAnswer, PlanOverride = PlanOverride };
                 registry.Set<IProcessControl>(Control);
+                if (Ended.Count > 0)
+                {
+                    registry.Set<IProtectionPolicy>(new EndedPolicy(registry.Get<IProtectionPolicy>(), Ended));
+                }
+
                 registry.Set<IHelperClient>(Helper);
                 registry.Set<ITaskLauncher>(Launcher);
                 if (EditProcess is not null)
@@ -64,6 +72,13 @@ internal sealed class Rig : IDisposable
                 }
             },
             helperDirectory: HelperDirectory);
+
+    private sealed class EndedPolicy(IProtectionPolicy inner, HashSet<uint> ended) : IProtectionPolicy, PcMieru.Core.IFakeImplementation
+    {
+        public ProtectionVerdict Evaluate(ProcessKey key) => ended.Contains(key.Pid)
+            ? new ProtectionVerdict(ProtectionKind.Unknown, "ended") { Ended = true }
+            : inner.Evaluate(key);
+    }
 
     /// <summary>No file may be left behind in the Helper folder once a command has ended.</summary>
     public string[] LeftoverFiles() => Directory.Exists(HelperDirectory) ? Directory.GetFiles(HelperDirectory) : [];
