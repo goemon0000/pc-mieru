@@ -2,7 +2,7 @@
 import importlib
 
 # The order on the start page. "All checks" runs those with AUTO = True in this order.
-NAMES = ("cpu", "memory", "windows", "keyboard", "screen", "pointer", "qr")
+NAMES = ("cpu", "memory", "drives", "windows", "keyboard", "screen", "pointer", "qr")
 
 
 def load(names=NAMES):
