@@ -302,9 +302,11 @@ class Screens(Base):
         self.assertEqual(self.files, {})
         self.assertFalse(self.session.saved)
         self.assertIn(erase_pages.TEXT["erase.page.notSaved"][0], self.words())
-        self.widget("save").action()
-        settle(self.app)
-        self.assertIn(pages.TEXT["home.saveFailed"][0], self.words())
+        for gone, words in ((True, "home.usbGone"), (False, "home.saveFailed")):
+            with patch.object(pages, "usb_gone", return_value=gone):
+                self.widget("save").action()
+                settle(self.app)
+            self.assertIn(pages.TEXT[words][0], self.words())
         self.full = False
         self.widget("save").action()
         settle(self.app)

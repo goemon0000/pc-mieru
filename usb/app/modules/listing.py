@@ -659,7 +659,7 @@ class ListingPage(Page):
 
     def save(self):
         def ended(result, problem):
-            self.note = ("home.saveFailed", "danger") if problem else ("home.saved", "good")
+            self.note = pages.save_failure(self.session) if problem else ("home.saved", "good")
         self.app.open(pages.JobPage(self.app, self.t("home.save"),
                                     lambda progress, cancelled: self.session.save(), ended))
 

@@ -1,5 +1,5 @@
 """The pages of the erase mode: the drives, the confirmation, the progress, and the record."""
-from pages import HomePage, JobPage, MessagePage
+from pages import HomePage, JobPage, MessagePage, save_failure
 from ui import Button, Check, Job, Label, Page, Progress, Row
 from . import TEXT as ERASE_TEXT, lines, real_io
 from .desk import Desk
@@ -186,7 +186,7 @@ class DrivesPage(HomePage):
 
     def save(self):
         def ended(result, problem):
-            self.note = ("home.saveFailed", "danger") if problem else ("home.saved", "good")
+            self.note = save_failure(self.session) if problem else ("home.saved", "good")
         self.app.open(JobPage(self.app, self.t("home.save"), lambda progress, cancelled: self.desk.save(), ended))
 
     def erase(self, drive, agreed):
@@ -323,8 +323,8 @@ class RecordPage(Page):
             widgets.append(Label(self.t("erase.reason.stillRunning"), 16, "danger"))
         widgets += [Row(*row) for row in lines(record, self.t)]
         saved = ("erase.page.saved", "good") if self.entry.saved else ("erase.page.notSaved", "warning")
-        if not self.entry.saved and self.home.note[0] == "home.saveFailed":
-            widgets.append(Label(self.t("home.saveFailed"), 16, "danger"))
+        if not self.entry.saved and self.home.note[0] in ("home.saveFailed", "home.usbGone"):
+            widgets.append(Label(self.t(self.home.note[0]), 16, "danger"))
         return widgets + [Label(self.t(saved[0]), 14, saved[1])]
 
     def buttons(self):

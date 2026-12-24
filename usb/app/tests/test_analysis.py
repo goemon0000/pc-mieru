@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import modules
+import pages
 import redact
 import session as sessions
 from modules import analysis
@@ -340,10 +341,12 @@ class Screens(Base):
     def test_no_usb_drive_and_a_failed_save(self):
         app, session = self.open(identity=None)
         self.assertFalse(next(b for b in app.page.buttons() if b.id == "save").enabled)
-        app, session = self.open()
-        with patch.object(sessions.medium, "save_payload", side_effect=OSError("SECRET")):
-            self.choose(app, "save")
-        self.assertEqual(app.page.note[0], "analysis.saveFailed")
+        for gone, words in ((False, "home.saveFailed"), (True, "home.usbGone")):
+            app, session = self.open()
+            with patch.object(sessions.medium, "save_payload", side_effect=OSError("SECRET")), \
+                    patch.object(pages, "usb_gone", return_value=gone):
+                self.choose(app, "save")
+            self.assertEqual(app.page.note, (words, "danger"))
 
 
 if __name__ == "__main__":

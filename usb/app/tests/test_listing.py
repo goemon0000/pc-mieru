@@ -10,6 +10,7 @@ import pages
 import screen
 import session as sessions
 import ui
+from tests.test_app import settle
 
 listing = modules.load(("listing",))[0]
 
@@ -296,6 +297,15 @@ class PageTest(unittest.TestCase):
         session.identity = None
         app, page = self.open(session)
         self.assertFalse(page.buttons()[-1].enabled)
+
+    def test_a_failed_save_says_whether_the_drive_is_gone(self):
+        for gone, words in ((False, "home.saveFailed"), (True, "home.usbGone")):
+            app, page = self.open(normal())
+            page.session.save = mock.Mock(side_effect=OSError)
+            with mock.patch.object(pages, "usb_gone", return_value=gone):
+                page.save()
+                settle(app)
+            self.assertEqual(page.note, (words, "danger"))
 
 
 if __name__ == "__main__":
