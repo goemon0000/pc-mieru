@@ -158,7 +158,7 @@ public sealed class ProcessControl : IProcessControl, IProcessAffinityControl
                 {
                     targets.Add(child);
                 }
-                else
+                else if (!_table.IsGone(child))
                 {
                     // Not followed either: what a protected process started is not ours to take along.
                     skipped.Add(child);
@@ -169,19 +169,31 @@ public sealed class ProcessControl : IProcessControl, IProcessAffinityControl
         return new TerminatePlan(root, targets, skipped);
     }
 
+    private (OperationCode Code, string Reason) Refusal(ProcessKey key)
+    {
+        var verdict = _policy.Evaluate(key);
+        return (verdict.Ended ? OperationCode.Gone : OperationCode.Protected, verdict.Reason ?? Strings.Get(ManagementStrings.ProtectedReason));
+    }
+
     private OperationResult TerminateTree(TerminatePlan plan, CancellationToken ct)
     {
         var details = new List<OperationDetail>();
         foreach (var key in plan.SkippedProtected)
         {
-            details.Add(new OperationDetail(Target(key), OperationCode.Protected, _policy.Evaluate(key).Reason ?? Strings.Get(ManagementStrings.ProtectedReason)));
+            // Asked again for the words: one that ended since the plan was made is "already gone" by now.
+            var (skippedCode, reason) = Refusal(key);
+            details.Add(new OperationDetail(Target(key), skippedCode, reason));
         }
 
         if (plan.Targets.Count == 0)
         {
-            return plan.SkippedProtected.Contains(plan.Root)
-                ? new OperationResult(OperationCode.Protected, _policy.Evaluate(plan.Root).Reason ?? Strings.Get(ManagementStrings.ProtectedReason), details)
-                : OperationMapper.ToResult(OperationCode.Gone, MessageKeys.TreeNothing) with { Details = details };
+            if (plan.SkippedProtected.Contains(plan.Root))
+            {
+                var (rootCode, reason) = Refusal(plan.Root);
+                return new OperationResult(rootCode, reason, details);
+            }
+
+            return OperationMapper.ToResult(OperationCode.Gone, MessageKeys.TreeNothing) with { Details = details };
         }
 
         // Leaves first: the plan is breadth first, so the reverse puts the root last. A child never outlives its parent by our doing.

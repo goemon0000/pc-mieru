@@ -414,6 +414,11 @@ internal sealed class ProcessDetailPane : UserControl
 
     internal static string ProtectionText(ProtectionVerdict? verdict)
     {
+        if (verdict is { Ended: true })
+        {
+            return Strings.Get("gui.proc.detail.gone");
+        }
+
         var reason = string.IsNullOrWhiteSpace(verdict?.Reason) ? Fmt.Dash : verdict!.Reason!;
         return Strings.Format(
             verdict?.Kind == ProtectionKind.Protected ? "gui.proc.protected.protected" : "gui.proc.protected.unknown",

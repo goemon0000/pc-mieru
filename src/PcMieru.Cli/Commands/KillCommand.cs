@@ -127,7 +127,12 @@ public sealed class KillCommand : ICliCommand
         if (args.Has("dry-run"))
         {
             context.Out.WriteLine(context.Text("cli.kill.dryRun"));
-            return targets.All(t => !t.Verdict.MayOperate) ? ExitCode.Protected : ExitCode.Success;
+            if (targets.Any(t => t.Verdict.MayOperate))
+            {
+                return ExitCode.Success;
+            }
+
+            return targets.All(t => t.Verdict.Ended) ? ExitCode.NotFound : ExitCode.Protected;
         }
 
         var codes = new List<OperationCode>();
@@ -137,7 +142,7 @@ public sealed class KillCommand : ICliCommand
             if (!verdict.MayOperate)
             {
                 // Not even asked: a protected or unconfirmed process is never offered to the terminate call.
-                result = OperationResult.Fail(OperationCode.Protected, string.Empty);
+                result = OperationResult.Fail(ProcessTargets.RefusalCode(verdict), string.Empty);
             }
             else
             {
@@ -180,7 +185,8 @@ public sealed class KillCommand : ICliCommand
     {
         var control = context.Services().ProcessControl;
         var byKey = processes.ToDictionary(p => p.Key);
-        var matched = targets.Select(t => t.Process.Key).ToHashSet();
+        // One that has ended takes no tree with it: a match below it still has to be handled on its own.
+        var matched = targets.Where(t => !t.Verdict.Ended).Select(t => t.Process.Key).ToHashSet();
         var codes = new List<OperationCode>();
         foreach (var (root, verdict) in targets)
         {
@@ -192,8 +198,8 @@ public sealed class KillCommand : ICliCommand
 
             if (!verdict.MayOperate)
             {
-                context.Out.WriteLine(ProcessTargets.Label(root) + ": " + OperationText.Describe(context, OperationCode.Protected) + " (" + ProcessTargets.ProtectionText(context, verdict) + ")");
-                codes.Add(OperationCode.Protected);
+                ProcessTargets.Refuse(context, root, verdict);
+                codes.Add(ProcessTargets.RefusalCode(verdict));
                 continue;
             }
 

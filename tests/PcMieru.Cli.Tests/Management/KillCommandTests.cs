@@ -216,6 +216,47 @@ public sealed class KillCommandTests
     }
 
     [Theory]
+    [InlineData("kill", "--pid", "9600")]
+    [InlineData("kill", "--pid", "9600", "--dry-run")]
+    [InlineData("kill", "--pid", "9600", "--tree")]
+    [InlineData("priority", "--pid", "9600", "normal")]
+    [InlineData("eco", "--pid", "9600", "on")]
+    public async Task One_that_ended_right_after_the_list_is_gone_not_protected(params string[] args)
+    {
+        using var rig = new Rig { Ended = { 9600 } };
+
+        var r = await rig.RunAsync(args);
+
+        Assert.Equal(3, r.ExitCode);
+        Assert.Empty(rig.Control.Calls);
+        Assert.Contains("The target is already gone", r.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("Protected target", r.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task One_that_ended_is_counted_as_gone_next_to_those_that_were_ended()
+    {
+        using var rig = new Rig { Ended = { 7340 } };
+
+        var r = await rig.RunAsync("kill", "--name", "chrome", "--all");
+
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(["terminate:7200", "terminate:7388", "terminate:7452"], rig.Control.Calls);
+        Assert.Contains("3 terminated, 0 left alone (protected), 0 failed (The target is already gone: 1)", r.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Matches_below_a_root_that_ended_are_still_ended()
+    {
+        using var rig = new Rig { Ended = { 7200 } };
+
+        var r = await rig.RunAsync("kill", "--name", "chrome", "--all", "--tree");
+
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(["plan:7340", "plan:7388", "plan:7452"], rig.Control.Calls.Where(c => c.StartsWith("plan:", StringComparison.Ordinal)));
+    }
+
+    [Theory]
     [InlineData("rome")]
     [InlineData("hrom")]
     [InlineData("chrome2")]
