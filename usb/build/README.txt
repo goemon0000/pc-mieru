@@ -17,11 +17,20 @@ F12 で、その時の画面を画像として USB に保存します。
 画面が乱れる時は、起動メニューで Basic display を選んでください。
 それでも出ない時は Text screen を選ぶと、文字だけの画面で計測して保存します。
 
+[データの消去]
+起動メニューで Erase drives を選んだ時だけ使えます。選んだドライブの中身は
+すべて消え、元に戻せません。必要なデータは先に別の場所へ移してください。
+画面に出る型番・容量・シリアル番号を確かめ、容量の数字を入力すると始まります。
+終わるまで電源を切らず、ノート PC は電源ケーブルをつないだままにします。
+大きい HDD では何時間もかかります。USB でつないだドライブは消せません。
+消し方と結果は「消去記録」として USB に保存します。第三者の認証は受けていません。
+
 [結果]
 結果は USB の PCMieru/results に日時付きの名前で入ります。
 PC の時計のタイムゾーンは不明なため、時刻は未確認として記録します。
 機器の報告値と検査の結果です。将来の動作を保証するものではありません。
-対象 PC のディスクには書き込みません。結果はネットワークへ送信しません。
+Erase drives で消去を始めた時のほかは、対象 PC のディスクに書き込みません。
+結果はネットワークへ送信しません。
 ライセンスとソース一覧は PCMieru/licenses にあります。
 
 ----------------------------------------------------------------------
@@ -41,8 +50,17 @@ results. Use the arrow keys, Enter and Esc, or a mouse or touchpad. F12 saves
 a picture of the screen. If the screen looks broken, choose Basic display in
 the boot menu. Text screen measures and saves without graphics.
 
+To erase a drive, choose Erase drives in the boot menu. Everything on the
+drive you choose is lost and cannot be brought back, so move the data you
+need first. Check the model, size and serial number on the screen and type
+the size to start. Do not turn the PC off until it ends, and keep a laptop on
+mains power. A large hard disk takes many hours. Drives connected by USB
+cannot be erased. What was done is saved as an erasure record. It is not
+certified by a third party.
+
 Results are stored in PCMieru/results with a date and time. The PC clock's
 time zone is unknown, so the clock is marked untrusted. The files contain
 device-reported values and check results and do not guarantee future
-operation. Nothing is written to internal disks. Results are not transmitted.
+operation. Nothing is written to internal disks except when you start an
+erasure in Erase drives. Results are not transmitted.
 License texts and source inventories are in PCMieru/licenses.

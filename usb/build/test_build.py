@@ -40,8 +40,26 @@ class BuildTests(unittest.TestCase):
         loop = text[text.index("for unit in"):]
         masked = loop[:loop.index("; do")].replace("\\", " ").split()
         for unit in ("swap.target", "systemd-hibernate-resume.service",
-                     "systemd-hibernate-clear.service", "systemd-pstore.service"):
+                     "systemd-hibernate-clear.service", "systemd-pstore.service",
+                     # These would end an erasure half way.
+                     "sleep.target", "suspend.target", "ctrl-alt-del.target", "systemd-logind.service"):
             self.assertIn(unit, masked)
+        self.assertIn("CtrlAltDelBurstAction=none", text)
+        self.assertIn("/usr/lib/udev/rules.d/*hdparm*", text)
+
+    def test_the_tools_for_erasing_are_in_the_image(self):
+        include = next(line for line in (HERE / "build.sh").read_text().splitlines() if "--include=" in line)
+        packages = include.split("=", 1)[1].split()[0].split(",")
+        for package in ("nvme-cli", "hdparm", "sg3-utils", "mmc-utils"):
+            self.assertIn(package, packages)
+
+    def test_only_one_menu_entry_can_erase(self):
+        lines = self.kernel_lines()
+        erase = [line for line in lines if "erase" in line]
+        self.assertEqual(erase, lines[-1:])
+        self.assertIn("pcmieru.mode=erase", erase[0].split())
+        self.assertIn("libata.allow_tpm=1", erase[0].split())
+        self.assertFalse([line for line in lines[:-1] if "allow_tpm" in line])
 
     def test_kernel_failure_restarts_instead_of_hanging(self):
         for line in self.kernel_lines():
@@ -58,10 +76,12 @@ class BuildTests(unittest.TestCase):
 
     def test_every_menu_entry_keeps_the_disks_untouched(self):
         lines = self.kernel_lines()
-        self.assertEqual(len(lines), 4)
+        self.assertEqual(len(lines), 5)
         for line in lines:
             for word in ("boot=live", "nopersistence", "noresume", "noswap", "nofstab", "nonetworking",
-                         "raid=noautodetect", "systemd.gpt_auto=0", "systemd.mask=swap.target"):
+                         "raid=noautodetect", "systemd.gpt_auto=0", "systemd.mask=swap.target",
+                         # A drive behind the multipath layer looks like no real drive and would go unnoticed.
+                         "nvme_core.multipath=N"):
                 self.assertIn(word, line.split())
         # The first entry starts by itself, so it must be the plain one.
         self.assertNotIn("pcmieru.", lines[0])

@@ -1,0 +1,77 @@
+"""One start of the erase mode: the drives, what was done to them, and the saved records.
+
+No page is involved, so another way to operate this PC can use it too."""
+import threading
+
+from session import serialize
+from . import erase_drive, lines, scan
+
+
+class Entry:
+    """One erasure of this start."""
+
+    def __init__(self, record):
+        self.record, self.saved = record, False
+
+    @property
+    def running(self):
+        """The drive may still be erasing by itself. Nothing later in this start proves that it ended."""
+        return self.record["reason"] == "stillRunning"
+
+
+class Desk:
+    def __init__(self, session, io, t):
+        self.session, self.io, self.t = session, io, t
+        self.drives, self.entries, self.busy = [], [], threading.Lock()
+
+    @property
+    def ready(self):
+        """Without knowing the drive this PC started from, nothing here may choose a drive."""
+        return self.session.boot_disk is not None
+
+    @property
+    def running(self):
+        return any(entry.running for entry in self.entries)
+
+    def alone(self):
+        """One thing at a time: a scan sends commands to the drives, and an erasure must not be disturbed."""
+        if not self.ready or not self.busy.acquire(blocking=False):
+            raise RuntimeError()
+        return self.busy
+
+    def scan(self):
+        lock = self.alone()
+        try:
+            self.drives = []
+            self.drives = scan(self.session, self.io)
+        finally:
+            lock.release()
+
+    def erase(self, drive, agreed=(), progress=lambda key, part=None: None, cancelled=lambda: False):
+        """Erases a drive of the last scan and saves the record. A failed save keeps the record for another try."""
+        lock = self.alone()
+        try:
+            record = erase_drive(self.session, drive, self.io, progress, cancelled, agreed)
+            entry = Entry(record)
+            self.entries.append(entry)
+            self.session.saved = False
+        finally:
+            lock.release()
+        try:
+            self.save()
+        except Exception:  # The page shows that it is not saved.
+            pass
+        return entry
+
+    def save(self):
+        """Writes each record that is not on the USB drive yet, as data and as text to read."""
+        for entry in self.entries:
+            if not entry.saved:
+                self.session.put_new("erase", {"json": serialize(entry.record), "txt": self.text(entry.record)})
+                entry.saved = True
+        self.session.saved = True
+
+    def text(self, record):
+        rows = [self.t("erase.page.record"), self.t("erase.page.at", at=record["at"])]
+        rows += [f"{name}: {value}" if name else value for name, value, _ in lines(record, self.t)]
+        return ("\n".join(rows) + "\n").encode("utf-8")

@@ -33,13 +33,20 @@ if [[ ${1:-} == --configure ]]; then
         systemd-resolved.service networking.service NetworkManager.service \
         wpa_supplicant.service systemd-timesyncd.service \
         smartmontools.service smartd.service nvmefc-boot-connections.service nvmf-autoconnect.service \
-        udisks2.service lvm2-monitor.service lvm2-lvmpolld.service mdmonitor.service; do
+        udisks2.service lvm2-monitor.service lvm2-lvmpolld.service mdmonitor.service \
+        sleep.target suspend.target hibernate.target hybrid-sleep.target ctrl-alt-del.target \
+        systemd-logind.service; do
         ln -sf /dev/null "/etc/systemd/system/$unit"
     done
+    # Erasing a drive takes hours. Closing the lid, the power key (logind) and
+    # Ctrl+Alt+Del, even pressed many times, must not end it.
+    mkdir -p /etc/systemd/system.conf.d
+    printf '[Manager]\nCtrlAltDelBurstAction=none\n' > /etc/systemd/system.conf.d/pcmieru.conf
     systemctl set-default multi-user.target
     systemctl enable pcmieru.service
-    # No network autoconnect udev rule from nvme-cli.
-    for rule in /usr/lib/udev/rules.d/*nvmf* /usr/lib/udev/rules.d/*nvme*connect*; do
+    # No network autoconnect udev rule from nvme-cli, and no rule from hdparm,
+    # which changes the power settings of every disk it finds.
+    for rule in /usr/lib/udev/rules.d/*nvmf* /usr/lib/udev/rules.d/*nvme*connect* /usr/lib/udev/rules.d/*hdparm*; do
         [[ -e $rule ]] || continue
         ln -sf /dev/null "/etc/udev/rules.d/${rule##*/}"
     done
@@ -95,7 +102,7 @@ mmdebstrap --mode="$MODE" --architectures=amd64 --variant=minbase \
     --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --aptopt='APT::Install-Recommends "false"' \
-    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,smartmontools,dmidecode,util-linux,iproute2,pciutils,pci.ids \
+    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,pciutils,pci.ids \
     --customize-hook="copy-in $WORK/pcmieru /opt" \
     --customize-hook='chroot "$1" /bin/bash /opt/pcmieru/build.sh --configure' \
     --customize-hook="copy-out /export $WORK" \

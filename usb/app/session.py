@@ -45,7 +45,7 @@ class Session:
         self.sleep, self.clock, self.now = sleep, clock, now
         self.condition, self.records, self.kinds, self.saved = None, {}, {}, True
         self.version = (HERE.parent / "collector/VERSION").read_text(encoding="ascii").strip()
-        self.written, self.pictured = {}, None
+        self.written, self.newest = {}, None
         self.identifiers = set()  # serial numbers and addresses of this PC, normalized; only in memory, to keep them out of files
         self.outputs = {}  # name in the file name -> (extension, function(session) -> bytes)
         self.language = "ja"  # of the screen, and so of the text and picture for a sale
@@ -147,16 +147,23 @@ class Session:
         medium.save_payload(payload, name, self.identity, step, overwrite=kind in self.written)
         self.written[kind] = name
 
-    def save_screen(self, image):
-        """A picture of the screen as a new file. Two pictures in one second get different names."""
+    def put_new(self, kind, files, step=lambda name: None):
+        """Writes {extension: payload} as new files with one name, which no earlier file of this start has.
+
+        A failed write uses up its name, so the next try does not meet the half that was written."""
         if self.identity is None:
             raise ValueError()
+        with self.writing:
+            at = max(self.now(), self.newest + dt.timedelta(seconds=1)) if self.newest else self.now()
+            self.newest = at
+            for extension, payload in files.items():
+                medium.save_payload(payload, f"pcm-{kind}-{at.strftime('%Y%m%d-%H%M%S')}.{extension}", self.identity, step)
+
+    def save_screen(self, image):
+        """A picture of the screen as a new file."""
         data = io.BytesIO()
         image.save(data, "PNG")
-        with self.writing:
-            at = max(self.now(), self.pictured + dt.timedelta(seconds=1)) if self.pictured else self.now()
-            medium.save_payload(data.getvalue(), f"pcm-screen-{at.strftime('%Y%m%d-%H%M%S')}.png", self.identity)
-            self.pictured = at
+        self.put_new("screen", {"png": data.getvalue()})
 
 
 def serialize(document):

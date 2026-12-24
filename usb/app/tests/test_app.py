@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+import erase.pages
 import inputs
 import modules
 import pages
@@ -259,7 +260,7 @@ class Rules(unittest.TestCase):
                     self.assertTrue(callable(build))
 
     def test_texts_promise_nothing(self):
-        for table in [ui.COMMON, pages.TEXT] + [m.TEXT for m in modules.load()]:
+        for table in [ui.COMMON, pages.TEXT, erase.TEXT, erase.pages.TEXT] + [m.TEXT for m in modules.load()]:
             for key, pair in table.items():
                 self.assertEqual(len(pair), 2, key)
                 self.assertTrue(all(pair), key)
