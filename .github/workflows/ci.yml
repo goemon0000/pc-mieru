@@ -25,6 +25,13 @@ jobs:
         working-directory: usb/collector
         run: python3 -m unittest -v test_collector
 
+      # The fonts and the Pillow of the image come from Debian; any version draws the same pages for these tests.
+      - name: Screen and check tests
+        working-directory: usb/app
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends python3-pil fonts-ipaexfont-gothic
+          /usr/bin/python3 -B -m unittest discover -s tests -t . -v
+
       - name: Build script tests
         working-directory: usb/build
         run: |

@@ -13,6 +13,13 @@ HERE = Path(__file__).parent
 
 
 class BuildTests(unittest.TestCase):
+    def kernel_lines(self):
+        text = (HERE / "grub.cfg").read_text()
+        args = next(line for line in text.splitlines() if line.startswith("set pcm_args=")).split('"')[1]
+        lines = [line for line in text.splitlines() if "/live/vmlinuz" in line]
+        self.assertTrue(lines)
+        return [line.replace("${pcm_args}", args) for line in lines]
+
     def test_readonly_rule_skips_usb_and_fails_closed(self):
         lines = [line for line in (HERE / "99-pcmieru-readonly.rules").read_text().splitlines()
                  if line and not line.startswith("#")]
@@ -37,17 +44,28 @@ class BuildTests(unittest.TestCase):
             self.assertIn(unit, masked)
 
     def test_kernel_failure_restarts_instead_of_hanging(self):
-        line = next(line for line in (HERE / "grub.cfg").read_text().splitlines() if "/live/vmlinuz" in line)
-        self.assertIn("panic=10", line.split())
-        # README.md adds an option for test builds after the last word.
-        self.assertTrue(line.endswith(" quiet loglevel=3"))
+        for line in self.kernel_lines():
+            self.assertIn("panic=10", line.split())
+            # README.md adds an option for test builds after the last word.
+            self.assertTrue(line.endswith(" quiet loglevel=3"))
 
     def test_kernel_errors_stay_off_the_screen(self):
         # Harmless driver errors look like a broken PC. "quiet" alone still shows
         # errors, and a "quiet" after loglevel=3 would set the level back to 4.
-        line = next(line for line in (HERE / "grub.cfg").read_text().splitlines() if "/live/vmlinuz" in line)
-        levels = [word for word in line.split() if word in ("quiet", "debug") or word.startswith("loglevel=")]
-        self.assertEqual(levels, ["quiet", "loglevel=3"])
+        for line in self.kernel_lines():
+            levels = [word for word in line.split() if word in ("quiet", "debug") or word.startswith("loglevel=")]
+            self.assertEqual(levels, ["quiet", "loglevel=3"])
+
+    def test_every_menu_entry_keeps_the_disks_untouched(self):
+        lines = self.kernel_lines()
+        self.assertEqual(len(lines), 4)
+        for line in lines:
+            for word in ("boot=live", "nopersistence", "noresume", "noswap", "nofstab", "nonetworking",
+                         "raid=noautodetect", "systemd.gpt_auto=0", "systemd.mask=swap.target"):
+                self.assertIn(word, line.split())
+        # The first entry starts by itself, so it must be the plain one.
+        self.assertNotIn("pcmieru.", lines[0])
+        self.assertIn("set default=0", (HERE / "grub.cfg").read_text())
 
     def test_dual_signatures(self):
         dual_signatures(OLD + NEW)

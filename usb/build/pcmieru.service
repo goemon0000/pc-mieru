@@ -8,7 +8,7 @@ Type=simple
 User=root
 ExecStartPre=-/usr/bin/udevadm settle --timeout=20
 TimeoutStartSec=30
-ExecStart=/usr/bin/python3 -B /opt/pcmieru/collector/main.py
+ExecStart=/usr/bin/python3 -B /opt/pcmieru/app/main.py
 StandardInput=tty
 StandardOutput=tty
 StandardError=null
