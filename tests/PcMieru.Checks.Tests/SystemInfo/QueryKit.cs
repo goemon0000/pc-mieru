@@ -117,7 +117,7 @@ internal sealed class ManualTimeProvider : TimeProvider
 internal static class QueryTest
 {
     /// <summary>Longest a test waits, in real time, for something the code under test must do by itself.</summary>
-    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     public static QueryDeadline Deadline(ManualTimeProvider clock, double seconds = 5) =>
         QueryDeadline.After(clock, TimeSpan.FromSeconds(seconds));

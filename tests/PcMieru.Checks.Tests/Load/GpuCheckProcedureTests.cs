@@ -306,7 +306,7 @@ public sealed class GpuCheckProcedureTests
             hang.Set();
         }
 
-        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(5)), "the owner thread released everything once the call came back");
+        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(30)), "the owner thread released everything once the call came back");
     }
 
     // ---- a save that fails does not lose the result ----
@@ -447,9 +447,9 @@ public sealed class GpuCheckProcedureTests
         try
         {
             var running = Go(rig, seams, cts.Token);
-            Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, TimeSpan.FromSeconds(10)), "the selection began");
+            Assert.True(SpinWait.SpinUntil(() => hung.Lists == 1, Patience), "the selection began");
             cts.Cancel();
-            var run = await running.WaitAsync(TimeSpan.FromSeconds(10));
+            var run = await running.WaitAsync(Patience);
             Assert.Equal(CheckOutcome.Stopped, run.Result.Outcome);
             Assert.True(seams.Latch.Retired, "the stop waited out the bound and the selection thread is still in the library, so no second one may enter it");
         }

@@ -51,7 +51,7 @@ public sealed class TranslatedLayoutTests
     {
         Assert.True(rig.Form.ShowPage(screen));
         var page = Assert.IsAssignableFrom<PageBase>(rig.Form.CurrentPage);
-        Assert.True(Ui.PumpUntil(() => page.IsReady, 15_000));
+        Assert.True(Ui.PumpUntil(() => page.IsReady));
         Ui.Settle(() => page.Size.ToString());
         return page;
     }

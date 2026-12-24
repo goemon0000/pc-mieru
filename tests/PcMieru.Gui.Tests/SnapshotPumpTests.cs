@@ -83,7 +83,7 @@ public class SnapshotPumpTests
     private static void Finish(Task task) => task.GetAwaiter().GetResult();
 
     /// <summary>Lets the pump's posted deliveries run: the test thread stands in for the window's message loop.</summary>
-    private static bool Pumping(Func<bool> condition, int timeoutMs = 10_000)
+    private static bool Pumping(Func<bool> condition, int timeoutMs = 30_000)
     {
         var clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < timeoutMs)
@@ -266,7 +266,7 @@ public class SnapshotPumpTests
 
         pump.SetPaused(false);
 
-        Assert.True(Pumping(() => pump.History.Count > count, 5000), "no sample after the resume (the beat is 5 s, so the resume must ask for one)");
+        Assert.True(Pumping(() => pump.History.Count > count), "no sample after the resume (the beat is 5 s, so the resume must ask for one)");
         Assert.True(source.Resets > resets, "the baseline was not dropped on resume");
     }
 

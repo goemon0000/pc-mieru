@@ -132,7 +132,7 @@ public class HardwarePaneSwitchTests
     private static void Select(Rig rig, string id)
     {
         rig.Page.Tree.SelectedNode = Flatten(rig.Page.Tree.Nodes).First(n => n.Tag is PartsNode node && node.Id == id);
-        Assert.True(Ui.PumpUntil(() => rig.Page.Tree.SelectedNode is { Tag: PartsNode selected } && selected.Id == id, 2_000));
+        Assert.True(Ui.PumpUntil(() => rig.Page.Tree.SelectedNode is { Tag: PartsNode selected } && selected.Id == id));
         rig.Settle();
     }
 

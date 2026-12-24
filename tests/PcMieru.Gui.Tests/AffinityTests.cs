@@ -94,7 +94,7 @@ public class AffinityTests
     private static T Finish<T>(Task<T> task)
     {
         var clock = Stopwatch.StartNew();
-        while (!task.IsCompleted && clock.ElapsedMilliseconds < 10_000)
+        while (!task.IsCompleted && clock.ElapsedMilliseconds < 30_000)
         {
             Application.DoEvents();
             Thread.Sleep(2);

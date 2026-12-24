@@ -147,7 +147,7 @@ public class PartsShareUiTests
     private static void Finish(Task task)
     {
         var clock = Stopwatch.StartNew();
-        while (!task.IsCompleted && clock.ElapsedMilliseconds < 10_000)
+        while (!task.IsCompleted && clock.ElapsedMilliseconds < 30_000)
         {
             Application.DoEvents();
             Thread.Sleep(2);
@@ -415,7 +415,7 @@ public class PartsShareUiTests
 
         page.ShareButton.PerformClick();
         var clock = Stopwatch.StartNew();
-        while (Dialogs.Log.Count == 0 && clock.ElapsedMilliseconds < 10_000)
+        while (Dialogs.Log.Count == 0 && clock.ElapsedMilliseconds < 30_000)
         {
             Application.DoEvents();
             Thread.Sleep(2);

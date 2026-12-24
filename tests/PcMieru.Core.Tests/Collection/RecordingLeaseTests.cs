@@ -14,7 +14,7 @@ public sealed class RecordingLeaseTests
     private static SamplerLoop NewLoop(ScriptedSource source, TestControl control, CountingCadence? cadence = null, int periodMs = 20, int queue = SamplerLoop.RecordingQueueLength, TimeProvider? time = null) =>
         new(source, control, cadence is null ? null : () => cadence, TimeSpan.FromMilliseconds(periodMs), queue, time);
 
-    private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 10_000)
+    private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 30_000)
     {
         var clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < timeoutMs)

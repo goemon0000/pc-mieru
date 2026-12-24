@@ -8,7 +8,7 @@ namespace PcMieru.Core.Tests.Hardware;
 /// </summary>
 public class GpuSamplerCachesTests
 {
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
     // A stuck vendor call outlasts the wait on it, so a lock held across it shows as a timeout of that wait and not as a race between two equal waits.
     private static readonly TimeSpan StuckFor = TimeSpan.FromSeconds(60);

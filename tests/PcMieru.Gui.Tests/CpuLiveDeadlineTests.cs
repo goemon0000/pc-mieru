@@ -297,7 +297,7 @@ public partial class DataAndPagesTests
                     Interlocked.Add(ref now, returnedAt);
                     release.Set();
                     // Both workers post their completed reads before the UI observes either one.
-                    Assert.True(SpinWait.SpinUntil(() => ui.Queued >= 2, TimeSpan.FromSeconds(5)));
+                    Assert.True(SpinWait.SpinUntil(() => ui.Queued >= 2, TimeSpan.FromSeconds(30)));
                     Advance(checkMs!.Value - returnedAt);
                     if (scenario == "own read returns before delayed check")
                     {

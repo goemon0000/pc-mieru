@@ -353,9 +353,14 @@ public class RepoGuardTests
     // back). A line that is right as it is says why in a comment, "short-wait-ok: <reason>", and is not counted.
     // WaitForExit on a child process is a wait on the operating system, not on the pool, and is not looked at.
 
-    private static readonly Regex ShortWaitCall = new(@"\.(?:Wait|WaitAsync|WaitOne|WaitAny|WaitAll|Join)\(", RegexOptions.CultureInvariant);
-    private static readonly Regex ElapsedBelow = new(@"\bElapsed\s*<\s*(?:TimeSpan\.)?FromSeconds\(\s*(\d+(?:\.\d+)?)\s*\)|\bElapsed\.TotalSeconds\s*<\s*(\d+(?:\.\d+)?)\b|\bElapsed\.TotalMilliseconds\s*<\s*(\d[\d_]*)\b", RegexOptions.CultureInvariant);
+    private static readonly Regex ShortWaitCall = new(@"\.(?:Wait|WaitAsync|WaitOne|WaitAny|WaitAll|Join|Flush|SpinUntil)\(", RegexOptions.CultureInvariant);
+    private static readonly Regex ElapsedBelow = new(@"\bElapsed\s*<\s*(?:TimeSpan\.)?FromSeconds\(\s*(\d+(?:\.\d+)?)\s*\)|\bElapsed\.TotalSeconds\s*<\s*(\d+(?:\.\d+)?)\b|\bElapsed(?:\.Total)?Milliseconds\s*<\s*(\d[\d_]*)\b", RegexOptions.CultureInvariant);
     private static readonly Regex DeadlineAfter = new(@"\b(?:UtcNow|Now)\.Add(Seconds|Milliseconds)\(\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
+    // The limit is often not on the line that waits: it is the default of a "wait until" helper, a named constant, a tick deadline or the helper's last argument.
+    private static readonly Regex TickDeadline = new(@"\bTickCount64\s*\+\s*(\d[\d_]*)\b", RegexOptions.CultureInvariant);
+    private static readonly Regex HelperDefault = new(@"\bFunc<.*\bint\s+(?:timeoutMs|limitMs|\w*[mM]illiseconds)\s*=\s*(\d[\d_]*)\s*[,)]", RegexOptions.CultureInvariant);
+    private static readonly Regex HelperArgument = new(@"\bAssert\.True\(.*\b(?:\w*Until(?:Async)?|Pumping|WaitFor)\(.*,\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
+    private static readonly Regex NamedLimit = new(@"\bTimeSpan\s+\w*(?:Patience|Guard|Limit|Bound|SafetyNet)\s*=\s*(?:TimeSpan\.)?From(Seconds|Milliseconds)\(\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
     private static readonly Regex TimerCancel = new(@"(?:new\s+CancellationTokenSource|\.CancelAfter)\(\s*(?:TimeSpan\.)?From(Seconds|Milliseconds)\(\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
     private static readonly Regex ArgSeconds = new(@"FromSeconds\(\s*(\d+(?:\.\d+)?)\s*\)", RegexOptions.CultureInvariant);
     private static readonly Regex ArgMillis = new(@"FromMilliseconds\(\s*(\d[\d_]*)\s*\)", RegexOptions.CultureInvariant);
@@ -366,7 +371,7 @@ public class RepoGuardTests
     {
         ["tests/PcMieru.Checks.Tests/Load/CpuCheckProcedureTests.cs"] = 2,
         ["tests/PcMieru.Checks.Tests/Load/CpuRealMachineTests.cs"] = 1,
-        ["tests/PcMieru.Checks.Tests/Load/GpuCheckProcedureTests.cs"] = 3,
+        ["tests/PcMieru.Checks.Tests/Load/GpuCheckProcedureTests.cs"] = 2,
         ["tests/PcMieru.Checks.Tests/Load/GpuLoadWarpTests.cs"] = 3,
         ["tests/PcMieru.Checks.Tests/Load/MemoryCheckProcedureTests.cs"] = 3,
         ["tests/PcMieru.Checks.Tests/Load/MemoryRealMachineTests.cs"] = 1,
@@ -375,7 +380,6 @@ public class RepoGuardTests
         ["tests/PcMieru.Checks.Tests/Run/StorageCheckRunTests.cs"] = 3,
         ["tests/PcMieru.Checks.Tests/Run/SystemCheckRunTests.cs"] = 1,
         ["tests/PcMieru.Checks.Tests/Storage/BaselineLockTests.cs"] = 4,
-        ["tests/PcMieru.Cli.Tests/Harness.cs"] = 1,
         ["tests/PcMieru.Cli.Tests/McpCheckHistoryTests.cs"] = 3,
         ["tests/PcMieru.Cli.Tests/McpDisplayProtectionTests.cs"] = 7,
         ["tests/PcMieru.Cli.Tests/McpHardwareDetailsTests.cs"] = 8,
@@ -438,6 +442,13 @@ public class RepoGuardTests
                     count++;
                 }
             }
+
+            foreach (var shape in new[] { TickDeadline, HelperDefault, HelperArgument })
+            {
+                count += shape.Matches(line).Count(m => IsShortSpan(ParseNumber(m.Groups[1].Value) / 1000, 1));
+            }
+
+            count += NamedLimit.Matches(line).Count(m => IsShortSpan(ParseNumber(m.Groups[2].Value) / (m.Groups[1].Value == "Seconds" ? 1 : 1000), 1));
 
             foreach (Match timer in TimerCancel.Matches(line))
             {
@@ -554,6 +565,12 @@ public class RepoGuardTests
     [InlineData("using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));", 1)]
     [InlineData("cts.CancelAfter(TimeSpan.FromSeconds(5));", 1)]
     [InlineData("Assert.True(a.Wait(TimeSpan.FromSeconds(5)) && b.Wait(TimeSpan.FromSeconds(6)));", 2)]
+    [InlineData("var saved = writer.Flush(TimeSpan.FromSeconds(10));", 1)]
+    [InlineData("while (!done() && clock.ElapsedMilliseconds < 10_000)", 1)]
+    [InlineData("var end = Environment.TickCount64 + 10_000;", 1)]
+    [InlineData("private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 10_000)", 1)]
+    [InlineData("Assert.True(Ui.PumpUntil(() => page.IsReady, 15_000));", 1)]
+    [InlineData("private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);", 1)]
     // Not counted: a hang guard, the timeout that is expected, a child process, a reason given, a comment, a short pause.
     [InlineData("Assert.True(entered.Wait(Pulse.SafetyNet));", 0)]
     [InlineData("await task.WaitAsync(TimeSpan.FromSeconds(30));", 0)]
@@ -563,6 +580,9 @@ public class RepoGuardTests
     [InlineData("entered.Wait(TimeSpan.FromSeconds(10)); // short-wait-ok: only bounds a broken test", 0)]
     [InlineData("// release.Wait(TimeSpan.FromSeconds(10));", 0)]
     [InlineData("release.Wait(250);", 0)]
+    [InlineData("private static async Task<bool> UntilAsync(Func<bool> condition, int timeoutMs = 30_000)", 0)]
+    [InlineData("Assert.False(Ui.PumpUntil(() => done, 5_000));", 0)]
+    [InlineData("private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);", 0)]
     [InlineData("var text = string.Join(\", \", names);", 0)]
     [InlineData("Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30));", 0)]
     public void The_short_wait_scan_sees_each_forbidden_shape_and_lets_the_allowed_ones_through(string line, int expected)

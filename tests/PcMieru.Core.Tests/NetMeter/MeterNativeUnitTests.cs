@@ -10,7 +10,7 @@ namespace PcMieru.Core.Tests.NetMeter;
 /// </summary>
 public sealed class MeterNativeUnitTests
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
     private const long TicksPerSecond = 10_000_000;
 
     private static PipeServer NewServer(string name, SafeKernelHandle parent, SafeKernelHandle stop)

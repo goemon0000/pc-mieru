@@ -60,7 +60,7 @@ public class HardwareDetailRaceTests
         public void Select(string id)
         {
             Page.Tree.SelectedNode = Flatten(Page.Tree.Nodes).First(n => n.Tag is PartsNode node && node.Id == id);
-            Assert.True(Ui.PumpUntil(() => Page.Tree.SelectedNode is { Tag: PartsNode selected } && selected.Id == id, 2_000));
+            Assert.True(Ui.PumpUntil(() => Page.Tree.SelectedNode is { Tag: PartsNode selected } && selected.Id == id));
         }
 
         public string Selected => (Page.Tree.SelectedNode?.Tag as PartsNode)?.Id ?? "(none)";

@@ -100,7 +100,7 @@ public class HardwareBatteryTests
 
             var node = Flatten(page.Tree.Nodes).First(n => n.Tag is PartsNode part && part.Id == "battery");
             page.Tree.SelectedNode = node;
-            Assert.True(Ui.PumpUntil(() => page.Tree.SelectedNode is { Tag: PartsNode { Id: "battery" } }, 2_000));
+            Assert.True(Ui.PumpUntil(() => page.Tree.SelectedNode is { Tag: PartsNode { Id: "battery" } }));
             Ui.PumpUntil(() => false, 300);
 
             var lines = Enumerable.Range(0, page.LineCount).Select(page.RowAt).OfType<PartsRow>().ToArray();
