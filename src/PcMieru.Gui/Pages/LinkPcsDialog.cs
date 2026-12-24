@@ -5,6 +5,7 @@ internal sealed class LinkPcsDialog : Form
 {
     private readonly ThemeService _theme;
     private readonly LinkPcs _pcs;
+    private readonly string _listingRoot;
     private readonly WrapLabel _hint = new() { Name = "linkHint" };
     private readonly Label _addressLabel = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Label _portLabel = new() { AutoSize = true, Anchor = AnchorStyles.Left };
@@ -21,6 +22,8 @@ internal sealed class LinkPcsDialog : Form
     private readonly Button _remove = new() { Name = "linkRemove", AutoSize = true };
     private readonly Button _startAll = new() { Name = "linkStartAll", AutoSize = true };
     private readonly Button _listingAll = new() { Name = "linkListingAll", AutoSize = true };
+    private readonly Button _erase = new() { Name = "linkErase", AutoSize = true };
+    private readonly Button _records = new() { Name = "linkRecords", AutoSize = true };
     private readonly TextBox _messages = new()
     {
         Name = "linkMessages", Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
@@ -32,6 +35,7 @@ internal sealed class LinkPcsDialog : Form
     public LinkPcsDialog(ThemeService theme, LinkConnector connect, Action<string> openFolder, string listingRoot)
     {
         _theme = theme;
+        _listingRoot = listingRoot;
         _pcs = new LinkPcs(connect, Post, openFolder, listingRoot);
         Name = "LinkPcsDialog";
         StartPosition = FormStartPosition.CenterParent;
@@ -49,7 +53,7 @@ internal sealed class LinkPcsDialog : Form
             (string.Empty, 210, HorizontalAlignment.Left), (string.Empty, 90, HorizontalAlignment.Left), (string.Empty, 200, HorizontalAlignment.Left));
         _grid.Cells = Cell;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(pad, pad / 2, pad, pad), ColumnCount = 1, RowCount = 6 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(pad, pad / 2, pad, pad), ColumnCount = 1, RowCount = 7 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Control[] parts =
         [
@@ -57,6 +61,8 @@ internal sealed class LinkPcsDialog : Form
             _grid,
             Row(pad, _start, _stop, _picture, _listing, _remove),
             Row(pad, _startAll, _listingAll),
+            // Apart from the buttons for every PC: erasing is asked for one PC at a time.
+            Row(pad, _erase, _records),
             _messages,
             PageLayout.Bar("linkButtons", pad, [], [_close]),
         ];
@@ -91,6 +97,8 @@ internal sealed class LinkPcsDialog : Form
         };
         _startAll.Click += async (_, _) => await _pcs.StartAsync(_pcs.Rows.Where(r => r.Connected).ToArray());
         _listingAll.Click += async (_, _) => await _pcs.SaveAsync(_pcs.Rows.ToArray(), several: true);
+        _erase.Click += async (_, _) => await EraseAsync();
+        _records.Click += async (_, _) => await SaveRecordsAsync();
         _close.Click += (_, _) => Close();
         _grid.SelectedIndexChanged += (_, _) => Select(_grid.SelectedRow);
         _grid.VirtualItemsSelectionRangeChanged += (_, _) => Select(_grid.SelectedRow);
@@ -106,6 +114,14 @@ internal sealed class LinkPcsDialog : Form
     /// <summary>Shows a screen picture. Tests replace it so that no modal window opens.</summary>
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action<string, PcMieru.Link.LinkPicture>? ShowPicture { get; set; }
+
+    /// <summary>Asks before erasing. Tests replace it so that no modal window opens.</summary>
+    [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<LinkEraseDialog, DialogResult>? AskErase { get; set; }
+
+    /// <summary>Gets the folder for the erase records, from where it opens first. Null when the person chose none.</summary>
+    [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<string, string?>? ChooseFolder { get; set; }
 
     public void ApplyLanguage()
     {
@@ -129,6 +145,8 @@ internal sealed class LinkPcsDialog : Form
         _remove.Text = Strings.Get("gui.link.remove");
         _startAll.Text = Strings.Get("gui.link.startAll");
         _listingAll.Text = Strings.Get("gui.link.listingAll");
+        _erase.Text = Strings.Get("gui.link.erase");
+        _records.Text = Strings.Get("gui.link.records");
         _messages.AccessibleName = Strings.Get("gui.link.messages");
         _close.Text = Strings.Get("gui.common.close");
         Render();
@@ -232,6 +250,45 @@ internal sealed class LinkPcsDialog : Form
         }
     }
 
+    private async Task EraseAsync()
+    {
+        if (_selected is not { Permit: { } permit } row)
+        {
+            return;
+        }
+
+        using var dialog = new LinkEraseDialog(_theme, _pcs, row, permit);
+        if ((AskErase?.Invoke(dialog) ?? dialog.ShowDialog(this)) == DialogResult.OK && !IsDisposed)
+        {
+            await _pcs.EraseAsync(row, permit);
+        }
+    }
+
+    private async Task SaveRecordsAsync()
+    {
+        if (_selected is { } row && (ChooseFolder ?? Browse)(_listingRoot) is { } folder && !IsDisposed)
+        {
+            await _pcs.SaveRecordsAsync(row, folder);
+        }
+    }
+
+    private string? Browse(string start)
+    {
+        try
+        {
+            Directory.CreateDirectory(start); // the picker opens elsewhere when the folder is not there yet
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = Strings.Get("gui.link.records.choose"), UseDescriptionForTitle = true, InitialDirectory = start,
+        };
+        return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
+    }
+
     private LinkRow[] Selected() => _selected is { } row ? [row] : [];
 
     private void Select(int index)
@@ -280,13 +337,15 @@ internal sealed class LinkPcsDialog : Form
     private void Enable()
     {
         var row = _selected;
-        _start.Enabled = row is { Connected: true };
-        _stop.Enabled = row is { Connected: true };
+        _start.Enabled = row is { Connected: true, Erases: false };
+        _stop.Enabled = row is { Connected: true, Erases: false };
         _picture.Enabled = row is { Connected: true };
-        _listing.Enabled = row is { Connected: true, Saving: false };
+        _listing.Enabled = row is { Connected: true, Saving: false, Erases: false };
         _remove.Enabled = row is not null;
-        _startAll.Enabled = _pcs.Rows.Any(r => r.Connected);
-        _listingAll.Enabled = _pcs.Rows.Any(r => r is { Connected: true, Saving: false });
+        _startAll.Enabled = _pcs.Rows.Any(r => r is { Connected: true, Erases: false });
+        _listingAll.Enabled = _pcs.Rows.Any(r => r is { Connected: true, Saving: false, Erases: false });
+        _erase.Enabled = row?.Permit is not null;
+        _records.Enabled = row is { Connected: true, Saving: false, Erases: true };
     }
 
     private void Say(string text) => _messages.AppendText(text.ReplaceLineEndings(Environment.NewLine) + Environment.NewLine);

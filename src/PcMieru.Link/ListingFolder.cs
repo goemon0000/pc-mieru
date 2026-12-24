@@ -4,7 +4,7 @@ using PcMieru.Core.Resale;
 
 namespace PcMieru.Link;
 
-public enum ListingMissingReason { Disconnected, Timeout, Refused, Damaged, Write, Cancelled }
+public enum ListingMissingReason { Disconnected, Timeout, Refused, Damaged, Write, Cancelled, Different }
 
 /// <summary>A file that results named and that is not in the folder.</summary>
 public sealed record ListingMissing(string Name, ListingMissingReason Reason);
@@ -32,6 +32,12 @@ public sealed record ListingResult(
     ListingCondition ConditionState,
     ConditionDocument? Condition,
     ResaleErrorCode? ConditionError);
+
+/// <param name="Folder">The records folder.</param>
+/// <param name="Written">Names of the files made now.</param>
+/// <param name="Kept">Names of the files that were there already with the same content.</param>
+public sealed record RecordsResult(
+    string Folder, IReadOnlyList<string> Written, IReadOnlyList<string> Kept, IReadOnlyList<ListingMissing> Missing);
 
 /// <summary>One folder per PC. Nothing that already exists is ever overwritten.</summary>
 public static class ListingFolder
@@ -131,14 +137,7 @@ public static class ListingFolder
             }
             catch (LinkException e)
             {
-                var why = e.Error switch
-                {
-                    LinkError.Disconnected or LinkError.Closed => ListingMissingReason.Disconnected,
-                    LinkError.Timeout => ListingMissingReason.Timeout,
-                    LinkError.Mismatch or LinkError.Protocol => ListingMissingReason.Damaged,
-                    _ => ListingMissingReason.Refused,
-                };
-                missing.Add(new ListingMissing(file.Name, why));
+                missing.Add(new ListingMissing(file.Name, Why(e)));
                 continue;
             }
 
@@ -177,6 +176,99 @@ public static class ListingFolder
 
         return new ListingResult(folder, written, missing, text, card, condition, document, conditionError);
     }
+
+    /// <summary>Only what an erase boot has to give: its records and screen pictures. Anything else is left where it is.</summary>
+    internal static async Task<RecordsResult> SaveRecordsAsync(
+        string root,
+        IReadOnlyList<LinkFile> files,
+        Func<LinkFile, CancellationToken, Task<byte[]>> fetch,
+        CancellationToken ct)
+    {
+        var folder = Path.Combine(root, Records);
+        var written = new List<string>();
+        var kept = new List<string>();
+        var missing = new List<ListingMissing>();
+        var wanted = files.Where(f => f.Name.StartsWith("pcm-erase-", StringComparison.Ordinal)
+                || f.Name.StartsWith("pcm-screen-", StringComparison.Ordinal))
+            .OrderBy(f => f.Name, StringComparer.Ordinal)
+            .ToArray();
+        if (wanted.Length == 0)
+        {
+            return new RecordsResult(folder, written, kept, missing);
+        }
+
+        try
+        {
+            if (!Path.IsPathFullyQualified(root))
+            {
+                throw new LinkException(LinkError.Folder);
+            }
+
+            Directory.CreateDirectory(folder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new LinkException(LinkError.Folder);
+        }
+
+        foreach (var file in wanted)
+        {
+            byte[] data;
+            try
+            {
+                data = await fetch(file, ct).ConfigureAwait(false);
+            }
+            catch (LinkException e)
+            {
+                missing.Add(new ListingMissing(file.Name, Why(e)));
+                continue;
+            }
+
+            var path = Path.Combine(folder, file.Name);
+            if (Write(path, data))
+            {
+                written.Add(file.Name);
+                continue;
+            }
+
+            switch (Same(path, data))
+            {
+                case true:
+                    kept.Add(file.Name);
+                    break;
+                case false:
+                    missing.Add(new ListingMissing(file.Name, ListingMissingReason.Different));
+                    break;
+                default:
+                    missing.Add(new ListingMissing(file.Name, ListingMissingReason.Write));
+                    break;
+            }
+        }
+
+        return new RecordsResult(folder, written, kept, missing);
+    }
+
+    /// <summary>Null when there is no file there that can be read.</summary>
+    private static bool? Same(string path, byte[] data)
+    {
+        try
+        {
+            var there = new FileInfo(path);
+            return !there.Exists ? null : there.Length == data.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(data);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static ListingMissingReason Why(LinkException e) => e.Error switch
+    {
+        LinkError.Disconnected or LinkError.Closed => ListingMissingReason.Disconnected,
+        LinkError.Timeout => ListingMissingReason.Timeout,
+        LinkError.Mismatch or LinkError.Protocol => ListingMissingReason.Damaged,
+        _ => ListingMissingReason.Refused,
+    };
 
     private static string Create(string root, string name)
     {

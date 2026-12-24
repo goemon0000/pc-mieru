@@ -62,6 +62,9 @@ internal sealed class FakeDevice : IDisposable
 
     public JsonObject Status { get; set; } = NewStatus(1);
 
+    /// <summary>What the PC says it was started for. Null leaves it out.</summary>
+    public string? Mode { get; set; } = "check";
+
     public static JsonObject NewStatus(long revision, JsonNode? job = null) => new()
     {
         ["job"] = job,
@@ -114,13 +117,19 @@ internal sealed class FakeDevice : IDisposable
         switch (op)
         {
             case "hello":
-                return Ok(id, new JsonObject
+                var hello = new JsonObject
                 {
                     ["version"] = "0.3.0",
                     ["vendor"] = "Contoso",
                     ["product"] = "Book 14",
                     ["modules"] = new JsonArray(new JsonObject { ["key"] = "display", ["title"] = "Screen", ["auto"] = true }),
-                });
+                };
+                if (Mode is not null)
+                {
+                    hello["mode"] = Mode;
+                }
+
+                return Ok(id, hello);
             case "status":
                 return Ok(id, (JsonObject)Status.DeepClone());
             case "results":
@@ -133,7 +142,7 @@ internal sealed class FakeDevice : IDisposable
                 return found.Name is null
                     ? Refuse(id, "notFound")
                     : Ok(id, new JsonObject { ["bytes"] = found.Data.Length, ["sha256"] = Samples.Sha(found.Data) }, found.Data);
-            case "start" or "cancel":
+            case "start" or "cancel" or "erase":
                 return Ok(id, []);
             default:
                 return Refuse(id, "unknown");

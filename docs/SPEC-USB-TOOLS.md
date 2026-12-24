@@ -275,7 +275,7 @@ SSH は使わない。欲しいのは決まった操作だけで、SSH はその
 |---|---|---|
 | `hello` | 上と同じ | 上と同じ。`modules` は空、`mode` は `erase`（検査の起動では `check`） |
 | `status` | | 上と同じ形。`job.what` は消去中 `erase`・ほか `other`、`busy` は何か動いている間、`measured` は `false`、`saved` は消去記録が全部 USB にある、`records` は空。加えて `erase`: `{"permit": null か {"id":"<16 進 32 桁>","drive","seconds":<残り>}, "running": null か drive, "done":[{"drive","verdict","at"}]}`。`drive` は `{"model","gb","serialLast4","method"}`（分からない物は `null`。`method` は §5 の id）、`verdict` は §5 の語、`done` は始めた順・新しい方から 32 件まで |
-| `erase` | `id`（`status` の許可の名前） | 始めて `ok`。許可が無い・違う・消えた時は `notAllowed` |
+| `erase` | `permit`（`status` の許可の `id`。要求の番号の `id` とは別の鍵） | 始めて `ok`。許可が無い・違う・消えた時は `notAllowed` |
 | `results`・`file` | 上と同じ | この起動の消去記録（`pcm-erase-*.json`・`txt`）と撮った画面。まだ記録も画面も無ければ `files` は空。消去中でも返す |
 | `picture` | | 上と同じ |
 

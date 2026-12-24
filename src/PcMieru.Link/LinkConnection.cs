@@ -130,6 +130,7 @@ internal sealed class LinkConnection : IDisposable
                     "notMeasured" => LinkError.NotMeasured,
                     "notFound" => LinkError.NotFound,
                     "private" => LinkError.Private,
+                    "notAllowed" => LinkError.NotAllowed,
                     _ => LinkError.Refused,
                 };
                 return new LinkReply(body, refusal, []);
