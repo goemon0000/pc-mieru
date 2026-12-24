@@ -35,6 +35,7 @@ SCAN = """BSS 02:00:00:00:00:01(on wlan0)
 \t\t * Authentication suites: PSK SAE
 \tWPA:\t * Version: 1
 BSS 02:00:00:00:00:02(on wlan0)
+\tfreq: 2462.0
 \tcapability: ESS Privacy (0x0411)
 \tsignal: -40.00 dBm
 \tSSID: Example Home
@@ -458,6 +459,7 @@ class Wired(unittest.TestCase):
         self.root, self.run = Path(folder.name), []
         self.time, self.addresses, self.routes = 0.0, {}, []
         self.scan, self.scans, self.joined = SCAN.encode("latin-1"), [], []
+        self.says, self.kernel = {}, []  # what wpa_supplicant and the kernel say; number of the try -> lines
         (self.root / "run").mkdir()
         self.session = sessions.Session(self.root, self.command, clock=lambda: self.time, sleep=self.pass_time)
         self.network = networks.Network(self.session)
@@ -475,6 +477,9 @@ class Wired(unittest.TestCase):
         if args[0:2] == ["systemctl", "start"] and "wifi" in args[2]:
             path = self.root / "run/pcmieru-wifi.conf"
             self.joined.append((args[2], path.read_text(), path.stat().st_mode & 0o777))
+            (self.root / "run/pcmieru-wifi.log").write_text(self.says.get(len(self.joined), ""), encoding="utf-8")
+        if args == ["dmesg"]:
+            return "\n".join(self.kernel)
         if args[:4] == ["ip", "-j", "-4", "addr"]:
             return json.dumps([{"ifname": name, "addr_info": [{"family": "inet", "local": a, "prefixlen": 24}
                                                               for a in found]}
@@ -629,7 +634,8 @@ class Wired(unittest.TestCase):
         self.assertIn("ssid=" + b"Example Home".hex() + "\n", text)
         if networks.os.name == "posix":
             self.assertEqual(mode, 0o600)
-        self.assertFalse((self.root / "run/pcmieru-wifi.conf").exists())
+        self.assertEqual(list((self.root / "run").iterdir()), [])
+        self.assertEqual(self.session.wifi_notes, [])
         self.assertNotIn(["ip", "link", "set", "dev", "eth0", "up"], self.run)
         self.assertNotIn("word#1", str(self.run) + repr(home))
         self.assertIsNone(self.network.check())
@@ -649,8 +655,64 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.problem(home), "wifiNoAddress")
         self.addresses = {"wlan0": ["203.0.113.5"]}
         self.assertEqual(self.problem(home), "notPrivate")
-        self.assertFalse((self.root / "run/pcmieru-wifi.conf").exists())
+        self.assertEqual(list((self.root / "run").iterdir()), [])
+        self.assertLessEqual(len(self.session.wifi_notes), networks.NOTES)
         self.assertEqual(self.problem(wireless.dataclasses.replace(home, card="wlan9")), "noWifiCard")
+
+    REFUSAL = ("wlan0: SME: Trying to authenticate with 02:00:00:00:00:02 (SSID='Example Home' freq=2462 MHz)\n"
+               "wlan0: Trying to associate with 02:00:00:00:00:02 (SSID='Example Home' freq=2462 MHz)\n"
+               "wlan0: Associated with 02:00:00:00:00:02\n"
+               "wlan0: WPA: 4-Way Handshake failed - pre-shared key may be incorrect\n"
+               "wlan0: CTRL-EVENT-DISCONNECTED bssid=02:00:00:00:00:02 reason=15\n"
+               'wlan0: CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="Example Home" auth_failures=1 duration=10 reason=WRONG_KEY\n')
+
+    def test_a_card_that_fails_in_the_usual_way_is_tried_in_simpler_ways(self):
+        home = wireless.dataclasses.replace(self.found()[0], password="password")
+        self.assertTrue(home.low)
+        self.addresses = {"wlan0": ["192.168.10.20"]}
+        self.says = {1: "wlan0: CTRL-EVENT-ASSOC-REJECT bssid=02:00:00:00:00:02 status_code=30\n"}
+        self.kernel = ["[    1.5] wlan0: authenticate with 02:00:00:00:00:09 (old)"]
+        plain = self.session.command
+
+        def command(args, **options):
+            answer = plain(args, **options)
+            if len(self.joined) == 1:
+                self.kernel[1:] = ["[   20.1] wlan0: associate with 02:00:00:00:00:02 (try 1/3)", "[   20.2] eth0: associated"]
+            if len(self.joined) == 3:
+                self.card("wlan0", wireless=True, state="up")
+            return answer
+
+        self.session.command = command
+        self.assertEqual(self.network.start(lambda: False, home)[1], "192.168.10.20")
+        usual, simple, low = (text for _, text, _ in self.joined)
+        self.assertIn("key_mgmt=WPA-PSK WPA-PSK-SHA256\nieee80211w=1\n", usual)
+        self.assertIn("key_mgmt=WPA-PSK\nieee80211w=0\n", simple)
+        self.assertNotIn("freq_list", usual + simple)
+        self.assertIn("freq_list=2412 2417 ", low)
+        self.assertEqual(self.session.wifi_notes, [
+            "way: usual", "ASSOC rejected, status 30", "kernel: associate with - (try 1/3)", "way: plain"])
+
+    def test_a_wrong_password_is_told_and_not_waited_for(self):
+        home = wireless.dataclasses.replace(self.found()[0], password="password")
+        self.says = dict.fromkeys((1, 2, 3), self.REFUSAL)
+        self.assertEqual(self.problem(home), "wifiPassword")
+        self.assertLess(self.time, networks.WIRELESS_WAIT)
+        self.assertEqual(self.session.wifi_notes[:7], [
+            "way: usual", "trying to authenticate at 2462 MHz", "trying to associate at 2462 MHz", "associated",
+            "handshake failed", "disconnected, reason 15", "paused, WRONG_KEY"])
+        self.assertNotRegex(str(self.session.wifi_notes), "Example|02:00|password")
+        three = wireless.dataclasses.replace(home, psk=False)
+        self.joined.clear()
+        self.says = {1: "wlan0: CTRL-EVENT-AUTH-REJECT 02:00:00:00:00:02 auth_type=3 auth_transaction=2 status_code=15\n"}
+        self.assertEqual(self.problem(three), "wifiPassword")
+        self.assertEqual(len(self.joined), 1)  # WPA3 has no simpler way
+
+    def test_a_name_cannot_write_into_the_notes(self):
+        name = "x freq=1 MHz) CTRL-EVENT-CONNECTED 4-Way Handshake failed secret"
+        said = wireless.events(f"wlan0: Trying to associate with 02:00:00:00:00:02 (SSID='{name}' freq=5180 MHz)\n"
+                               f"wlan0: CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"{name}\" reason=CONN_FAILED\n{name}\n")
+        self.assertEqual(said, ["trying to associate at 5180 MHz", "paused, CONN_FAILED"])
+        self.assertEqual(wireless.kernel_events("wlan0: something else\nwlan1: associated\njunk", "wlan0"), [])
 
     def test_the_wired_network_leaves_the_wireless_card_off(self):
         self.card("eth0")

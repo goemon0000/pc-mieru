@@ -18,6 +18,8 @@ if [[ ${1:-} == --configure ]]; then
     # Include USB controllers and storage even if absent from the build host.
     printf 'xhci_pci\nehci_pci\nohci_pci\nuhci_hcd\nusb_storage\nuas\nvfat\n' >> /etc/initramfs-tools/modules
     printf 'blacklist md_mod\nblacklist dm_mod\n' > /etc/modprobe.d/pcmieru.conf
+    # Saving power is of no use here, and a card of this kind (RTL8812AE) found networks but could not join one.
+    printf 'options rtl8821ae ips=0 fwlps=0\n' >> /etc/modprobe.d/pcmieru.conf
     printf 'PCMieru\n' > /etc/hostname
     : > /etc/fstab
     : > /etc/resolv.conf

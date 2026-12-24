@@ -114,9 +114,11 @@ class BuildTests(unittest.TestCase):
         self.assertNotRegex(text, r"systemctl (enable|start) \S*(wpa|wifi)")
         unit = (HERE / "pcmieru-wifi@.service").read_text().splitlines()
         self.assertNotIn("[Install]", unit)
-        for line in ("StandardOutput=null", "StandardError=null"):  # names of networks stay out of the log
-            self.assertIn(line, unit)
         network = (HERE.parent / "app/link/network.py").read_text(encoding="utf-8")
+        record = next(line for line in network.splitlines() if line.startswith("RECORD = ")).split('"')[1]
+        self.assertTrue(record.startswith("/run/"))  # names of networks stay in memory and out of the log
+        for line in (f"StandardOutput=append:{record}", "StandardError=null"):
+            self.assertIn(line, unit)
         settings = next(line for line in network.splitlines() if line.startswith("SETTINGS = ")).split('"')[1]
         self.assertTrue([line for line in unit if line.startswith("ExecStart=") and f"-c{settings} " in line])
         packages = next(line for line in text.splitlines() if "--include=" in line).split("=", 1)[1].split()[0].split(",")

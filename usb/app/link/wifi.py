@@ -15,6 +15,7 @@ class Wifi:
     psk: bool = False
     sae: bool = False
     why: str | None = None
+    low: bool = False  # heard at 2.4 GHz
     password: str = dataclasses.field(default="", repr=False)
 
     @property
@@ -32,7 +33,7 @@ def networks(output, card):
     found, one, part = [], None, ""
     for line in output.decode("latin-1").split("\n"):
         if line.startswith("BSS "):
-            one, part = {"ssid": b"", "signal": -100.0, "privacy": False, "rsn": None, "wpa": False}, ""
+            one, part = {"ssid": b"", "signal": -100.0, "privacy": False, "rsn": None, "wpa": False, "low": False}, ""
             found.append(one)
             continue
         if one is None:
@@ -45,6 +46,8 @@ def networks(output, card):
             elif part == "signal":
                 number = re.match(r" *(-?\d{1,3}(?:\.\d+)?) dBm", rest)
                 one["signal"] = float(number[1]) if number else one["signal"]
+            elif part == "freq":
+                one["low"] = rest.strip().startswith("24")
             elif part == "capability":
                 one["privacy"] = "Privacy" in rest.split()
             elif part == "RSN":
@@ -65,7 +68,7 @@ def judge(one, card):
             why = "old" if one["wpa"] or one["privacy"] else "open"
         else:
             why = "company" if any("802.1X" in s for s in suites) else "other"
-    return Wifi(one["ssid"], card, one["signal"], psk, sae, why)
+    return Wifi(one["ssid"], card, one["signal"], psk, sae, why, one["low"])
 
 
 def merged(found):
@@ -74,7 +77,8 @@ def merged(found):
     for one in sorted(found, key=lambda w: (w.why is not None, -w.signal)):
         known = best.setdefault(one.ssid, one)
         if one.why is None and one.card == known.card:
-            best[one.ssid] = dataclasses.replace(known, psk=known.psk or one.psk, sae=known.sae or one.sae)
+            best[one.ssid] = dataclasses.replace(known, psk=known.psk or one.psk, sae=known.sae or one.sae,
+                                                 low=known.low or one.low)
     return sorted(best.values(), key=lambda w: (w.why is not None, -w.signal))
 
 
@@ -91,13 +95,57 @@ def fits(wifi, password):
     return SHORTEST <= len(password) <= LONGEST or is_key(password)
 
 
-def settings(wifi):
+def ways(wifi):
+    """How to try to join, one after the other: some cards fail with protected management frames or at 5 GHz."""
+    return ["usual"] + (["plain"] + ["low"] * wifi.low if wifi.psk else [])
+
+
+def settings(wifi, way="usual"):
     """The file for wpa_supplicant. The name is written as digits, so nothing in it can become another setting."""
     if wifi.why or not fits(wifi, wifi.password):
         raise ValueError()
     if wifi.psk:  # also when WPA3 is offered: some older cards fail with WPA3
         key = wifi.password if is_key(wifi.password) else f'"{wifi.password}"'
-        ways = ["key_mgmt=WPA-PSK WPA-PSK-SHA256", "ieee80211w=1", "psk=" + key]
+        lines = ["key_mgmt=WPA-PSK WPA-PSK-SHA256", "ieee80211w=1"] if way == "usual" else ["key_mgmt=WPA-PSK", "ieee80211w=0"]
+        if way == "low":
+            lines.append("freq_list=" + " ".join(str(f) for f in (*range(2412, 2473, 5), 2484)))
+        lines.append("psk=" + key)
     else:
-        ways = ["key_mgmt=SAE", "ieee80211w=2", f'sae_password="{wifi.password}"']
-    return "\n".join(["p2p_disabled=1", "sae_pwe=2", "network={", "ssid=" + wifi.ssid.hex(), "proto=RSN", *ways, "}", ""])
+        lines = ["key_mgmt=SAE", "ieee80211w=2", f'sae_password="{wifi.password}"']
+    return "\n".join(["p2p_disabled=1", "sae_pwe=2", "network={", "ssid=" + wifi.ssid.hex(), "proto=RSN", *lines, "}", ""])
+
+
+# What the record of a try may say. Names of networks and addresses of radios are never copied.
+EVENTS = [(re.compile(pattern), text) for pattern, text in (
+    (r"(?:SME: )?Trying to (authenticate|associate) with .*freq=(\d{4,5}) MHz", "trying to {} at {} MHz"),
+    (r"Associated with ", "associated"),
+    (r"CTRL-EVENT-(AUTH|ASSOC)-REJECT .*status_code=(\d+)", "{} rejected, status {}"),
+    (r"WPA: 4-Way Handshake failed", "handshake failed"),
+    (r"WPA: Key negotiation completed ", "keys agreed"),
+    (r"CTRL-EVENT-CONNECTED ", "connected"),
+    (r"CTRL-EVENT-DISCONNECTED .*reason=(\d+)", "disconnected, reason {}"),
+    (r"CTRL-EVENT-SSID-TEMP-DISABLED .*reason=([A-Z_]+)$", "paused, {}"),
+    (r"CTRL-EVENT-SCAN-FAILED ret=(-?\d+)", "search failed, {}"))]
+KERNEL = re.compile(r"(?:\[ *[\d.]+\] )?(\S+): ((?:authenticat|send auth|associat|RX (?:Re)?[Aa]ssoc|deauthenticat|disassociat|"
+                    r"aborting|direct probe|Connection to|Limiting TX).*)")
+RADIO = re.compile(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
+REFUSED = ("handshake failed", "paused, WRONG_KEY", "AUTH rejected, status 15")  # what a wrong password looks like
+
+
+def events(output):
+    """What wpa_supplicant said, in words of this program."""
+    found = []
+    for line in output.splitlines():
+        said = line.partition(": ")[2]
+        for pattern, text in EVENTS:
+            match = pattern.match(said)
+            if match:
+                found.append(text.format(*match.groups()))
+                break
+    return found
+
+
+def kernel_events(output, card):
+    """What the kernel said about joining with this card."""
+    found = [KERNEL.match(line) for line in output.splitlines()]
+    return [RADIO.sub("-", m[2])[:120] for m in found if m and m[1] == card]

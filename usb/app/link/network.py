@@ -8,12 +8,14 @@ from . import wifi as wireless
 
 SERVICE = "systemd-networkd.service"
 JOINER = "pcmieru-wifi@{}.service"  # wpa_supplicant for one card
+RECORD = "/run/pcmieru-wifi.log"  # what wpa_supplicant says, in memory only and only while a network is joined
 SETTINGS = "/run/pcmieru-wifi.conf"  # holds the password, in memory only and only while a network is joined
 PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")]
 WAIT = 30  # seconds for a cable and an address
-WIRELESS_WAIT = 45  # the same for joining a wireless network
+WIRELESS_WAIT = 25  # seconds for one way of joining a wireless network
 SCAN = 20
-DHCP = 20  # seconds DHCP has before an address that needs none (169.254) is taken
+DHCP = 20  # seconds DHCP has before an address that needs none (169.254) is taken; on Wi-Fi, before another way is tried
+NOTES = 60  # lines kept about joining
 
 
 class Problem(Exception):
@@ -127,15 +129,41 @@ class Network:
                    for family in ("-4", "-6"))
 
     def forget(self):
-        self.session.path(SETTINGS).unlink(missing_ok=True)
+        for path in (SETTINGS, RECORD):
+            self.session.path(path).unlink(missing_ok=True)
 
-    def join(self, wifi):
+    def write(self, path, text):
+        """A new file that only root can read."""
+        handle = os.open(self.session.path(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(handle, "w", encoding="ascii", newline="\n") as file:
+            file.write(text)
+
+    def join(self, wifi, way):
+        self.quietly(["systemctl", "stop", JOINER.format(wifi.card)])
         self.radio()
         self.forget()
-        handle = os.open(self.session.path(SETTINGS), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(handle, "w", encoding="ascii", newline="\n") as file:
-            file.write(wireless.settings(wifi))
+        self.write(SETTINGS, wireless.settings(wifi, way))
+        self.write(RECORD, "")
         self.session.command(["systemctl", "start", JOINER.format(wifi.card)])
+        # Saving power makes some cards miss the answers of the router.
+        self.quietly(["iw", "dev", wifi.card, "set", "power_save", "off"])
+
+    def said(self):
+        try:
+            return wireless.events(self.session.path(RECORD).read_text("utf-8", "replace"))
+        except OSError:
+            return []
+
+    def kernel_said(self, card):
+        try:
+            return wireless.kernel_events(self.session.command(["dmesg"]), card)
+        except Exception:
+            return []
+
+    def note(self, way, said, before, card):
+        """Why a try failed, for the file for analysis: without names, addresses of radios or the password."""
+        self.session.wifi_notes = (self.session.wifi_notes + [
+            f"way: {way}", *said[-12:], *("kernel: " + line for line in self.kernel_said(card)[before:][-12:])])[-NOTES:]
 
     def start(self, cancelled, wifi=None):
         """Brings the network up and returns (card, address, length of the subnet). None when cancelled.
@@ -160,8 +188,32 @@ class Network:
         # systemd-networkd turns no card on by itself, so the kind that was not chosen stays off.
         self.session.command(["systemctl", "start", SERVICE])
         if wifi:
-            self.join(wifi)
-        begin, turned_on = self.session.clock(), set()
+            return self.bring_wireless(cancelled, wifi)
+        return self.wait(cancelled, None)
+
+    def bring_wireless(self, cancelled, wifi):
+        """Tries one way after the other. The word at the end is from the try that came furthest."""
+        reached = ["noWifi", "wifiPassword", "wifiNoAddress"]
+        words = []
+        for way in wireless.ways(wifi):
+            before = len(self.kernel_said(wifi.card))
+            self.join(wifi, way)
+            try:
+                return self.wait(cancelled, wifi)
+            except Problem as exc:
+                said = self.said()
+                self.note(way, said, before, wifi.card)
+                if exc.word not in reached:
+                    raise
+                words.append("wifiPassword" if exc.word == "noWifi" and self.refused(said) else exc.word)
+        raise Problem(max(words, key=reached.index))
+
+    @staticmethod
+    def refused(said):
+        return any(line in wireless.REFUSED for line in said)
+
+    def wait(self, cancelled, wifi):
+        begin, joined, turned_on = self.session.clock(), None, set()
         while not cancelled():
             waited = self.session.clock() - begin
             here = [wifi.card] if wifi else self.wired()
@@ -170,6 +222,8 @@ class Network:
                     turned_on.add(name)
                     self.quietly(["ip", "link", "set", "dev", name, "up"])
             cards = [n for n in here if (self.joined(n) if wifi else self.cable(n))]
+            if cards and joined is None:
+                joined = waited
             found, public = self.addresses(), False
             choices = []
             for name in cards:
@@ -186,7 +240,8 @@ class Network:
                         raise Problem("route")
                     self.interface, self.address, self.prefix = name, address, prefix
                     return name, address, prefix
-            if waited >= (WIRELESS_WAIT if wifi else WAIT):
+            limit = WAIT if not wifi else WIRELESS_WAIT if joined is None else max(WIRELESS_WAIT, joined + DHCP)
+            if waited >= limit or wifi and not cards and self.refused(self.said()):
                 raise Problem("notPrivate" if public else ("wifiNoAddress" if cards else "noWifi") if wifi
                               else "noAddress" if cards else "noCable")
             self.session.sleep(0.5)

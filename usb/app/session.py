@@ -54,6 +54,7 @@ class Session:
         self.naming = threading.Lock()  # for newest and screens; never held during a write
         self.identifiers = set()  # serial numbers and addresses of this PC, normalized; only in memory, to keep them out of files
         self.outputs = {}  # name in the file name -> (extension, function(session) -> bytes)
+        self.wifi_notes = []  # why joining a Wi-Fi network failed; no names, addresses of radios or passwords
         self.language = "ja"  # of the screen, and so of the text and picture for a sale
         self.writing = threading.Lock()  # a screenshot must not switch the USB drive to read-only during a save
 
