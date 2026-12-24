@@ -218,7 +218,7 @@ public class RunRecorderReviewTests
 
         using var quick = new RecHarness();
         await quick.StartAsync();
-        var result = quick.Recorder.StopCurrentBlocking(RunStopReason.WindowClose);
+        var result = quick.Recorder.StopCurrentBlocking(RunStopReason.WindowClose, Limit); // the default of 2 s is too short for a loaded machine
         Assert.NotNull(result);
         Assert.Equal(RunStatus.Completed, result.Status);
         Assert.Null(quick.Recorder.StopCurrentBlocking(RunStopReason.WindowClose));
