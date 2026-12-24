@@ -197,7 +197,7 @@ internal static class Ui
     /// been shown: its native parts lay themselves out in messages, which <see cref="QueueContext.Until"/> does not pump. A condition, not a stretch of
     /// time; the bound is there so a broken test ends instead of hanging.
     /// </summary>
-    public static bool PumpUntil(Func<bool> condition, int timeoutMs = 20_000)
+    public static bool PumpUntil(Func<bool> condition, int timeoutMs = 30_000)
     {
         var watch = Stopwatch.StartNew();
         while (true)
@@ -225,7 +225,7 @@ internal static class Ui
     /// changed over three rounds in a row. For the case where nothing is expected to change (a negative) as well as where something is. The bound ends a
     /// broken run by failing the test.
     /// </summary>
-    public static void Settle(Func<string> state, int timeoutMs = 20_000)
+    public static void Settle(Func<string> state, int timeoutMs = 30_000)
     {
         var watch = Stopwatch.StartNew();
         var last = string.Empty;

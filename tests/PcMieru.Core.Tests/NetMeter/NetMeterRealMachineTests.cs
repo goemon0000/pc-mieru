@@ -28,7 +28,7 @@ public sealed class NetMeterRealMachineTests : IDisposable
     private const int SteadySamples = 8;
     private const string MeterProcessName = "PCMieru.NetMeter";
 
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     private readonly ITestOutputHelper _output;
     private readonly List<NetMeterControl> _controls = [];

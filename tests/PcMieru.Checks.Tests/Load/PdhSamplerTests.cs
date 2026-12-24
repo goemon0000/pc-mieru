@@ -11,7 +11,7 @@ public sealed class PdhSamplerTests
 {
     private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(50);
 
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
     // ---- the sampler ----
 

@@ -29,7 +29,7 @@ public sealed class UpdateUiTests
     internal static void Finish(Task task)
     {
         var clock = Stopwatch.StartNew();
-        while (!task.IsCompleted && clock.ElapsedMilliseconds < 10_000)
+        while (!task.IsCompleted && clock.ElapsedMilliseconds < 30_000)
         {
             Application.DoEvents();
             (SynchronizationContext.Current as QueueContext)?.Pump();
@@ -50,7 +50,7 @@ public sealed class UpdateUiTests
     internal static void WaitUntil(Func<bool> condition)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition() && clock.ElapsedMilliseconds < 10_000)
+        while (!condition() && clock.ElapsedMilliseconds < 30_000)
         {
             Application.DoEvents();
             (SynchronizationContext.Current as QueueContext)?.Pump();

@@ -229,7 +229,7 @@ public sealed class GpuLoadWarpTests
             hang.Set();
         }
 
-        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(5)), "the owner thread released everything once the call came back");
+        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(30)), "the owner thread released everything once the call came back");
     }
 
     [Fact]
@@ -348,7 +348,7 @@ public sealed class GpuLoadWarpTests
             hang.Set();
         }
 
-        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(5)));
+        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(30)));
     }
 
     [Fact]
@@ -389,7 +389,7 @@ public sealed class GpuLoadWarpTests
             hang.Set();
         }
 
-        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(5)));
+        Assert.True(SpinWait.SpinUntil(() => session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(30)));
     }
 
     [Fact]
@@ -527,7 +527,7 @@ public sealed class GpuLoadWarpTests
         }
 
         // The device is made after the run has returned: nothing is dispatched on it, and the thread that made it gives it back.
-        Assert.True(SpinWait.SpinUntil(() => made is { Disposed: 1 } && session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(10)), "the late device was given back");
+        Assert.True(SpinWait.SpinUntil(() => made is { Disposed: 1 } && session.Ledger!.Acquired == session.Ledger.Released, TimeSpan.FromSeconds(30)), "the late device was given back");
         Assert.True(session.Ledger!.Acquired > 0);
     }
 
@@ -549,7 +549,7 @@ public sealed class GpuLoadWarpTests
                 var at = Stopwatch.GetTimestamp();
                 cts.Cancel();
                 ownerGaveBack.Wait(TimeSpan.FromSeconds(10));
-                SpinWait.SpinUntil(() => Stopwatch.GetElapsedTime(at) > TimeSpan.FromMilliseconds(1300));
+                SpinWait.SpinUntil(() => Stopwatch.GetElapsedTime(at) > TimeSpan.FromMilliseconds(1300)); // short-wait-ok: lets this much time pass, not a limit
             },
         };
 

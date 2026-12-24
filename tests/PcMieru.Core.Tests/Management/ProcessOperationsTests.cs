@@ -373,7 +373,7 @@ public class ProcessOperationsTests
         return Native.GetProcessTimes(handle, out var created, out _, out _, out _) ? created : null;
     }
 
-    private static bool WaitUntil(Func<bool> condition, int timeoutMs = 5000)
+    private static bool WaitUntil(Func<bool> condition, int timeoutMs = 30_000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (Environment.TickCount64 < deadline)

@@ -429,7 +429,7 @@ public sealed class OwnerLocalHandOffTrialTests
 
             if (Environment.TickCount64 >= nextIdleLook)
             {
-                nextIdleLook = Environment.TickCount64 + 1000;
+                nextIdleLook = Environment.TickCount64 + 1000; // short-wait-ok: how often to look, not a limit
                 if (TrialProcesses.Under(paths.Root).Count > 0)
                 {
                     idleSince = null;

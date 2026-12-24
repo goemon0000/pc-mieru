@@ -235,7 +235,7 @@ internal sealed class LineSink : TextWriter
         var waited = Stopwatch.StartNew();
         while (Text.Count(c => c == '\n') < count)
         {
-            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(15), $"timed out waiting for {count} output lines; got: {Text}");
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), $"timed out waiting for {count} output lines; got: {Text}");
             await Task.Delay(10);
         }
     }

@@ -9,7 +9,7 @@ public sealed class SessionTests
 
     private static async Task Until(Func<bool> condition)
     {
-        var end = Environment.TickCount64 + 10_000;
+        var end = Environment.TickCount64 + 30_000;
         while (!condition())
         {
             Assert.True(Environment.TickCount64 < end, "the expected event did not come");

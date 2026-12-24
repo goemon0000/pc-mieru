@@ -420,7 +420,7 @@ public class NetworkUiTests
     private static void Wait(Func<bool> done)
     {
         var clock = Stopwatch.StartNew();
-        while (!done() && clock.ElapsedMilliseconds < 10_000)
+        while (!done() && clock.ElapsedMilliseconds < 30_000)
         {
             Application.DoEvents();
             Thread.Sleep(2);

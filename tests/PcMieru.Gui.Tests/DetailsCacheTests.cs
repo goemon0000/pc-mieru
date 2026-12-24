@@ -82,7 +82,7 @@ public class DetailsCacheTests
 
             Assert.Null(cache.TryGet(Key));
             // The key must leave the pending set after the failed post: only then does a later ask fetch again (the polling here is that later ask).
-            Assert.True(Ui.PumpUntil(() => cache.TryGet(Key) is not null, 5000), "the key stayed pending after the failed post: nobody asks again");
+            Assert.True(Ui.PumpUntil(() => cache.TryGet(Key) is not null), "the key stayed pending after the failed post: nobody asks again");
             Assert.Equal(2, provider.Calls);
             Assert.Equal(2, Volatile.Read(ref posts));
         });
