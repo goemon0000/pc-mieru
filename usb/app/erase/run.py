@@ -411,6 +411,7 @@ class _Erasure:
     def __init__(self, session, io, progress, cancelled):
         self.session, self.io, self.progress, self.cancelled = session, io, progress, cancelled
         self.facts, self.attempt, self.unlocked, self.security = None, None, {}, None
+        self.running = False  # the drive may be erasing by itself, even if this program fails
 
     # read-only rule of the live system: opened for the chosen drive only
 
@@ -445,12 +446,14 @@ class _Erasure:
         """The exit code and output of a command that cannot be stopped. (None, b"") after `limit` seconds."""
         self.attempt["commands"].append(" ".join(args))
         job = self.io.start(args)
+        self.running = True
         start = self.session.clock()
         while (code := job.poll()) is None:
             if self.session.clock() - start > limit:
                 return None, b""
             self.firmware_progress()
             self.session.sleep(POLL)
+        self.running = False
         return code, job.output()
 
     def firmware_progress(self, percent=None):
@@ -472,6 +475,7 @@ class _Erasure:
                 if status["state"] == "inProgress":
                     seen = True
                 else:
+                    self.running = False
                     return "success" if status["ok"] and (accepted or seen) else "failed"
             self.firmware_progress(status and status["percent"])
             self.session.sleep(POLL)
@@ -481,6 +485,7 @@ class _Erasure:
 
     def nvme_sanitize(self, action):
         controller = f"/dev/{self.facts['name']}"
+        self.running = True
         code, _ = self.quick(["nvme", "sanitize", controller, "-a", str(action)])
 
         def read():
@@ -506,6 +511,7 @@ class _Erasure:
 
     def ata_sanitize(self, *option, limit=4 * HOUR):
         device = f"/dev/{self.facts['name']}"
+        self.running = True
         code, _ = self.quick(["hdparm", "--yes-i-know-what-i-am-doing", *option, device])
 
         return self.watch(lambda: _sanitize_status(self.io, device), code == 0, limit)
@@ -777,7 +783,8 @@ def erase_drive(session, drive, io, progress=lambda key, part=None: None, cancel
             record["verdict"] = "refused"
         record["reason"] = str(stop)
     except Exception:  # The read-only setting is restored and nothing is claimed. Device messages are not passed on.
-        record["verdict"], record["reason"] = "failed", "error"
+        record["verdict"], record["reason"] = \
+            ("incomplete", "stillRunning") if erasure.running else ("failed", "error")
     finally:
         if not erasure.lock():
             record["notes"].append("readOnlyNotRestored")

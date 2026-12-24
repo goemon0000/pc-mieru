@@ -2,7 +2,8 @@ import importlib.util
 import json
 from pathlib import Path
 import threading
-from unittest.mock import patch
+import types
+from unittest.mock import MagicMock, patch
 
 import erase
 import erase.pages as erase_pages
@@ -18,6 +19,10 @@ from tests.test_erase_run import SERIAL, Base
 SPEC = importlib.util.spec_from_file_location("app_main", Path(__file__).resolve().parent.parent / "main.py")
 main = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(main)
+
+
+class Waiting(BaseException):
+    """The program waits for a signal, which is where it stays."""
 
 
 class Screens(Base):
@@ -229,6 +234,85 @@ class Screens(Base):
                     main.run_screen({"mode": mode})
             self.assertEqual(order, expected)
 
+    def ended(self, mode="erase", broken_close=False):
+        """What the console says when the screen breaks after what the test did, and the signals that are ignored."""
+        said, ignored = [], []
+
+        class Broken(screen.MemoryScreen):
+            def __init__(self):
+                super().__init__(640, 480)
+                self.closed = 0
+
+            def close(self):
+                self.closed += 1
+                if broken_close and self.closed == 1:
+                    raise OSError("SECRET")
+        signals = types.SimpleNamespace(SIGINT=2, SIGQUIT=3, SIGTSTP=20, SIGHUP=1, SIG_IGN="ignore",
+                                        signal=lambda number, what: ignored.append((number, what)),
+                                        pause=MagicMock(side_effect=Waiting))
+        outlast = erase_pages.outlast
+        with patch.object(main, "Path") as path, patch.object(main, "signal", signals), \
+                patch.object(screen, "Framebuffer", Broken), patch.object(inputs, "Inputs"), \
+                patch.object(main.medium, "live_medium", side_effect=OSError), \
+                patch.object(main.medium, "display", said.append), \
+                patch.object(ui.App, "run", side_effect=ValueError("SECRET")), \
+                patch.object(erase_pages, "real_io"), \
+                patch.object(erase_pages, "outlast", lambda home, say: outlast(self.home, say)), \
+                patch.object(main, "start_text", side_effect=SystemExit):
+            path.return_value.read_text.return_value = f"quiet pcmieru.mode={mode}"
+            with self.assertRaises(Waiting if mode == "erase" else SystemExit):
+                main.main()
+        return "\n".join(said), ignored
+
+    def test_the_console_never_offers_the_power_button_while_a_drive_may_be_busy(self):
+        for behaviour, busy in (("hang", True), ("ok", False)):
+            for broken_close in (False, True):
+                with self.subTest(behaviour, broken_close=broken_close):
+                    self.files.clear()
+                    self.setUp()
+                    self.fake.does = {"block": behaviour}
+                    self.open()
+                    self.erase_all()
+                    said, _ = self.ended(broken_close=broken_close)
+                    self.assertEqual("hold its power button" in said, not busy)
+                    self.assertEqual(said.count(erase.TEXT["erase.reason.stillRunning"][1]), int(busy))
+                    self.assertIn("256 GB", said)
+                    self.assertTrue(said.isascii())
+                    self.assertNotIn("SECRET", said)
+
+    def test_the_console_waits_for_the_erasure_that_goes_on(self):
+        gate = self.hold()
+        self.click("erase")
+        threading.Timer(0.3, gate.set).start()
+        said, _ = self.ended()
+        self.assertLess(said.index("Still erasing"), said.index("Completed (record saved)"))
+        self.assertLess(said.index("Completed (record saved)"), said.index("hold its power button"))
+
+    def test_only_the_erasing_start_stays_in_the_broken_program(self):
+        self.open()
+        said, ignored = self.ended()
+        self.assertIn("hold its power button", said)
+        self.assertEqual(ignored, [(number, "ignore") for number in (2, 3, 20, 1)])
+        said, ignored = self.ended("screen")
+        self.assertIn("The screen did not start", said)
+        self.assertEqual(ignored, [])
+
+    def test_an_erasure_that_cannot_be_asked_about_counts_as_going_on(self):
+        self.open()
+        with patch.object(erase_pages, "outlast", side_effect=OSError):
+            said, _ = self.ended()
+        self.assertNotIn("hold its power button", said)
+
+    def test_the_console_tells_the_password_that_was_left(self):
+        self.fake.ata["sanitize"] = 0
+        self.fake.does, self.fake.disable_works = {"secure": "fail"}, False
+        self.open()
+        self.erase_all()
+        said = []
+        erase_pages.outlast(self.home, said.append)
+        self.assertIn(erase.TEXT["erase.note.passwordLeft"][1], said)
+        self.assertIn("pcmieru", "\n".join(said))
+
     def test_enter_alone_never_erases(self):
         self.open()
         self.choose()
@@ -306,7 +390,7 @@ class Screens(Base):
             with patch.object(pages, "usb_gone", return_value=gone):
                 self.widget("save").action()
                 settle(self.app)
-            self.assertIn(pages.TEXT[words][0], self.words())
+                self.assertIn(pages.TEXT[words][0], self.words())
         self.full = False
         self.widget("save").action()
         settle(self.app)
@@ -326,9 +410,39 @@ class Screens(Base):
         self.assertIn("電源を切らないでください", self.words())
         press(self.app, "esc")
         self.assertIs(self.home.job, before)  # not looked at again by itself
+        self.app.draw()
+        self.assertIn("電源を切らないでください", self.words())
+        self.assertFalse(self.widget("again").enabled)
+        self.assertIsNone(self.widget("drive0").action)
+        self.assertIn(erase_pages.TEXT["erase.page.cannot"][0], self.words())
+        calls = len(self.fake.calls)
+        for action in (self.home.desk.scan, lambda: self.home.desk.erase(self.home.desk.drives[0])):
+            with self.assertRaises(RuntimeError):
+                action()
+        self.assertEqual(len(self.fake.calls), calls)
         self.home.power()
         self.assertIn("電源を切らないでください", self.words())
         self.assertFalse(self.widget("yes").primary)
+
+    def test_the_record_says_that_the_usb_drive_is_gone(self):
+        for gone, words in ((True, "home.usbGone"), (False, "home.saveFailed")):
+            self.open()
+            self.full = True
+            with patch.object(pages, "usb_gone", return_value=gone):
+                self.erase_all()
+                self.assertIsInstance(self.app.page, erase_pages.RecordPage)
+                self.assertIn(pages.TEXT[words][0], self.words())
+
+    def test_looking_again_twice_is_looking_once(self):
+        self.open()
+        self.app.focus = "again"
+        with patch.object(self.home.desk, "scan", wraps=self.home.desk.scan) as scan:
+            for _ in range(2):  # the second key arrives before the button is drawn as disabled
+                self.app.handle(("key", "enter", 0, 1))
+            settle(self.app)
+        self.assertEqual(scan.call_count, 1)
+        self.assertEqual(self.home.note, ("", ""))
+        self.assertIsNotNone(self.widget("drive0"))
 
     def test_an_error_is_not_an_erased_drive(self):
         self.open()

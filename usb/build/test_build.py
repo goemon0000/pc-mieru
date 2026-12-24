@@ -1,3 +1,6 @@
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
@@ -32,8 +35,30 @@ class BuildTests(unittest.TestCase):
         text = (HERE / "build.sh").read_text()
         copied = next(line for line in text.splitlines() if line.startswith('cp "$BASE"/{'))
         for name in ("99-pcmieru-readonly.rules", "pcmieru.service", "pcmieru-link.network",
-                     "live-medium.sh", "grub.cfg"):
+                     "live-medium.sh", "ended.sh", "grub.cfg"):
             self.assertIn(name, copied)
+
+    def test_a_program_that_ended_is_not_a_silent_screen(self):
+        self.assertIn("ExecStopPost=-/bin/sh /opt/pcmieru/ended.sh", (HERE / "pcmieru.service").read_text())
+        shell = shutil.which("sh")
+        if not shell:
+            self.skipTest("needs a shell")
+        with tempfile.TemporaryDirectory() as folder:
+            line = Path(folder) / "cmdline"
+
+            def said(options, result):
+                line.write_text(options)
+                done = subprocess.run([shell, str(HERE / "ended.sh"), str(line)], capture_output=True, text=True,
+                                      env={**os.environ, "SERVICE_RESULT": result})
+                self.assertEqual(done.returncode, 0)
+                return done.stdout
+            for options in ("quiet", "quiet pcmieru.mode=erase"):
+                self.assertEqual(said(options, "success"), "")
+            for result in ("signal", "core-dump", "exit-code", "oom-kill"):
+                erase, other = said("quiet pcmieru.mode=erase x=1", result), said("quiet", result)
+                self.assertIn("Do not turn the power off", erase)
+                self.assertNotIn("hold its power button", erase)
+                self.assertIn("hold its power button", other)
 
     def test_services_that_write_to_the_pc_are_masked(self):
         # They clear hibernation and crash records in the PC's firmware variables.

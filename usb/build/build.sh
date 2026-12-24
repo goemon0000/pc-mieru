@@ -96,7 +96,7 @@ squash() { mksquashfs - "$1" -tar -noappend -comp xz -quiet -no-progress; }
 # Try the tar input on one small file before the long package download.
 tar -C "$BASE" -c README.txt | squash "$WORK/probe.squashfs"
 rm "$WORK/probe.squashfs"
-cp "$BASE"/{build.sh,manifest.py,live-medium.sh,grub.cfg,pcmieru.service,99-pcmieru-readonly.rules,pcmieru-link.network,README.txt,results-README.txt} "$WORK/pcmieru/"
+cp "$BASE"/{build.sh,manifest.py,live-medium.sh,ended.sh,grub.cfg,pcmieru.service,99-pcmieru-readonly.rules,pcmieru-link.network,README.txt,results-README.txt} "$WORK/pcmieru/"
 mkdir "$WORK/pcmieru/collector"
 cp "$BASE/../collector/"{collector.py,main.py,VERSION} "$WORK/pcmieru/collector/"
 tar -C "$BASE/.." --exclude=__pycache__ --exclude=tests -c app | tar -C "$WORK/pcmieru" -x

@@ -563,6 +563,22 @@ class Sata(Base):
         record = self.erase()
         self.assertEqual((record["verdict"], record["reason"], record["method"]), ("failed", "error", None))
 
+    def test_an_error_while_the_drive_erases_by_itself(self):
+        ways = {"sanitize": "sata", "secure": "sata", "nvme": "nvme"}
+        for (way, kind), stage in itertools.product(ways.items(), ("erasing", "checking")):
+            with self.subTest(way, stage=stage):
+                self.kind = kind
+                self.setUp()
+                if way == "secure":
+                    self.fake.ata["sanitize"] = 0
+
+                def broken(key, part=None):
+                    if key == "erase.stage." + stage:
+                        raise RuntimeError("SECRET")
+                record = self.erase(progress=broken)
+                self.assertEqual((record["verdict"], record["reason"]),
+                                 ("incomplete", "stillRunning") if stage == "erasing" else ("failed", "error"))
+
     def test_hdd(self):
         self.fake.ata.update(rotation=7200, sanitize=0x5000)
         record = self.erase()

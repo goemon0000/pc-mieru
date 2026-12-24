@@ -91,11 +91,12 @@ def start(app, session, io=None):
 
 
 def outlast(home, say):
-    """The screen broke. An erasure goes on without it, and this returns when it has ended.
+    """The screen broke. An erasure goes on without it, and this returns when the program is done with it:
+    True when a drive may still be erasing by itself.
 
     The text console has no Japanese letters."""
     if not home.erasing:
-        return
+        return False
     if not home.erasing.finished:
         say("Still erasing. Do not turn the power off, and do not unplug the USB drive")
     home.erasing.thread.join()
@@ -108,8 +109,12 @@ def outlast(home, say):
         say(f"{label({'name': '', **entry.record['drive']}, lambda key: TEXT[key][1])}: "
             f"{ERASE_TEXT['erase.verdict.' + entry.record['verdict']][1]}"
             f" ({'record saved' if entry.saved else 'record NOT saved'})")
-        if entry.running:
-            say(ERASE_TEXT["erase.reason.stillRunning"][1])
+        for key in URGENT:
+            if key in entry.record["notes"]:
+                say(ERASE_TEXT["erase.note." + key][1])
+    if home.desk.running:
+        say(ERASE_TEXT["erase.reason.stillRunning"][1])
+    return home.desk.running
 
 
 class DrivesPage(HomePage):
@@ -127,6 +132,8 @@ class DrivesPage(HomePage):
         return self.t("erase.page.title")
 
     def look(self):
+        if self.refresh:  # The button on the screen can be older than the last key.
+            return
         self.note = ("", "")
         self.job = Job(self.app, lambda progress, cancelled: self.desk.scan(), self.looked)
 
@@ -138,6 +145,8 @@ class DrivesPage(HomePage):
         widgets = [Label(self.t("erase.page.about"), 16, "danger")]
         if not self.desk.ready:
             return widgets + [Label(self.t("erase.page.noBoot"), 16, "warning")]
+        if self.desk.running:
+            widgets.append(Label(self.t("erase.reason.stillRunning"), 16, "danger"))
         if self.session.identity is None:
             widgets.append(Label(self.t("erase.page.noSave"), 16, "warning"))
         if self.note[0]:
@@ -147,7 +156,8 @@ class DrivesPage(HomePage):
         if self.refresh:
             widgets += [Label(self.t("erase.page.scanning")), Progress(None)]
         elif self.note[0] != "erase.page.scanFailed":
-            widgets.append(Label(self.t("erase.page.choose" if self.desk.drives else "erase.page.none"), 14, "dim"))
+            if not self.desk.running:
+                widgets.append(Label(self.t("erase.page.choose" if self.desk.drives else "erase.page.none"), 14, "dim"))
             widgets += [self.row(at, drive) for at, drive in enumerate(self.desk.drives)]
             widgets.append(Label(self.t("erase.page.hiding"), 13, "dim"))
         if self.desk.entries:
@@ -165,15 +175,17 @@ class DrivesPage(HomePage):
     def row(self, at, drive):
         facts, refusals = drive["facts"], drive["plan"]["refusals"]
         detail = [self.last4(facts.get("serial"))] + [self.t("erase.refuse." + key) for key in refusals]
-        state, tone = ("erase.page.cannot", "warning") if refusals else ("erase.page.can", "")
+        closed = refusals or self.desk.running
+        state, tone = ("erase.page.cannot", "warning") if closed else ("erase.page.can", "")
         return Row(label(facts, self.t), self.t(state), tone, "\n".join(filter(None, detail)), f"drive{at}",
-                   None if refusals else lambda: self.app.open(ConfirmPage(self, drive)))
+                   None if closed else lambda: self.app.open(ConfirmPage(self, drive)))
 
     def buttons(self):
         idle = not self.refresh
         return [Button(self.t("home.language"), self.language, "language"),
                 Button(self.t("home.power"), self.power, "power"),
-                Button(self.t("erase.page.again"), self.look, "again", enabled=idle and self.desk.ready),
+                Button(self.t("erase.page.again"), self.look, "again",
+                       enabled=idle and self.desk.ready and not self.desk.running),
                 Button(self.t("home.save"), self.save, "save",
                        enabled=idle and self.session.identity is not None and not self.session.saved)]
 
@@ -195,7 +207,7 @@ class DrivesPage(HomePage):
                 self.app.open(MessagePage(self.app, self.title(), self.t("erase.page.broken")))
             else:
                 self.app.open(RecordPage(self, entry))
-            # Asking a drive that is still busy could disturb it. The person can look again later.
+            # Asking a drive that is still busy could disturb it.
             if not self.desk.running:
                 self.look()
         self.note = ("", "")
@@ -323,8 +335,9 @@ class RecordPage(Page):
             widgets.append(Label(self.t("erase.reason.stillRunning"), 16, "danger"))
         widgets += [Row(*row) for row in lines(record, self.t)]
         saved = ("erase.page.saved", "good") if self.entry.saved else ("erase.page.notSaved", "warning")
-        if not self.entry.saved and self.home.note[0] in ("home.saveFailed", "home.usbGone"):
-            widgets.append(Label(self.t(self.home.note[0]), 16, "danger"))
+        if not self.entry.saved and self.home.session.identity is not None:
+            problem, tone = save_failure(self.home.session)
+            widgets.append(Label(self.t(problem), 16, tone))
         return widgets + [Label(self.t(saved[0]), 14, saved[1])]
 
     def buttons(self):
