@@ -301,34 +301,9 @@ public sealed class LinkedPc : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_closed && Current is null)
-        {
-            _life.Cancel();
-            return;
-        }
-
         _closed = true;
-        if (await _gate.WaitAsync(_settings.Bye).ConfigureAwait(false))
-        {
-            try
-            {
-                if (Current is { } connection)
-                {
-                    // A courtesy that the device may not know; closing is what counts.
-                    await connection.RequestAsync("bye", null, false, _settings.Bye, CancellationToken.None).ConfigureAwait(false);
-                }
-            }
-            catch (LinkException)
-            {
-            }
-            finally
-            {
-                _gate.Release();
-            }
-        }
-
         _life.Cancel();
         LinkConnection? last;
         lock (_lock)
@@ -340,5 +315,6 @@ public sealed class LinkedPc : IAsyncDisposable
         }
 
         last?.Dispose();
+        return ValueTask.CompletedTask;
     }
 }

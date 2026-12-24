@@ -13,9 +13,9 @@ from PIL import Image
 
 import session as sessions  # first: it adds the folder of the collector
 from link import network as networks
-from link.operations import Operations
+from link.operations import Operations, about_machine
 from link.server import Refused
-from link.service import Link
+from link.service import MISSES, Link
 import modules.link
 import pages
 import collector
@@ -69,7 +69,7 @@ class Screen(unittest.TestCase):
         hand.TEXT["hand.title"] = ("手の確認", "By hand")
         self.app, self.session, self.home = make([self.module, hand, modules.link])
         self.session.root, self.session.command = self.root, commands
-        self.operations, self.state = Operations(self.app, self.session), {}
+        self.operations, self.state = Operations(self.app, self.session, about_machine(self.session)), {}
         stop = threading.Event()
 
         def loop():
@@ -350,6 +350,54 @@ class Lifetime(unittest.TestCase):
         self.wait(lambda: len(Served.made) == 2 and link.server is not first)
         self.assertTrue(first.closed)
         self.assertEqual(link.network.stops, 0)
+
+    def test_the_cable_slips_out_for_a_moment(self):
+        link = self.link()
+        looks, answers = [], ["lost"] * (MISSES - 1) + [None] + ["lost"] * (MISSES - 1) + [None] * 3
+
+        def look():
+            looks.append(1)
+            if len(looks) == 2:
+                raise OSError()  # the command itself failed
+            return answers[len(looks) - 1] if len(looks) <= len(answers) else None
+
+        link.network.check = look
+        self.wait(lambda: len(looks) > len(answers))
+        self.assertEqual((link.state, len(Served.made)), ("on", 1))
+
+    def test_a_way_out_ends_it_at_once(self):
+        link = self.link()
+        looks = []
+        link.network.check = lambda: looks.append(1) or "route"
+        self.gone(link, "route")
+        self.assertEqual(len(looks), 1)
+
+    def test_the_name_is_read_before_anyone_can_connect(self):
+        app, session, _ = make([modules.link])
+        order = []
+
+        class Fake:
+            def start(self, cancelled):
+                order.append("network")
+                return "eth0", "192.168.10.20", 24
+
+            def check(self):
+                return None
+
+            def stop(self):
+                pass
+
+        link = Link(app, session, Fake(), pause=0.01)
+        self.addCleanup(link.close)
+        given = []
+        with patch("link.service.about_machine", lambda s: order.append("name") or {"vendor": None, "product": "X"}), \
+                patch("link.service.Server", lambda command, operations, *rest, **more:
+                      given.append(operations.machine) or Served()):
+            link.start()
+            self.wait(lambda: link.state == "on")
+            link.renew()
+            self.wait(lambda: len(given) == 2)
+        self.assertEqual((order, given), (["name", "network"], [{"vendor": None, "product": "X"}] * 2))
 
     def test_the_cable_is_pulled(self):
         link = self.link()

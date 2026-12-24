@@ -17,7 +17,6 @@ internal static class Samples
         Request = TimeSpan.FromSeconds(5),
         Transfer = TimeSpan.FromSeconds(5),
         Poll = TimeSpan.FromMilliseconds(50),
-        Bye = TimeSpan.FromSeconds(1),
         ReconnectWaits = [.. Enumerable.Repeat(TimeSpan.FromMilliseconds(30), 3)],
     };
 

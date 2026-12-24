@@ -260,7 +260,7 @@ public sealed class SessionTests
     }
 
     [Fact]
-    public async Task Closing_says_bye_once_and_nothing_more_is_asked()
+    public async Task Closing_ends_the_connection_and_nothing_more_is_asked()
     {
         using var device = new FakeDevice();
         var pc = await device.ConnectAsync(Samples.Settings);
@@ -269,8 +269,7 @@ public sealed class SessionTests
         await pc.DisposeAsync();
         await Task.Delay(300);
 
-        Assert.Equal("bye", device.Ops.Last());
-        Assert.Equal(1, device.Ops.Count(o => o == "bye"));
+        Assert.All(device.Ops, op => Assert.Contains(op, (string[])["hello", "status"]));
         Assert.Equal(1, device.Connections);
         Assert.Empty(states);
         Assert.Equal(LinkError.Closed, (await Assert.ThrowsAsync<LinkException>(() => pc.CancelAsync())).Error);

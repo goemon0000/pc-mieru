@@ -14,7 +14,7 @@ TEXT = {
     "link.start": ("接続を始める", "Start connection"),
     "link.end": ("終わる", "End"),
     "link.renew": ("番号を作り直す", "New code"),
-    "link.starting": ("ネットワークを準備しています（最長 30 秒）", "Preparing the network (up to 30 seconds)"),
+    "link.starting": ("ネットワークを準備しています（ふつう 30 秒まで）", "Preparing the network (usually up to 30 seconds)"),
     "link.stopping": ("ネットワークを切っています", "Turning the network off"),
     "link.enter": ("母艦の PCミエルに、次の 3 つを入れてください。", "Enter these three in PCMieru on the main PC."),
     "link.address": ("アドレス", "Address"),
@@ -60,8 +60,8 @@ class LinkPage(Page):
             return [Label(self.t("link.starting")), Progress(None)]
         if state == "stopping":
             return [Label(self.t("link.stopping")), Progress(None)]
-        if state == "on" and server and server.code:
-            code = server.code
+        code = server.code if server else None  # read once: the server drops it when it ends
+        if state == "on" and code:
             widgets = [Label(self.t("link.enter"), 14, "dim")]
             for key, value in (("link.address", self.link.network.address), ("link.port", str(server.port)),
                                ("link.code", f"{code[:4]} {code[4:]}")):

@@ -34,7 +34,7 @@ TEXT = {
     "erase.page.unreached": ("直接届かないドライブ", "A drive that cannot be reached"),
     "erase.page.noModel": ("型番が分からないドライブ", "A drive of unknown model"),
     "erase.page.last4": ("シリアルの末尾 {last}", "Serial ends with {last}"),
-    "erase.page.records": ("この起動で消したドライブ", "Erased since this start"),
+    "erase.page.records": ("この起動での消去の記録", "Erase records since this start"),
     "erase.page.unsaved": ("USB に保存していない消去記録があります。", "Some erasure records are not saved to the USB drive."),
     "erase.page.confirm": ("消去の確認", "Confirm erasing"),
     "erase.page.all": ("このドライブの中身がすべて消えます。元には戻せません。",
@@ -128,7 +128,7 @@ def outlast(home, say):
         home.desk.save()
     except Exception:  # Said below.
         pass
-    say("Erased since this start (a drive that is not in this list was not erased):")
+    say("Erase records since this start (a drive that is not in this list was not erased):")
     for entry in home.desk.entries:
         say(f"{label({'name': '', **entry.record['drive']}, lambda key: TEXT[key][1])}: "
             f"{ERASE_TEXT['erase.verdict.' + entry.record['verdict']][1]}"

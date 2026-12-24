@@ -17,10 +17,21 @@ def described(name, data):
     return {"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
+def about_machine(session):
+    """Maker and model name, with the filtering of identifiers of the measurement.
+
+    It asks every drive for its serial number, so a drive that does not answer makes this slow."""
+    reader = collector.Collector(session.root, session.command, session.boot_disk)
+    reader.prepare()
+    found = reader.system()
+    return {"vendor": found["manufacturer"].get("value"), "product": found["product"].get("value")}
+
+
 class Operations:
-    def __init__(self, app, session, patience=10):
-        self.app, self.session, self.patience = app, session, patience
-        self.machine = None
+    """machine: what about_machine returned, read before anyone can connect."""
+
+    def __init__(self, app, session, machine, patience=10):
+        self.app, self.session, self.machine, self.patience = app, session, machine, patience
 
     def __call__(self, request, state):
         op = request["op"]
@@ -51,15 +62,6 @@ class Operations:
         """Only from the first screen or the connection screen: a person may be busy with another page."""
         return self.app.page is self.home() or getattr(self.app.page, "remote_start", False)
 
-    def about_machine(self):
-        """Maker and model name, with the filtering of identifiers of the measurement."""
-        if self.machine is None:
-            reader = collector.Collector(self.session.root, self.session.command, self.session.boot_disk)
-            reader.prepare()
-            found = reader.system()
-            self.machine = {"vendor": found["manufacturer"].get("value"), "product": found["product"].get("value")}
-        return self.machine
-
     def op_hello(self, request, state):
         language = request.get("language")
         if language not in ("ja", "en"):
@@ -67,7 +69,7 @@ class Operations:
         at = 0 if language == "ja" else 1
         modules = [{"key": m.KEY, "title": m.TEXT[m.KEY + ".title"][at], "auto": bool(getattr(m, "AUTO", False))}
                    for m in self.on_screen(lambda: list(self.home().modules))]
-        return {"version": self.session.version, **self.about_machine(), "modules": modules}, None
+        return {"version": self.session.version, **self.machine, "modules": modules}, None
 
     def what(self, name):
         """The word for a job, found by the title of its page."""

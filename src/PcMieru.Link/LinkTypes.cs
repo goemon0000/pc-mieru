@@ -75,8 +75,6 @@ internal sealed record LinkSettings
 
     public TimeSpan Poll { get; init; } = TimeSpan.FromSeconds(2);
 
-    public TimeSpan Bye { get; init; } = TimeSpan.FromSeconds(2);
-
     // The device holds a dead connection for up to 15 s and answers "inUse" meanwhile, so the waits add up to more than that.
     public IReadOnlyList<TimeSpan> ReconnectWaits { get; init; } =
         [.. new[] { 1, 2, 4, 8, 8, 8 }.Select(s => TimeSpan.FromSeconds(s))];
