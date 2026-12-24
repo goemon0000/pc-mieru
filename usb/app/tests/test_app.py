@@ -34,13 +34,17 @@ def fake_module(key="demo", status="passed", kind="cpu", auto=True):
                                  lines=lambda record, t: [("時間", str(record["seconds"]), "")])
 
 
-def make(found, size=(1366, 768), identity=("8:1", "sda")):
+def make(found, size=(1366, 768), identity=("8_1", "sda")):
     words = ui.Words()
     words.add(pages.TEXT)
     for module in found:
         words.add(module.TEXT)
     app = ui.App(screen.MemoryScreen(*size), None, words)
-    session = sessions.Session(identity=identity)
+    # A fake /sys with the USB drive of this start in it. Windows has no ":" in file names, hence "8_1".
+    folder = tempfile.TemporaryDirectory()
+    (Path(folder.name) / "sys/dev/block/8_1").mkdir(parents=True)
+    session = sessions.Session(Path(folder.name), identity=identity)
+    session.folder = folder
     session.collected = {"format": "pcm-condition/1", "measuredAtUtc": "2026-12-24T00:00:00Z", "checks": []}
     home = pages.HomePage(app, session, found)
     app.open(home)
@@ -109,6 +113,10 @@ class Flow(unittest.TestCase):
             settle(app)
         self.assertEqual(home.note[0], "home.saveFailed")
         self.assertFalse(session.saved)
+        with patch.object(sessions.medium, "save_payload", side_effect=OSError):
+            home.save()
+            settle(app)
+        self.assertEqual(home.note[0], "home.saveFailed")
 
     def test_one_broken_output_does_not_lose_the_others(self):
         app, session, home = make([fake_module()])
@@ -172,6 +180,29 @@ class Flow(unittest.TestCase):
             self.picture(app, "f12")
         self.assertEqual(app.notice, ("ui.pictureFailed", "danger"))
 
+    def test_a_pulled_usb_drive_is_named(self):
+        for size in ((640, 480), (1366, 768)):
+            for language in ("ja", "en"):
+                app, session, home = make([fake_module()], size)
+                app.words.language = language
+                app.capture = session.save_screen
+                session.path("/sys/dev/block/8_1").rmdir()
+                with patch.object(sessions.medium, "save_payload", side_effect=ValueError):
+                    self.picture(app, "f12")
+                    self.assertEqual(app.notice, ("home.usbGone", "danger"), (size, language))
+                    # Too long for the header: below it, and the page starts further down.
+                    band = app.hits[0][1]
+                    app.notice = ("", "")
+                    app.draw()
+                    self.assertLess(app.hits[0][1][1], band[1], (size, language))
+                    press(app, "enter")
+                    settle(app)
+                self.assertEqual(home.note, ("home.usbGone", "danger"), (size, language))
+                with patch.object(sessions.medium, "save_payload", side_effect=ValueError):
+                    home.save()
+                    settle(app)
+                self.assertEqual(home.note, ("home.usbGone", "danger"), (size, language))
+
     def test_a_picture_waits_for_a_save(self):
         session = sessions.Session(identity=("8:1", "sda"))
         with session.writing:
@@ -225,6 +256,16 @@ class Flow(unittest.TestCase):
         app.handle(("press",))
         app.handle(("release",))
         self.assertIsInstance(app.page, pages.CheckPage)
+
+    def test_a_click_before_the_next_drawing_presses_nothing(self):
+        app, session, _ = make([fake_module()])
+        widget, box = next((w, b) for w, b in app.hits if w.id == "demo")
+        app.handle(("to", box[0] + 5, box[1] + 5))
+        page = pages.MessagePage(app, "", "")
+        app.open(page)
+        app.handle(("press",))
+        app.handle(("release",))
+        self.assertIs(app.page, page)
 
     def test_an_unknown_status_is_refused(self):
         with self.assertRaises(ValueError):

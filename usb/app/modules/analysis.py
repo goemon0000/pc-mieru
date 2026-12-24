@@ -9,7 +9,7 @@ import re
 import redact
 from session import collector
 from ui import Button, Label, Page
-from pages import JobPage
+from pages import JobPage, save_failure
 
 KEY = "analysis"
 KIND = None
@@ -42,7 +42,6 @@ TEXT = {
     "analysis.making": ("まとめています", "Putting it together"),
     "analysis.saved": ("USB メモリの PCMieru フォルダーの results に保存しました。",
                        "Saved to the results folder in the PCMieru folder of the USB drive."),
-    "analysis.saveFailed": ("USB メモリに保存できませんでした。", "Could not save to the USB drive."),
     "analysis.failed": ("ファイルを作れませんでした。", "Could not make the file."),
 }
 
@@ -514,7 +513,7 @@ class AnalysisPage(Page):
             self.session.save()
 
         def done(result, problem):
-            self.note = ("analysis.saveFailed", "danger") if problem else ("analysis.saved", "good")
+            self.note = save_failure(self.session) if problem else ("analysis.saved", "good")
 
         self.job(run, done)
 

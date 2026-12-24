@@ -275,12 +275,13 @@ class App:
         self.scale = max(0.75, min(screen.width / 1024, screen.height / 768, 4))
         self.fonts = fonts or Fonts(self.scale)
         self.image = Image.new("RGB", (screen.width, screen.height), WINDOW)
-        self.shown = None
+        self.shown, self.secret = None, False
         self.pages, self.focus, self.hits, self.scroll, self.most = [], None, [], 0, 0
         self.follow = True
         self.cursor, self.pointing, self.pressed = [screen.width // 2, screen.height // 2], False, None
         self.queue, self.done, self.dirty, self.drawn = queue.Queue(), False, True, 0
         self.capture, self.corner = None, None  # capture(image) saves a picture; corner is its place in the header
+        self.picture_failure = lambda: ("ui.pictureFailed", "danger")  # tell() arguments
         self.notice, self.notice_ends = ("", ""), 0
 
     # --- pages
@@ -293,13 +294,18 @@ class App:
             self.pages[-1] = (self.page, self.focus, self.scroll)
         self.pages.append((page, None, 0))
         self.focus, self.scroll, self.dirty, self.follow = None, 0, True, True
+        self.hits = []  # Input that arrives before the next drawing must not press buttons of the page before.
 
     def back(self):
         if len(self.pages) > 1 and self.page.back():
-            page = self.pages.pop()[0]
-            page.closed()
-            _, self.focus, self.scroll = self.pages[-1]
-            self.dirty = True
+            self.close(self.page)
+
+    def close(self, page):
+        """Takes a page away, with every page on top of it, without asking them."""
+        while page in [one[0] for one in self.pages]:
+            self.pages.pop()[0].closed()
+        _, self.focus, self.scroll = self.pages[-1]
+        self.dirty, self.hits = True, []
 
     def post(self, call):
         """The only method that another thread may use."""
@@ -307,7 +313,8 @@ class App:
 
     # --- picture of the screen
     def take_picture(self):
-        if not self.capture or self.page.private or self.notice[0] == "ui.pictureSaving":
+        # What counts is the page in the picture. The page on top may be a newer one that is not drawn yet.
+        if not self.capture or self.secret or self.notice[0] == "ui.pictureSaving":
             return
 
         def work(image=self.image):
@@ -315,7 +322,7 @@ class App:
                 self.capture(image)
                 result = ("ui.pictureSaved", "good")
             except Exception:
-                result = ("ui.pictureFailed", "danger")
+                result = self.picture_failure()
             self.post(lambda: self.tell(*result))
 
         self.tell("ui.pictureSaving", "", 3600)
@@ -338,7 +345,7 @@ class App:
             page.paint(self.pen, (0, 0, width, height), self)
         else:
             self.layout(page, width, height)
-        self.image = image
+        self.image, self.secret = image, page.private
         self.flush()
 
     def layout(self, page, width, height):
@@ -349,7 +356,17 @@ class App:
         if self.focus not in [w.id for w in targets]:
             first = next((b for b in targets if getattr(b, "primary", False)), targets[0] if targets else None)
             self.focus = first.id if first else None
-        inner, top, bottom = width - side * 2, head + self.px(12), height - foot - self.px(4)
+        inner = width - side * 2
+        text, tone = (self.words(self.notice[0]), TONES[self.notice[1]]) if self.notice[0] else ("", DIM)
+        if not text and self.capture and not page.private:
+            text = self.words("ui.picture")
+        left = width - side - int(self.fonts.get(13).getlength(text))
+        # A long title wins on a narrow screen. The key works without the text.
+        fits = left > side + self.fonts.get(20).getlength(page.title()) + self.px(16)
+        # A notice must be read, so one too long for the header gets lines of its own below it.
+        band = wrap(text, self.fonts.get(16), inner) if self.notice[0] and not fits else ()
+        under = head + (len(band) * self.px(23) + self.px(12) if band else 0)
+        top, bottom = under + self.px(12), height - foot - self.px(4)
         places, y = [], 0
         for widget in body:
             tall = widget.height(self, inner)
@@ -375,17 +392,15 @@ class App:
         self.pen.line((0, head, width, head), BORDER)
         self.pen.text((side, head // 2), page.title(), TEXT, self.fonts.get(20), anchor="lm")
         self.corner = None
-        text, tone = (self.words(self.notice[0]), TONES[self.notice[1]]) if self.notice[0] else ("", DIM)
-        if not text and self.capture and not page.private:
-            text = self.words("ui.picture")
-        if text:
-            font = self.fonts.get(13)
-            left = width - side - int(font.getlength(text))
-            # A long title wins on a narrow screen. The key works without the text.
-            if left > side + self.fonts.get(20).getlength(page.title()) + self.px(16):
-                self.pen.text((width - side, head // 2), text, tone, font, anchor="rm")
-                if not self.notice[0]:
-                    self.corner = (left - self.px(8), 0, width - side + self.px(8), head)
+        if text and fits:
+            self.pen.text((width - side, head // 2), text, tone, self.fonts.get(13), anchor="rm")
+            if not self.notice[0]:
+                self.corner = (left - self.px(8), 0, width - side + self.px(8), head)
+        if band:
+            self.pen.rectangle((0, head + 1, width, under), SURFACE)
+            self.pen.line((0, under, width, under), BORDER)
+            for at, line in enumerate(band):
+                self.pen.text((side, head + self.px(6) + at * self.px(23)), line, tone, self.fonts.get(16))
         self.pen.rectangle((0, height - foot, width, height), SURFACE)
         self.pen.line((0, height - foot, width, height - foot), BORDER)
         if self.most:
