@@ -42,27 +42,35 @@ class Fake(unittest.TestCase):
     def meminfo(self, total, available, extra=""):
         self.write("proc/meminfo", f"MemTotal: {total * 1024} kB\nMemAvailable: {available * 1024} kB\n{extra}")
 
-    def command(self, args, accepted=lambda code: code == 0):
+    def command(self, args, accepted=lambda code: code == 0, timeout=None, cancelled=lambda: False):
         if args == ["dmesg"]:
             return self.dmesg
         self.calls.append(args)
-        self.now += 8
+        self.limit = timeout
+        for _ in range(3):
+            if cancelled():
+                raise Unavailable("cancelled")
+            self.now += 100
         return self.answers(args)
 
     def run_check(self, cancelled=lambda: False):
+        self.parts = []
         self.session = sessions.Session(root=self.root, command=self.command, clock=lambda: self.now)
         words = ui.Words()
         words.add(memory.TEXT)
-        return memory.run(self.session, words, lambda text, part=None: None, cancelled)
+        return memory.run(self.session, words, lambda text, part=None: self.parts.append(part), cancelled)
 
     def test_passed(self):
         record = self.run_check()
-        self.assertEqual((record["status"], record["mismatches"], record["runs"]), ("passed", 0, 38))
+        self.assertEqual((record["status"], record["mismatches"], record["copiedMb"]), ("passed", 0, 20000))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.limit, 300 + 120 + 6631 // 200)
+        self.assertEqual((self.parts[0], self.parts[-1], max(self.parts)), (0, 2 / 3, 2 / 3))
         self.assertEqual((record["totalMb"], record["testedMb"]), (8192, 7168 - 128 - 409))
         self.assertEqual(record["testedPercent"], 80.9)
         self.assertGreaterEqual(record["seconds"], 300)
         args = self.calls[0]
-        self.assertEqual(args, ["stressapptest", "-W", "-s", "5", "-M", "6631", "-m", "4"])
+        self.assertEqual(args, ["stressapptest", "-W", "-s", "300", "-M", "6631", "-m", "4"])
         self.assertIsNone(record["bootTestBadKb"])
         self.assertIsNone(record["eccCorrected"])
         json.dumps(record, allow_nan=False)
@@ -98,32 +106,50 @@ class Fake(unittest.TestCase):
                              ("error", "commandFailed", None), text)
             self.assertNotIn("SECRET", json.dumps(record))
 
-    def test_no_tool_and_a_killed_tool(self):
-        for why, expected in (("gone", ("unsupported", "noTool")), ("error", ("error", "commandFailed"))):
+    def test_no_tool_a_killed_tool_and_a_slow_one(self):
+        for why, expected in (("gone", ("unsupported", "noTool")), ("error", ("error", "commandFailed")),
+                              ("timeout", ("error", "timeout"))):
             def answer(args):
                 raise Unavailable(why)
             self.answers = answer
             record = self.run_check()
-            self.assertEqual((record["status"], record["reason"]), expected)
+            self.assertEqual((record["status"], record["reason"], record["testedMb"]), (*expected, None))
 
-    def test_a_timeout_takes_less_memory(self):
+    def test_stopped_while_running(self):
+        asked = []
+        record = self.run_check(lambda: asked.append(1) or len(asked) > 3)
+        self.assertEqual((record["status"], record["testedMb"], record["mismatches"], len(self.calls)),
+                         ("cancelled", None, None, 1))
+        self.assertNotIn("reason", record)
+        self.calls.clear()
+        self.assertEqual(self.run_check(lambda: True)["status"], "cancelled")
+        self.assertEqual(self.calls, [])
+
+    def test_a_fault_stays_when_stopped_or_broken(self):
+        self.meminfo(8192, 7168, "EarlyMemtestBad:       8 kB\n")
+
         def answer(args):
-            if int(args[args.index("-M") + 1]) > 2000:
-                raise Unavailable("timeout")
-            return output()
-        self.answers = answer
-        record = self.run_check()
-        self.assertEqual((record["status"], record["testedMb"], record["timedOutRuns"]), ("passed", 1657, 2))
-
-        def never(args):
             raise Unavailable("timeout")
-        self.answers = never
-        record = self.run_check()
-        self.assertEqual((record["status"], record["reason"], record["testedMb"]), ("error", "timeout", None))
+        self.answers = answer
+        self.assertEqual(self.run_check()["status"], "failed")
+        self.meminfo(8192, 7168)
+        self.ecc(0, 0)
 
-    def test_stopped_between_runs(self):
-        record = self.run_check(lambda: len(self.calls) == 2)
-        self.assertEqual((record["status"], record["runs"], len(self.calls)), ("cancelled", 2, 2))
+        def broken(args):
+            self.ecc(0, 1)
+            raise Unavailable("error")
+        self.answers = broken
+        self.assertEqual(self.run_check()["status"], "failed")
+        self.ecc(0, 0)
+        asked = []
+
+        def stop():
+            asked.append(1)
+            if len(asked) > 2:
+                self.ecc(0, 1)
+                return True
+            return False
+        self.assertEqual(self.run_check(stop)["status"], "failed")
 
     def test_startup_test_found_nothing(self):
         self.write("proc/cmdline", "boot=live memtest=4 quiet")

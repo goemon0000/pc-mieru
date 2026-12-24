@@ -9,9 +9,6 @@ from session import collector
 KEY, KIND, AUTO = "memory", "memory", True
 
 SECONDS = 300
-# session.command ends a command after 12 s, so the test is a series of short runs. Each run also
-# fills the memory before and compares it after these seconds.
-RUN_SECONDS = 5
 MIN_MB = 64
 
 TEXT = {
@@ -25,7 +22,6 @@ TEXT = {
     "memory.scopeValue": ("メモリ {total} のうち {tested} を {time}調べました",
                           "{tested} of {total} of memory, for {time}"),
     "memory.minutes": ("{n} 分", "{n} min"),
-    "memory.seconds": ("{n} 秒", "{n} s"),
     "memory.rest": ("残りの部分", "The rest"),
     "memory.restValue": ("OS などが使っている部分は調べていません", "Not checked: in use by the system"),
     "memory.mismatches": ("食い違い", "Mismatches"),
@@ -113,6 +109,12 @@ def outcome(output):
     return mismatches, float(copied[1]) if copied else 0
 
 
+def time_limit(mb):
+    # -s counts only the copying. Filling the memory before and comparing it after grow with the
+    # amount: allow two minutes and, on top, a slow 200 MB/s.
+    return SECONDS + 120 + mb // 200
+
+
 def run(session, t, progress, cancelled):
     start = session.clock()
     info = meminfo(session)
@@ -120,41 +122,38 @@ def run(session, t, progress, cancelled):
     before = ecc_counts(session)
     size = amount_to_test(info) if "MemTotal" in info and "MemAvailable" in info else None
     cpus = len(list(session.path("/sys/devices/system/cpu").glob("cpu[0-9]*"))) or 1
-    runs, timeouts, mismatches, copied, tested, threads = 0, 0, 0, 0, None, None
+    mismatches, copied, tested, threads = None, None, None, None
     stopped, problem = False, None
     if size is None:
         problem = ("error", "noMemoryInfo")
     elif size < MIN_MB:
         problem = ("unsupported", "lowMemory")
-    while not problem and not mismatches and session.clock() - start < SECONDS:
-        if cancelled():
-            stopped = True
-            break
-        progress(t("memory.running"), min((session.clock() - start) / SECONDS, 1))
+    elif cancelled():
+        stopped = True
+    else:
+        began = session.clock()
+
+        def stop():  # asked twice a second while the program runs, so it also moves the bar
+            progress(t("memory.running"), min((session.clock() - began) / SECONDS, 1))
+            return cancelled()
+
         count = max(1, min(cpus, size // 16))
+        result = None
         try:
-            output = session.command(["stressapptest", "-W", "-s", str(RUN_SECONDS), "-M", str(size), "-m", str(count)],
-                                     lambda code: code in (0, 1))
-            result = outcome(output)
+            stop()
+            result = outcome(session.command(
+                ["stressapptest", "-W", "-s", str(SECONDS), "-M", str(size), "-m", str(count)],
+                lambda code: code in (0, 1), timeout=time_limit(size), cancelled=stop))
         except collector.Unavailable as exc:
-            if exc.status == "timeout":
-                # Too much memory to fill and compare in the time of one command: take less.
-                timeouts += 1
-                size //= 2
-                if size < MIN_MB:
-                    problem = ("error", "timeout")
-                continue
-            problem = ("unsupported", "noTool") if exc.status == "gone" else ("error", "commandFailed")
-            break
+            stopped = exc.status == "cancelled"
+            problem = {"gone": ("unsupported", "noTool"), "timeout": ("error", "timeout")}.get(exc.status)
         except (OSError, ValueError):
-            result = None
-        if not result:
-            problem = ("error", "commandFailed")
-            break
-        runs += 1
-        mismatches += result[0]
-        copied += result[1]
-        tested, threads = size if tested is None else min(tested, size), count
+            pass
+        if result:
+            mismatches, copied = result[0], round(result[1])
+            tested, threads = size, count
+        else:
+            problem = problem or ("error", "commandFailed")
 
     after = ecc_counts(session)
     corrected = uncorrected = None
@@ -175,8 +174,7 @@ def run(session, t, progress, cancelled):
         "status": status, "seconds": round(session.clock() - start), "tool": "stressapptest",
         "totalMb": total, "availableMb": info["MemAvailable"] // 1024 if "MemAvailable" in info else None,
         "testedMb": tested, "testedPercent": round(tested * 100 / total, 1) if tested and total else None,
-        "requestedSeconds": SECONDS, "testSeconds": runs * RUN_SECONDS, "runs": runs, "timedOutRuns": timeouts,
-        "threads": threads, "copiedMb": round(copied) if runs else None, "mismatches": mismatches if runs else None,
+        "requestedSeconds": SECONDS, "threads": threads, "copiedMb": copied, "mismatches": mismatches,
         "eccCorrected": corrected, "eccUncorrected": uncorrected, **boot}
     if reason:
         record["reason"] = reason
@@ -190,8 +188,7 @@ def size_text(mb):
 def lines(record, t):
     rows = []
     if record["testedMb"]:
-        seconds = record["seconds"]
-        time = t("memory.minutes", n=round(seconds / 60)) if seconds >= 60 else t("memory.seconds", n=seconds)
+        time = t("memory.minutes", n=record["requestedSeconds"] // 60)
         rows.append((t("memory.scope"), t("memory.scopeValue", total=size_text(record["totalMb"]),
                                           tested=size_text(record["testedMb"]), time=time), ""))
         rows.append((t("memory.rest"), t("memory.restValue"), "dim"))
