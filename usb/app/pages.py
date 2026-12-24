@@ -48,10 +48,13 @@ TEXT = {
 }
 
 
-def status_key(record):
-    """What a person looked at is "seen", not "no fault found" by a measurement."""
-    seen = record["status"] == "passed" and record.get("by") == "person"
-    return "status.seen" if seen else "status." + record["status"]
+def status_key(record, module=None):
+    """What a person looked at is "seen", not "no fault found" by a measurement.
+
+    A module may have WORDS {status: key} where "no fault found" would say more than was checked."""
+    if record["status"] == "passed" and record.get("by") == "person":
+        return "status.seen"
+    return getattr(module, "WORDS", {}).get(record["status"], "status." + record["status"])
 
 
 def usb_gone(session):
@@ -122,7 +125,7 @@ class CheckPage(Page):
         widgets = [Label(self.t(self.module.KEY + ".about"), tone="dim")]
         record = self.session.records.get(self.module.KEY)
         if record:
-            widgets.append(Label(self.t(status_key(record)), 20, TONE.get(record["status"], "")))
+            widgets.append(Label(self.t(status_key(record, self.module)), 20, TONE.get(record["status"], "")))
             if record["status"] != "error":  # A check that broke left no values.
                 widgets += [Row(name, value, tone) for name, value, tone in self.module.lines(record, self.t)]
         return widgets
@@ -176,7 +179,7 @@ class HomePage(Page):
         record = self.session.records.get(module.KEY)
         if not record:
             return self.t("home.none"), "dim"
-        return self.t(status_key(record)), TONE.get(record["status"], "")
+        return self.t(status_key(record, module)), TONE.get(record["status"], "")
 
     def body(self):
         widgets = [Label(self.t("home.about"), 14, "dim")]

@@ -409,7 +409,7 @@ class Facts:
                 self.checks.append((name, self.s("notRun"), "dim"))
                 continue
             status, by_person = record["status"], record.get("by") == "person"
-            word = t("status." + status)
+            word = t(getattr(module, "WORDS", {}).get(status, "status." + status))
             if by_person and status == "passed":
                 word = self.s("noProblemByEye")
             elif by_person and status in ("attention", "failed"):

@@ -80,6 +80,15 @@ class Summary(unittest.TestCase):
         for part in ("SERIAL", "SECRET", "ExampleModel", "://"):
             self.assertNotIn(part, text)
 
+    def test_a_module_with_words_of_its_own(self):
+        # The list of supported processors is not checked, so "no problem found" would say too much.
+        windows, = modules.load(("windows",))
+        table = words()
+        table.add(windows.TEXT)
+        text = qr.summary(self.session(windows={"status": "passed"}), table)
+        self.assertIn("読めた項目は満たす（対応 CPU は未確認）: Windows 11 の要件", text)
+        self.assertNotIn("異常を検出せず: Windows", text)
+
     def test_unread_values_are_said_and_links_are_left_out(self):
         session = self.session()
         pc = session.condition
