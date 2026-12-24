@@ -48,6 +48,7 @@ class Session:
         self.written, self.pictured = {}, None
         self.identifiers = set()  # serial numbers and addresses of this PC, normalized; only in memory, to keep them out of files
         self.outputs = {}  # name in the file name -> (extension, function(session) -> bytes)
+        self.language = "ja"  # of the screen, and so of the text and picture for a sale
         self.writing = threading.Lock()  # a screenshot must not switch the USB drive to read-only during a save
 
     def path(self, name):

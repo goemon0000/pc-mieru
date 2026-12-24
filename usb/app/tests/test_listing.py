@@ -48,7 +48,7 @@ def condition(drives=(), model="Examplebook 14", **parts):
 
 def make(measured=None, records=None, identifiers=()):
     return types.SimpleNamespace(condition=measured, records=records or {}, identifiers=set(identifiers),
-                                 version="9.9.9", identity=("8:1", "sda"))
+                                 version="9.9.9", identity=("8:1", "sda"), language="ja")
 
 
 def passed(**more):
@@ -92,14 +92,14 @@ class TextTest(unittest.TestCase):
 
     def test_english(self):
         text = text_of(normal(), "en")
-        for part in ("Model: Acme Examplebook 14 (Notebook)", "Windows: not checked", "Known defects: (write here)",
+        for part in ("Model: Acme Examplebook 14 (Notebook)", "Windows 11 requirements: not checked", "Known defects: (write here)",
                      "no problem (by eye)"):
             self.assertIn(part, text)
         self.assertNotRegex(text, "[ぁ-んァ-ヶ一-龠]")
 
     def test_checks_not_run_are_said_so(self):
         text = text_of(normal())
-        for name in ("記憶媒体", "Windows", "画面", "マウス・タッチ"):
+        for name in ("内蔵ドライブの読み取り検査", "Windows 11 の要件", "画面の表示", "マウス・タッチ"):
             self.assertIn(f"{name}: 調べていません", text)
 
     def test_unread_values_are_said_so_and_listed(self):
@@ -116,7 +116,7 @@ class TextTest(unittest.TestCase):
     def test_nothing_measured(self):
         text = text_of(empty())
         self.assertIn("計測していません", text)
-        self.assertIn("CPU: 調べていません", text)
+        self.assertIn("CPU の検査: 調べていません", text)
 
     def test_no_battery_and_battery_over_design(self):
         self.assertIn("【電池（計測）】\nなし", text_of(make(condition(battery=v({"present": v(False)})))))
@@ -127,9 +127,10 @@ class TextTest(unittest.TestCase):
         text = text_of(bad())
         caution = text.split("【注意（機器・点検の報告）】")[1].split("【")[0]
         for part in ("記憶媒体 1: ドライブが警告を報告", "消耗の目安 100% 以上 (104%)", "媒体エラー: 7",
-                     "メモリ: 異常を検出", "記憶媒体: 注意", "画面: 異常を検出（目視）", "Windows: 最後まで調べられていません"):
+                     "メモリ: 異常を検出", "内蔵ドライブの読み取り検査: 注意", "画面の表示: 異常を検出（目視）",
+                     "Windows 11 の要件: 最後まで調べられていません"):
             self.assertIn(part, caution)
-        self.assertIn("・Windows: 検査できず", text.split("【測れなかった物】")[1])
+        self.assertIn("・Windows 11 の要件: 検査できず", text.split("【測れなかった物】")[1])
 
     def test_drive_warning_limits(self):
         def cautions(**health):
@@ -153,7 +154,7 @@ class TextTest(unittest.TestCase):
         session.condition["storage"]["value"] += [drive(f"Testdrive Spare {n}") for n in range(3)]
         text, cut = listing.Facts(session, "ja").text()
         self.assertTrue(cut)
-        for part in ("【注意", "【測れなかった物】", "メモリ: 異常を検出", "Windows: 検査できず", "キーボード: 調べていません",
+        for part in ("【注意", "【測れなかった物】", "メモリ: 異常を検出", "Windows 11 の要件: 検査できず", "キーボード: 調べていません",
                      "分かっている不具合: （ここに記入）", "版 9.9.9"):
             self.assertIn(part, text)
         self.assertLessEqual(len(text), listing.LIMIT)
@@ -242,6 +243,7 @@ class CardTest(unittest.TestCase):
 
 class PageTest(unittest.TestCase):
     def open(self, session, size=(640, 480), language="ja"):
+        session.language = language
         words = ui.Words(language)
         words.add(pages.TEXT)
         words.add(listing.TEXT)
@@ -256,7 +258,6 @@ class PageTest(unittest.TestCase):
             for language in ("ja", "en"):
                 for session in (empty(), many()):
                     app, page = self.open(session, size, language)
-                    self.assertEqual(session.language, language)
                     if session.condition:
                         page.switch()
                         app.draw()
@@ -267,6 +268,22 @@ class PageTest(unittest.TestCase):
         app.draw()
         self.assertGreater(app.scroll, 0)
         self.assertFalse(page.raw(("key", "left", None, True)))
+
+    def test_a_new_result_changes_the_open_page(self):
+        session = normal()
+        app, page = self.open(session)
+        before = page.content()
+        self.assertIs(page.content(), before)
+        session.records["qr"] = passed(finishedAtUtc="2031-02-03T04:06:00Z")
+        self.assertIsNot(page.content(), before)
+
+    def test_the_button_on_the_start_page_changes_the_language_of_the_files(self):
+        session = normal()
+        app, _ = self.open(session)
+        home = pages.HomePage(app, session, [])
+        home.language()
+        self.assertEqual((app.words.language, session.language), ("en", "en"))
+        self.assertIn("Model:", listing.OUTPUTS["listing"][1](session).decode("utf-8"))
 
     def test_save_needs_a_drive(self):
         session = normal()

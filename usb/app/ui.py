@@ -172,6 +172,20 @@ class Drawing(Widget):
         self.paint(ui.pen, box, ui)
 
 
+class Picture(Widget):
+    """A square picture, all of it at once between the header and the buttons."""
+
+    def __init__(self, image):
+        self.image = image
+
+    def height(self, ui, width):
+        return max(ui.px(100), min(width, ui.screen.height - ui.px(150)))
+
+    def draw(self, ui, box, focused):
+        side = box[3] - box[1]
+        ui.canvas.paste(self.image.resize((side, side)), ((box[0] + box[2] - side) // 2, box[1]))
+
+
 class Button(Widget):
     def __init__(self, text, action, id=None, primary=False, danger=False, enabled=True):
         self.text, self.action, self.id = text, action, id or text
@@ -318,7 +332,7 @@ class App:
     def draw(self):
         page, width, height = self.page, self.screen.width, self.screen.height
         image = Image.new("RGB", (width, height), WINDOW)
-        self.pen = ImageDraw.Draw(image)
+        self.canvas, self.pen = image, ImageDraw.Draw(image)
         self.hits, self.dirty, self.drawn = [], False, self.clock()
         if page.fullscreen:
             page.paint(self.pen, (0, 0, width, height), self)

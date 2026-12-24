@@ -178,7 +178,7 @@ class HomePage(Page):
                        enabled=self.session.identity is not None and not self.session.saved)]
 
     def language(self):
-        self.app.words.language = "en" if self.app.words.language == "ja" else "ja"
+        self.app.words.language = self.session.language = "en" if self.app.words.language == "ja" else "ja"
 
     def power(self):
         text = self.t("home.powerAsk") if self.session.saved else self.t("home.unsaved") + "\n" + self.t("home.powerAsk")

@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 import pages
 import ui
 from collector import normalize, words
-from ui import Button, Label, Page, Widget
+from ui import Button, Label, Page, Picture
 
 KEY, KIND, AUTO, GROUP = "listing", None, False, "output"
 
@@ -491,7 +491,7 @@ SIDE, MARGIN = 1080, 44
 
 def clipped(text, font, width, most):
     """At most this many lines; a long model name ends in an ellipsis."""
-    lines = ui.wrap(text, font, width)
+    lines = list(ui.wrap(text, font, width))
     if len(lines) > most:
         last = lines[most - 1]
         while last and font.getlength(last + "…") > width:
@@ -582,17 +582,13 @@ def card(facts):
     return image
 
 
-def language_of(session):
-    return getattr(session, "language", "ja")
-
-
 def text_file(session):
-    return Facts(session, language_of(session)).text()[0].encode("utf-8")
+    return Facts(session, session.language).text()[0].encode("utf-8")
 
 
 def card_file(session):
     data = io.BytesIO()
-    card(Facts(session, language_of(session))).save(data, "PNG")
+    card(Facts(session, session.language)).save(data, "PNG")
     return data.getvalue()
 
 
@@ -600,21 +596,6 @@ OUTPUTS = {"listing": ("txt", text_file), "card": ("png", card_file)}
 
 
 # --- the page
-
-class Picture(Widget):
-    def __init__(self, image):
-        self.image = image
-
-    def height(self, app, width):
-        # All of it at once, between the header and the buttons.
-        return max(app.px(100), min(width, app.screen.height - app.px(150)))
-
-    def draw(self, app, box, focused):
-        side = box[3] - box[1]
-        left = (box[0] + box[2] - side) // 2
-        # ImageDraw has no call for pasting a picture.
-        app.pen._image.paste(self.image.resize((side, side)), (left, box[1]))
-
 
 class ListingPage(Page):
     def __init__(self, app, session):
@@ -626,15 +607,14 @@ class ListingPage(Page):
 
     def content(self):
         """(text, lines were left out, picture), made again only when something changed."""
-        key = (self.app.words.language, id(self.session.condition))
+        key = (self.session.language, id(self.session.condition),
+               [(name, record.get("finishedAtUtc")) for name, record in self.session.records.items()])
         if not self.made or self.made[0] != key:
             facts = Facts(self.session, key[0])
             self.made = key, (*facts.text(), card(facts))
         return self.made[1]
 
     def body(self):
-        # The files are written in the language of the screen.
-        self.session.language = self.app.words.language
         widgets = [Label(self.t(self.note[0]), 16, self.note[1])] if self.note[0] else []
         if not self.session.condition:
             return widgets + [Label(self.t("listing.about"), tone="dim"), Label(self.t("listing.notMeasuredYet"))]
