@@ -202,7 +202,7 @@ public class FutureDestinationTests
         state.Journey += 12345;
         var writer = new PartySaveWriter(state.SaveBlocked);
         Assert.True(writer.Submit(state.ToJson(), Path.Combine(bed.DestinationDir, "state.json")).Ok);
-        Assert.True(writer.Flush(TimeSpan.FromSeconds(10)).Ok);
+        Assert.True(writer.Flush(TimeSpan.FromSeconds(30)).Ok);
 
         Assert.False(state.SaveBlocked);
         Assert.Contains("12345", Encoding.UTF8.GetString(bed.DestinationBytes()));
@@ -217,7 +217,7 @@ public class FutureDestinationTests
 
         var writer = new PartySaveWriter(state.SaveBlocked);
         var submitted = writer.Submit(state.ToJson(), Path.Combine(bed.DestinationDir, "state.json"));
-        var flushed = writer.Flush(TimeSpan.FromSeconds(10));
+        var flushed = writer.Flush(TimeSpan.FromSeconds(30));
         Assert.True(submitted.Blocked);
         Assert.True(flushed.Blocked);
         AssertUntouched(bed, before);

@@ -79,7 +79,7 @@ public sealed class PartySaveWriterTests : IDisposable
 
         writer.Submit("{\"x\":1}", StatePath);
 
-        Assert.True(writer.Flush(TimeSpan.FromSeconds(10)).Ok);
+        Assert.True(writer.Flush(HangGuard).Ok);
         Assert.Equal("{\"x\":1}", File.ReadAllText(StatePath));
         Assert.False(File.Exists(StatePath + ".tmp"));
         Assert.NotNull(writer.LastSavedUtc);
@@ -94,16 +94,18 @@ public sealed class PartySaveWriterTests : IDisposable
         var writer = new PartySaveWriter(false);
 
         writer.Submit("{}", Path.Combine(blocker, "state.json"));
-        var result = writer.Flush(TimeSpan.FromSeconds(10));
+        var result = writer.Flush(HangGuard);
 
         Assert.False(result.Ok);
+        // Not a timeout: only a write that was tried leaves an exception type.
+        Assert.NotNull(result.ExceptionType);
         Assert.False(string.IsNullOrEmpty(result.Message));
         Assert.False(writer.Last.Ok);
         Assert.Null(writer.LastSavedUtc);
 
         // The next good write clears the failure and only then counts as saved.
         writer.Submit("{}", StatePath);
-        Assert.True(writer.Flush(TimeSpan.FromSeconds(10)).Ok);
+        Assert.True(writer.Flush(HangGuard).Ok);
         Assert.NotNull(writer.LastSavedUtc);
     }
 
@@ -114,7 +116,7 @@ public sealed class PartySaveWriterTests : IDisposable
         var writer = new PartySaveWriter(false, (_, _) => throw new IOException("forced", Forced));
 
         writer.Submit("{}", StatePath);
-        var result = writer.Flush(TimeSpan.FromSeconds(10));
+        var result = writer.Flush(HangGuard);
 
         Assert.False(result.Ok);
         Assert.Equal("forced", result.Message);
@@ -129,7 +131,7 @@ public sealed class PartySaveWriterTests : IDisposable
         var writer = new PartySaveWriter(false, (_, _) => { });
 
         writer.Submit("{}", StatePath);
-        var result = writer.Flush(TimeSpan.FromSeconds(10));
+        var result = writer.Flush(HangGuard);
 
         Assert.True(result.Ok);
         Assert.Null(result.ExceptionType);
@@ -145,7 +147,7 @@ public sealed class PartySaveWriterTests : IDisposable
         writer.Submit("{}", StatePath);
 
         // 止めてある書き手は「成功」と言わない（閉じるときに、この回の進みが保存されないと伝えるため）
-        var flushed = writer.Flush(TimeSpan.FromSeconds(10));
+        var flushed = writer.Flush(HangGuard);
         Assert.False(flushed.Ok);
         Assert.True(flushed.Blocked);
         Assert.False(File.Exists(StatePath));
