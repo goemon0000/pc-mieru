@@ -163,7 +163,7 @@ public sealed class WindowsSnapshotSourceTests : IDisposable
         // The exit is signalled a little before Windows takes the process off its list, longer on a loaded machine.
         var limit = Stopwatch.StartNew();
         var after = await source.SampleAsync();
-        while (after.Processes.Any(p => p.Key == info.Key) && limit.Elapsed < TimeSpan.FromSeconds(10))
+        while (after.Processes.Any(p => p.Key == info.Key) && limit.Elapsed < Pulse.SafetyNet)
         {
             await Task.Delay(100);
             after = await source.SampleAsync();
