@@ -1,4 +1,4 @@
-"""What the mothership can ask for, the screen of the connection and the wired network. No network is touched."""
+"""What the mothership can ask for, the screen of the connection and the networks. No network is touched."""
 import hashlib
 import io
 import json
@@ -7,12 +7,14 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
 
+import inputs
 import session as sessions  # first: it adds the folder of the collector
-from link import network as networks
+from link import letters, network as networks, screens, wifi as wireless
 from link.operations import Operations, about_machine
 from link.server import Refused
 from link.service import MISSES, Link
@@ -23,6 +25,45 @@ import collector
 from tests.test_app import fake_module, make
 
 SERIAL = "FAKESERIAL123456"
+SCAN = """BSS 02:00:00:00:00:01(on wlan0)
+\tTSF: 1 usec (0d, 00:00:00)
+\tcapability: ESS Privacy ShortSlotTime (0x0411)
+\tsignal: -71.00 dBm
+\tSSID: Example Home
+\tRSN:\t * Version: 1
+\t\t * Group cipher: CCMP
+\t\t * Authentication suites: PSK SAE
+\tWPA:\t * Version: 1
+BSS 02:00:00:00:00:02(on wlan0)
+\tcapability: ESS Privacy (0x0411)
+\tsignal: -40.00 dBm
+\tSSID: Example Home
+\tRSN:\t * Version: 1
+\t\t * Authentication suites: PSK
+BSS 02:00:00:00:00:03(on wlan0)
+\tcapability: ESS (0x0401)
+\tsignal: -30.00 dBm
+\tSSID: Example Cafe
+BSS 02:00:00:00:00:04(on wlan0)
+\tcapability: ESS Privacy (0x0411)
+\tsignal: -80.00 dBm
+\tSSID: \\xe5\\xae\\xb6\\x5cnet
+\tRSN:\t * Version: 1
+\t\t * Authentication suites: SAE FT/SAE
+BSS 02:00:00:00:00:05(on wlan0)
+\tcapability: ESS Privacy (0x0411)
+\tsignal: -50.00 dBm
+\tSSID: Example Office
+\tRSN:\t * Version: 1
+\t\t * Authentication suites: IEEE 802.1X
+BSS 02:00:00:00:00:06(on wlan0)
+\tcapability: ESS Privacy (0x0411)
+\tsignal: -50.00 dBm
+\tSSID: Example Old
+BSS 02:00:00:00:00:07(on wlan0)
+\tsignal: -50.00 dBm
+\tSSID: \\x00\\x00
+"""
 UUID = "12345678-1234-1234-1234-123456789abc"
 MAC = "02:00:5e:10:20:30"
 
@@ -247,7 +288,7 @@ class Screen(unittest.TestCase):
         class Fake:
             address, stopped = "192.168.10.20", False
 
-            def start(self, cancelled):
+            def start(self, cancelled, wifi=None):
                 raise networks.Problem("noCable")
 
             def stop(self):
@@ -261,7 +302,7 @@ class Screen(unittest.TestCase):
         page = modules.link.page(self.app, self.session)
         self.assertTrue(page.private)
         self.on_screen(lambda: self.app.open(page))
-        self.assertEqual(self.on_screen(ids), ["back", "start"])
+        self.assertEqual(self.on_screen(ids), ["back", "wifi", "start"])
         self.on_screen(link.start)
         link.thread.join(5)
         self.assertEqual((link.state, link.problem, link.network.stopped), ("off", "noCable", True))
@@ -310,7 +351,7 @@ class Lifetime(unittest.TestCase):
             stops = 0
             word = None
 
-            def start(self, cancelled):
+            def start(self, cancelled, wifi=None):
                 return "eth0", "192.168.10.20", 24
 
             def check(self):
@@ -377,7 +418,7 @@ class Lifetime(unittest.TestCase):
         order = []
 
         class Fake:
-            def start(self, cancelled):
+            def start(self, cancelled, wifi=None):
                 order.append("network")
                 return "eth0", "192.168.10.20", 24
 
@@ -416,14 +457,24 @@ class Wired(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root, self.run = Path(folder.name), []
         self.time, self.addresses, self.routes = 0.0, {}, []
+        self.scan, self.scans, self.joined = SCAN.encode("latin-1"), [], []
+        (self.root / "run").mkdir()
         self.session = sessions.Session(self.root, self.command, clock=lambda: self.time, sleep=self.pass_time)
         self.network = networks.Network(self.session)
 
     def pass_time(self, seconds):
         self.time += seconds
 
-    def command(self, args):
+    def command(self, args, **options):
         self.run.append(args)
+        if args[0] == "iw":
+            self.scans.append(options)
+            if isinstance(self.scan, Exception):
+                raise self.scan
+            return self.scan
+        if args[0:2] == ["systemctl", "start"] and "wifi" in args[2]:
+            path = self.root / "run/pcmieru-wifi.conf"
+            self.joined.append((args[2], path.read_text(), path.stat().st_mode & 0o777))
         if args[:4] == ["ip", "-j", "-4", "addr"]:
             return json.dumps([{"ifname": name, "addr_info": [{"family": "inet", "local": a, "prefixlen": 24}
                                                               for a in found]}
@@ -432,19 +483,27 @@ class Wired(unittest.TestCase):
             return json.dumps(self.routes if "-4" in args else [])
         return ""
 
-    def card(self, name, carrier="1", kind="1", device=True, wireless=False):
+    def card(self, name, carrier="1", kind="1", device=True, wireless=False, state="down"):
         folder = self.root / "sys/class/net" / name
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "type").write_text(kind)
         (folder / "carrier").write_text(carrier)
+        (folder / "operstate").write_text(state)
         if device:
             (folder / "device").mkdir(exist_ok=True)
         if wireless:
             (folder / "wireless").mkdir(exist_ok=True)
 
-    def problem(self):
+    def switch(self, soft="0", hard="0", kind="wlan"):
+        folder = self.root / "sys/class/rfkill/rfkill0"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, text in (("type", kind), ("soft", soft), ("hard", hard)):
+            (folder / name).write_text(text)
+        return folder / "soft"
+
+    def problem(self, wifi=None):
         with self.assertRaises(networks.Problem) as caught:
-            self.network.start(lambda: False)
+            self.network.start(lambda: False, wifi)
         return caught.exception.word
 
     def test_only_wired_cards(self):
@@ -493,7 +552,7 @@ class Wired(unittest.TestCase):
         self.card("eth0")
         self.card("eth1")
 
-        def command(args):
+        def command(args, **options):
             self.run.append(args)
             raise collector.Unavailable("error")
 
@@ -503,3 +562,196 @@ class Wired(unittest.TestCase):
         for name in ("eth0", "eth1"):
             self.assertIn(["ip", "addr", "flush", "dev", name], self.run)
             self.assertIn(["ip", "link", "set", "dev", name, "down"], self.run)
+
+    def found(self):
+        self.card("wlan0", wireless=True)
+        return self.network.scan(lambda: False)
+
+    def test_what_a_scan_says(self):
+        soft = self.switch(soft="1")
+        self.assertEqual([(w.name, w.strength, w.psk, w.sae, w.why) for w in self.found()], [
+            ("Example Home", "strong", True, True, None), ("\u5bb6\\net", "weak", False, True, None),
+            ("Example Cafe", "strong", False, False, "open"), ("Example Office", "strong", False, False, "company"),
+            ("Example Old", "strong", False, False, "old")])
+        self.assertEqual(soft.read_text(), "0")
+        self.assertTrue(self.scans[0]["binary"])
+        self.assertEqual(self.run[-1], ["ip", "link", "set", "dev", "wlan0", "down"])  # off again after the search
+        self.assertFalse([a for a in self.run if a[0] == "systemctl"])
+
+    def test_damaged_scans_do_not_stop_it(self):
+        text = SCAN.encode("latin-1")
+        for cut in range(0, len(text), 7):
+            wireless.merged(wireless.networks(text[:cut] + b"\xff\t\n\t\t * Authentication suites:\n" + text[cut:], "wlan0"))
+        self.assertEqual(wireless.networks(b"\tSSID: a\nBSS \n\tsignal: x\n\tSSID: " + b"a" * 33, "wlan0"), [])
+        shown = wireless.Wifi("a\u202eb\nc".encode() + b"\xff", "wlan0", -50.0).name
+        self.assertEqual(shown, "a\ufffdb\ufffdc\ufffd")
+
+    def test_why_there_is_nothing_to_choose(self):
+        def word():
+            with self.assertRaises(networks.Problem) as caught:
+                self.network.scan(lambda: False)
+            return caught.exception.word
+
+        self.card("eth0")
+        self.assertEqual(word(), "noWifiCard")
+        self.card("wlan0", wireless=True)
+        self.switch(hard="1", kind="bluetooth")
+        self.scan = collector.Unavailable("error")
+        self.assertEqual(word(), "scanFailed")
+        self.assertEqual(len(self.scans), 3)
+        self.switch(hard="1")
+        self.assertEqual(word(), "wifiOff")
+        self.assertFalse(self.network.lock.locked())
+        self.assertEqual(self.network.scan(lambda: True) if self.network.lock.acquire() else None, [])
+
+    def test_joining_a_wireless_network(self):
+        self.card("eth0")
+        home = wireless.dataclasses.replace(self.found()[0], password='pass "word#1')
+        self.card("wlan0", wireless=True, state="up")
+        self.addresses = {"eth0": ["192.168.1.9"], "wlan0": ["192.168.10.20"]}
+        self.run.clear()
+        self.assertEqual(self.network.start(lambda: False, home), ("wlan0", "192.168.10.20", 24))
+        (unit, text, mode), = self.joined
+        self.assertEqual(unit, "pcmieru-wifi@wlan0.service")
+        self.assertIn('psk="pass "word#1"\n', text)
+        self.assertIn("ssid=" + b"Example Home".hex() + "\n", text)
+        if networks.os.name == "posix":
+            self.assertEqual(mode, 0o600)
+        self.assertFalse((self.root / "run/pcmieru-wifi.conf").exists())
+        self.assertNotIn(["ip", "link", "set", "dev", "eth0", "up"], self.run)
+        self.assertNotIn("word#1", str(self.run) + repr(home))
+        self.assertIsNone(self.network.check())
+        self.card("wlan0", wireless=True, state="dormant")
+        self.assertEqual(self.network.check(), "lost")
+        self.network.stop()
+        self.assertIn(["systemctl", "stop", unit], self.run)
+        self.assertIn(["ip", "link", "set", "dev", "wlan0", "down"], self.run)
+
+    def test_why_a_wireless_network_is_not_joined(self):
+        home = wireless.dataclasses.replace(self.found()[0], password="password")
+        self.assertEqual(self.problem(home), "noWifi")
+        self.assertGreaterEqual(self.time, networks.WIRELESS_WAIT)
+        self.card("wlan0", wireless=True, state="up")
+        self.assertEqual(self.problem(home), "wifiNoAddress")
+        self.addresses = {"wlan0": ["169.254.3.4"]}
+        self.assertEqual(self.problem(home), "wifiNoAddress")
+        self.addresses = {"wlan0": ["203.0.113.5"]}
+        self.assertEqual(self.problem(home), "notPrivate")
+        self.assertFalse((self.root / "run/pcmieru-wifi.conf").exists())
+        self.assertEqual(self.problem(wireless.dataclasses.replace(home, card="wlan9")), "noWifiCard")
+
+    def test_the_wired_network_leaves_the_wireless_card_off(self):
+        self.card("eth0")
+        self.card("wlan0", wireless=True, state="up")
+        self.addresses = {"wlan0": ["192.168.10.20"]}
+        self.assertEqual(self.problem(), "noAddress")
+        self.assertIn(["ip", "link", "set", "dev", "eth0", "up"], self.run)
+        self.assertNotIn(["ip", "link", "set", "dev", "wlan0", "up"], self.run)
+
+    def test_the_settings(self):
+        base = wireless.Wifi(b"x\n}", "wlan0", -50.0, psk=True, password="0" * 64)
+        text = wireless.settings(base)
+        self.assertIn("ssid=780a7d\n", text)
+        self.assertIn("psk=" + "0" * 64 + "\n", text)
+        text = wireless.settings(wireless.dataclasses.replace(base, psk=False, sae=True, password="short"))
+        self.assertIn('key_mgmt=SAE\nieee80211w=2\nsae_password="short"\n', text)
+        for bad in ("", "seven77", "g" * 64, "new\nline12", "\u3042" * 8):
+            with self.assertRaises(ValueError, msg=bad):
+                wireless.settings(wireless.dataclasses.replace(base, password=bad))
+        with self.assertRaises(ValueError):
+            wireless.settings(wireless.dataclasses.replace(base, psk=False, why="open"))
+
+
+class Choosing(unittest.TestCase):
+    """The screens for a wireless network."""
+
+    def open(self, size=(1366, 768), language="ja", answer=None):
+        app, session, _ = make([modules.link], size)
+        app.words.language = language
+
+        class Fake:
+            typed, address = {}, "192.168.10.20"
+
+            def scan(self, cancelled):
+                if isinstance(answer, Exception):
+                    raise answer
+                return wireless.merged(wireless.networks(SCAN.encode("latin-1"), "wlan0")) if answer is None else answer
+
+        app.inputs = SimpleNamespace(shift=False)
+        app.link = link = Link(app, session, Fake())
+        link.started = []
+        link.start = link.started.append
+        app.open(modules.link.page(app, session))
+        app.draw()
+        next(w for w, _ in app.hits if w.id == "wifi").action()
+        app.page.job.thread.join(5)
+        app.queue.get(timeout=5)()
+        app.draw()
+        return app, link
+
+    def type(self, app, text):
+        for char in text:
+            table = letters.LAYOUTS[app.page.layout]
+            code, app.inputs.shift = next((c, s) for c in table for s in (False, True)
+                                          if letters.character(app.page.layout, c, s) == char)
+            app.handle(("key", inputs.KEYS.get(code, ""), code, 1))
+        app.inputs.shift = False
+        app.draw()
+
+    def enter(self, app):
+        app.handle(("key", "enter", 28, 1))
+        app.draw()
+
+    def test_from_the_list_to_the_connection(self):
+        app, link = self.open()
+        self.assertEqual(app.focus, b"Example Home".hex())
+        self.enter(app)
+        page = app.page
+        self.assertIsInstance(page, screens.PasswordPage)
+        self.assertTrue(page.private)
+        self.enter(app)  # nothing typed yet: a text says what is wrong
+        self.assertIn(app.words("link.wrongLength"), [getattr(w, "text", "") for w in page.body()])
+        password = "aB 1@^~_|\\'x"
+        self.type(app, password + "z")
+        app.handle(("key", "backspace", 14, 1))
+        self.assertEqual(page.text, password)
+        self.enter(app)
+        self.assertEqual([(w.ssid, w.password) for w in link.started], [(b"Example Home", password)])
+        self.assertIs(type(app.page), modules.link.LinkPage)
+        app.open(screens.PasswordPage(app, page.chooser, page.wifi))
+        self.assertEqual(app.page.text, password)  # not typed twice
+
+    def test_everything_fits_and_no_one_can_choose_what_does_not_work(self):
+        for language in ("ja", "en"):
+            for size in ((640, 480), (1366, 768)):
+                app, link = self.open(size, language)
+                rows = {w.name: w for w in app.page.body() if hasattr(w, "name")}
+                self.assertFalse(rows["Example Cafe"].enabled)
+                for _ in range(3):
+                    for widget, (left, _, right, _) in app.hits:
+                        self.assertGreaterEqual(left, 0, (size, language, widget.id))
+                        self.assertLessEqual(right, size[0], (size, language, widget.id))
+                    app.handle(("key", "enter", 28, 1)) if app.focus == b"Example Home".hex() else app.back()
+                    if isinstance(app.page, screens.PasswordPage):
+                        self.type(app, "W" * 70)
+                        self.assertEqual(len(app.page.text), 64)
+                    app.draw()
+
+    def test_problems_are_shown_and_leaving_ends_the_search(self):
+        for answer, word in ((networks.Problem("noWifiCard"), "noWifiCard"), (OSError("x"), "scanFailed"), ([], "nothingFound")):
+            app, _ = self.open(answer=answer)
+            self.assertIn(app.words("link." + word), [getattr(w, "text", "") for w in app.page.body()])
+            next(w for w, _ in app.hits if w.id == "again").action()
+            job = app.page.job
+            app.back()
+            self.assertTrue(job.stop.is_set())
+            job.thread.join(5)
+            app.queue.get(timeout=5)()  # its answer after leaving changes nothing
+
+    def test_every_character_can_be_typed(self):
+        for layout, table in letters.LAYOUTS.items():
+            typed = {c for pair in table.values() for c in pair if c}
+            self.assertEqual(typed, {chr(c) for c in range(32, 127)}, layout)
+        for layout, code, shift, char in (("jis", 3, True, '"'), ("us", 3, True, "@"), ("jis", 26, False, "@"),
+                                          ("us", 40, True, '"'), ("jis", 39, True, "+"), ("us", 43, True, "|")):
+            self.assertEqual(letters.character(layout, code, shift), char)

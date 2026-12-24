@@ -20,7 +20,7 @@ SNAPSHOT=$(<"$WORK/inventory/snapshot.txt")
 
 mkdir -p "$WORK/apt/lists/partial" "$WORK/apt/cache/archives/partial" "$WORK/sources"
 : > "$WORK/apt/status"
-printf 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg check-valid-until=no] %s trixie main\n' \
+printf 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg check-valid-until=no] %s trixie main non-free-firmware\n' \
     "https://snapshot.debian.org/archive/debian/$SNAPSHOT/" > "$WORK/apt/sources.list"
 APT=(apt-get -q -o "Dir::Etc::SourceList=$WORK/apt/sources.list" -o Dir::Etc::SourceParts=/dev/null
     -o "Dir::State=$WORK/apt" -o "Dir::State::Lists=$WORK/apt/lists" -o "Dir::State::Status=$WORK/apt/status"

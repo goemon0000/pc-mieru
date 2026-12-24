@@ -40,6 +40,9 @@ if [[ ${1:-} == --configure ]]; then
     done
     # "Connect to the main PC" starts systemd-networkd by hand. It never starts with the PC.
     rm -f /etc/systemd/system/*.wants/systemd-networkd* /etc/systemd/system/dbus-org.freedesktop.network1.service
+    # The same for joining a wireless network: only the unit for one card, with no install section.
+    rm -f /etc/systemd/system/*.wants/wpa_supplicant* /etc/systemd/system/dbus-fi.w1.wpa_supplicant1.service
+    install -m 644 pcmieru-wifi@.service /etc/systemd/system/
     install -D -m 644 pcmieru-link.network /etc/systemd/network/20-pcmieru-link.network
     # Erasing a drive takes hours. Closing the lid, the power key (logind) and
     # Ctrl+Alt+Del, even pressed many times, must not end it.
@@ -96,7 +99,7 @@ squash() { mksquashfs - "$1" -tar -noappend -comp xz -quiet -no-progress; }
 # Try the tar input on one small file before the long package download.
 tar -C "$BASE" -c README.txt | squash "$WORK/probe.squashfs"
 rm "$WORK/probe.squashfs"
-cp "$BASE"/{build.sh,manifest.py,live-medium.sh,ended.sh,grub.cfg,pcmieru.service,99-pcmieru-readonly.rules,pcmieru-link.network,README.txt,results-README.txt} "$WORK/pcmieru/"
+cp "$BASE"/{build.sh,manifest.py,live-medium.sh,ended.sh,grub.cfg,pcmieru.service,99-pcmieru-readonly.rules,pcmieru-link.network,pcmieru-wifi@.service,README.txt,results-README.txt} "$WORK/pcmieru/"
 mkdir "$WORK/pcmieru/collector"
 cp "$BASE/../collector/"{collector.py,main.py,VERSION} "$WORK/pcmieru/collector/"
 tar -C "$BASE/.." --exclude=__pycache__ --exclude=tests -c app | tar -C "$WORK/pcmieru" -x
@@ -107,12 +110,12 @@ mmdebstrap --mode="$MODE" --architectures=amd64 --variant=minbase \
     --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --aptopt='APT::Install-Recommends "false"' \
-    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,openssl,pciutils,pci.ids \
+    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,wpasupplicant,iw,wireless-regdb,firmware-iwlwifi,firmware-realtek,firmware-atheros,firmware-brcm80211,firmware-mediatek,firmware-misc-nonfree,firmware-libertas,openssl,pciutils,pci.ids \
     --customize-hook="copy-in $WORK/pcmieru /opt" \
     --customize-hook='chroot "$1" /bin/bash /opt/pcmieru/build.sh --configure' \
     --customize-hook="copy-out /export $WORK" \
     --customize-hook='rm -rf "$1/export"' \
-    trixie "$WORK/root.tar" "deb $MIRROR trixie main"
+    trixie "$WORK/root.tar" "deb $MIRROR trixie main non-free-firmware"
 mv "$WORK/export/"* "$WORK/stick/"
 STICK="$WORK/stick"
 SHIM="$STICK/EFI/BOOT/BOOTX64.EFI"

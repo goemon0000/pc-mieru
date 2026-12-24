@@ -34,7 +34,7 @@ class BuildTests(unittest.TestCase):
     def test_every_installed_file_is_copied_into_the_image(self):
         text = (HERE / "build.sh").read_text()
         copied = next(line for line in text.splitlines() if line.startswith('cp "$BASE"/{'))
-        for name in ("99-pcmieru-readonly.rules", "pcmieru.service", "pcmieru-link.network",
+        for name in ("99-pcmieru-readonly.rules", "pcmieru.service", "pcmieru-link.network", "pcmieru-wifi@.service",
                      "live-medium.sh", "ended.sh", "grub.cfg"):
             self.assertIn(name, copied)
 
@@ -94,7 +94,7 @@ class BuildTests(unittest.TestCase):
         # The service alone can be started. Nothing that would start it or wait for it.
         self.assertNotIn("systemd-networkd.service", masked)
         for unit in ("systemd-networkd.socket", "systemd-networkd-wait-online.service", "systemd-resolved.service",
-                     "systemd-timesyncd.service"):
+                     "systemd-timesyncd.service", "wpa_supplicant.service"):
             self.assertIn(unit, masked)
         self.assertIn("rm -f /etc/systemd/system/*.wants/systemd-networkd*", text)
         self.assertNotRegex(text, r"systemctl (enable|start) systemd-networkd")
@@ -103,10 +103,29 @@ class BuildTests(unittest.TestCase):
         settings = [line for line in (HERE / "pcmieru-link.network").read_text().splitlines()
                     if line and not line.startswith("#")]
         self.assertEqual(settings, [
-            "[Match]", "Type=ether",
+            "[Match]", "Type=ether wlan", "[Link]", "ActivationPolicy=manual",
             "[Network]", "DHCP=ipv4", "LinkLocalAddressing=ipv4", "IPv6AcceptRA=no",
             "[DHCPv4]", "ClientIdentifier=mac", "SendHostname=no", "UseRoutes=no", "UseGateway=no", "UseDNS=no",
             "UseNTP=no", "UseHostname=no", "UseDomains=no"])
+
+    def test_a_wireless_network_is_joined_only_by_hand(self):
+        text = (HERE / "build.sh").read_text()
+        self.assertIn("rm -f /etc/systemd/system/*.wants/wpa_supplicant*", text)
+        self.assertNotRegex(text, r"systemctl (enable|start) \S*(wpa|wifi)")
+        unit = (HERE / "pcmieru-wifi@.service").read_text().splitlines()
+        self.assertNotIn("[Install]", unit)
+        for line in ("StandardOutput=null", "StandardError=null"):  # names of networks stay out of the log
+            self.assertIn(line, unit)
+        network = (HERE.parent / "app/link/network.py").read_text(encoding="utf-8")
+        settings = next(line for line in network.splitlines() if line.startswith("SETTINGS = ")).split('"')[1]
+        self.assertTrue([line for line in unit if line.startswith("ExecStart=") and f"-c{settings} " in line])
+        packages = next(line for line in text.splitlines() if "--include=" in line).split("=", 1)[1].split()[0].split(",")
+        for package in ("wpasupplicant", "iw", "wireless-regdb", "firmware-iwlwifi", "firmware-realtek",
+                        "firmware-atheros", "firmware-brcm80211", "firmware-mediatek"):
+            self.assertIn(package, packages)
+        # Both the image and the collected sources need the section the firmware is in.
+        self.assertIn("trixie main non-free-firmware", text)
+        self.assertIn("trixie main non-free-firmware", (HERE / "sources.sh").read_text())
 
     def test_the_tools_for_erasing_are_in_the_image(self):
         include = next(line for line in (HERE / "build.sh").read_text().splitlines() if "--include=" in line)

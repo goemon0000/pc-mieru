@@ -1,0 +1,9 @@
+# Joins one wireless network with the card %i. Started only by "use Wi-Fi" on the screen (usb/app/link/network.py),
+# never with the PC. The settings hold the password: they are in memory only and gone once the network was joined or not.
+[Unit]
+Description=PCMieru wireless network on %i
+
+[Service]
+ExecStart=/usr/sbin/wpa_supplicant -i%i -c/run/pcmieru-wifi.conf -Dnl80211
+StandardOutput=null
+StandardError=null
