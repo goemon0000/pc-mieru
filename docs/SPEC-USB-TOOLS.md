@@ -31,7 +31,7 @@
 | 名前 | 中身 |
 |---|---|
 | `KEY` | 部品の名前（ファイル名と同じ英小文字） |
-| `KIND` | `pcm-condition/1` の `checks[].kind`（`cpu`・`memory`・`storage`・`system`・`gpu`）。無い物・目視の物は `None` |
+| `KIND` | `pcm-condition/1` の `checks[].kind`（`cpu`・`memory`・`storage`・`system`・`gpu`）。無い物・目視の物・機械の異常ではない物（Windows 11 の要件）は `None` |
 | `AUTO` | True なら「まとめて検査する」に入る。人の手が要らず、数分までの物だけ |
 | `TEXT` | `{"<KEY>.<語>": ("日本語", "English")}`。`<KEY>.title` と `<KEY>.about` は必ず要る |
 | `run(session, t, progress, cancelled)` | 検査をして record を返す。`t("cpu.warmUp")` で語を引き、`progress(文, 0〜1 か None)` で進み具合を出す。`cancelled()` を 1 秒に 1 回は見て、True ならすぐ片付けて `cancelled` の record を返す |

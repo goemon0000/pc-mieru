@@ -1,3 +1,4 @@
+import datetime
 import io
 import json
 from pathlib import Path
@@ -17,6 +18,8 @@ import screen
 import session as sessions
 import ui
 
+# ConditionTests.cs reads the same file.
+SAMPLE = Path(__file__).resolve().parents[3] / "tests/Shared/condition/usb-checks.json"
 BANNED = ("保証", "診断", "guarantee", "diagnos")
 
 
@@ -90,6 +93,14 @@ class Flow(unittest.TestCase):
         session.save()
         self.assertEqual(len(self.files), 2)
         self.assertEqual(len(self.files["pcm-condition-20261224-000000.json"]["checks"]), 3)
+
+    def test_checks_are_written_as_the_sample_that_the_windows_version_reads(self):
+        session = sessions.Session(identity=("8:1", "sda"), now=lambda: datetime.datetime(2026, 12, 22, tzinfo=datetime.timezone.utc))
+        session.version = "0.10.0"
+        session.condition = {"format": "pcm-condition/1", "measuredAtUtc": "2026-12-22T00:00:00Z", "checks": []}
+        for at, (status, kind) in enumerate(zip(sessions.STATUSES, ("cpu", "memory", "storage", "system", "gpu", "cpu"))):
+            session.record(fake_module(f"c{at}", kind=kind), {"status": status, "seconds": 2.6})
+        self.assertEqual(session.condition_document()["checks"], json.loads(SAMPLE.read_text(encoding="utf-8")))
 
     def test_a_failed_save_is_not_called_saved(self):
         app, session, home = make([fake_module()])

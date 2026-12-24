@@ -2,7 +2,8 @@
 # Requirements checked 2026-12-24: learn.microsoft.com/en-us/windows/whats-new/windows-11-requirements
 # (SSE4.2 and POPCNT: .../windows-server/virtualization/hyper-v/supported-windows-guest-operating-systems-for-hyper-v-on-windows)
 
-KEY, KIND, AUTO, GROUP = "windows", "system", True, "check"
+# No KIND: not meeting the requirements is not a fault, and PCMieru for Windows would call it a system warning.
+KEY, KIND, AUTO, GROUP = "windows", None, True, "check"
 
 GIB = 1024**3
 # Sizes of drives are decimal, and a drive sold as 64 GB (eMMC) can report a little less.
