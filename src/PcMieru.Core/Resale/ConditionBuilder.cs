@@ -157,12 +157,16 @@ public sealed class ConditionBuilder
 
         return Project(memory, m => m.Modules.Where(module => !module.CapacityBytes.IsOk || module.CapacityBytes.Data != 0)
             .Select(module => new ConditionMemoryModule(Text(module.Slot),
-            Copy(module.CapacityBytes), Map(module.Type, type => type switch
-            {
-                MemoryType.Ddr3 => "ddr3", MemoryType.Ddr4 => "ddr4", MemoryType.Ddr5 => "ddr5",
-                MemoryType.Lpddr4 => "lpddr4", MemoryType.Lpddr5 => "lpddr5", _ => "other"
-            }), Copy(module.SpeedMtPerSec), Text(module.Manufacturer), Text(module.PartNumber))).ToArray());
+            Copy(module.CapacityBytes), MemoryKind(module.Type), Copy(module.SpeedMtPerSec), Text(module.Manufacturer), Text(module.PartNumber))).ToArray());
     }
+
+    // Unknown is a firmware that does not say. "other" would claim a type outside the list.
+    private static ConditionValue<string> MemoryKind(Value<MemoryType> value) =>
+        value is { IsOk: true, Data: MemoryType.Unknown } ? Missing<string>(ValueStatus.Unsupported, value.Source) : Map(value, type => type switch
+        {
+            MemoryType.Ddr3 => "ddr3", MemoryType.Ddr4 => "ddr4", MemoryType.Ddr5 => "ddr5",
+            MemoryType.Lpddr4 => "lpddr4", MemoryType.Lpddr5 => "lpddr5", _ => "other"
+        });
 
     /// <summary>Windows normally hides the drives of a Storage Spaces pool and shows the virtual disks made from them. How many drives there are
     /// is not known, so one row without values says that something was not measured.</summary>

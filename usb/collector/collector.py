@@ -423,6 +423,12 @@ class Collector:
             if not match:
                 return None
             return number(match[1])
+        def kind(raw):
+            # The firmware does not say, or dmidecode does not know the number.
+            # "other" would claim a type outside the list.
+            if raw in (None, "", "Unknown", "<OUT OF SPEC>"):
+                return None
+            return raw.lower() if raw.lower() in {"ddr3", "ddr4", "ddr5", "lpddr4", "lpddr5"} else "other"
         def modules():
             if self.dmi_status != "ok":
                 raise Unavailable(self.dmi_status)
@@ -431,9 +437,7 @@ class Collector:
             return [
                 {"slot": field("smbios", lambda: row.get("Locator"), self.text),
                  "capacityBytes": field("smbios", lambda: row.get("Size"), size),
-                 "type": field("smbios", lambda: row.get("Type"),
-                               lambda s: s.lower() if s and s.lower() in
-                               {"ddr3", "ddr4", "ddr5", "lpddr4", "lpddr5"} else "other" if s else None),
+                 "type": field("smbios", lambda: row.get("Type"), kind),
                  "speedMtPerSec": field("smbios", lambda: row.get("Configured Memory Speed", row.get("Speed")), speed),
                  "manufacturer": field("smbios", lambda: row.get("Manufacturer"), self.text),
                  "partNumber": field("smbios", lambda: row.get("Part Number"), self.text)}
