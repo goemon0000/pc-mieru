@@ -194,7 +194,8 @@ class Session:
             return self.newest.strftime("%Y%m%d-%H%M%S")
 
     def put_new(self, kind, files, step=lambda name: None):
-        """Writes {extension: payload} as new files with one name, which no earlier file of this start has.
+        """Writes {extension: payload} as new files with one name, which no earlier file of this start has, and
+        returns the stamp in that name.
 
         A failed write uses up its name, so the next try does not meet the half that was written."""
         if self.identity is None:
@@ -203,6 +204,7 @@ class Session:
             stamp = self.unique_stamp()
             for extension, payload in files.items():
                 medium.save_payload(payload, f"pcm-{kind}-{stamp}.{extension}", self.identity, step)
+        return stamp
 
     def save_screen(self, image):
         """A picture of the screen: kept for the mothership, then written as a new file."""

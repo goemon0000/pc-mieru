@@ -1,4 +1,6 @@
 """The pages of the erase mode: the drives, the confirmation, the progress, and the record."""
+import secrets
+
 from pages import HomePage, JobPage, MessagePage, save_failure
 from ui import Button, Check, Job, Label, Page, Progress, Row
 from . import TEXT as ERASE_TEXT, Stop, lines, real_io
@@ -8,6 +10,7 @@ DIGITS = "0123456789"
 TONE = {"completed": "good", "failed": "danger"}
 # Notes and reasons that ask the person to do something. They come first on the page of the record.
 URGENT = ("passwordLeft", "readOnlyNotRestored")
+PERMIT_SECONDS = 2 * 60 * 60  # that a permission for the other side lasts
 
 TEXT = {
     "erase.page.title": ("内蔵ドライブの消去", "Erase drives"),
@@ -89,6 +92,19 @@ TEXT = {
                               "The drive was not as it was when it was chosen. Nothing was done."),
     "erase.page.saved": ("この記録を USB メモリに保存しました。", "This record was saved to the USB drive."),
     "erase.page.notSaved": ("この記録はまだ USB メモリに保存していません。", "This record is not saved to the USB drive yet."),
+    "erase.page.allow": ("母艦から始められるようにする", "Let the main PC start"),
+    "erase.page.noLink": ("母艦とつなぐ部分を使えません。消去はこの PC の操作でできます。",
+                          "The connection to the main PC cannot be used. You can still erase from this PC."),
+    "erase.permit.title": ("母艦を待っています", "Waiting for the main PC"),
+    "erase.permit.about": ("母艦の PCミエルで消去を始めると、このドライブがすぐに消えます。消したデータは元に戻せません。",
+                           "When erasing is started in PCMieru on the main PC, this drive is erased at once. "
+                           "Erased data cannot be brought back."),
+    "erase.permit.left": ("あと {minutes} 分で取り消されます。", "Cancelled by itself in {minutes} min."),
+    "erase.permit.cancel": ("取り消す", "Cancel"),
+    "erase.permit.expired": ("2 時間たったため、取り消しました。消去は始めていません。",
+                             "Cancelled after 2 hours. Nothing was erased."),
+    "erase.permit.disconnected": ("母艦との接続が切れたため、取り消しました。消去は始めていません。",
+                                  "Cancelled because the connection to the main PC ended. Nothing was erased."),
 }
 RELEASED = {"disabled": ("erase.page.released", "good"), "enabled": ("erase.page.stillSet", "danger"),
             "unknown": ("erase.page.releaseUnknown", "warning")}
@@ -111,7 +127,12 @@ def start(app, session, io=None):
     """The first page of the erase mode."""
     app.words.add(ERASE_TEXT)
     app.words.add(TEXT)
-    return DrivesPage(app, Desk(session, io or real_io(session), app.words))
+    try:  # Erasing must work when the parts of the connection do not.
+        from modules import link
+        app.words.add(link.TEXT)
+    except Exception:
+        link = None
+    return DrivesPage(app, Desk(session, io or real_io(session), app.words), link)
 
 
 def outlast(home, say):
@@ -142,9 +163,11 @@ def outlast(home, say):
 
 
 class DrivesPage(HomePage):
-    def __init__(self, app, desk):
+    def __init__(self, app, desk, link=None):
         super().__init__(app, desk.session, [])
         self.desk, self.job, self.erasing = desk, None, None
+        self.target = None  # the drive of the erasure that self.erasing does
+        self.link = link  # the module of the connection screen, or None
         if desk.ready:
             self.look()
 
@@ -191,7 +214,30 @@ class DrivesPage(HomePage):
                                self.t("erase.verdict." + entry.record["verdict"]),
                                TONE.get(entry.record["verdict"], "warning"), self.last4(entry.record["drive"]["serialLast4"]),
                                f"record{at}", lambda e=entry: self.app.open(RecordPage(self, e))))
+        if self.link:  # Last, so that Enter does not open it by itself.
+            widgets.append(Row(self.t("link.title"), "", "", "", "link", None if self.refresh else self.connect))
         return widgets
+
+    def connect(self):
+        if self.refresh:  # The name of this PC is read by the first look.
+            return
+        try:
+            if not hasattr(self.app, "link"):
+                from link.erasing import EraseOperations
+                from link.service import Link
+                self.app.link = Link(self.app, self.session, operations=EraseOperations, machine=self.desk.machine)
+            page = self.link.LinkPage(self.app, self.app.link, "link.aboutErase")
+        except Exception:
+            self.note = ("erase.page.noLink", "warning")
+            return
+        self.app.open(page)
+
+    def connection(self):
+        """The number of the connection to the other side that is open now, or None."""
+        try:
+            return self.app.link.connection
+        except Exception:
+            return None
 
     def last4(self, serial):
         return self.t("erase.page.last4", last=serial[-4:]) if serial else ""
@@ -253,7 +299,7 @@ class DrivesPage(HomePage):
         self.note = ("", "")
         page = ErasePage(self.app, drive, lambda progress, cancelled: self.desk.erase(
             drive, agreed, lambda key, part=None: progress(self.t(key), part), cancelled), ended)
-        self.erasing = page.job
+        self.erasing, self.target = page.job, drive
         self.app.open(page)
 
 
@@ -302,7 +348,10 @@ class ConfirmPage(Page):
         if self.home.desk.releasable(self.drive):
             release = [Button(self.t("erase.page.release"),
                               lambda: self.app.open(ReleasePage(self.home, self.drive)), "release")]
-        return super().buttons() + release + [
+        allow = []
+        if self.home.connection() is not None:
+            allow = [Button(self.t("erase.page.allow"), self.allow, "allow", enabled=self.ready)]
+        return super().buttons() + release + allow + [
             Button(self.t("erase.page.erase"), self.erase, "erase", danger=True, enabled=self.ready)]
 
     def raw(self, event):
@@ -318,6 +367,60 @@ class ConfirmPage(Page):
             return
         self.app.back()
         self.home.erase(self.drive, tuple(sorted(self.agreed)))
+
+    def allow(self):
+        connection = self.home.connection()
+        if self.app.page is not self or not self.ready or connection is None:
+            return
+        self.app.back()  # Cancelling goes to the drives: what was confirmed here is used up.
+        self.app.open(PermitPage(self.home, self.drive, tuple(sorted(self.agreed)), connection))
+
+
+class PermitPage(Page):
+    """Waits for the other side to start this one erasure. It is the permission itself: there is one only while
+    this page is on top, and nothing else remembers it."""
+    private = True
+    refresh = 0.5
+
+    def __init__(self, home, drive, agreed, connection):
+        super().__init__(home.app)
+        self.home, self.drive, self.agreed, self.connection = home, drive, agreed, connection
+        self.id, self.expires = secrets.token_hex(16), home.app.clock() + PERMIT_SECONDS
+
+    def lapsed(self):
+        """Why the permission is over, or None."""
+        if self.app.clock() >= self.expires:
+            return "erase.permit.expired"
+        if self.home.connection() != self.connection:
+            return "erase.permit.disconnected"
+        return None
+
+    def allows(self, connection):
+        """Whether a request that came over this connection may use the permission now."""
+        return self.app.page is self and connection == self.connection and self.lapsed() is None
+
+    def matches(self, ident):
+        return isinstance(ident, str) and secrets.compare_digest(ident.encode("utf-8", "replace"), self.id.encode())
+
+    def expire(self):
+        reason = self.lapsed()
+        if reason is None or self.app.page is not self:
+            return
+        self.app.close(self)
+        self.app.open(MessagePage(self.app, self.t("erase.permit.title"), self.t(reason)))
+
+    def title(self):
+        return self.t("erase.permit.title")
+
+    def body(self):
+        if self.lapsed():
+            self.app.post(self.expire)  # Not while drawing.
+        minutes = max(0, int((self.expires - self.app.clock() + 59) // 60))
+        return which(self.drive, self.t) + [Label(self.t("erase.permit.about"), 16, "danger"),
+                                            Label(self.t("erase.permit.left", minutes=minutes), 14, "dim")]
+
+    def buttons(self):
+        return [Button(self.t("erase.permit.cancel"), self.app.back, "back", primary=True)]
 
 
 def which(drive, t):

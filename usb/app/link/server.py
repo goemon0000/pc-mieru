@@ -2,6 +2,7 @@
 
 Nothing here is logged: not the code, not the key and not what is asked."""
 import ipaddress
+import itertools
 import json
 from pathlib import Path
 import secrets
@@ -18,6 +19,8 @@ LIMIT = 64 * 1024  # of a message of the other side
 WAITING = 4  # connections that have not proven the code yet
 TRIES = 5  # wrong codes
 HANDSHAKE, IDLE = 10, 15  # seconds
+# One count for all servers: after a new code, no connection has the number of an earlier one.
+NUMBERS = itertools.count(1)
 
 
 class Refused(Exception):
@@ -102,6 +105,7 @@ class Server:
         self.lock = threading.Lock()
         self.locked = threading.Event()  # too many wrong codes
         self.closed, self.connected, self.failures, self.waiting = False, False, 0, 0
+        self.connection = None  # the number of who is connected
         self.open = set()  # a second handle of each connection, to end it from another thread
         self.listener = self.bind(address, device)
         self.port = self.listener.getsockname()[1]
@@ -159,6 +163,8 @@ class Server:
                     waiting = False
                     mine = not self.connected
                     self.connected = True
+                if mine:
+                    self.connection = next(NUMBERS)
                 if not mine:
                     send(tls, {"error": "inUse"})
                     return
@@ -175,7 +181,7 @@ class Server:
                 if waiting:
                     self.waiting -= 1
                 if mine:
-                    self.connected = False
+                    self.connected, self.connection = False, None
                 self.open.discard(handle)
                 handle.close()
             self.changed()
@@ -207,7 +213,7 @@ class Server:
         return proof
 
     def answer(self, tls):
-        state = {}
+        state = {"connection": self.connection}
         while not self.closed:
             request = parse(receive(tls))
             number = (request or {}).get("id")

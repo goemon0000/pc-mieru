@@ -62,6 +62,10 @@ def run_screen(options):
         except Exception:
             if options.get("mode") == "erase":
                 options["erasing"] = True  # until it is known to have ended
+                try:  # Stop listening first. It does not wait, so that the console speaks at once.
+                    app.link.end()
+                except Exception:  # There is no connection, or it is broken: the erasure comes first.
+                    pass
                 try:
                     screen.close()
                 except Exception:  # A broken screen must not end the wait for the erasure.
@@ -70,7 +74,10 @@ def run_screen(options):
             raise
     finally:
         if hasattr(app, "link"):
-            app.link.close()  # no network and no server without the screen
+            try:
+                app.link.close()  # no network and no server without the screen
+            except Exception:  # It must not replace the problem that ended the screen.
+                pass
         screen.close()
 
 

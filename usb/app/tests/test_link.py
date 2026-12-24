@@ -23,6 +23,8 @@ def echo(request, state):
         raise KeyError("SECRET-SERIAL")
     if request["op"] == "no":
         raise servers.Refused("busy")
+    if request["op"] == "who":
+        return {"connection": state["connection"]}, None
     if request["op"] == "data":
         return {"bytes": 3, "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}, b"abc"
     return {"echo": request["op"]}, None
@@ -80,6 +82,21 @@ class Connection(unittest.TestCase):
             client.send_bytes(body)
             self.assertEqual(client.receive()["error"], "invalid", body[:30])
         self.assertEqual(client.call("x")[0]["echo"], "x")
+
+    def test_each_connection_has_its_own_number(self):
+        numbers = []
+        for _ in range(2):  # a second server, as after a new code
+            server = self.server()
+            for _ in range(2):
+                client = self.client(server)
+                number = client.call("who")[0]["connection"]
+                self.assertEqual(server.connection, number)
+                numbers.append(number)
+                client.close()
+                self.wait(lambda: not server.connected)
+                self.assertIsNone(server.connection)
+            server.close()
+        self.assertEqual(numbers, sorted(set(numbers)))
 
     def test_a_wrong_code_five_times_stops_the_tries(self):
         server = self.server()

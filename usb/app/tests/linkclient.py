@@ -2,7 +2,8 @@
 
     python linkclient.py <address> <port> <code> <op...>
 
-Operations: hello, status, start:all, start:<KEY>, wait, cancel, results, picture.
+Operations: hello, status, start:all, start:<KEY>, wait, cancel, results, picture, and erase:<id>, the id of the
+permission that the status of the erasing start shows.
 Answers are printed; results and pictures are saved in the current folder."""
 import hashlib
 import hmac
@@ -97,6 +98,8 @@ def keep(folder, name, data):
 
 
 def run(client, op, folder="."):
+    if op.startswith("erase:"):
+        return client.call("erase", id=op[6:])[0]
     if op.startswith("start:"):
         return client.call("start", what=op[6:])[0]
     if op == "hello":
