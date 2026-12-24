@@ -46,6 +46,7 @@ class Session:
         self.condition, self.records, self.kinds, self.saved = None, {}, {}, True
         self.version = (HERE.parent / "collector/VERSION").read_text(encoding="ascii").strip()
         self.written, self.pictured = {}, None
+        self.identifiers = set()  # serial numbers and addresses of this PC, normalized; only in memory, to keep them out of files
         self.outputs = {}  # name in the file name -> (extension, function(session) -> bytes)
         self.writing = threading.Lock()  # a screenshot must not switch the USB drive to read-only during a save
 
@@ -71,7 +72,9 @@ class Session:
         self.saved = False
 
     def measure(self, progress=lambda text: None):
-        self.condition = collector.Collector(self.root, self.command, self.boot_disk).collect(progress=progress)
+        measurement = collector.Collector(self.root, self.command, self.boot_disk)
+        self.condition = measurement.collect(progress=progress)
+        self.identifiers = measurement.identifiers
         self.saved = False
         return self.condition
 
