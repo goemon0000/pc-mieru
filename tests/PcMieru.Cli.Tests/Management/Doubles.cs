@@ -10,6 +10,9 @@ internal sealed class RecordingControl(IProcessControl inner) : IProcessControl
     /// <summary>Returned instead of the Fake's answer by the change calls (terminate, tree, priority, eco).</summary>
     public OperationResult? Forced { get; set; }
 
+    /// <summary>The answer for one process (or the root of one tree) of several; null leaves it to <see cref="Forced"/> or the Fake.</summary>
+    public Func<ProcessKey, OperationResult?>? TerminateAnswer { get; set; }
+
     public TerminatePlan? PlanOverride { get; set; }
 
     public Task<OperationResult> CloseWindowAsync(ProcessKey key, CancellationToken ct = default) => inner.CloseWindowAsync(key, ct);
@@ -17,7 +20,7 @@ internal sealed class RecordingControl(IProcessControl inner) : IProcessControl
     public Task<OperationResult> TerminateAsync(ProcessKey key, CancellationToken ct = default)
     {
         Calls.Add("terminate:" + key.Pid);
-        return Forced is { } forced ? Task.FromResult(forced) : inner.TerminateAsync(key, ct);
+        return (TerminateAnswer?.Invoke(key) ?? Forced) is { } forced ? Task.FromResult(forced) : inner.TerminateAsync(key, ct);
     }
 
     public Task<TerminatePlan> PlanTerminateTreeAsync(ProcessKey root, CancellationToken ct = default)
@@ -29,7 +32,7 @@ internal sealed class RecordingControl(IProcessControl inner) : IProcessControl
     public Task<OperationResult> TerminateTreeAsync(TerminatePlan plan, CancellationToken ct = default)
     {
         Calls.Add("tree:" + plan.Root.Pid + ":" + plan.Targets.Count);
-        return Forced is { } forced ? Task.FromResult(forced) : inner.TerminateTreeAsync(plan, ct);
+        return (TerminateAnswer?.Invoke(plan.Root) ?? Forced) is { } forced ? Task.FromResult(forced) : inner.TerminateTreeAsync(plan, ct);
     }
 
     public Task<OperationResult> SetPriorityAsync(ProcessKey key, SettablePriority priority, CancellationToken ct = default)
@@ -43,6 +46,20 @@ internal sealed class RecordingControl(IProcessControl inner) : IProcessControl
         Calls.Add("eco:" + key.Pid + ":" + enabled);
         return Forced is { } forced ? Task.FromResult(forced) : inner.SetEfficiencyModeAsync(key, enabled, ct);
     }
+}
+
+/// <summary>The Fake's snapshots with every process passed through <paramref name="edit"/>.</summary>
+internal sealed class EditedSnapshots(ISnapshotSource inner, Func<ProcessInfo, ProcessInfo> edit) : ISnapshotSource
+{
+    public async Task<Snapshot> SampleAsync(CancellationToken ct = default)
+    {
+        var snapshot = await inner.SampleAsync(ct);
+        return snapshot with { Processes = snapshot.Processes.Select(edit).ToList() };
+    }
+
+    public void ResetBaseline() => inner.ResetBaseline();
+
+    public void Dispose() => inner.Dispose();
 }
 
 /// <summary>Records the Helper requests and what the result file looked like at the moment of the call.</summary>

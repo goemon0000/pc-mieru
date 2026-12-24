@@ -141,6 +141,9 @@ Inspect secureBoot (ok/true), both internal drive rows, absent USB,
 poweroff. To drive the graphical screen, start QEMU with `-qmp unix:<socket>,server,nowait`
 and send keys with `send-key`; `screendump` takes the pictures.
 
+The scripts in `usb/lab/` do this with a machine that stays up, a second virtual
+machine as the main PC and a network cable between them; see its README.
+
 For the erase entry use disk images that hold a known mark in every MiB,
 and check afterwards that the erased image is all zero and the other one is
 unchanged. QEMU's NVMe drive accepts Format but ignores its erase setting
@@ -153,7 +156,7 @@ commands need a real drive whose contents may be lost.
 (cd usb/collector && python3 -m unittest)
 (cd usb/build && python3 -m unittest test_build)
 (cd usb/app && python3 -W ignore -m unittest)
-shellcheck usb/build/*.sh
+shellcheck usb/build/*.sh usb/lab/*.sh
 ```
 
 CI runs them on Linux. On Windows the collector tests cannot run, and the

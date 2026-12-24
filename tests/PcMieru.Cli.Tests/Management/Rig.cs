@@ -24,7 +24,13 @@ internal sealed class Rig : IDisposable
     /// <summary>Answer of the change calls (terminate, tree, priority, eco) instead of the Fake's, for the refusal paths.</summary>
     public OperationResult? Forced { get; set; }
 
+    /// <summary>The answer for one process (or the root of one tree) of several; null leaves it to <see cref="Forced"/> or the Fake.</summary>
+    public Func<ProcessKey, OperationResult?>? TerminateAnswer { get; set; }
+
     public TerminatePlan? PlanOverride { get; set; }
+
+    /// <summary>Changes the process list the command sees.</summary>
+    public Func<ProcessInfo, ProcessInfo>? EditProcess { get; set; }
 
     public ScriptedServices? Services { get; set; }
 
@@ -38,10 +44,15 @@ internal sealed class Rig : IDisposable
             language: language,
             configure: registry =>
             {
-                Control = new RecordingControl(registry.Get<IProcessControl>()) { Forced = Forced, PlanOverride = PlanOverride };
+                Control = new RecordingControl(registry.Get<IProcessControl>()) { Forced = Forced, TerminateAnswer = TerminateAnswer, PlanOverride = PlanOverride };
                 registry.Set<IProcessControl>(Control);
                 registry.Set<IHelperClient>(Helper);
                 registry.Set<ITaskLauncher>(Launcher);
+                if (EditProcess is not null)
+                {
+                    registry.Set<ISnapshotSource>(new EditedSnapshots(registry.Get<ISnapshotSource>(), EditProcess));
+                }
+
                 if (Services is not null)
                 {
                     registry.Set<IServiceManager>(Services);

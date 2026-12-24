@@ -129,6 +129,12 @@ public sealed class ProcessControl : IProcessControl, IProcessAffinityControl
     private TerminatePlan Plan(ProcessKey root, CancellationToken ct)
     {
         var verdict = _policy.Evaluate(root);
+        if (verdict.Kind == ProtectionKind.Unknown && _table.IsGone(root))
+        {
+            // The rules cannot be confirmed for a process that has ended. That is "already gone", not "protected".
+            return new TerminatePlan(root, [], []);
+        }
+
         if (!verdict.MayOperate)
         {
             // A protected (or unconfirmable) root: nothing is planned at all, and the root is said to be skipped.
