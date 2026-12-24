@@ -45,6 +45,25 @@ or `stop` turns it off. The folder `$PCM_LAB/lab-a` stays for a look afterwards.
 Delete it yourself before the next `start a`, and `$PCM_LAB/slow-b.raw` as well before
 the next `erase b`.
 
+## Wi-Fi
+
+`wifi` starts the PC with a simulated wireless card and three simulated networks around
+it. They run inside the PC under test, on a layer that is added to the copy of the stick,
+so there is no main PC. It needs squashfs-tools, and the packages `hostapd` and `udhcpd`
+of Debian 13 in a folder (check them against the SHA256 in the package list of Debian).
+
+```sh
+WIFI_DEBS=<folder> ./lab.sh wifi w $PCM_LAB/out/pcmieru-usb.img
+python3 labctl.py w "log:wireless networks are up" nxdown:14,wait:1,ret,wait:2,mouse:71:95.7,wait:12,shot:list
+python3 labctl.py w ret,wait:1,p,a,s,s,spc,shift-3,1,shift-2,w,o,r,d,ret,wait:15,shot:number   # Japanese layout
+python3 labctl.py w "m!mkdir -p /m/o; cd /m/o; ip netns exec ap python3 /m/app/tests/linkclient.py <address> <port> <number> hello start:all wait results"
+```
+
+`m!` runs in the PC under test here. The names and passwords of the networks are at the top
+of `wifi-inside.sh`. They also offer a default route and a name server: `m!ip route` must
+show neither, and `/run/pcmieru-wifi.conf` must be gone once the number is shown.
+This does not test a real card or its firmware.
+
 ## Erasing
 
 ```sh

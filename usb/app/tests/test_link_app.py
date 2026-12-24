@@ -601,8 +601,20 @@ class Wired(unittest.TestCase):
         self.assertEqual(len(self.scans), 3)
         self.switch(hard="1")
         self.assertEqual(word(), "wifiOff")
+        self.scan = SCAN.encode("latin-1")  # the switch holds another card
+        self.assertTrue(self.found())
         self.assertFalse(self.network.lock.locked())
         self.assertEqual(self.network.scan(lambda: True) if self.network.lock.acquire() else None, [])
+
+    def test_a_cancelled_search_turns_no_card_on_again(self):
+        self.card("wlan0", wireless=True)
+        self.card("wlan1", wireless=True)
+        self.scan = collector.Unavailable("error")
+        with self.assertRaises(networks.Problem):
+            self.network.scan(lambda: bool(self.scans))
+        self.assertEqual(len(self.scans), 1)
+        self.assertNotIn(["ip", "link", "set", "dev", "wlan1", "up"], self.run)
+        self.assertEqual(self.run[-1], ["ip", "link", "set", "dev", "wlan0", "down"])
 
     def test_joining_a_wireless_network(self):
         self.card("eth0")

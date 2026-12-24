@@ -3,6 +3,8 @@
 # lab.sh erase <name> <stick.img> [mem MiB]  - the same with a third, slow drive full of marks, up to the first page of the erase entry
 # lab.sh main  <name>                        - the main PC; FWD=<port> also makes its port 7000 reachable on this host
 # lab.sh net   <name>                        - gives the main PC its address and a DHCP server (it needs about two minutes to start first)
+# lab.sh wifi  <name> <stick.img> [mem MiB]  - "start" with wireless networks around the PC (wifi-inside.sh); "m!" of labctl.py then
+#                                              runs in the PC itself. WIFI_DEBS: folder with the hostapd and udhcpd packages of Debian 13
 # lab.sh check <name>                        - internal drives unchanged? identifiers in the results? copies the results to <lab>/results
 # lab.sh zero  <file>...                     - is each erased drive image all zero?
 # lab.sh stop  <name>                        - ends both machines at once, as a power cut does
@@ -10,7 +12,7 @@
 set -euo pipefail
 PATH=$PATH:/usr/sbin:/sbin  # mkfs.ext4 is there, and Debian leaves it out for ordinary users
 self=$(cd "$(dirname "$0")" && pwd)
-do=${1:?start, erase, main, net, check, zero or stop}
+do=${1:?start, erase, wifi, main, net, check, zero or stop}
 work=${PCM_LAB:?set PCM_LAB to a work folder outside the repository}
 work=$(realpath "$work")
 if [ "$do" = zero ]; then
@@ -55,6 +57,21 @@ erase)
   # The erase entry is the last one in the start menu. When the menu appears is not known, so keep pressing down.
   keys=(); for _ in $(seq 24); do keys+=("nxdown:1" "wait:.4"); done
   timeout 300 python3 "$self/labctl.py" "$name" "${keys[@]}" shot:menu ret "log:Screen ready" wait:8 shot:erase ;;
+wifi)
+  image=${3:?stick image}; layer=$work/wifi-$name; debs=${WIFI_DEBS:?set WIFI_DEBS}
+  mkdir "$layer" "$layer/root"  # Every squashfs in /live is part of the system: the stick itself stays as it was built.
+  for deb in "$debs"/{hostapd,udhcpd}_*.deb; do dpkg-deb -x "$deb" "$layer/root"; done
+  rm -rf -- "$layer/root/etc" "$layer/root/usr/lib/systemd" "$layer/root/lib"
+  mkdir -p "$layer/root/m" "$layer/root/etc/systemd/system/multi-user.target.wants"
+  cp "$self/wifi-inside.sh" "$layer/root/m/"; cp "$self/labagent.py" "$layer/root/m/agent.py"; cp -r "$self/../app" "$layer/root/m/"
+  printf '%s\n' '[Service]' 'ExecStart=/bin/bash /m/wifi-inside.sh' StandardOutput=file:/m/log StandardError=file:/m/log \
+    > "$layer/root/etc/systemd/system/lab-wifi.service"
+  ln -s ../lab-wifi.service "$layer/root/etc/systemd/system/multi-user.target.wants/"
+  mksquashfs "$layer/root" "$layer/lab.squashfs" -all-root -quiet -no-progress
+  cp --reflink=auto "$image" "$layer/stick.img"; mcopy -i "$layer/stick.img" "$layer/lab.squashfs" ::/live/
+  "$0" start "$name" "$layer/stick.img" "${4:-3072}" -device virtio-serial \
+    -chardev "socket,id=c,path=$layer/ctl,server=on,wait=off" -device virtserialport,chardev=c,name=ctl
+  mkdir "$main"; ln -s "$layer/ctl" "$main/ctl" ;;
 main)
   base=$(realpath "${PCM_LAB_BASE:?set PCM_LAB_BASE to the Debian 13 genericcloud amd64 qcow2 image}")
   mkdir "$main"; qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$main/root.qcow2" 10G

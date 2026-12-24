@@ -60,7 +60,7 @@ class Network:
         return True
 
     def radio(self):
-        """Lets the wireless cards send. Raises when a switch of this PC holds them off."""
+        """Lets the wireless cards send. True when a switch of this PC holds one off: another card may still work."""
         held = False
         for entry in self.session.path("/sys/class/rfkill").glob("*"):
             if self.session.read(f"/sys/class/rfkill/{entry.name}/type") == "wlan":
@@ -69,8 +69,7 @@ class Network:
                     (entry / "soft").write_text("0")
                 except OSError:
                     pass
-        if held:
-            raise Problem("wifiOff")
+        return held
 
     def scan(self, cancelled):
         """The wireless networks around here. Nothing is joined, and the cards are off again after."""
@@ -80,8 +79,10 @@ class Network:
             cards, found, failed = self.wireless(), [], None
             if not cards:
                 raise Problem("noWifiCard")
-            self.radio()
+            held = self.radio()
             for card in cards:
+                if cancelled():
+                    break
                 try:
                     found += wireless.networks(self.listen(card, cancelled), card)
                 except Problem as exc:
@@ -89,13 +90,15 @@ class Network:
                 finally:
                     self.quietly(["ip", "link", "set", "dev", card, "down"])
             if failed and not found:
-                raise failed
+                raise Problem("wifiOff") if held else failed
             return wireless.merged(found)
         finally:
             self.lock.release()
 
     def listen(self, card, cancelled):
         for left in (2, 1, 0):  # a card that was just turned on can be busy
+            if cancelled():
+                raise Problem("scanFailed")
             try:
                 self.session.command(["ip", "link", "set", "dev", card, "up"])
                 return self.session.command(["iw", "dev", card, "scan"], binary=True, timeout=SCAN, cancelled=cancelled)
