@@ -108,8 +108,14 @@ class Decisions(unittest.TestCase):
         for case in ((True, True, True), (False, False, None), (None, None, True)):
             self.assertFalse(refused(*case), case)
         for case in ((True, True, False), (True, True, None), (True, False, None), (False, True, None),
-                     (False, None, None), (None, False, None), (False, True, False)):
+                     (False, None, None), (None, None, None), (None, True, None), (None, False, False),
+                     (False, True, False)):
             self.assertTrue(refused(*case), case)
+        unsure = {"portable": None, "battery": False, "acOnline": None}
+        made = plan.make_plan(facts(), unsure)
+        self.assertEqual((made["refusals"], made["confirm"]), ([], ["mainsPower"]))
+        self.assertEqual(plan.make_plan(facts(), AC)["confirm"], [])
+        self.assertEqual(plan.make_plan(facts(boot=True), unsure)["confirm"], [])
         self.assertEqual(plan.make_plan(facts(), {"portable": True, "battery": True, "acOnline": False})["refusals"],
                          ["power"])
 
@@ -160,6 +166,17 @@ class Parsing(unittest.TestCase):
         self.assertEqual((busy["state"], busy["ok"], busy["percent"]), ("inProgress", False, 50))
         self.assertEqual(plan.parse_sanitize_status(text.format("1 Sanitize Frozen", ""))["state"], "frozen")
         self.assertIsNone(plan.parse_sanitize_status("")["state"])
+        for said in ("Drive in SD3 Sanitize Operation Failed state",
+                     "SANITIZE device error reason: Last Sanitize Command completed unsuccessfully"):
+            failed = plan.parse_sanitize_status("Issuing SANITIZE_STATUS command\n" + said)
+            self.assertEqual((failed["state"], failed["ok"]), ("failed", False), said)
+
+    def test_security_protocol_list(self):
+        listed = bytes(6) + b"\x00\x02\x00\x01" + bytes(500)
+        self.assertEqual(plan.security_protocols(listed), {0, 1})
+        for broken in (b"", bytes(6) + b"\x00\x00" + bytes(8), bytes(6) + b"\x02\x00" + bytes(8),
+                       b"\x01" + listed[1:], bytes(6) + b"\x00\x01\x01"):
+            self.assertIsNone(plan.security_protocols(broken), broken[:12])
 
     def test_nvme_structures(self):
         data = bytearray(4096)

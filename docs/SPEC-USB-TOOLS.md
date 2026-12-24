@@ -95,15 +95,22 @@
 | eMMC | Secure Erase と Sanitize の両方に対応と読めれば、その手法（区分は書かない）→ 全面上書き（Clear） |
 
 - ドライブが対応を申告した手法だけを使う。NVMe と SATA の Sanitize が前回失敗したままなら、Sanitize だけを使う。
-- HPA・DCO・AMA がある、または読めない時は、上書きを Clear と呼ばず、「完了」にしない。DCO の復元（DCO restore）はしない。
+- HPA・DCO・AMA がある（`hiddenAreas`）、または読めない（`hiddenUnknown`）時は、上書きを Clear と呼ばず、「完了」にしない。DCO の復元（DCO restore）はしない。
+- eMMC の boot0・boot1・汎用区画は対象外（`emmcBoot` の注記を出す）。
 - NVMe の消去は、同じ SSD のすべての区画分け（namespace）に及ぶ。
 - 上書きは、代替処理済みの不良セクタや予備領域など、OS から見えない所に届かない。記録にそう書く。
 
 ### 消せないドライブ（理由を画面に出す）
 
-起動に使った USB、USB 接続（この段では対象外）、抜き差しできるドライブ、使用中（マウント・swap・holders・排他で開けない）、RAID・Intel RST などの配下で直接届かない物、TCG Locking が有効または確かめられない物、SATA のパスワードでロックされた物、消去の命令の途中の物、情報が読めない物。
+起動に使った USB、USB 接続（この段では対象外）、抜き差しできるドライブ、使用中（マウント・swap・holders・排他で開けない）、RAID・Intel RST などの配下で直接届かない物、TCG Locking が有効または確かめられない物、SATA のパスワードでロックされた物、消去の命令の途中の物、情報が読めない物。要る道具（`sg_raw`・`mmc` など）が無い時は `noTool`。
 
-電源: AC につながっていると確かめられるか、据え置き型で電池が無い PC だけで消す。ノートで AC が分からない時は消さない。
+NVMe は、ディスクの前のコントローラーが 1 つに決まる時だけ扱う（multipath でディスクが `/sys/devices/virtual` の下にあっても、接続はコントローラーで判定する）。決まらない物と、namespace が 1 つも無いコントローラーは、「届かないドライブ」として一覧に出す。
+
+電源: AC につながっていると確かめられるか、据え置き型で電池が無い PC だけで消す。ノートで AC が分からない時は消さない。筐体の種類が分からず（chassis_type が 1・2・読めない）、電池も無く AC も分からない時は、`plan["confirm"] = ["mainsPower"]` を返す。画面は `erase.confirm.mainsPower` のチェックを出し、入れられた鍵を `erase_drive` の `agreed` に渡す。
+
+調べる命令は、機器を書き込み用に開かない（`sg_raw -R`）。命令の直前は `udevadm settle` を待ってから、使用中かをもう一度見る。書き込み可にするのはディスク全体のノードだけで、区画は読み取り専用のままにする。
+
+NVMe の Security Send/Receive に対応する SSD は、先にプロトコルの一覧（00h）を読み、01h（TCG）が無ければ TCG ではないと扱う。namespace の数は、Namespace Management に対応しない SSD では有効な一覧（`list-ns`）と比べる。
 
 TCG の確認に、SATA では消去の起動に `libata.allow_tpm=1` と `sg3-utils` が要る。無ければ、TCG に対応する SATA ドライブは「確かめられない」になる。
 
@@ -113,11 +120,11 @@ TCG の確認に、SATA では消去の起動に `libata.allow_tpm=1` と `sg3-u
 |---|---|
 | `erase.real_io(session)` | 本物の実行部。消去の起動でなければ例外。試験は偽の物を渡す |
 | `erase.scan(session, io)` | ドライブの一覧 `[{"facts": …, "plan": …}]`。`io` は省けない |
-| `erase.erase_drive(session, drive, io, progress, cancelled)` | 選んだ 1 台を消し、`pcm-erase/1` の記録を返す。`progress(語の鍵, 0〜1 または None)` |
+| `erase.erase_drive(session, drive, io, progress, cancelled, agreed=())` | 選んだ 1 台を消し、`pcm-erase/1` の記録を返す。`progress(語の鍵, 0〜1 または None)` |
 | `erase.lines(record, t)` | 記録を画面の行 `(項目, 値, 色)` にする |
 | `erase.TEXT` | 日本語と英語の語。鍵は `erase.` で始まる |
 
-- `plan["refusals"]` が空でないドライブは選ばせない（`t("erase.refuse." + 鍵)`）。`plan["methods"]` の先頭が最初の手法。`plan["notes"]` は確認の画面に出す（`erase.note.`）。
+- `plan["refusals"]` が空でないドライブは選ばせない（`t("erase.refuse." + 鍵)`）。`plan["methods"]` の先頭が最初の手法。`plan["notes"]` は確認の画面に出す（`erase.note.`）。`plan["confirm"]` はいつもあり、`agreed` に無い鍵が残れば `refused` / `power` で始めない。
 - 確認の画面（`Page.private`）には、型番・容量・シリアル（`facts`）と手法を出し、容量の数字などを打ち込んでもらってから `erase_drive` を呼ぶ。
 - ファームウェアの手法は途中で止められない。`progress` に `erase.stage.cannotStop` が来る。「中止」は終わりを待ってから全面の確認を省く。
 - 凍結（frozen）の SATA では拡張 SECURITY ERASE を使わない。サスペンドでの解除は作らない。
@@ -126,11 +133,12 @@ TCG の確認に、SATA では消去の起動に `libata.allow_tpm=1` と `sg3-u
 ### 実行と確認
 
 1. 命令の直前に、シリアル・WWN・容量・型番・デバイス番号を読み直す。1 つでも違えば止める。拒否の条件も読み直す。
-2. 選んだドライブ（と区画）だけ読み取り専用を解き、終わり方に関係なく戻す。
-3. 消す前の標本を 32 か所、メモリにだけ取る。
-4. 完了はドライブの返事で決める。NVMe は Sanitize Status Log の SSTAT&7 が 1 か 4、SATA の SANITIZE は SD0 かつ「エラー無しで完了」。命令が 0 を返しただけでは成功にしない。
-5. 全面を読む（中止できる）。上書きはすべて 0 であること。ほかの手法は値が決まらないので、全面が同じ値（00 か FF）か、標本がすべて変わっていること。標本が 1 つでも変わっていなければ失敗。
-6. SECURITY ERASE は既知のパスワード `pcmieru` を使う。失敗したら解除（security-disable）を試み、解除できなければ、パスワードと手順を画面と記録に出す。
+2. 選んだドライブ（ディスク全体）だけ読み取り専用を解き、終わり方に関係なく区画もすべて読み取り専用にする。
+3. 消す前に、中身のある（00 だけ・FF だけでない）標本を 32 個集める。等間隔の 32 か所で足りなければ、先頭 64 MiB の中、次にもっと細かい等間隔の点を読む（追加の探索は 120 秒まで、読み取りエラー 64 回まで）。持つのは位置とハッシュだけで、メモリの中だけ。
+4. 完了はドライブの返事で決める。NVMe は Sanitize Status Log の SSTAT&7 が 1 か 4、SATA の SANITIZE は SD0 かつ「エラー無しで完了」。SATA の失敗（SD3）は hdparm が標準エラーにだけ書くので、この命令はそれも読む。命令が 0 を返しただけでは成功にしない。
+5. 全面を読む（中止できる）。上書きはすべて 0 であること。ほかの手法は値が決まらないので、全面が同じ値（00 か FF）か、32 個以上の標本がすべて変わっていること。標本が 1 つでも変わっていなければ失敗、足りなければ「分からない」（`undetermined`）。
+   上書きで書けない所は、4 KiB に割って飛ばし、最後まで書く。書けなかったバイト数を記録し（`attempts` の `writeErrorBytes`）、判定は `failed`（`writeError`）。1 MiB 続けて書けない時と、ノードが消えた時は止める。
+6. SECURITY ERASE は既知のパスワード `pcmieru` を使う。失敗したら解除（security-disable）を試み、解除できなければ、パスワードと手順を画面と記録に出す。待つ上限は、容量を 30 MiB/s で割った見積もりより 1 時間以上長くする。eMMC の `mmc sanitize` には待つ時間（4 時間）を渡す。
 
 ### 記録 `pcm-erase/1`
 
