@@ -245,6 +245,24 @@ public sealed class KillCommandTests
         Assert.Contains("3 terminated, 0 left alone (protected), 0 failed (The target is already gone: 1)", r.Out, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData]
+    [InlineData("--tree")]
+    public async Task A_dry_run_gives_the_code_of_the_real_run_when_some_ended_and_some_are_protected(params string[] more)
+    {
+        using var rig = new Rig { Ended = { 9600 }, EditProcess = p => p.Key.Pid is 9600 or 4 ? p with { Name = "twice.exe" } : p };
+        string[] args = ["kill", "--name", "twice", "--all", .. more];
+
+        var real = await rig.RunAsync(args);
+        var dry = await rig.RunAsync([.. args, "--dry-run"]);
+
+        Assert.Contains("Protected target", real.Out, StringComparison.Ordinal);
+        Assert.Contains("already gone", real.Out, StringComparison.Ordinal);
+        Assert.NotEqual(0, real.ExitCode);
+        Assert.Equal(real.ExitCode, dry.ExitCode);
+        Assert.Empty(rig.Control.Calls);
+    }
+
     [Fact]
     public async Task Matches_below_a_root_that_ended_are_still_ended()
     {

@@ -132,7 +132,8 @@ public sealed class KillCommand : ICliCommand
                 return ExitCode.Success;
             }
 
-            return targets.All(t => t.Verdict.Ended) ? ExitCode.NotFound : ExitCode.Protected;
+            // The same code as the real run would give.
+            return Combine(targets.ConvertAll(t => ProcessTargets.RefusalCode(t.Verdict)));
         }
 
         var codes = new List<OperationCode>();

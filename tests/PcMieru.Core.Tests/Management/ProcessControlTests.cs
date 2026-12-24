@@ -554,6 +554,28 @@ public class ProcessControlTests : IDisposable
     }
 
     [Fact]
+    public async Task A_child_that_ends_while_the_plan_is_made_is_neither_a_target_nor_said_to_be_protected()
+    {
+        var table = Tree();
+        var policy = new ProtectionPolicy(key =>
+        {
+            if (key.Pid != 103)
+            {
+                return new ProtectionAssessment(ProtectionOutcome.Allowed, ProtectionReason.None);
+            }
+
+            table.Dead.Add(103);
+            return new ProtectionAssessment(ProtectionOutcome.Unknown, ProtectionReason.CannotConfirm);
+        });
+
+        var plan = await new ProcessControl(policy, new ScriptedActions(), table, Store()).PlanTerminateTreeAsync(new ProcessKey(100, 1000));
+
+        Assert.Contains(103u, table.Dead);
+        Assert.Equal([100u, 101u, 102u], plan.Targets.Select(k => k.Pid));
+        Assert.Empty(plan.SkippedProtected);
+    }
+
+    [Fact]
     public async Task A_skipped_one_that_ended_after_the_plan_is_reported_as_gone()
     {
         Strings.Register(ManagementStrings.All);
