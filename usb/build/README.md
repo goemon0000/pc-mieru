@@ -88,7 +88,7 @@ mkdir -p usb/build/vm
 cd usb/build/vm
 cp ../out/pcmieru-usb.img usb.img
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
-sed 's/ quiet$/ quiet pcmieru.autopoweroff/' ../grub.cfg > grub.cfg
+sed 's/ loglevel=3$/ loglevel=3 pcmieru.autopoweroff/' ../grub.cfg > grub.cfg
 mcopy -o -i usb.img grub.cfg ::/EFI/debian/grub.cfg
 mcopy -o -i usb.img grub.cfg ::/EFI/BOOT/grub.cfg
 truncate -s 2G nvme.raw

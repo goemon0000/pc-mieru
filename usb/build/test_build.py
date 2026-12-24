@@ -40,7 +40,14 @@ class BuildTests(unittest.TestCase):
         line = next(line for line in (HERE / "grub.cfg").read_text().splitlines() if "/live/vmlinuz" in line)
         self.assertIn("panic=10", line.split())
         # README.md adds an option for test builds after the last word.
-        self.assertTrue(line.endswith(" quiet"))
+        self.assertTrue(line.endswith(" quiet loglevel=3"))
+
+    def test_kernel_errors_stay_off_the_screen(self):
+        # Harmless driver errors look like a broken PC. "quiet" alone still shows
+        # errors, and a "quiet" after loglevel=3 would set the level back to 4.
+        line = next(line for line in (HERE / "grub.cfg").read_text().splitlines() if "/live/vmlinuz" in line)
+        levels = [word for word in line.split() if word in ("quiet", "debug") or word.startswith("loglevel=")]
+        self.assertEqual(levels, ["quiet", "loglevel=3"])
 
     def test_dual_signatures(self):
         dual_signatures(OLD + NEW)

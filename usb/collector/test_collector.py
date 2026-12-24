@@ -234,6 +234,14 @@ class Synthetic(unittest.TestCase):
         self.put("sys/class/power_supply/BAT0/cycle_count", 0)
         self.assertEqual(self.collect()["battery"]["value"]["cycleCount"], {"status": "unsupported", "source": "sysfs"})
 
+    def test_memory_type_that_the_firmware_does_not_say_is_not_other(self):
+        for raw, expected in (("Unknown", None), ("<OUT OF SPEC>", None), ("Other", "other"),
+                              ("LPDDR3", "other"), ("DDR3", "ddr3")):
+            with self.subTest(raw):
+                self.dmi = DMI.replace("Type: DDR5", "Type: " + raw)
+                kind = self.collect()["memory"]["modules"]["value"][0]["type"]
+                self.assertEqual((kind["status"], kind.get("value")), ("ok" if expected else "unsupported", expected))
+
     def test_zero_capacity_means_not_reported(self):
         self.add_battery(0, 0, 0)
         for others in (0, 1):

@@ -52,6 +52,20 @@ public class ConditionStatementTests
     }
 
     [Theory]
+    [InlineData(MemoryType.Unknown, ValueStatus.Unsupported, null)]
+    [InlineData(MemoryType.Other, ValueStatus.Ok, "other")]
+    [InlineData(MemoryType.Ddr3, ValueStatus.Ok, "ddr3")]
+    public void Memory_type_the_firmware_does_not_say_is_not_called_other(MemoryType type, ValueStatus status, string? expected)
+    {
+        var h = FakeHardwareData.Create(Now.UtcDateTime);
+        var memory = h.Memory.Data!;
+        var module = memory.Modules[0] with { Type = Value.Ok(type, "smbios:type17") };
+        var document = ConditionBuilder.Build(h with { Memory = Value.Ok(memory with { Modules = [module] }, "smbios:type17") }, [], [], "1.0.0");
+        var written = Assert.Single(document.Memory.Modules.Data!).Type;
+        Assert.Equal((status, expected), (written.Status, written.Data));
+    }
+
+    [Theory]
     [InlineData(255, true)]
     [InlineData(256, false)]
     [InlineData(-1, false)]
