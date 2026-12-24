@@ -43,7 +43,7 @@ internal sealed class LinkEraseDialog : Form
             ("pc", row.Name),
             ("address", row.Address),
             ("drive", LinkPcs.Model(drive)),
-            ("size", drive.Gb is { } gb ? gb.ToString("0", CultureInfo.InvariantCulture) + " GB" : unknown),
+            ("size", drive.Gb is { } gb ? UnitText.With("core.unit.size.gb", gb.ToString("0", CultureInfo.InvariantCulture)) : unknown),
             ("serial", drive.SerialLast4 ?? unknown),
             ("method", LinkPcs.MethodText(drive.Method)),
         })

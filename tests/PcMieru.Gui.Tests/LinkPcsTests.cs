@@ -421,8 +421,8 @@ public class LinkPcsTests
         Is("許可待ち", Erasing());
         Is("始められる（Contoso SSD 512）", Erasing(IdA));
         Is("消去中", Erasing(running: Drive));
-        Is("消去中（42%）", Erasing(running: Drive, job: new LinkJob("erase", 0.42, "x")));
-        Is("消去中（99%）", Erasing(running: Drive, job: new LinkJob("erase", 1, "x")));
+        Is("消去中（42 %）", Erasing(running: Drive, job: new LinkJob("erase", 0.42, "x")));
+        Is("消去中（99 %）", Erasing(running: Drive, job: new LinkJob("erase", 1, "x")));
         Is("消去中（3 分経過）", Erasing(running: Drive, job: new LinkJob("erase", null, "3 分経過")));
         Is("終わった（Contoso SSD 512: 完了）", Erasing(done: LinkVerdict.Completed));
         Is("終わった（Contoso SSD 512: 失敗）", Erasing(done: LinkVerdict.Failed));
@@ -592,7 +592,7 @@ public class LinkPcsTests
                 Assert.Same(no, confirm.CancelButton);
                 Assert.Same(no, confirm.ActiveControl);
                 var text = string.Join("\n", Descendants(confirm).Select(c => c.Text));
-                foreach (var part in new[] { "Maker Alpha 14 Laptop", "192.168.0.2", "Contoso SSD 512", "512 GB", "0000", "NVMe Sanitize (Block Erase)",
+                foreach (var part in new[] { "Maker Alpha 14 Laptop", "192.168.0.2", "Contoso SSD 512", UnitText.With("core.unit.size.gb", "512"), "0000", "NVMe Sanitize (Block Erase)",
                     Strings.Get("gui.link.erase.confirm.warning") })
                 {
                     Assert.Contains(part, text);

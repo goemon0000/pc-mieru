@@ -383,7 +383,7 @@ internal sealed class LinkPcs(LinkConnector connect, Action<Action> post, Action
         {
             var job = status.Job is { What: "erase" } j ? j : null;
             // Not 100 before there is a verdict.
-            var progress = job?.Fraction is { } f ? Math.Min(99, (int)(f * 100)).ToString(CultureInfo.InvariantCulture) + "%"
+            var progress = job?.Fraction is { } f ? UnitText.With("core.unit.percent", Math.Min(99, (int)(f * 100)).ToString(CultureInfo.InvariantCulture))
                 : job?.Text.Split('\n')[0].Trim();
             return string.IsNullOrEmpty(progress) ? Strings.Get("gui.link.state.erasing")
                 : Strings.Format("gui.link.state.erasingProgress", Fmt.Dict(("progress", progress)));
