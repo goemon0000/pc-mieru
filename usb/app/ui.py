@@ -275,7 +275,7 @@ class App:
         self.scale = max(0.75, min(screen.width / 1024, screen.height / 768, 4))
         self.fonts = fonts or Fonts(self.scale)
         self.image = Image.new("RGB", (screen.width, screen.height), WINDOW)
-        self.shown = None
+        self.shown, self.secret = None, False
         self.pages, self.focus, self.hits, self.scroll, self.most = [], None, [], 0, 0
         self.follow = True
         self.cursor, self.pointing, self.pressed = [screen.width // 2, screen.height // 2], False, None
@@ -293,13 +293,18 @@ class App:
             self.pages[-1] = (self.page, self.focus, self.scroll)
         self.pages.append((page, None, 0))
         self.focus, self.scroll, self.dirty, self.follow = None, 0, True, True
+        self.hits = []  # Input that arrives before the next drawing must not press buttons of the page before.
 
     def back(self):
         if len(self.pages) > 1 and self.page.back():
-            page = self.pages.pop()[0]
-            page.closed()
-            _, self.focus, self.scroll = self.pages[-1]
-            self.dirty = True
+            self.close(self.page)
+
+    def close(self, page):
+        """Takes a page away, with every page on top of it, without asking them."""
+        while page in [one[0] for one in self.pages]:
+            self.pages.pop()[0].closed()
+        _, self.focus, self.scroll = self.pages[-1]
+        self.dirty, self.hits = True, []
 
     def post(self, call):
         """The only method that another thread may use."""
@@ -307,7 +312,8 @@ class App:
 
     # --- picture of the screen
     def take_picture(self):
-        if not self.capture or self.page.private or self.notice[0] == "ui.pictureSaving":
+        # What counts is the page in the picture. The page on top may be a newer one that is not drawn yet.
+        if not self.capture or self.secret or self.notice[0] == "ui.pictureSaving":
             return
 
         def work(image=self.image):
@@ -338,7 +344,7 @@ class App:
             page.paint(self.pen, (0, 0, width, height), self)
         else:
             self.layout(page, width, height)
-        self.image = image
+        self.image, self.secret = image, page.private
         self.flush()
 
     def layout(self, page, width, height):

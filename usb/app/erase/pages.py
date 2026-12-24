@@ -53,8 +53,12 @@ TEXT = {
     "erase.page.typed": ("入力した数字", "Typed number"),
     "erase.page.erase": ("消去する", "Erase"),
     "erase.page.busy": ("消去しています", "Erasing"),
-    "erase.page.wait": ("終わるまで電源を切らず、電源ケーブルも抜かないでください。",
-                        "Until it ends, do not turn the power off or unplug the power cable."),
+    "erase.page.wait": ("終わるまで電源を切らず、電源ケーブルと USB メモリも抜かないでください。",
+                        "Until it ends, do not turn the power off, and do not unplug the power cable or the USB drive."),
+    "erase.page.stopAsk": ("消去を中止しますか？ 途中で止めたドライブは、消えていないものとして扱ってください。",
+                           "Stop erasing? Treat a drive that was stopped half way as not erased."),
+    "erase.page.stop": ("中止する", "Stop erasing"),
+    "erase.page.goOn": ("消去を続ける", "Keep erasing"),
     "erase.page.minutes": ("始めてから {minutes} 分", "{minutes} min since the start"),
     "erase.page.broken": ("途中でエラーになりました。このドライブは消えていないものとして扱ってください。",
                           "An error stopped it. Treat this drive as not erased."),
@@ -86,10 +90,32 @@ def start(app, session, io=None):
     return DrivesPage(app, Desk(session, io or real_io(session), app.words))
 
 
+def outlast(home, say):
+    """The screen broke. An erasure goes on without it, and this returns when it has ended.
+
+    The text console has no Japanese letters."""
+    if not home.erasing:
+        return
+    if not home.erasing.finished:
+        say("Still erasing. Do not turn the power off, and do not unplug the USB drive")
+    home.erasing.thread.join()
+    try:
+        home.desk.save()
+    except Exception:  # Said below.
+        pass
+    say("Erased since this start (a drive that is not in this list was not erased):")
+    for entry in home.desk.entries:
+        say(f"{label({'name': '', **entry.record['drive']}, lambda key: TEXT[key][1])}: "
+            f"{ERASE_TEXT['erase.verdict.' + entry.record['verdict']][1]}"
+            f" ({'record saved' if entry.saved else 'record NOT saved'})")
+        if entry.running:
+            say(ERASE_TEXT["erase.reason.stillRunning"][1])
+
+
 class DrivesPage(HomePage):
     def __init__(self, app, desk):
         super().__init__(app, desk.session, [])
-        self.desk, self.job = desk, None
+        self.desk, self.job, self.erasing = desk, None, None
         if desk.ready:
             self.look()
 
@@ -173,8 +199,10 @@ class DrivesPage(HomePage):
             if not self.desk.running:
                 self.look()
         self.note = ("", "")
-        self.app.open(ErasePage(self.app, drive, lambda progress, cancelled: self.desk.erase(
-            drive, agreed, lambda key, part=None: progress(self.t(key), part), cancelled), ended))
+        page = ErasePage(self.app, drive, lambda progress, cancelled: self.desk.erase(
+            drive, agreed, lambda key, part=None: progress(self.t(key), part), cancelled), ended)
+        self.erasing = page.job
+        self.app.open(page)
 
 
 class ConfirmPage(Page):
@@ -213,9 +241,13 @@ class ConfirmPage(Page):
                     Label(self.t("erase.page.keyboard"), 13, "dim")]
         return widgets
 
+    @property
+    def ready(self):
+        return self.typed == self.number and set(self.drive["plan"].get("confirm", ())) <= self.agreed
+
     def buttons(self):
-        ready = self.typed == self.number and set(self.drive["plan"].get("confirm", ())) <= self.agreed
-        return super().buttons() + [Button(self.t("erase.page.erase"), self.erase, "erase", danger=True, enabled=ready)]
+        return super().buttons() + [
+            Button(self.t("erase.page.erase"), self.erase, "erase", danger=True, enabled=self.ready)]
 
     def raw(self, event):
         if event[0] != "key" or event[1] not in (*DIGITS, "backspace"):
@@ -225,6 +257,9 @@ class ConfirmPage(Page):
         return True
 
     def erase(self):
+        # The button on the screen can be older than the last key.
+        if self.app.page is not self or not self.ready:
+            return
         self.app.back()
         self.home.erase(self.drive, tuple(sorted(self.agreed)))
 
@@ -243,6 +278,35 @@ class ErasePage(JobPage):
             Label(self.t("erase.page.minutes", minutes=minutes), 14, "dim"),
             Label(self.t("erase.page.wait"), 16, "warning")]
 
+    def back(self):
+        if not self.stopping:
+            self.app.open(StopPage(self))
+        return False
+
+
+class StopPage(Page):
+    """Asks before hours of work are thrown away. A double click on "Erase" ends up here, so the button in the
+    same corner is the one that goes on."""
+
+    def __init__(self, erasing):
+        super().__init__(erasing.app)
+        self.erasing = erasing
+
+    def title(self):
+        return self.erasing.title()
+
+    def body(self):
+        return [Label(self.t("erase.page.stopAsk"), 16, "warning")]
+
+    def buttons(self):
+        return [Button(self.t("erase.page.stop"), self.stop, "stop", danger=True),
+                Button(self.t("erase.page.goOn"), self.app.back, "back", primary=True)]
+
+    def stop(self):
+        self.app.close(self)
+        self.erasing.stopping = True
+        self.erasing.job.cancel()
+
 
 class RecordPage(Page):
     def __init__(self, home, entry):
@@ -259,6 +323,8 @@ class RecordPage(Page):
             widgets.append(Label(self.t("erase.reason.stillRunning"), 16, "danger"))
         widgets += [Row(*row) for row in lines(record, self.t)]
         saved = ("erase.page.saved", "good") if self.entry.saved else ("erase.page.notSaved", "warning")
+        if not self.entry.saved and self.home.note[0] == "home.saveFailed":
+            widgets.append(Label(self.t("home.saveFailed"), 16, "danger"))
         return widgets + [Label(self.t(saved[0]), 14, saved[1])]
 
     def buttons(self):

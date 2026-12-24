@@ -1,14 +1,23 @@
+import importlib.util
 import json
+from pathlib import Path
+import threading
 from unittest.mock import patch
 
 import erase
 import erase.pages as erase_pages
+import inputs
 import pages
 import screen
 import session as sessions
 import ui
 from tests.test_app import press, settle
 from tests.test_erase_run import SERIAL, Base
+
+# "import main" is the text program: session.py takes it under that name.
+SPEC = importlib.util.spec_from_file_location("app_main", Path(__file__).resolve().parent.parent / "main.py")
+main = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(main)
 
 
 class Screens(Base):
@@ -70,6 +79,155 @@ class Screens(Base):
         while self.home.job.thread.is_alive():
             self.home.job.thread.join(5)
         self.app.step()
+
+    def hold(self):
+        """The drive stays busy until the returned event is set. Returns with the button "Erase" enabled."""
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        real = erase_pages.Desk.erase
+
+        def slow(desk, *args, **more):
+            gate.wait(20)
+            return real(desk, *args, **more)
+        held = patch.object(erase_pages.Desk, "erase", slow)
+        held.start()
+        self.addCleanup(held.stop)
+        self.open()
+        self.choose()
+        press(self.app, "2", "5", "6")
+        return gate
+
+    def click(self, name, times=1):
+        """Clicks where the button is now, without a drawing between the clicks."""
+        box = next(box for widget, box in self.app.hits if widget.id == name)
+        self.app.handle(("to", (box[0] + box[2]) // 2, (box[1] + box[3]) // 2))
+        for _ in range(times):
+            self.app.handle(("press",))
+            self.app.handle(("release",))
+
+    def finish(self, gate):
+        gate.set()
+        self.home.erasing.thread.join(20)
+        self.app.step()
+
+    def test_a_double_click_on_erase_does_not_stop_it(self):
+        gate = self.hold()
+        self.click("erase", 2)
+        page = self.app.page
+        self.assertIsInstance(page, erase_pages.ErasePage)
+        self.app.draw()
+        # Two more clicks at the same place, each on what is drawn there.
+        for _ in range(2):
+            self.app.handle(("press",))
+            self.app.handle(("release",))
+            self.app.draw()
+        self.assertIs(self.app.page, page)
+        self.assertFalse(page.job.stop.is_set())
+        self.finish(gate)
+        self.assertIsInstance(self.app.page, erase_pages.RecordPage)
+        self.assertEqual([entry.record["verdict"] for entry in self.home.desk.entries], ["completed"])
+
+    def test_stopping_is_asked_first(self):
+        gate = self.hold()
+        self.click("erase")
+        page = self.app.page
+        press(self.app, "esc")
+        self.assertIsInstance(self.app.page, erase_pages.StopPage)
+        press(self.app, "enter")
+        self.assertIs(self.app.page, page)
+        press(self.app, "enter")
+        self.assertIsInstance(self.app.page, erase_pages.StopPage)
+        self.assertFalse(page.job.stop.is_set())
+        self.widget("stop").action()
+        self.assertIs(self.app.page, page)
+        self.assertTrue(page.job.stop.is_set())
+        self.assertFalse(self.widget("cancel").enabled)
+        press(self.app, "esc")
+        self.assertIs(self.app.page, page)
+        self.finish(gate)
+        self.assertEqual([entry.record["verdict"] for entry in self.home.desk.entries], ["cancelled"])
+
+    def test_an_erasure_that_ends_during_the_question_shows_its_record(self):
+        gate = self.hold()
+        self.click("erase")
+        press(self.app, "esc")
+        self.finish(gate)
+        self.assertEqual([type(page) for page, _, _ in self.app.pages], [erase_pages.DrivesPage, erase_pages.RecordPage])
+
+    def test_an_old_button_erases_nothing(self):
+        self.open()
+        self.choose()
+        press(self.app, "2", "5", "6")
+        page = self.app.page
+        # The digit is not drawn yet when the click arrives.
+        self.app.handle(("key", "6", 0, 1))
+        self.click("erase")
+        self.assertIs(self.app.page, page)
+        press(self.app, "backspace")
+        with patch.object(self.home, "erase") as erased:
+            page.erase()
+            page.erase()
+        self.assertEqual(erased.call_count, 1)
+        self.assertEqual(self.wrote(), [])
+
+    def test_no_picture_shows_the_serial_number(self):
+        for name in ("esc", "f12"):
+            self.open()
+            taken = []
+            self.app.capture = taken.append
+            self.choose()
+            self.app.handle(("key", name, 0, 1))
+            self.app.handle(("key", "f12", 0, 1))
+            self.assertEqual((taken, self.app.notice[0]), ([], ""))
+        press(self.app, "esc")
+        self.app.handle(("key", "f12", 0, 1))
+        self.assertEqual(self.app.notice[0], "ui.pictureSaving")
+
+    def test_a_broken_screen_waits_for_the_erasure(self):
+        gate, said = self.hold(), []
+        self.full = True
+        self.click("erase")
+
+        def say(text):
+            said.append((text, gate.is_set()))
+            self.full = False
+            gate.set()
+        erase_pages.outlast(self.home, say)
+        self.assertIn("Do not turn the power off", said[0][0])
+        self.assertFalse(said[0][1])
+        self.assertIn("256 GB: Completed (record saved)", said[-1][0])
+        self.assertEqual(len(self.files), 2)
+        self.assertTrue(all(text.isascii() and SERIAL not in text for text, _ in said))
+
+    def test_a_broken_screen_saves_a_record_that_was_not_saved(self):
+        self.open()
+        self.full = True
+        self.erase_all()
+        self.assertEqual(self.files, {})
+        self.full, said = False, []
+        erase_pages.outlast(self.home, said.append)
+        self.assertIn("(record saved)", said[-1])
+        self.assertEqual(len(self.files), 2)
+
+    def test_the_program_waits_for_the_erasure_when_the_screen_breaks(self):
+        order = []
+
+        class Broken(screen.MemoryScreen):
+            def __init__(self):
+                super().__init__(640, 480)
+
+            def close(self):
+                order.append("closed")
+        for mode, expected in (("erase", ["closed", "waited", "closed"]), ("screen", ["closed"])):
+            order.clear()
+            with patch.object(screen, "Framebuffer", Broken), patch.object(inputs, "Inputs"), \
+                    patch.object(main.medium, "live_medium", side_effect=OSError), \
+                    patch.object(main.medium, "display"), patch.object(ui.App, "run", side_effect=ValueError), \
+                    patch.object(erase_pages, "real_io"), \
+                    patch.object(erase_pages, "outlast", lambda home, say: order.append("waited")):
+                with self.assertRaises(ValueError):
+                    main.run_screen({"mode": mode})
+            self.assertEqual(order, expected)
 
     def test_enter_alone_never_erases(self):
         self.open()
@@ -146,13 +304,14 @@ class Screens(Base):
         self.assertIn(erase_pages.TEXT["erase.page.notSaved"][0], self.words())
         self.widget("save").action()
         settle(self.app)
-        self.assertEqual(self.home.note[0], "home.saveFailed")
+        self.assertIn(pages.TEXT["home.saveFailed"][0], self.words())
         self.full = False
         self.widget("save").action()
         settle(self.app)
         self.assertEqual(len(self.files), 2)
         self.assertTrue(self.session.saved)
         self.assertIn(erase_pages.TEXT["erase.page.saved"][0], self.words())
+        self.assertNotIn(pages.TEXT["home.saveFailed"][0], self.words())
 
     def test_a_drive_that_may_still_be_busy_is_left_alone(self):
         self.fake.does = {"block": "hang"}

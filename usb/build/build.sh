@@ -42,6 +42,8 @@ if [[ ${1:-} == --configure ]]; then
     # Ctrl+Alt+Del, even pressed many times, must not end it.
     mkdir -p /etc/systemd/system.conf.d
     printf '[Manager]\nCtrlAltDelBurstAction=none\n' > /etc/systemd/system.conf.d/pcmieru.conf
+    # The same for Alt+SysRq. The name sorts after the default of Debian.
+    printf 'kernel.sysrq = 0\n' > /etc/sysctl.d/zz-pcmieru.conf
     systemctl set-default multi-user.target
     systemctl enable pcmieru.service
     # No network autoconnect udev rule from nvme-cli, and no rule from hdparm,

@@ -74,17 +74,13 @@ class JobPage(Page):
         self.job = Job(app, run, self.ended)
 
     def ended(self, result, problem):
-        self.app.pages[-1][0].leaving = True
-        self.app.back()
+        self.app.close(self)
         self.finish(result, problem)
 
-    leaving = False
-
     def back(self):
-        if not self.leaving:
-            self.stopping = True
-            self.job.cancel()
-        return self.leaving
+        self.stopping = True
+        self.job.cancel()
+        return False
 
     def title(self):
         return self.name

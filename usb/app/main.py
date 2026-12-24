@@ -1,6 +1,7 @@
 """Starts the USB edition in the mode of the boot menu: screen, text, or erase."""
 import os
 from pathlib import Path
+import signal
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -56,7 +57,13 @@ def run_screen(options):
         medium.display("Screen ready")
         if "autopoweroff" in options and options.get("mode") != "erase":
             home.run_all(after=lambda: (medium.display("Saved" if session.saved else "Could not save"), power_off()))
-        app.run()
+        try:
+            app.run()
+        except Exception:
+            if options.get("mode") == "erase":
+                screen.close()
+                erase_pages.outlast(home, medium.display)
+            raise
     finally:
         screen.close()
 
@@ -65,16 +72,21 @@ def main():
     options = cmdline_words(Path("/proc/cmdline").read_text())
     if options.get("mode") == "text":
         start_text()
+    if options.get("mode") == "erase":
+        # Ctrl+C reaches this program when the screen has broken and the text console is back.
+        for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, signal.SIGHUP):
+            signal.signal(number, signal.SIG_IGN)
     try:
         run_screen(options)
     except Exception as exc:
         # Only the kind of error: a message could hold a name of this PC.
-        medium.display(f"The screen did not start ({type(exc).__name__})")
-        if options.get("mode") == "erase":
-            medium.display("The erase program ended. Do not take the drive for erased")
-            input()
-        else:
+        if options.get("mode") != "erase":
+            medium.display(f"The screen did not start ({type(exc).__name__})")
             start_text()
+        medium.display(f"The screen stopped ({type(exc).__name__}). No erasing will start now")
+        medium.display("To turn this PC off, hold its power button")
+        while True:
+            signal.pause()
 
 
 if __name__ == "__main__":

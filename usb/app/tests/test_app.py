@@ -226,6 +226,16 @@ class Flow(unittest.TestCase):
         app.handle(("release",))
         self.assertIsInstance(app.page, pages.CheckPage)
 
+    def test_a_click_before_the_next_drawing_presses_nothing(self):
+        app, session, _ = make([fake_module()])
+        widget, box = next((w, b) for w, b in app.hits if w.id == "demo")
+        app.handle(("to", box[0] + 5, box[1] + 5))
+        page = pages.MessagePage(app, "", "")
+        app.open(page)
+        app.handle(("press",))
+        app.handle(("release",))
+        self.assertIs(app.page, page)
+
     def test_an_unknown_status_is_refused(self):
         with self.assertRaises(ValueError):
             sessions.Session().record(fake_module(), {"status": "fine"})

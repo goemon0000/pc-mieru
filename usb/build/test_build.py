@@ -45,6 +45,7 @@ class BuildTests(unittest.TestCase):
                      "sleep.target", "suspend.target", "ctrl-alt-del.target", "systemd-logind.service"):
             self.assertIn(unit, masked)
         self.assertIn("CtrlAltDelBurstAction=none", text)
+        self.assertIn("'kernel.sysrq = 0\\n' > /etc/sysctl.d/zz-", text)
         self.assertIn("/usr/lib/udev/rules.d/*hdparm*", text)
 
     def test_the_tools_for_erasing_are_in_the_image(self):
