@@ -24,6 +24,10 @@ public enum LinkError
     Refused,
     Folder,
     Closed,
+    NotAllowed,
+
+    /// <summary>The erase request may have reached the device and no answer came back: it may or may not be erasing.</summary>
+    StartUnknown,
 }
 
 /// <summary>The message is the name of the reason only: nothing that was typed or received goes into it.</summary>
@@ -40,7 +44,10 @@ public enum LinkRecordStatus { Passed, Attention, Failed, Unsupported, Cancelled
 
 public sealed record LinkModule(string Key, string Title, bool Auto);
 
-public sealed record LinkInfo(string Version, string? Vendor, string? Product, IReadOnlyList<LinkModule> Modules);
+/// <summary>What the PC was started for.</summary>
+public enum LinkMode { Check, Erase }
+
+public sealed record LinkInfo(string Version, string? Vendor, string? Product, IReadOnlyList<LinkModule> Modules, LinkMode Mode);
 
 public sealed record LinkJob(string What, double? Fraction, string Text);
 
@@ -50,12 +57,32 @@ public sealed record LinkStatus(
     bool Measured,
     bool Saved,
     IReadOnlyDictionary<string, LinkRecordStatus> Records,
-    long Revision)
+    long Revision,
+    LinkErase? Erase = null)
 {
     internal bool SameAs(LinkStatus other) =>
         Job == other.Job && Busy == other.Busy && Measured == other.Measured && Saved == other.Saved && Revision == other.Revision
         && Records.Count == other.Records.Count
-        && Records.All(p => other.Records.TryGetValue(p.Key, out var v) && v == p.Value);
+        && Records.All(p => other.Records.TryGetValue(p.Key, out var v) && v == p.Value)
+        && (Erase is null ? other.Erase is null : other.Erase is not null && Erase.SameAs(other.Erase));
+}
+
+/// <param name="Method">One of the method names of the specification (section 5). Null, like the others, when the device does not know.</param>
+public sealed record LinkDrive(string? Model, double? Gb, string? SerialLast4, string? Method);
+
+/// <summary>Leave, given at the PC itself, to start erasing one drive.</summary>
+public sealed record LinkPermit(string Id, LinkDrive Drive, int Seconds);
+
+public enum LinkVerdict { Completed, Incomplete, Failed, Refused, Cancelled }
+
+public sealed record LinkErased(LinkDrive Drive, LinkVerdict Verdict);
+
+/// <param name="Done">In the order they were started.</param>
+public sealed record LinkErase(LinkPermit? Permit, LinkDrive? Running, IReadOnlyList<LinkErased> Done)
+{
+    // The seconds left change on every poll and are not a change.
+    internal bool SameAs(LinkErase other) =>
+        Permit?.Id == other.Permit?.Id && Permit?.Drive == other.Permit?.Drive && Running == other.Running && Done.SequenceEqual(other.Done);
 }
 
 public sealed record LinkFile(string Name, int Bytes, string Sha256);
