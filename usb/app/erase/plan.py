@@ -73,6 +73,9 @@ def parse_dco(text, sectors):
 
 def parse_sanitize_status(text):
     """`hdparm --sanitize-status` as {"state": idle|frozen|inProgress|None, "ok": bool, "percent"}."""
+    # A failed sanitize has no "State:" line: hdparm says it as an error.
+    if "Drive in SD3" in text or "Last Sanitize Command completed unsuccessfully" in text:
+        return {"state": "failed", "ok": False, "percent": None}
     state = re.search(r"State:\s*SD([012])", text)
     percent = re.search(r"Progress:.*\((\d+)%\)", text)
     return {"state": ("idle", "frozen", "inProgress")[int(state[1])] if state else None,
@@ -87,7 +90,7 @@ def nvme_controller(data):
     sanicap = struct.unpack_from("<I", data, 328)[0]
     return {"serial": data[4:24].decode("ascii", "replace").strip(" \0"),
             "model": data[24:64].decode("ascii", "replace").strip(" \0"),
-            "security": bool(oacs & 1), "format": bool(oacs & 2),
+            "security": bool(oacs & 1), "format": bool(oacs & 2), "namespaceManagement": bool(oacs & 8),
             "sanitize": {"crypto": bool(sanicap & 1), "block": bool(sanicap & 2), "overwrite": bool(sanicap & 4)},
             "namespaces": struct.unpack_from("<I", data, 516)[0], "fna": data[524]}
 
@@ -109,6 +112,16 @@ def parse_security_recv(data):
     """The bytes of `nvme security-recv --raw-binary`, which prints a line of text before them."""
     head, _, rest = data.partition(b"\n")
     return rest if head == b"NVME Security Receive Command Success" else data
+
+
+def security_protocols(data):
+    """The protocols that security protocol 00h lists. None when the answer is not that list."""
+    if len(data) < 8 or any(data[:6]):
+        return None
+    length = int.from_bytes(data[6:8], "big")
+    found = data[8:8 + length]
+    # The list always names protocol 00h itself.
+    return set(found) if length <= len(data) - 8 and 0 in found else None
 
 
 def discovery_locking(data):
@@ -134,9 +147,16 @@ def emmc_secure(text):
 
 # --- Decisions ---
 
+def power_confirm(power):
+    """What only the person at the PC can tell: a chassis that says nothing, no battery and no AC adapter to read."""
+    asks = power["portable"] is None and power["battery"] is False and power["acOnline"] is None
+    return ["mainsPower"] if asks else []
+
+
 def power_refused(power):
     """Losing power in the middle can leave a drive locked or unusable."""
-    return not (power["acOnline"] is True or (power["portable"] is False and power["battery"] is False))
+    return not (power["acOnline"] is True or (power["portable"] is False and power["battery"] is False)
+                or power_confirm(power))
 
 
 def refusals(facts, power):
@@ -252,6 +272,9 @@ def make_plan(facts, power):
             notes.append("allNamespaces")
             if facts.get("unseenNamespaces") is not False:
                 notes.append("unseenNamespaces")
+        if facts["kind"] == "emmc":
+            notes.append("emmcBoot")
         if any(one["id"] == "overwrite" for one in methods):
             notes.append("overwriteReach")
-    return {"refusals": refused, "methods": methods, "notes": notes}
+    return {"refusals": refused, "methods": methods, "notes": notes,
+            "confirm": [] if refused else power_confirm(power)}

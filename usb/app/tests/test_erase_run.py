@@ -1,8 +1,11 @@
 import datetime as dt
 import itertools
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +17,7 @@ import ui
 
 SECTORS = 8192  # 4 MiB
 SIZE = SECTORS * 512
+MIB = 1024 * 1024
 SERIAL = "FAKE-SERIAL-9Z8Y"
 NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
 CONTENT = (bytes(range(1, 252)) * (SIZE // 251 + 1))[:SIZE]
@@ -56,11 +60,15 @@ class Device:
     def pread(self, offset, size):
         if self.fake.read_error is not None and offset >= self.fake.read_error:
             raise OSError("SECRET read")
+        if self.fake.read_bad is not None and offset <= self.fake.read_bad < offset + size:
+            raise OSError("SECRET read")
         return bytes(self.fake.data[offset:offset + size])
 
     def pwrite(self, offset, data):
         assert self.write
-        if offset >= self.fake.write_stops:
+        start, end = self.fake.write_bad
+        if offset >= self.fake.write_stops or offset < end and offset + len(data) > start:
+            self.fake.on_write_error()
             raise self.fake.write_exception("SECRET write")
         self.fake.data[offset:offset + len(data)] = data
         return len(data)
@@ -85,6 +93,9 @@ class Fake:
         self.pending, self.status, self.action = 0, "never", 0
         self.read_error, self.write_stops, self.write_exception = None, SIZE, OSError
         self.disable_works = True
+        self.read_bad, self.write_bad, self.on_write_error = None, (0, 0), lambda: None
+        self.on_settle = lambda: 0
+        self.oacs, self.namespaces, self.protocols = 0x02, 1, None
         self.on_issue = lambda key: None
 
     def erased(self, key, value):
@@ -110,7 +121,7 @@ class Fake:
             return "inProgress"
         return self.status
 
-    def command(self, args, timeout=60):
+    def command(self, args, timeout=60, stderr=False):
         self.calls.append(" ".join(args))
         tool, joined = args[0], " ".join(args)
         if tool in self.missing:
@@ -118,6 +129,10 @@ class Fake:
         if tool == "blockdev":
             self.read_only[args[2]] = args[1] == "--setro"
             return 0, b""
+        if tool == "udevadm":
+            return self.on_settle(), b""
+        if tool == "sg_raw":  # a Level 0 Discovery answer with no Locking feature
+            return 0, struct.pack(">I", 44) + bytes(508)
         if args[1:2] == ["version"] or args[1] in ("-V", "--version"):
             return 0, f"{tool} version 0.0\n".encode()
         if tool == "hdparm":
@@ -127,6 +142,9 @@ class Fake:
                 state = self.state()
                 if state == "mute":
                     return 1, b""
+                if state == "failed":  # as hdparm 9.65: said on stderr only, with a failing exit code
+                    said = b"Drive in SD3 Sanitize Operation Failed state\n" if stderr else b""
+                    return 5, b"Issuing SANITIZE_STATUS command\n" + said
                 sd = "2" if state == "inProgress" else "0"
                 done = "Last Sanitize Operation Completed Without Error" if state == "success" else ""
                 return 0, f"State:    SD{sd}\n{done}\n".encode()
@@ -149,8 +167,17 @@ class Fake:
             if args[1] == "id-ctrl":
                 data = bytearray(4096)
                 data[4:24], data[24:64] = self.serial.encode().ljust(20), b"Example NVMe".ljust(40)
-                data[256], data[328], data[516] = 0x02, 0x03, 1
+                data[256], data[328], data[516] = self.oacs, 0x03, self.namespaces
                 return 0, bytes(data)
+            if args[1] == "list-ns":
+                return 0, b"[   0]:0x1\n"
+            if args[1] == "security-recv":
+                if self.protocols is None:
+                    return 1, b""
+                if "--secp=0" in args:
+                    listed = bytes(6) + len(self.protocols).to_bytes(2, "big") + bytes(self.protocols)
+                    return 0, b"NVME Security Receive Command Success\n" + listed.ljust(512, b"\0")
+                return 0, struct.pack(">I", 44) + bytes(2044)
             if args[1] == "id-ns":
                 return 0, bytes(4096)
             if args[1] == "sanitize-log":
@@ -189,7 +216,7 @@ class Fake:
                 return 0, b""
             return 0, good
         self.on_issue(key)
-        return Job(self, finish, 10 ** 9 if self.does.get(key) == "hang" else 2)
+        return Job(self, finish, 10 ** 9 if self.does.get(key) == "hang" else self.does[key] if isinstance(self.does.get(key), int) else 2)
 
     def open(self, path, write=False, exclusive=False):
         name = path.rpartition("/")[2]
@@ -204,6 +231,7 @@ class Fake:
 
 class Base(unittest.TestCase):
     kind = "sata"
+    real_topology = False
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -214,7 +242,8 @@ class Base(unittest.TestCase):
         self.put("proc/swaps", "Filename Type\n")
         self.put("sys/class/dmi/id/chassis_type", "3")
         (self.root / "sys/class/power_supply").mkdir(parents=True)
-        self.add(self.kind)
+        if self.kind:
+            self.add(self.kind)
         ticks = itertools.count()
         self.time = 0
 
@@ -223,8 +252,11 @@ class Base(unittest.TestCase):
         self.session = sessions.Session(self.root, command=None, boot_disk="sdz", sleep=sleep,
                                         clock=lambda: self.time + next(ticks) * 0.001, now=lambda: NOW)
         self.fake = Fake()
-        for target in (patch.object(runmod, "_topology", lambda session, name: self.buses[name]),
-                       patch.object(runmod, "CHUNK", 1024 * 1024),
+        if not self.real_topology:
+            fake_buses = patch.object(runmod, "_topology", lambda session, name: self.buses[name])
+            fake_buses.start()
+            self.addCleanup(fake_buses.stop)
+        for target in (patch.object(runmod, "CHUNK", 1024 * 1024),
                        # Nothing here may reach a real program or device.
                        patch("subprocess.run", side_effect=AssertionError("real command")),
                        patch("subprocess.Popen", side_effect=AssertionError("real command")),
@@ -271,9 +303,9 @@ class Base(unittest.TestCase):
         self.assertEqual(len(found), 1)
         return found[0]
 
-    def erase(self, cancelled=lambda: False, progress=lambda key, part=None: None, drive=None):
+    def erase(self, cancelled=lambda: False, progress=lambda key, part=None: None, drive=None, agreed=()):
         drive = drive or self.scan()
-        record = erase.erase_drive(self.session, drive, self.fake, progress, cancelled)
+        record = erase.erase_drive(self.session, drive, self.fake, progress, cancelled, agreed)
         text = json.dumps(record, allow_nan=False)
         self.assertNotIn(SERIAL, text)
         self.assertNotIn("SECRET", text)
@@ -299,6 +331,13 @@ class Guard(Base):
         self.put("proc/cmdline", "boot=live pcmieru.mode=erase")
         self.assertIsInstance(erase.real_io(self.session), runmod.RealIO)
 
+    def test_stderr_is_read_only_when_asked(self):
+        self.put("proc/cmdline", "pcmieru.mode=erase")
+        done = subprocess.CompletedProcess([], 5, b"out", b"err")
+        with patch("subprocess.run", return_value=done):
+            real = erase.real_io(self.session)
+            self.assertEqual((real.command(["x"]), real.command(["x"], stderr=True)), ((5, b"out"), (5, b"outerr")))
+
     def test_scan_only_reads(self):
         drive = self.scan()
         self.assertEqual(drive["plan"]["refusals"], [])
@@ -306,17 +345,157 @@ class Guard(Base):
         self.assertEqual(self.session.identifiers, {"fakeserial9z8y"})
 
 
+class Scanning(Base):
+    def test_udev_is_waited_for_before_the_use_is_judged(self):
+        def settled():
+            self.put("proc/swaps", "Filename Type\n/dev/sda1 partition")
+            return 1  # a failing settle does not stop anything by itself
+        drive = self.scan()
+        self.fake.on_settle = settled
+        self.assertEqual(self.outcome(self.erase(drive=drive)), ("refused", "inUse", []))
+        self.assertIn("udevadm settle --timeout=10", self.fake.calls)
+        self.assertNotIn("--setrw", " ".join(self.fake.calls))
+
+    def test_a_failing_settle_does_not_stop_it(self):
+        self.fake.on_settle = lambda: 1
+        self.assertEqual(self.erase()["verdict"], "completed")
+
+    def test_locking_is_asked_without_opening_for_writing(self):
+        self.fake.ata["48"] = 0x4001
+        self.assertEqual(self.scan()["plan"]["refusals"], [])
+        self.assertEqual([c.split()[:2] for c in self.fake.calls if c.startswith("sg_raw")], [["sg_raw", "-R"]])
+
+
+class Sampling(Base):
+    """A mostly blank drive: the content is not where 32 evenly spaced pieces would look."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake.data[:] = bytes(SIZE)
+        self.fake.data[:4096] = CONTENT[:4096]
+        self.fake.does = {"block": "lie"}
+
+    def test_content_between_the_even_places_is_found(self):
+        self.fake.data[MIB + 4096:MIB + 31 * 4096] = CONTENT[:30 * 4096]
+
+        def only_the_first_piece(key):
+            self.fake.data[:4096] = bytes(4096)
+        self.fake.on_issue = only_the_first_piece
+        record = self.erase()
+        self.assertEqual((record["verdict"], record["reason"]), ("failed", "unchanged"))
+        self.assertEqual(record["verify"]["samplesUnchanged"], 30)
+
+    def test_too_few_samples_cannot_tell(self):
+        def other_values(key):  # changed, but neither blank nor enough to compare
+            self.fake.data[:4096] = bytes(4096)
+            self.fake.data[SIZE - 9000] = 7
+        self.fake.on_issue = other_values
+        record = self.erase()
+        self.assertEqual((record["verdict"], record["reason"]), ("incomplete", "undetermined"))
+        self.assertEqual((record["verify"]["samplesCompared"], record["verify"]["samplesUnchanged"]), (1, 0))
+
+    def test_an_unreadable_piece_does_not_lose_the_other_samples(self):
+        self.fake.data[:] = CONTENT
+        self.fake.read_bad = 2 * MIB
+        self.fake.on_issue = lambda key: setattr(self.fake, "read_bad", None)
+        record = self.erase()
+        self.assertEqual((record["verdict"], record["reason"]), ("failed", "unchanged"))
+
+
+class Overwrite(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake.ata["sanitize"], self.fake.ata["128"] = 0, 0x08
+
+    def test_a_bad_spot_is_skipped_and_counted(self):
+        bad = MIB + 8192
+        self.fake.write_bad = (bad, bad + 512)
+        record = self.erase()
+        self.assertEqual(self.outcome(record), ("failed", "writeError", [("overwrite", "failed")]))
+        attempt = record["attempts"][0]
+        self.assertEqual((attempt["writeErrorBytes"], attempt["response"]["writtenBytes"]), (4096, SIZE - 4096))
+        self.assertEqual(self.fake.data[bad + 4096:], bytes(SIZE - bad - 4096))
+        self.assertEqual(self.fake.data[:bad], bytes(bad))
+
+    def test_a_vanished_drive_stops_it(self):
+        def gone():
+            shutil.rmtree(self.root / "sys/class/block/sda")
+        self.fake.write_stops, self.fake.on_write_error = MIB, gone
+        record = self.erase()
+        self.assertEqual(record["attempts"][0]["writeErrorBytes"], 0)
+        self.assertEqual(record["attempts"][0]["response"]["writtenBytes"], MIB)
+
+
+@unittest.skipIf(os.name == "nt", "needs the names and links of a real sysfs")
+class Multipath(Base):
+    """Native NVMe multipath: the disk is under /sys/devices/virtual. The real topology code runs."""
+    kind = None
+    real_topology = True
+
+    def link(self, name, target):
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(self.root / target, self.root / name, target_is_directory=True)
+
+    def controller(self, number, slot="01"):
+        folder = f"sys/devices/pci0000:00/0000:00:1d.0/0000:{slot}:00.0/nvme/nvme{number}"
+        for key, value in (("transport", "pcie"), ("model", "Example NVMe"), ("serial", SERIAL)):
+            self.put(f"{folder}/{key}", value)
+        self.link(f"sys/class/nvme/nvme{number}", folder)
+        return folder
+
+    def disk(self, *numbers):
+        subsystem = "sys/devices/virtual/nvme-subsystem/nvme-subsys0"
+        head = f"{subsystem}/nvme0n1"
+        for folder, number in ((head, "259:0"), (f"{head}/nvme0n1p1", "259:1")):
+            self.put(folder + "/dev", number)
+            (self.root / folder / "holders").mkdir(parents=True)
+        self.put(f"{head}/nvme0n1p1/partition", "1")
+        self.put(f"{head}/size", str(SECTORS))
+        self.put(f"{head}/removable", "0")
+        self.put(f"{subsystem}/model", "Example NVMe")
+        self.link(f"{head}/device", subsystem)
+        self.link("sys/class/block/nvme0n1", head)
+        self.link("sys/class/block/nvme0n1p1", f"{head}/nvme0n1p1")
+        for number in numbers:
+            self.link(f"{subsystem}/nvme{number}", self.controller(number, f"0{number + 1}"))
+
+    def test_one_controller(self):
+        self.disk(1)  # the numbers of the disk and of its controller need not agree
+        drive = self.scan()
+        self.assertEqual((drive["facts"]["name"], drive["facts"]["nodes"], drive["facts"]["connection"]),
+                         ("nvme1", ["nvme0n1"], "pcie"))
+        self.assertEqual(drive["plan"]["refusals"], [])
+        record = self.erase(drive=drive)
+        self.assertEqual(record["verdict"], "completed")
+        self.assertIn("nvme sanitize /dev/nvme1 -a 2", record["attempts"][0]["commands"])
+
+    def test_two_controllers_are_listed_as_unreachable(self):
+        self.disk(0, 1)
+        drive = self.scan()
+        self.assertEqual((drive["facts"]["nodes"], drive["plan"]["refusals"]), (["nvme0n1"], ["unreachable"]))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_a_controller_without_a_disk_is_listed(self):
+        self.disk(0)
+        self.controller(2, "03")
+        found = erase.scan(self.session, self.fake)
+        self.assertEqual([(d["facts"]["name"], d["plan"]["refusals"]) for d in found],
+                         [("nvme0", []), ("nvme2", ["unreachable"])])
+
+
 class Words(unittest.TestCase):
     def test_every_key_has_words(self):
         folder = Path(runmod.__file__).parent
         source = (folder / "run.py").read_text(encoding="utf-8") + (folder / "plan.py").read_text(encoding="utf-8")
         reasons = ["changed", "unlock", "error", "methodFailed", "stillRunning", "notZero", "unchanged", "cancelled",
-                   "readError", "undetermined", "hiddenAreas", "unseenNamespaces", "passwordLeft"]
+                   "readError", "undetermined", "hiddenAreas", "hiddenUnknown", "writeError", "unseenNamespaces",
+                   "passwordLeft"]
         for reason in reasons:
             self.assertIn(f'"{reason}"', source)
             self.assertTrue({f"erase.reason.{reason}", f"erase.refuse.{reason}"} & set(erase.TEXT), reason)
-        for note in ("readOnlyNotRestored", "passwordLeft", "hidden", "sanitizeFailed", "allNamespaces"):
+        for note in ("readOnlyNotRestored", "passwordLeft", "hidden", "sanitizeFailed", "allNamespaces", "emmcBoot"):
             self.assertIn(f"erase.note.{note}", erase.TEXT)
+        self.assertIn("erase.confirm.mainsPower", erase.TEXT)
         for stage in ("preparing", "erasing", "cannotStop", "writing", "checking"):
             self.assertIn(f"erase.stage.{stage}", erase.TEXT)
 
@@ -334,7 +513,7 @@ class Sata(Base):
         self.assertIn("hdparm --yes-i-know-what-i-am-doing --sanitize-block-erase /dev/sda",
                       record["attempts"][0]["commands"])
         self.assertEqual({c for c in self.fake.calls if c.startswith("blockdev")},
-                         {f"blockdev --{rule} /dev/{name}" for rule in ("setrw", "setro") for name in ("sda", "sda1")})
+                         {"blockdev --setrw /dev/sda", "blockdev --setro /dev/sda", "blockdev --setro /dev/sda1"})
         words = ui.Words()
         words.add(erase.TEXT)
         for language in ("ja", "en"):
@@ -348,9 +527,20 @@ class Sata(Base):
         self.assertEqual(self.outcome(record), ("completed", None, [("ata-sanitize-block", "failed"),
                                                                     ("ata-sanitize-crypto", "success")]))
         self.assertEqual(record["method"], "ata-sanitize-crypto")
+        self.assertIn("sanitizeFailed", record["notes"])
+
+    def test_a_failed_sanitize_is_seen_at_the_next_scan(self):
+        self.fake.does = {"block": "fail", "crypto": "fail"}
+        record = self.erase()
+        self.assertEqual(self.outcome(record), ("failed", "methodFailed", [("ata-sanitize-block", "failed"),
+                                                                          ("ata-sanitize-crypto", "failed")]))
+        plan = self.scan()["plan"]
+        self.assertEqual([one["id"] for one in plan["methods"]], ["ata-sanitize-block", "ata-sanitize-crypto"])
+        self.assertIn("sanitizeFailed", plan["notes"])
 
     def test_every_method_down_to_overwrite(self):
-        self.fake.does = {"block": "fail", "crypto": "fail", "secure": "fail"}
+        # Turned down, not failed: after a failed sanitize nothing but sanitize is allowed.
+        self.fake.does = {"block": "reject", "crypto": "reject", "secure": "fail"}
         record = self.erase()
         self.assertEqual(self.outcome(record), ("completed", None, [
             ("ata-sanitize-block", "failed"), ("ata-sanitize-crypto", "failed"), ("ata-secure-erase", "failed"),
@@ -361,8 +551,9 @@ class Sata(Base):
         self.fake.ata["sanitize"], self.fake.ata["128"] = 0, 0x08
         self.fake.write_stops = SIZE // 2
         record = self.erase()
-        self.assertEqual(self.outcome(record), ("failed", "methodFailed", [("overwrite", "failed")]))
+        self.assertEqual(self.outcome(record), ("failed", "writeError", [("overwrite", "failed")]))
         self.assertEqual(record["attempts"][0]["response"], {"writtenBytes": SIZE // 2, "totalBytes": SIZE})
+        self.assertEqual(record["attempts"][0]["writeErrorBytes"], MIB)  # gave up, did not go to the end
         self.assertIsNone(record["method"])
         self.assertNotIn("IEEE", str(erase.lines(record, lambda key: erase.TEXT[key][0])))
 
@@ -391,13 +582,6 @@ class Sata(Base):
         self.assertEqual((record["verdict"], record["reason"]), ("failed", "unchanged"))
         self.assertGreater(record["verify"]["samplesUnchanged"], 0)
 
-    def test_reading_alone_cannot_tell(self):
-        self.fake.data[:] = bytes(SIZE)
-        self.fake.data[SIZE - 9000] = 7  # between the samples
-        self.fake.does = {"block": "lie"}
-        record = self.erase()
-        self.assertEqual((record["verdict"], record["reason"]), ("incomplete", "undetermined"))
-
     def test_read_error_while_checking(self):
         self.fake.on_issue = lambda key: setattr(self.fake, "read_error", SIZE // 2)
         record = self.erase()
@@ -407,14 +591,44 @@ class Sata(Base):
         self.fake.ata["82"] = 0x0402
         real = self.fake.command
 
-        def command(args, timeout=60):
+        answer = [0, b" max sectors   = 8000/8192, HPA is enabled\n"]
+
+        def command(args, timeout=60, **more):
             if "-N" in args:
-                return 0, b" max sectors   = 8000/8192, HPA is enabled\n"
-            return real(args, timeout)
+                return tuple(answer)
+            return real(args, timeout, **more)
         self.fake.command = command
         record = self.erase()
         self.assertEqual((record["verdict"], record["reason"]), ("incomplete", "hiddenAreas"))
         self.assertIn("hidden", record["notes"])
+        answer[:] = 5, b""
+        record = self.erase()
+        self.assertEqual((record["verdict"], record["reason"]), ("incomplete", "hiddenUnknown"))
+
+    def test_power_that_only_the_person_can_confirm(self):
+        drive = self.scan()
+        self.assertEqual(drive["plan"]["confirm"], [])
+        self.put("sys/class/dmi/id/chassis_type", "2")
+        # Also when it shows up only in the reading right before erasing.
+        self.assertEqual(self.outcome(self.erase(drive=drive)), ("refused", "power", []))
+        drive = self.scan()
+        self.assertEqual((drive["plan"]["refusals"], drive["plan"]["confirm"]), ([], ["mainsPower"]))
+        before = len(self.fake.calls)
+        self.assertEqual(self.outcome(self.erase(drive=drive)), ("refused", "power", []))
+        self.assertEqual(self.fake.calls[before:], [])
+        self.assertEqual(self.erase(drive=drive, agreed=["mainsPower"])["verdict"], "completed")
+
+    def test_security_erase_is_waited_for_longer_than_hdparm_does(self):
+        for size in (10 ** 12, 8 * 10 ** 12):
+            for minutes in (None, 2):
+                limit = runmod._secure_erase_limit({"bytes": size, "eraseMinutes": minutes})
+                self.assertGreater(limit, size // (30 * MIB) + 1800, (size, minutes))
+        # and that limit is the one used: here the drive takes longer than the two hours of a small one
+        self.fake.ata["sanitize"] = 0
+        self.fake.does = {"secure": 10 ** 4 // runmod.POLL * 2}
+        with patch.object(runmod, "_secure_erase_limit", return_value=10 ** 5):
+            record = self.erase()
+        self.assertEqual(self.outcome(record)[2], [("ata-secure-erase", "success")])
 
     def test_never_ending_sanitize(self):
         self.fake.does = {"block": "hang"}
@@ -533,7 +747,7 @@ class Sata(Base):
 
     def test_unlock_fails(self):
         real = self.fake.command
-        self.fake.command = lambda args, timeout=60: (1, b"") if "--setrw" in args else real(args, timeout)
+        self.fake.command = lambda args, *a, **more: (1, b"") if "--setrw" in args else real(args, *a, **more)
         record = self.erase()
         self.assertEqual((record["verdict"], record["reason"]), ("refused", "unlock"))
         self.assertNotIn("--yes-i-know", " ".join(self.fake.calls))
@@ -541,7 +755,7 @@ class Sata(Base):
     def test_cannot_be_made_read_only_again(self):
         drive = self.scan()
         real = self.fake.command
-        self.fake.command = lambda args, timeout=60: (1, b"") if "--setro" in args else real(args, timeout)
+        self.fake.command = lambda args, *a, **more: (1, b"") if "--setro" in args else real(args, *a, **more)
         record = erase.erase_drive(self.session, drive, self.fake)
         self.assertIn("readOnlyNotRestored", record["notes"])
 
@@ -554,7 +768,7 @@ class Sata(Base):
     def test_trusted_computing_without_the_tool(self):
         self.fake.ata["48"] = 0x4001
         self.fake.missing = {"sg_raw"}
-        self.assertEqual(self.scan()["plan"]["refusals"], ["tcgUnknown"])
+        self.assertEqual(self.scan()["plan"]["refusals"], ["noTool"])
 
     def test_mounted_held_and_unknown(self):
         self.put("proc/self/mountinfo", "30 1 8:1 / /mnt ro - ext4 /dev/disk ro")
@@ -637,6 +851,29 @@ class Nvme(Base):
         self.assertEqual((record["verdict"], record["verify"]["uniform"]), ("completed", None))
         self.assertGreater(record["verify"]["samplesCompared"], 0)
 
+    def test_every_namespace_is_counted_without_namespace_management(self):
+        self.fake.namespaces = 32
+        for oacs, listed in ((0x02, "nvme list-ns /dev/nvme0"), (0x0A, "nvme list-ns /dev/nvme0 --all")):
+            self.fake.oacs, self.fake.calls = oacs, []
+            self.assertNotIn("unseenNamespaces", self.scan()["plan"]["notes"])
+            self.assertIn(listed, self.fake.calls)
+
+    def test_locking_of_a_drive_with_security_commands(self):
+        self.fake.oacs = 0x03
+        for protocols, refusals, asked in (([0], [], False), ([0, 0xEA], [], False), ([0, 1], [], True),
+                                           (None, ["tcgUnknown"], True)):
+            self.fake.protocols, self.fake.calls = protocols, []
+            self.assertEqual(self.scan()["plan"]["refusals"], refusals, protocols)
+            self.assertEqual("--secp=1" in " ".join(self.fake.calls), asked, protocols)
+
+    def test_a_controller_without_a_disk_is_listed(self):
+        for key, value in (("model", "Example Empty"), ("serial", "FAKE-EMPTY-1111")):
+            self.put("sys/class/nvme/nvme1/" + key, value)
+        found = erase.scan(self.session, self.fake)
+        self.assertEqual([(d["facts"]["name"], d["facts"].get("model"), d["plan"]["refusals"]) for d in found],
+                         [("nvme0", "Example NVMe", []), ("nvme1", "Example Empty", ["unreachable"])])
+        self.assertIn("fakeempty1111", self.session.identifiers)
+
     def test_format(self):
         rejected = {"block": "reject", "crypto": "reject"}
         self.fake.does = rejected
@@ -670,11 +907,16 @@ class Others(Base):
         record = self.erase()
         self.assertEqual(self.outcome(record), ("completed", None, [("emmc-secure-erase", "success")]))
         self.assertEqual(record["attempts"][0]["commands"],
-                         ["mmc erase secure-erase 0 8191 /dev/mmcblk0", "mmc sanitize /dev/mmcblk0"])
+                         ["mmc erase secure-erase 0 8191 /dev/mmcblk0", "mmc sanitize /dev/mmcblk0 14400000"])
+        self.assertIn("emmcBoot", record["notes"])
         self.assertIsNone(record["category"])
         self.fake = Fake()
         self.fake.does = {"mmc-sanitize": "fail"}
         self.assertEqual(self.erase()["method"], "overwrite")
+
+    def test_emmc_without_the_tool(self):
+        self.fake.missing = {"mmc"}
+        self.assertEqual(self.scan()["plan"]["refusals"], ["noTool"])
 
     def test_usb_and_boot_and_hidden_raid_are_not_touched(self):
         self.add("usb")

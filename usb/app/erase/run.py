@@ -2,6 +2,7 @@
 
 Every command and device access goes through the executor (`io`) that the caller passes in. There is no
 default one: without an explicit argument nothing here can reach a real program or /dev."""
+import hashlib
 import mmap
 import os
 import re
@@ -15,7 +16,10 @@ from . import plan
 FORMAT = "pcm-erase/1"
 PASSWORD = "pcmieru"  # fixed and published on purpose: a drive left locked can be opened again by anyone who reads it
 CHUNK = 4 * 1024 * 1024
-SAMPLE, SAMPLES = 4096, 32
+SAMPLE, SAMPLES = 4096, 32  # bytes of one sample; samples with content needed to say that it changed
+HEAD, HEAD_STEP, FINE = 64 * 1024 * 1024, 256 * 1024, 4096  # where to look further when most of the drive is blank
+SEARCH_SECONDS, SEARCH_ERRORS = 120, 64
+BLOCK, STUCK = 4096, 1024 * 1024  # overwrite: piece tried after an error; bytes lost in a row before giving up
 POLL = 5
 HOUR = 3600
 DRIVE_NAME = r"sd[a-z]+|nvme\d+n\d+|mmcblk\d+|vd[a-z]+|hd[a-z]+"
@@ -71,15 +75,15 @@ class RealIO:
         if sessions.cmdline_words(session.read("/proc/cmdline", "")).get("mode") != "erase":
             raise RuntimeError("not started for erasing")
 
-    def command(self, args, timeout=60):
-        """(exit code, stdout). 127: the tool is not there. None: no answer in time."""
+    def command(self, args, timeout=60, stderr=False):
+        """(exit code, stdout, plus stderr when asked). 127: the tool is not there. None: no answer in time."""
         try:
             done = subprocess.run(args, capture_output=True, timeout=timeout, env={**os.environ, "LC_ALL": "C"})
         except FileNotFoundError:
             return 127, b""
         except (OSError, subprocess.TimeoutExpired):
             return None, b""
-        return done.returncode, done.stdout
+        return done.returncode, done.stdout + (done.stderr if stderr else b"")
 
     def start(self, args):
         return _Job(args)
@@ -116,8 +120,20 @@ def read_power(session):
             "battery": battery, "acOnline": online}
 
 
+def _controllers(session, name):
+    """The controllers in front of an NVMe disk. With multipath the disk itself is under /sys/devices/virtual,
+    and its `device` link leads to the subsystem that holds them."""
+    device = session.path(f"/sys/class/block/{name}/device").resolve()
+    found = [device] if re.fullmatch(r"nvme\d+", device.name) else device.glob("nvme*")
+    return sorted(one.resolve() for one in found if re.fullmatch(r"nvme\d+", one.name))
+
+
 def _topology(session, name):
     """The path of a block device through the buses, which tells how it is connected."""
+    if name.startswith("nvme"):
+        found = _controllers(session, name)
+        if len(found) == 1:
+            return found[0].parts
     return session.path(f"/sys/class/block/{name}").resolve().parts
 
 
@@ -128,18 +144,24 @@ def _drives(session):
         name = entry.name
         if not re.fullmatch(DRIVE_NAME, name) or (entry / "partition").exists():
             continue
-        if "virtual" in _topology(session, name):
+        controllers = _controllers(session, name) if name.startswith("nvme") else []
+        # An NVMe disk without exactly one controller cannot be reached, but it is listed with that reason.
+        if "virtual" in _topology(session, name) and not (name.startswith("nvme") and len(controllers) != 1):
             continue
         if name.startswith("mmcblk") and session.read(f"/sys/class/block/{name}/device/type") in ("SD", "SDcombo"):
             continue
-        key = name
-        if name.startswith("nvme"):
-            device = (entry / "device").resolve()
-            found = [device] if re.fullmatch(r"nvme\d+", device.name) else list(device.glob("nvme[0-9]*"))
-            found = [one for one in found if re.fullmatch(r"nvme\d+", one.name)]
-            key = found[0].name if len(found) == 1 else name
+        key = controllers[0].name if len(controllers) == 1 else name
         drives.setdefault(key, []).append(name)
     return sorted(drives.items())
+
+
+def _bare_controllers(session):
+    """NVMe controllers that show no disk (no namespace)."""
+    claimed = {one.name for entry in session.path("/sys/class/block").glob("nvme*")
+               for one in _controllers(session, entry.name)}
+    return [one.name for one in sorted(session.path("/sys/class/nvme").glob("nvme*"))
+            if re.fullmatch(r"nvme\d+", one.name) and one.name not in claimed
+            and "virtual" not in one.resolve().parts]
 
 
 def _connection(session, name):
@@ -149,7 +171,8 @@ def _connection(session, name):
     pci = any(re.fullmatch(r"pci[0-9a-f]{4,5}:[0-9a-f]{2}", part) for part in parts)  # 5 digits: VMD
     remote = any(re.fullmatch(r"session\d+|rport-.*", part) for part in parts)
     if name.startswith("nvme"):
-        transport = session.read(f"/sys/class/block/{name}/device/transport")
+        found = _controllers(session, name)
+        transport = session.read(f"/sys/class/nvme/{found[0].name}/transport") if len(found) == 1 else None
         return "pcie" if pci and transport in (None, "pcie") else "other"
     if name.startswith("mmcblk"):
         return "mmc" if session.read(f"/sys/class/block/{name}/device/type") == "MMC" else "other"
@@ -233,6 +256,12 @@ def _nvme_log(io, controller):
     return plan.parse_sanitize_log(out) if code == 0 else None
 
 
+def _security_receive(io, controller, protocol, specific, size):
+    code, out = io.command(["nvme", "security-recv", controller, f"--secp={protocol}", f"--spsp={specific}",
+                            f"--al={size}", f"--size={size}", "--raw-binary"])
+    return plan.parse_security_recv(out) if code == 0 else None
+
+
 def _probe_nvme(session, io, facts):
     controller = f"/dev/{facts['name']}"
     out = _identify(io, facts, ["nvme", "id-ctrl", controller, "-b"])
@@ -253,20 +282,33 @@ def _probe_nvme(session, io, facts):
     if ctrl["namespaces"] == 1:
         facts["unseenNamespaces"] = False
     else:
-        code, out = io.command(["nvme", "list-ns", controller, "--all"])
+        # Without Namespace Management there is no "all" list, only the active one.
+        every = ["--all"] if ctrl["namespaceManagement"] else []
+        code, out = io.command(["nvme", "list-ns", controller, *every])
         count = len(re.findall(r"\[\s*\d+\]:", _text(out)))
         facts["unseenNamespaces"] = count != len(facts["nodes"]) if code == 0 and count else None
     if not ctrl["security"]:
         facts["tcgLocking"] = False
-    else:
-        code, out = io.command(["nvme", "security-recv", controller, "--secp=1", "--spsp=1", "--al=2048",
-                                "--size=2048", "--raw-binary"])
-        facts["tcgLocking"] = plan.discovery_locking(plan.parse_security_recv(out)) if code == 0 else None
+        return
+    out = _security_receive(io, controller, 0, 0, 512)
+    protocols = plan.security_protocols(out) if out is not None else None
+    if protocols is not None and 1 not in protocols:  # no TCG protocol at all
+        facts["tcgLocking"] = False
+        return
+    out = _security_receive(io, controller, 1, 1, 2048)
+    facts["tcgLocking"] = plan.discovery_locking(out) if out is not None else None
 
 
 def _identify_words(io, device):
     code, out = io.command(["hdparm", "--Istdout", device])
     return code, plan.parse_istdout(_text(out)) if code == 0 else None
+
+
+def _sanitize_status(io, device):
+    """hdparm says that a sanitize failed on stderr only, with a non-zero exit code. None: not readable."""
+    code, out = io.command(["hdparm", "--sanitize-status", device], stderr=True)
+    status = plan.parse_sanitize_status(_text(out))
+    return status if status["state"] and (code == 0 or status["state"] == "failed") else None
 
 
 def _probe_ata(session, io, facts):
@@ -289,14 +331,17 @@ def _probe_ata(session, io, facts):
         dco = plan.parse_dco(_text(out), ata["sectors"]) if code == 0 else None
     facts["hidden"] = {"hpa": hpa, "dco": dco, "ama": ama}
     if any(ata["sanitize"].values()):
-        code, out = io.command(["hdparm", "--sanitize-status", device])
-        facts["sanitizeState"] = plan.parse_sanitize_status(_text(out))["state"] if code == 0 else None
+        status = _sanitize_status(io, device)
+        facts["sanitizeState"] = status["state"] if status else None
     if not ata["tcgSupported"]:
         facts["tcgLocking"] = False
     else:
         # TRUSTED RECEIVE through SAT. libata refuses it unless started with libata.allow_tpm=1.
-        code, out = io.command(["sg_raw", "-b", "-r", "512", device, "85", "08", "0e", "00", "01", "00", "01",
+        # -R: closing a node that was opened for writing makes udev read the partitions again.
+        code, out = io.command(["sg_raw", "-R", "-b", "-r", "512", device, "85", "08", "0e", "00", "01", "00", "01",
                                 "00", "00", "00", "01", "00", "00", "40", "5c", "00"])
+        if code == 127:
+            facts["missingTool"] = "sg_raw"
         facts["tcgLocking"] = plan.discovery_locking(out) if code == 0 else None
 
 
@@ -305,6 +350,8 @@ def _probe_emmc(session, io, facts):
     facts.update({"model": session.read(base + "name"), "wwn": session.read(base + "cid"), "tcgLocking": False,
                   "hidden": {"hpa": False, "dco": False, "ama": False}})
     code, out = io.command(["mmc", "extcsd", "read", f"/dev/{facts['name']}"])
+    if code == 127:
+        facts["missingTool"] = "mmc"
     facts["emmcSecure"] = code == 0 and plan.emmc_secure(_text(out)) is True
 
 
@@ -312,6 +359,14 @@ def scan(session, io):
     """The internal and attached drives with what can be done to each."""
     power = read_power(session)
     facts = [_probe(session, io, key, nodes) for key, nodes in _drives(session)]
+    # A controller without a namespace has no disk to erase. It is listed so that nobody thinks it was erased.
+    for name in _bare_controllers(session):
+        base = f"/sys/class/nvme/{name}/"
+        serial = session.read(base + "serial")
+        if serial:
+            session.identifiers.add(sessions.collector.normalize(serial))
+        facts.append({"name": name, "nodes": [], "kind": "nvme", "connection": "other", "removable": False,
+                      "inUse": [], "model": session.read(base + "model"), "serial": serial, "bytes": None})
     # Intel RST hides NVMe drives behind the SATA controller. They are listed so that nobody thinks they were erased.
     for controller in session.path("/sys/bus/pci/devices").glob("*"):
         count = session.read(f"/sys/bus/pci/devices/{controller.name}/remapped_nvme", "0")
@@ -330,15 +385,20 @@ def _identity(facts):
     return tuple(facts.get(key) for key in ("serial", "wwn", "bytes", "model", "dev"))
 
 
-def _same_drive(session, io, expected):
+def _same_drive(session, io, expected, agreed):
     """Reads the drive again right before something is done to it."""
     nodes = dict(_drives(session)).get(expected["name"])
     facts = _probe(session, io, expected["name"], nodes) if nodes else None
     if not facts or _identity(facts) != _identity(expected):
         raise Stop("changed")
+    # The probe may have made udev read the partitions again: wait, then look at the use once more.
+    io.command(["udevadm", "settle", "--timeout=10"], 15)
+    facts["inUse"] = _used(session, nodes)
     current = plan.make_plan(facts, read_power(session))
     if current["refusals"]:
         raise Stop(current["refusals"][0])
+    if set(current["confirm"]) - set(agreed):
+        raise Stop("power")
     for node in nodes:
         try:
             io.open(f"/dev/{node}", exclusive=True).close()
@@ -355,12 +415,12 @@ class _Erasure:
     # read-only rule of the live system: opened for the chosen drive only
 
     def unlock(self):
+        # Writability follows the node that is opened, so the partitions stay read-only.
         for node in self.facts["nodes"]:
-            for name in [node] + _partitions(self.session, node):
-                self.unlocked[name] = True
-                code, _ = self.io.command(["blockdev", "--setrw", f"/dev/{name}"])
-                if code != 0:
-                    raise Stop("unlock")
+            self.unlocked.update(dict.fromkeys([node] + _partitions(self.session, node), True))
+            code, _ = self.io.command(["blockdev", "--setrw", f"/dev/{node}"])
+            if code != 0:
+                raise Stop("unlock")
 
     def lock(self):
         """True when everything that was opened is read-only again."""
@@ -448,11 +508,7 @@ class _Erasure:
         device = f"/dev/{self.facts['name']}"
         code, _ = self.quick(["hdparm", "--yes-i-know-what-i-am-doing", *option, device])
 
-        def read():
-            got, out = self.io.command(["hdparm", "--sanitize-status", device])
-            status = plan.parse_sanitize_status(_text(out)) if got == 0 else None
-            return status if status and status["state"] else None
-        return self.watch(read, code == 0, limit)
+        return self.watch(lambda: _sanitize_status(self.io, device), code == 0, limit)
 
     def security_state(self):
         _, words = _identify_words(self.io, f"/dev/{self.facts['name']}")
@@ -460,7 +516,7 @@ class _Erasure:
 
     def secure_erase(self):
         device = f"/dev/{self.facts['name']}"
-        limit = max(2 * HOUR, (self.facts.get("eraseMinutes") or 0) * 120 + 1800)
+        limit = _secure_erase_limit(self.facts)
         result, running = "failed", False
         # From here the drive may have a password, whatever happens next.
         self.security = "unknown"
@@ -494,8 +550,10 @@ class _Erasure:
     def emmc_secure_erase(self):
         device = f"/dev/{self.facts['name']}"
         last = self.facts["bytes"] // 512 - 1
-        for args in (["mmc", "erase", "secure-erase", "0", str(last), device], ["mmc", "sanitize", device]):
-            code, _ = self.long(args, 4 * HOUR)
+        # Without a time of its own, sanitize is given up by the kernel after a few minutes.
+        for args in (["mmc", "erase", "secure-erase", "0", str(last), device],
+                     ["mmc", "sanitize", device, str(4 * HOUR * 1000)]):
+            code, _ = self.long(args, 4 * HOUR + 60)
             if code is None:
                 return "unknown"
             self.attempt["response"] = {"step": args[1], "exitCode": code}
@@ -504,22 +562,34 @@ class _Erasure:
         return "success"
 
     def overwrite(self):
-        total, written = self.facts["bytes"], 0
+        total, written, lost = self.facts["bytes"], 0, 0
         zero = memoryview(bytes(CHUNK))
         self.attempt["commands"].append("write 0x00 once to " + " ".join(f"/dev/{n}" for n in self.facts["nodes"]))
         try:
             for node in self.facts["nodes"]:
-                size, at = self.facts["sizes"][node], 0
+                size, at, small, stuck = self.facts["sizes"][node], 0, 0, 0
                 device = self.io.open(f"/dev/{node}", write=True, exclusive=True)
                 try:
                     while at < size:
                         if self.cancelled():
                             return "cancelled"
-                        done = device.pwrite(at, zero[:min(CHUNK, size - at)])
-                        if done <= 0:
-                            raise OSError("nothing written")
-                        at, written = at + done, written + done
-                        self.progress("erase.stage.writing", written / total)
+                        want = min(BLOCK if at < small else CHUNK, size - at)
+                        try:
+                            done = device.pwrite(at, zero[:want])
+                            if done <= 0:
+                                raise OSError("nothing written")
+                        except OSError:
+                            if not self.session.path(f"/sys/class/block/{node}").exists():
+                                raise
+                            if at >= small and want > BLOCK:  # try the same range again in small pieces
+                                small = at + want
+                                continue
+                            at, lost, stuck = at + want, lost + want, stuck + want
+                            if stuck >= STUCK:
+                                raise
+                        else:
+                            at, written, stuck = at + done, written + done, 0
+                        self.progress("erase.stage.writing", (written + lost) / total)
                     device.flush()
                 finally:
                     device.close()
@@ -527,7 +597,8 @@ class _Erasure:
             return "failed"
         finally:
             self.attempt["response"] = {"writtenBytes": written, "totalBytes": total}
-        return "success"
+            self.attempt["writeErrorBytes"] = lost
+        return "failed" if lost else "success"
 
     def perform(self, key):
         return {
@@ -546,20 +617,38 @@ class _Erasure:
     # checking
 
     def samples(self):
-        """Pieces of the drive before erasing, to see that they changed. Kept in memory only."""
-        taken = {}
-        try:
+        """Pieces with content, to see afterwards that they changed: {node: {offset: (length, digest)}}.
+        A blank piece shows nothing, so more places are read until there are SAMPLES with content."""
+        sizes = self.facts["sizes"]
+        rounds = (
+            lambda size: [size * i // SAMPLES for i in range(SAMPLES)] + [max(0, size - SAMPLE)],
+            lambda size: range(0, min(HEAD, size), HEAD_STEP),
+            lambda size: [size * i // FINE for i in range(FINE)],
+        )
+        taken = {node: {} for node in self.facts["nodes"]}
+        start, errors = self.session.clock(), 0
+        for number, places in enumerate(rounds):
+            if number and sum(map(len, taken.values())) >= SAMPLES:
+                break
             for node in self.facts["nodes"]:
-                size = self.facts["sizes"][node]
-                offsets = sorted({size * i // SAMPLES // SAMPLE * SAMPLE for i in range(SAMPLES)}
-                                 | {max(0, size - SAMPLE) // SAMPLE * SAMPLE})
-                device = self.io.open(f"/dev/{node}")
                 try:
-                    taken[node] = [(at, device.pread(at, min(SAMPLE, size - at))) for at in offsets]
+                    device = self.io.open(f"/dev/{node}")
+                except OSError:
+                    continue
+                try:
+                    for at in sorted({place // SAMPLE * SAMPLE for place in places(sizes[node])}):
+                        if (self.cancelled() or errors >= SEARCH_ERRORS
+                                or number and self.session.clock() - start > SEARCH_SECONDS):
+                            return taken
+                        try:
+                            data = device.pread(at, min(SAMPLE, sizes[node] - at))
+                        except OSError:
+                            errors += 1
+                            continue
+                        if data.count(0) != len(data) and data.count(0xFF) != len(data):
+                            taken[node][at] = len(data), hashlib.sha256(data).digest()
                 finally:
                     device.close()
-        except OSError:
-            return {}
         return taken
 
     def verify(self, samples):
@@ -570,8 +659,7 @@ class _Erasure:
         try:
             for node in self.facts["nodes"]:
                 size, at = self.facts["sizes"][node], 0
-                before = [(where, data) for where, data in samples.get(node, [])
-                          if data.count(0) != len(data) and data.count(0xFF) != len(data)]
+                before, next_one = sorted(samples.get(node, {}).items()), 0
                 device = self.io.open(f"/dev/{node}")
                 try:
                     while at < size:
@@ -586,10 +674,12 @@ class _Erasure:
                             data += piece
                         zero = zero and data.count(0) == want
                         ones = ones and data.count(0xFF) == want
-                        for where, old in before:
-                            if at <= where < at + want:
-                                found["samplesCompared"] += 1
-                                found["samplesUnchanged"] += data[where - at:where - at + len(old)] == old
+                        while next_one < len(before) and before[next_one][0] < at + want:
+                            where, (length, digest) = before[next_one]
+                            next_one += 1
+                            found["samplesCompared"] += 1
+                            found["samplesUnchanged"] += \
+                                hashlib.sha256(data[where - at:where - at + length]).digest() == digest
                         at += want
                         found["readBytes"] += want
                         self.progress("erase.stage.checking", found["readBytes"] / found["totalBytes"])
@@ -608,7 +698,15 @@ def _judge_reading(method, found):
         return "notZero"
     if found["samplesUnchanged"]:
         return "unchanged"
-    return "erased" if found["uniform"] or found["samplesCompared"] else "undetermined"
+    # A few changed pieces say nothing about the rest: an erasure may have reached only those.
+    return "erased" if found["uniform"] or found["samplesCompared"] >= SAMPLES else "undetermined"
+
+
+def _secure_erase_limit(facts):
+    """Seconds to wait for SECURITY ERASE. Longer than hdparm's own guess of 30 MiB/s plus half an hour, which it
+    uses when the drive states no time or a shorter one."""
+    guess = (facts.get("bytes") or 0) // (30 * 1024 * 1024) + 1800
+    return max(2 * HOUR, (facts.get("eraseMinutes") or 0) * 120 + 1800, guess + HOUR)
 
 
 def _tool_versions(session, io, kind):
@@ -618,8 +716,9 @@ def _tool_versions(session, io, kind):
     return {"app": "PCMieruUsb", "version": session.version, tool[0]: lines[0][:80] if code == 0 and lines else None}
 
 
-def erase_drive(session, drive, io, progress=lambda key, part=None: None, cancelled=lambda: False):
+def erase_drive(session, drive, io, progress=lambda key, part=None: None, cancelled=lambda: False, agreed=()):
     """Erases the drive that scan() returned and gives back its pcm-erase/1 record.
+    `agreed`: the entries of plan["confirm"] that the person ticked.
 
     The verdict is completed only when the drive reported success and reading it back agrees."""
     expected = drive["facts"]
@@ -633,11 +732,13 @@ def erase_drive(session, drive, io, progress=lambda key, part=None: None, cancel
     try:
         if drive["plan"]["refusals"] or not drive["plan"]["methods"]:
             raise Stop((drive["plan"]["refusals"] or ["noMethod"])[0])
+        if set(drive["plan"]["confirm"]) - set(agreed):
+            raise Stop("power")
         # Only what was shown on the confirmation screen may be done.
         shown = [one["id"] for one in drive["plan"]["methods"]]
         tried = []
         progress("erase.stage.preparing", None)
-        erasure.facts, current = _same_drive(session, io, expected)
+        erasure.facts, current = _same_drive(session, io, expected, agreed)
         record["tool"] = _tool_versions(session, io, erasure.facts["kind"])
         samples = erasure.samples()
         while True:
@@ -666,8 +767,11 @@ def erase_drive(session, drive, io, progress=lambda key, part=None: None, cancel
                 record["verdict"] = "cancelled"
                 break
             record["verdict"], record["reason"] = "failed", "methodFailed"
+            if erasure.attempt.get("writeErrorBytes"):  # only overwriting, which is the last method
+                record["reason"] = "writeError"
+                break
             # The next one only after a failure, and only for the very same drive.
-            erasure.facts, current = _same_drive(session, io, expected)
+            erasure.facts, current = _same_drive(session, io, expected, agreed)
     except Stop as stop:
         if not record["attempts"]:
             record["verdict"] = "refused"
@@ -699,8 +803,8 @@ def _check(session, io, erasure, method, samples, record):
         record["verdict"], record["reason"] = "failed", found["result"]
     elif found["result"] != "erased":
         record["reason"] = found["result"]
-    elif plan.hidden_areas(erasure.facts) is not False:
-        record["reason"] = "hiddenAreas"
+    elif (hidden := plan.hidden_areas(erasure.facts)) is not False:
+        record["reason"] = "hiddenAreas" if hidden else "hiddenUnknown"
     elif record["drive"]["kind"] == "nvme" and method["id"] in ("nvme-format", "overwrite") \
             and erasure.facts.get("unseenNamespaces") is not False:
         record["reason"] = "unseenNamespaces"
