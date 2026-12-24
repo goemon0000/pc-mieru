@@ -9,6 +9,9 @@ User=root
 ExecStartPre=-/usr/bin/udevadm settle --timeout=20
 TimeoutStartSec=30
 ExecStart=/usr/bin/python3 -B /opt/pcmieru/app/main.py
+ExecStopPost=-/bin/sh /opt/pcmieru/ended.sh
+# When memory runs out, the check that used it ends, and not the screen.
+OOMPolicy=continue
 StandardInput=tty
 StandardOutput=tty
 StandardError=null

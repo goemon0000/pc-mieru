@@ -34,8 +34,9 @@ class Desk:
         return any(entry.running for entry in self.entries)
 
     def alone(self):
-        """One thing at a time: a scan sends commands to the drives, and an erasure must not be disturbed."""
-        if not self.ready or not self.busy.acquire(blocking=False):
+        """One thing at a time: a scan sends commands to the drives, and an erasure must not be disturbed.
+        That includes one that a drive may be doing by itself, until this PC is started again."""
+        if not self.ready or self.running or not self.busy.acquire(blocking=False):
             raise RuntimeError()
         return self.busy
 

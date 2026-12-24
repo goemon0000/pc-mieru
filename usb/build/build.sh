@@ -29,7 +29,7 @@ if [[ ${1:-} == --configure ]]; then
     # firmware variables. Empty fstab plus disabled GPT discovery prevents auto-mount.
     for unit in getty@tty1.service serial-getty@ttyS0.service \
         swap.target systemd-hibernate-resume.service systemd-hibernate-clear.service systemd-pstore.service \
-        systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service \
+        systemd-networkd.socket systemd-networkd-wait-online.service \
         systemd-resolved.service networking.service NetworkManager.service \
         wpa_supplicant.service systemd-timesyncd.service \
         smartmontools.service smartd.service nvmefc-boot-connections.service nvmf-autoconnect.service \
@@ -38,9 +38,12 @@ if [[ ${1:-} == --configure ]]; then
         systemd-logind.service; do
         ln -sf /dev/null "/etc/systemd/system/$unit"
     done
+    # "Connect to the main PC" starts systemd-networkd by hand. It never starts with the PC.
+    rm -f /etc/systemd/system/*.wants/systemd-networkd* /etc/systemd/system/dbus-org.freedesktop.network1.service
+    install -D -m 644 pcmieru-link.network /etc/systemd/network/20-pcmieru-link.network
     # Erasing a drive takes hours. Closing the lid, the power key (logind) and
     # Ctrl+Alt+Del, even pressed many times, must not end it.
-    mkdir -p /etc/systemd/system.conf.d
+    mkdir -p /etc/systemd/system.conf.d /etc/sysctl.d
     printf '[Manager]\nCtrlAltDelBurstAction=none\n' > /etc/systemd/system.conf.d/pcmieru.conf
     # The same for Alt+SysRq. The name sorts after the default of Debian.
     printf 'kernel.sysrq = 0\n' > /etc/sysctl.d/zz-pcmieru.conf
@@ -93,7 +96,7 @@ squash() { mksquashfs - "$1" -tar -noappend -comp xz -quiet -no-progress; }
 # Try the tar input on one small file before the long package download.
 tar -C "$BASE" -c README.txt | squash "$WORK/probe.squashfs"
 rm "$WORK/probe.squashfs"
-cp "$BASE"/{build.sh,manifest.py,live-medium.sh,grub.cfg,pcmieru.service,99-pcmieru-readonly.rules,README.txt,results-README.txt} "$WORK/pcmieru/"
+cp "$BASE"/{build.sh,manifest.py,live-medium.sh,ended.sh,grub.cfg,pcmieru.service,99-pcmieru-readonly.rules,pcmieru-link.network,README.txt,results-README.txt} "$WORK/pcmieru/"
 mkdir "$WORK/pcmieru/collector"
 cp "$BASE/../collector/"{collector.py,main.py,VERSION} "$WORK/pcmieru/collector/"
 tar -C "$BASE/.." --exclude=__pycache__ --exclude=tests -c app | tar -C "$WORK/pcmieru" -x
@@ -104,7 +107,7 @@ mmdebstrap --mode="$MODE" --architectures=amd64 --variant=minbase \
     --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --aptopt='APT::Install-Recommends "false"' \
-    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,pciutils,pci.ids \
+    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,openssl,pciutils,pci.ids \
     --customize-hook="copy-in $WORK/pcmieru /opt" \
     --customize-hook='chroot "$1" /bin/bash /opt/pcmieru/build.sh --configure' \
     --customize-hook="copy-out /export $WORK" \

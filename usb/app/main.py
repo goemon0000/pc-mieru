@@ -27,7 +27,7 @@ def run_screen(options):
     from ui import App, Words
     import modules
 
-    screen = Framebuffer()
+    screen, app = Framebuffer(), None
     try:
         inputs = Inputs((screen.width, screen.height))
         words = Words()
@@ -61,10 +61,16 @@ def run_screen(options):
             app.run()
         except Exception:
             if options.get("mode") == "erase":
-                screen.close()
-                erase_pages.outlast(home, medium.display)
+                options["erasing"] = True  # until it is known to have ended
+                try:
+                    screen.close()
+                except Exception:  # A broken screen must not end the wait for the erasure.
+                    pass
+                options["erasing"] = erase_pages.outlast(home, medium.display)
             raise
     finally:
+        if hasattr(app, "link"):
+            app.link.close()  # no network and no server without the screen
         screen.close()
 
 
@@ -84,7 +90,8 @@ def main():
             medium.display(f"The screen did not start ({type(exc).__name__})")
             start_text()
         medium.display(f"The screen stopped ({type(exc).__name__}). No erasing will start now")
-        medium.display("To turn this PC off, hold its power button")
+        if not options.get("erasing"):
+            medium.display("To turn this PC off, hold its power button")
         while True:
             signal.pause()
 
