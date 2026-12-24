@@ -516,7 +516,10 @@ def render(facts, scale, drives_shown):
         return y
 
     # The name of the PC on the accent color.
-    title = clipped(facts.safe(facts.model), fonts.get(64), inner, 2)
+    name = facts.safe(facts.model)
+    if facts.is_sample():
+        name = facts.s("sample").split(("】" if facts.language == "ja" else "]"))[0].strip("【[") + ": " + name
+    title = clipped(name, fonts.get(64), inner, 2)
     head = px(28) * 2 + len(title) * px(64 * 1.25)
     pen.rectangle((0, 0, SIDE, head), ui.ACCENT)
     y = px(28)

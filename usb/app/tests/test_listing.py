@@ -179,6 +179,10 @@ class TextTest(unittest.TestCase):
         sample["cpu"]["name"]["source"] = "fake:sample"
         self.assertTrue(text_of(make(sample)).startswith("【サンプル】"))
         self.assertNotIn("サンプル", text_of(normal()))
+        drawn = []
+        with mock.patch.object(listing.ImageDraw.ImageDraw, "text", lambda self, xy, s, *a, **k: drawn.append(s)):
+            listing.card(listing.Facts(make(sample), "ja"))
+        self.assertTrue([s for s in drawn if s.startswith("サンプル: Acme")])
 
     def test_lines_of_a_check_module_and_a_broken_one(self):
         def lines(record, t):
