@@ -48,6 +48,7 @@ public class I18nGuardTests
         I18nCeilingsCli.Ceilings,
         I18nCeilingsGui.Ceilings,
         I18nCeilingsParty.Ceilings,
+        I18nCeilingsLink.Ceilings,
         I18nCeilingsUpdate.Ceilings,
         I18nCeilingsEdges.Ceilings,
     ];

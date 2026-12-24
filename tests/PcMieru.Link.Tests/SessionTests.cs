@@ -251,8 +251,11 @@ public sealed class SessionTests
     {
         using var device = new FakeDevice { On = (op, _, _) => op == "results" ? Answer.Silent : null };
         await using var pc = await device.ConnectAsync(Samples.Settings);
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pc.ResultsAsync(cancel.Token));
+        using var cancel = new CancellationTokenSource();
+        var results = pc.ResultsAsync(cancel.Token);
+        await Until(() => device.Ops.Contains("results"));
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => results);
         await Until(() => pc.State == LinkState.Connected && device.Connections == 2);
     }
 
