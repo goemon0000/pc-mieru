@@ -96,8 +96,9 @@ def fits(wifi, password):
 
 
 def ways(wifi):
-    """How to try to join, one after the other: some cards fail with protected management frames or at 5 GHz."""
-    return ["usual"] + (["plain"] + ["low"] * wifi.low if wifi.psk else [])
+    """How to try to join, one after the other. Some cards fail with protected management frames. An RTL8812AE was let in
+    at 5 GHz and then never got the first message about the keys, unless 802.11n and 802.11ac were off: "basic"."""
+    return ["usual", "basic"] + ["low"] * (wifi.psk and wifi.low)
 
 
 def settings(wifi, way="usual"):
@@ -112,6 +113,8 @@ def settings(wifi, way="usual"):
         lines.append("psk=" + key)
     else:
         lines = ["key_mgmt=SAE", "ieee80211w=2", f'sae_password="{wifi.password}"']
+    if way == "basic":  # at most 54 Mbit/s, which is plenty here
+        lines += ["disable_ht=1", "disable_vht=1"]
     return "\n".join(["p2p_disabled=1", "sae_pwe=2", "network={", "ssid=" + wifi.ssid.hex(), "proto=RSN", *lines, "}", ""])
 
 
@@ -126,7 +129,8 @@ EVENTS = [(re.compile(pattern), text) for pattern, text in (
     (r"CTRL-EVENT-CONNECTED ", "connected"),
     (r"CTRL-EVENT-DISCONNECTED .*reason=(\d+)", "disconnected, reason {}"),
     (r"CTRL-EVENT-SSID-TEMP-DISABLED .*reason=([A-Z_]+)$", "paused, {}"),
-    (r"CTRL-EVENT-SCAN-FAILED ret=(-?\d+)", "search failed, {}"))]
+    (r"CTRL-EVENT-SCAN-FAILED ret=(-?\d+)", "search failed, {}"),
+    (r"unknown network field '([a-z0-9_]{1,30})'", "setting not known, {}"))]
 KERNEL = re.compile(r"(?:\[ *[\d.]+\] )?(\S+): ((?:authenticat|send auth|associat|RX (?:Re)?[Aa]ssoc|deauthenticat|disassociat|"
                     r"aborting|direct probe|Connection to|Limiting TX).*)")
 RADIO = re.compile(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")

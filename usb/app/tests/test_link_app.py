@@ -686,11 +686,13 @@ class Wired(unittest.TestCase):
         usual, simple, low = (text for _, text, _ in self.joined)
         self.assertIn("key_mgmt=WPA-PSK WPA-PSK-SHA256\nieee80211w=1\n", usual)
         self.assertIn("key_mgmt=WPA-PSK\nieee80211w=0\n", simple)
+        self.assertIn("\ndisable_ht=1\ndisable_vht=1\n", simple)
+        self.assertNotIn("disable_", usual + low)
         self.assertNotIn("freq_list", usual + simple)
         self.assertIn("freq_list=2412 2417 ", low)
         self.assertEqual(self.session.wifi_notes, [
             "way: usual", "ASSOC rejected, status 30", "kernel: associate with - (try 1/3)", "result: noWifi",
-            "way: plain", "result: noWifi", "way: low", "result: joined"])
+            "way: basic", "result: noWifi", "way: low", "result: joined"])
 
     def test_a_wrong_password_is_told_and_not_waited_for(self):
         home = wireless.dataclasses.replace(self.found()[0], password="password")
@@ -707,10 +709,19 @@ class Wired(unittest.TestCase):
         self.assertNotRegex(str(self.session.wifi_notes), "Example|02:00|password")
         three = wireless.dataclasses.replace(home, psk=False)
         self.joined.clear()
-        self.says = {1: "wlan0: CTRL-EVENT-AUTH-REJECT 02:00:00:00:00:02 auth_type=3 auth_transaction=2 status_code=1\n"}
+        self.says = dict.fromkeys(
+            (1, 2), "wlan0: CTRL-EVENT-AUTH-REJECT 02:00:00:00:00:02 auth_type=3 auth_transaction=2 status_code=1\n")
         self.assertEqual(self.problem(three), "wifiPassword")
-        self.assertEqual(self.session.wifi_notes, ["way: usual", "password not accepted, status 1", "result: wifiPassword"])
-        self.assertEqual(len(self.joined), 1)  # WPA3 has no simpler way
+        self.assertEqual(self.session.wifi_notes, [
+            "way: usual", "password not accepted, status 1", "result: wifiPassword",
+            "way: basic", "password not accepted, status 1", "result: wifiPassword"])
+        self.assertEqual(len(self.joined), 2)
+        for _, text, _ in self.joined:  # WPA3 stays WPA3
+            self.assertIn("key_mgmt=SAE\nieee80211w=2\n", text)
+
+    def test_a_setting_that_wpa_supplicant_does_not_know_is_noted(self):
+        said = "Line 7: unknown network field 'disable_he'.\nLine 12: failed to parse network block.\n"
+        self.assertEqual(wireless.events(said), ["setting not known, disable_he"])
 
     def test_a_name_cannot_write_into_the_notes(self):
         name = "x freq=1 MHz) CTRL-EVENT-CONNECTED 4-Way Handshake failed secret"
