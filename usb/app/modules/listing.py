@@ -127,8 +127,8 @@ DOC = {
     "moreWarnings": ("ほか {n} 件（説明文に記載）", "{n} more in the description"),
     "cardCaution": ("注意", "Caution"),
     "cardChecks": ("動作の点検", "Checks"),
-    "cardBattery": ("設計の {ratio}（{full} / {design}）・充電 {cycles}",
-                    "{ratio} of design ({full} / {design}), cycles {cycles}"),
+    "cardBattery": ("設計の {ratio}（{full} / {design}）・充電回数: {cycles}",
+                    "{ratio} of design ({full} / {design}), charge cycles: {cycles}"),
 }
 
 # The checks that are always listed, so that one that was not run says so.
@@ -417,7 +417,7 @@ class Facts:
             lines.append((self.pair(name, word), KEEP))
             if status in ("unsupported", "cancelled", "error"):
                 self.lack(name, word)
-            self.checks.append((name, word, pages.TONE.get(status, "dim")))
+            self.checks.append((name, word, pages.status_tone(record, module) if status in pages.TONE else "dim"))
             if status in ("failed", "attention"):
                 self.warnings.append(self.s("warnFound", name=name, status=word))
             elif status in ("cancelled", "error"):
@@ -565,7 +565,7 @@ def render(facts, scale, drives_shown):
         for at, (name, word, tone) in enumerate(facts.checks[first:first + 3]):
             x = MARGIN + at * third
             below = write(x, y, name, 30, ui.DIM, third - px(12))
-            bottom = max(bottom, write(x, below, word, 36, ui.TONES[tone], third - px(12)))
+            bottom = max(bottom, write(x, below, word, 36, ui.TONES[tone], third - px(12), 4))
         y = bottom + px(8)
 
     foot = SIDE - px(30 * 1.3) - px(16)
