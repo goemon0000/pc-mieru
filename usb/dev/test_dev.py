@@ -220,7 +220,7 @@ class Development(unittest.TestCase):
         self.assertEqual([call.args[0][2] for call in mount.call_args_list], ["remount,rw", "remount,ro"])
         mount.reset_mock()
         for back in (True, False):  # the next start, and the one after it
-            start.came_back()
+            start.install(server, operations, network, ui, link_page, wifi)
             self.assertFalse(once.exists())
             self.assertEqual((self.memory / "resume").exists(), back)
             (self.memory / "resume").unlink(missing_ok=True)
