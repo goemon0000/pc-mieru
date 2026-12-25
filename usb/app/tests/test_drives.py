@@ -97,8 +97,8 @@ class Box(unittest.TestCase):
             raise answer
         return json.dumps(answer)
 
-    def run_check(self, targets=None, cancelled=lambda: False, progress=lambda text, part=None: None):
-        record = drives.run(self.session, self.words, progress, cancelled, targets)
+    def run_check(self, targets=None, cancelled=lambda: False, progress=lambda text, part=None: None, others=None):
+        record = drives.run(self.session, self.words, progress, cancelled, targets, others)
         self.session.record(drives, record)
         return record
 
@@ -182,7 +182,7 @@ class Reading(Box):
     def test_slow_is_judged_against_the_drive_itself(self):
         second = 16 * KIB / 1e6
         def speeds(*mb):
-            return drives.speed_values([(i * 32, 16 * KIB, second / m) for i, m in enumerate(mb)], 512, False)
+            return drives.speed_values([(i * 32, 16 * KIB, second / m) for i, m in enumerate(mb)], 512)
         self.assertEqual(speeds(100, 100, 100, 100, 21)["slowSegments"], 0)
         self.assertEqual(speeds(100, 100, 100, 100, 19)["slowSegments"], 1)
         self.assertEqual(speeds(3000, 3000, 3000, 3000, 60)["slowSegments"], 0)
@@ -257,6 +257,120 @@ class Reading(Box):
         self.run_check()
         record = self.run_check({"sdb": True})
         self.assertEqual([(e["device"], e["mode"]) for e in record["drives"]], [("sda", "quick"), ("sdb", "full")])
+
+
+class BesideOthers(Box):
+    """others: set when the CPU and memory checks have ended."""
+
+    def setUp(self):
+        super().setUp()
+        self.others = threading.Event()
+        wide = patch.object(drives, "WIDE_SEGMENTS", 21)
+        wide.start()
+        self.addCleanup(wide.stop)
+
+    def test_more_places_are_read_and_nobody_waits_without_need(self):
+        self.add()
+        record, entry = self.one(others=self.others)  # they never end: a wait would hang here
+        self.assertEqual((record["status"], entry["mode"], entry["stoppedBy"]), ("passed", "beside", None))
+        self.assertEqual((entry["segmentsRead"], entry["bytesRead"]), (21, 21 * 16 * KIB))
+        self.assertEqual(entry["slowSegmentsReadAgain"], 0)
+        _, entry = self.one()
+        self.assertEqual((entry["mode"], entry["segmentsRead"], entry["slowSegmentsReadAgain"]), ("quick", 9, None))
+
+    def test_it_ends_with_the_others_but_reads_a_minute_at_least(self):
+        self.add()
+        for ended, places in ((0, 6), (100, 10)):
+            self.now, self.others = 0.0, threading.Event()
+
+            def seconds(name, offset, ended=ended):
+                if self.now >= ended:
+                    self.others.set()
+                return 5  # a place takes 10 s
+            self.seconds = seconds
+            with patch.multiple(drives, FLOOR_MB=0, SLOW_MB=0):
+                _, entry = self.one(others=self.others)
+            self.assertEqual((entry["status"], entry["stoppedBy"], entry["segmentsRead"]),
+                             ("passed", "timeLimit", places))
+            texts = [text for text, _, _ in drives.lines(self.session.records["drives"], self.words)]
+            self.assertNotIn(self.words("drives.timeLimit"), texts)
+            self.assertIn(self.words("drives.besideAbout"), texts)
+
+    def slow_place(self, when):
+        """The first place is slow under that condition. The others end once the drive waits for them."""
+        self.add()
+        self.seconds = lambda name, offset: 1.5 if offset < 16 * KIB and when() else 0.000001
+        real = self.session.sleep
+
+        def sleep(seconds):
+            if self.now > 1 and len(self.session_scan().speeds) == 21:
+                self.others.set()
+            real(seconds)
+        self.session.sleep = sleep
+        scans, made = [], drives.Scan
+        self.session_scan = lambda: scans[-1]
+
+        class Kept(made):
+            def __init__(scan, *args):
+                scans.append(scan)
+                super().__init__(*args)
+        with patch.object(drives, "Scan", Kept):
+            return self.one(others=self.others)[1]
+
+    def test_a_place_that_was_slow_only_beside_the_others_is_fine(self):
+        entry = self.slow_place(lambda: not self.others.is_set())
+        self.assertEqual((entry["status"], entry["slowSegments"], entry["slowSegmentsReadAgain"]), ("passed", 0, 1))
+        self.assertEqual((entry["segmentsRead"], entry["bytesRead"]), (21, 21 * 16 * KIB))
+
+    def test_a_place_that_stays_slow_counts(self):
+        entry = self.slow_place(lambda: True)
+        self.assertEqual((entry["status"], entry["reason"], entry["slowSegmentLbas"]), ("attention", "slow", [0]))
+        self.assertEqual((entry["segmentsRead"], entry["slowSegmentsReadAgain"]), (21, 1))
+
+    def test_a_stop_while_a_place_is_read_again_keeps_its_first_value(self):
+        def when():
+            if self.others.is_set():
+                self.session_scan().stop.set()
+            return not self.others.is_set()
+        entry = self.slow_place(when)
+        self.assertEqual((entry["segmentsRead"], entry["slowSegments"], entry["slowSegmentsReadAgain"]), (21, 1, 0))
+
+    def test_a_stop_ends_the_wait_for_the_others(self):
+        self.add()
+        self.seconds = lambda name, offset: 1.5 if offset < 16 * KIB else 0.000001
+        stop = []
+
+        def progress(text, part=0):
+            if part == 1:
+                stop.append(1)
+        record, entry = self.one(others=self.others, cancelled=lambda: bool(stop), progress=progress)
+        self.assertEqual((record["status"], entry["bytesRead"]), ("cancelled", 21 * 16 * KIB))
+        self.assertEqual(entry["slowSegments"], 1, "the value of the first reading stays")
+
+    def test_the_drives_are_read_at_the_same_time(self):
+        self.add("sda")
+        self.add("sdb")
+        both, begun = threading.Barrier(2, timeout=5), set()
+
+        def seconds(name, offset):
+            if name not in begun:
+                begun.add(name)
+                both.wait()
+            return 0.000001  # the drives share the clock here
+        self.seconds = seconds
+        record = self.run_check(others=self.others)
+        self.assertEqual([(e["device"], e["status"], e["segmentsRead"]) for e in record["drives"]],
+                         [("sda", "passed", 21), ("sdb", "passed", 21)])
+
+    def test_an_error_is_found_and_only_the_whole_drive_clears_it(self):
+        self.add()
+        self.fail = lambda name, offset, length: errno.EIO if offset == 0 else None
+        self.assertEqual(self.run_check(others=self.others)["status"], "failed")
+        self.fail = lambda name, offset, length: None
+        self.assertEqual(self.run_check(others=self.others)["status"], "failed", "a part of the places")
+        with patch.object(drives, "WIDE_SEGMENTS", 100):
+            record, entry = self.one(others=self.others)
+        self.assertEqual((record["status"], entry["coveragePercent"]), ("passed", 100))
 
 
 class Smart(Box):

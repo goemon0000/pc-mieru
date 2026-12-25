@@ -14,6 +14,7 @@ import zlib
 KEY, KIND, AUTO = "cpu", "cpu", True
 
 IDLE_SECONDS, LOAD_SECONDS, COOL_SECONDS = 20, 150, 30
+QUIET_SECONDS = IDLE_SECONDS + 1  # a check beside this one starts after the temperature at rest was measured
 STOP_SECONDS = 5  # a worker that does not end by then is killed
 # Stop this far below the critical temperature. Laptops often run close to it, so the margin is small.
 MARGIN_CELSIUS, DEFAULT_CRITICAL = 3, 100

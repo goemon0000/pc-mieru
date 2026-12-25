@@ -35,6 +35,8 @@
 | `AUTO` | True なら「まとめて検査する」に入る。人の手が要らず、数分までの物だけ |
 | `TEXT` | `{"<KEY>.<語>": ("日本語", "English")}`。`<KEY>.title` と `<KEY>.about` は必ず要る |
 | `run(session, t, progress, cancelled)` | 検査をして record を返す。`t("cpu.warmUp")` で語を引き、`progress(文, 0〜1 か None)` で進み具合を出す。`cancelled()` を 1 秒に 1 回は見て、True ならすぐ片付けて `cancelled` の record を返す |
+| `BESIDE` | 任意。`("cpu", "memory")` のように、「まとめて検査する」で同時に動かしてよい検査の `KEY`。この部品の `run` は `others=None` も受ける。`others` は相手が終わると立つ `threading.Event` で、一緒に動いていない時は `None` |
+| `QUIET_SECONDS` | 任意。始めの何秒は PC を休ませておくか（`cpu` が待機中の温度を測る間）。`BESIDE` の部品はこの後に始まる |
 | `GROUP` | 任意。最初の画面での置き場所。`check`（既定・検査）・`hand`（手と目で確かめる）・`output`（出品と相談に使う）・`more` |
 | `OUTPUTS` | 任意。`{名前: (拡張子, build(session) -> bytes)}`。保存のたびに `pcm-<名前>-*.<拡張子>` として書く。名前は英小文字、拡張子は `json`・`txt`・`png` |
 | `lines(record, t)` | 結果の行 `[(名前, 値, 色)]`。色は `""`・`"dim"`・`"good"`・`"warning"`・`"danger"` |
@@ -46,6 +48,8 @@
 - 検査の条件（時間・スレッド数・調べた量・AC につながっていたか）と、時間で変わる値の記録（1 秒ごとまで）も record に入れてよい。画面に出さない値も、後で詳しく調べる人や AI のために残す。checkup の全体で 1 MiB まで。
 - `/sys`・`/proc` は `session.path()`・`session.read()`、コマンドは `session.command()`、時間は `session.clock()`・`session.sleep()` を通す。試験が差し替えられるようにするため。長くかかるコマンドは `timeout=秒` と `cancelled=cancelled` を渡す（既定は 12 秒で切れる。中止は状態 `cancelled` の `Unavailable` になる）。
 - `run` が例外で終わった時は、呼ぶ側が `{"status": "error"}` を記録し、`lines` は呼ばれない。
+- `BESIDE` の部品は別のスレッドで動き、結果は自分の番が来た時に記録する。画面には、動いている検査の下に「部品の名前: N%」の行を出す。一緒に動いた検査の record には `"beside": ["<KEY>"]` を残す（値を後で比べる人のため）。中止した時も、そこまでの結果を記録する。
+- `drives` は、同時に動く間に遅かった場所だけを相手が終わった後に読み直し（1 台 60 秒まで）、静かな時の速さで判定する。
 - `import` した時に機器を触らない。
 - 試験は `usb/app/tests/test_<KEY>.py`。機器の無い CI の Linux で動き、壊した版（判定を逆にするなど）で赤くなることを確かめる。
 
@@ -55,7 +59,7 @@
 |---|---|---|---|
 | `cpu` | 全スレッドの計算を答え合わせしながら 3 分。温度・クロック・抑制を記録 | 入る | 検査 |
 | `memory` | 空いているメモリへの書き込みと読み返し（stressapptest）。起動前の memtest の跡も読む | 入る | 検査 |
-| `drives` | 内蔵ドライブの読み取り（1 台 1 分まで）と SMART・NVMe の自己申告。書き込まない | 入る | 検査 |
+| `drives` | 内蔵ドライブの読み取り（単独では 1 台 1 分まで、まとめて検査では `cpu`・`memory` と同時）と SMART・NVMe の自己申告。書き込まない | 入る | 検査 |
 | `faults` | 起動してからの機器のエラー（ドライブ・PCIe・メモリ・温度など） | 入る | 検査 |
 | `windows` | Windows 11 の要件に合うか | 入る | 検査 |
 | `keyboard`・`screen`・`pointer` | キー・画面の色とムラ・マウスとタッチを人が確かめる | 入らない | 手と目 |

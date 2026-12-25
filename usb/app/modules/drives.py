@@ -2,6 +2,7 @@
 
 A drive is only ever opened with O_RDONLY. Each drive is read on a daemon thread, because a read from a
 dying drive can block for minutes and cannot be interrupted."""
+import concurrent.futures
 import errno
 import mmap
 import os
@@ -14,9 +15,12 @@ from session import collector
 from ui import Label, Page, Row
 
 KEY, KIND, AUTO = "drives", "storage", True
+# In "all checks" the drives are read while these run. Reading leaves the CPU and the memory almost untouched.
+BESIDE = ("cpu", "memory")
 
 SEGMENT = 16 * 1024**2
 SEGMENTS = 201  # odd, so the middle of the drive is one of them
+WIDE_SEGMENTS = 16385  # beside other checks: 256 GB of a drive, and few enough places to keep in memory
 CHUNK = 1024**2
 PIECE = 4096  # a failed chunk is read again in these, to say where it failed
 QUICK_SECONDS = 60
@@ -34,6 +38,7 @@ MEDIA_ERRORS = {errno.EIO, errno.ENODATA, errno.EILSEQ, errno.ETIMEDOUT, getattr
 GONE_ERRORS = {errno.ENODEV, errno.ENXIO}
 COUNTERS = ("reallocatedSectors", "pendingSectors", "offlineUncorrectable", "crcErrors", "mediaErrors",
             "errorLogEntries")
+NAMING = threading.Lock()
 
 
 class Drive:
@@ -75,30 +80,32 @@ def spread(count):
     return list(order)
 
 
-def plan(size, full, align):
+def plan(size, full, align, segments):
     """(start, end) of the segments, in the order to read them."""
     tiles = -(-size // SEGMENT)
-    if full or tiles <= SEGMENTS:
+    if full or tiles <= segments:
         found = [(i * SEGMENT, min(size, (i + 1) * SEGMENT)) for i in range(tiles)]
     else:
-        starts = [(size - SEGMENT) * i // (SEGMENTS - 1) // align * align for i in range(SEGMENTS)]
+        starts = [(size - SEGMENT) * i // (segments - 1) // align * align for i in range(segments)]
         found = [(start, start + SEGMENT) for start in starts[:-1]] + [(starts[-1], size)]
     return found if full else [found[i] for i in spread(len(found))]
 
 
 class Scan:
-    """One drive being read. The thread fills the fields; the caller only reads them."""
+    """One drive being read. The thread fills the fields; the caller only reads them.
 
-    def __init__(self, session, path, size, block, full):
-        self.session, self.path, self.block, self.full = session, path, block, full
-        self.segments = plan(size, full, max(PIECE, block))
+    others: an Event that is set when the checks beside this one have ended. Until then there is time to read."""
+
+    def __init__(self, session, path, size, block, full, others=None):
+        self.session, self.path, self.block, self.full, self.others = session, path, block, full, others
+        self.segments = plan(size, full, max(PIECE, block), WIDE_SEGMENTS if others else SEGMENTS)
         self.total = sum(end - start for start, end in self.segments)
         self.stop, self.done = threading.Event(), threading.Event()
         self.started = self.beat = session.clock()
         self.bytes, self.direct, self.max_seconds = 0, False, 0.0
         self.speeds, self.errors, self.slow_reads = [], 0, 0
         self.error_lbas, self.slow_lbas = [], []
-        self.stopped_by, self.problem = None, None
+        self.stopped_by, self.problem, self.reread = None, None, 0
         threading.Thread(target=self.work, daemon=True).start()
 
     def work(self):
@@ -113,10 +120,13 @@ class Scan:
             for start, end in self.segments:
                 if self.stop.is_set() or self.stopped_by:
                     break
-                if not self.full and self.bytes and self.session.clock() - self.started >= QUICK_SECONDS:
+                if (not self.full and self.bytes and (self.others is None or self.others.is_set())
+                        and self.session.clock() - self.started >= QUICK_SECONDS):
                     self.stopped_by = "timeLimit"
                     break
                 self.segment(drive, start, end)
+            if self.others:
+                self.read_slow_again(drive)
         except OSError as exc:
             self.problem = "gone" if exc.errno in GONE_ERRORS else "readFailed" if drive else "openFailed"
         except Exception:
@@ -126,10 +136,10 @@ class Scan:
                 drive.close()
             self.done.set()
 
-    def segment(self, drive, start, end):
+    def segment(self, drive, start, end, again=False):
         spent, clean = 0.0, True
         for offset in range(start, end, CHUNK):
-            if self.stop.is_set() or self.stopped_by:
+            if self.stop.is_set() or self.stopped_by and not again:
                 return
             length = min(CHUNK, end - offset)
             seconds, good = self.read(drive, offset, length)
@@ -141,6 +151,27 @@ class Scan:
         if clean:
             # A clock that did not move gives no speed, and must not divide by zero.
             self.speeds.append((start, end - start, spent))
+
+    def read_slow_again(self, drive):
+        """A place that was slow beside other checks counts only if it is slow on a quiet PC too."""
+        slow = {lba * self.block for lba in speed_values(self.speeds, self.block)["slowSegmentLbas"]}
+        if not slow or self.stopped_by == "tooManyErrors":
+            return
+        while not self.others.is_set() and not self.stop.is_set():
+            self.beat = self.session.clock()
+            self.session.sleep(0.2)
+        began, read = self.session.clock(), self.bytes
+        for start, end in [s for s in self.segments if s[0] in slow]:
+            if self.stop.is_set() or self.stopped_by == "tooManyErrors" or self.session.clock() - began >= QUICK_SECONDS:
+                break
+            kept = self.speeds
+            self.speeds = [s for s in kept if s[0] != start]
+            self.segment(drive, start, end, again=True)
+            if self.stop.is_set():  # not read to its end
+                self.speeds = kept
+                break
+            self.reread += 1
+        self.bytes = read
 
     def read(self, drive, offset, length):
         """(seconds, whether everything came). Only an error of the medium is caught."""
@@ -180,14 +211,14 @@ class Scan:
             self.error_lbas.append(offset // self.block)
 
 
-def speed_values(speeds, block, full):
+def speed_values(speeds, block):
     """The speed figures of the segments read, in the order of the drive."""
     timed = sorted((start, length, seconds) for start, length, seconds in speeds if seconds > 0)
     each = [length / seconds / 1e6 for _, length, seconds in timed]
     median = statistics.median(each) if each else None
     slow = [start // block for (start, _, _), mb in zip(timed, each)
             if mb < FLOOR_MB or len(each) >= 4 and mb < min(SLOW_MB, median / SLOW_PART)]
-    width = -(-len(timed) // BUCKETS) if full else 1
+    width = -(-len(timed) // BUCKETS) if len(timed) > SEGMENTS else 1
     series = []
     for at in range(0, len(timed), width or 1):
         part = timed[at:at + width]
@@ -296,8 +327,8 @@ def title_of(drive, t):
                       collector.readable_bytes(size) if size else "?", drive["device"]))
 
 
-def check_drive(session, t, drive, full, progress, cancelled):
-    """Reads one drive and returns its entry."""
+def check_drive(session, t, drive, full, progress, cancelled, others=None):
+    """Reads one drive and returns its entry. others: see Scan."""
     started = session.clock()
     name, bus, size, block = drive["device"], drive["bus"], drive["capacityBytes"], drive["block"]
     looker = drive["collector"]
@@ -309,17 +340,19 @@ def check_drive(session, t, drive, full, progress, cancelled):
         if again and again["errorLogEntries"] is not None:
             own = max(0, again["errorLogEntries"] - before["errorLogEntries"])
             before = again
-    looker.remember(collector.identity_values(data))
-    session.identifiers |= looker.identifiers
-    # The SCSI layer cuts a SATA name to 16 characters; the drive gives the whole one.
-    model = clean_model(looker, data.get("model_name") if isinstance(data.get("model_name"), str) else drive["model"])
-    entry = {"device": name, "model": model, "capacityBytes": size, "bus": bus, "mode": "full" if full else "quick",
-             "blockBytes": block}
+    with NAMING:  # the drives share the looker
+        looker.remember(collector.identity_values(data))
+        session.identifiers |= looker.identifiers
+        # The SCSI layer cuts a SATA name to 16 characters; the drive gives the whole one.
+        model = clean_model(looker,
+                            data.get("model_name") if isinstance(data.get("model_name"), str) else drive["model"])
+    entry = {"device": name, "model": model, "capacityBytes": size, "bus": bus,
+             "mode": "full" if full else "beside" if others else "quick", "blockBytes": block}
     label = title_of(entry, t)
 
     scan, stalled = None, False
     if size and not cancelled():
-        scan = Scan(session, str(session.path(f"/dev/{name}")), size, block, full)
+        scan = Scan(session, str(session.path(f"/dev/{name}")), size, block, full, others)
         asked = None
         while not scan.done.is_set():
             now = session.clock()
@@ -334,6 +367,8 @@ def check_drive(session, t, drive, full, progress, cancelled):
                 break
             part = scan.bytes / scan.total
             left = (now - started) * (1 - part) / part if part else None
+            if others:
+                left = None  # it ends with the other checks
             if left is not None and not full:
                 left = min(left, max(0, QUICK_SECONDS - (now - scan.started)))
             text = t("drives.reading", drive=label)
@@ -347,7 +382,7 @@ def check_drive(session, t, drive, full, progress, cancelled):
     if before and not stalled:
         after, _, _ = smart(session, name, bus)
     increased = increases(before, after, own)
-    speeds = speed_values(list(scan.speeds) if scan else [], block, full)
+    speeds = speed_values(list(scan.speeds) if scan else [], block)
     errors = scan.errors if scan else 0
     failing = any(s and (s["smartPassed"] is False or s["criticalWarning"]) for s in (before, after))
 
@@ -378,7 +413,8 @@ def check_drive(session, t, drive, full, progress, cancelled):
         stoppedBy=scan.stopped_by if scan else None, stoppedResponding=stalled,
         readErrors=errors, errorLbas=list(scan.error_lbas) if scan else [],
         slowReads=scan.slow_reads if scan else 0, slowReadLbas=list(scan.slow_lbas) if scan else [],
-        maxReadMs=round(scan.max_seconds * 1000) if scan else None, **speeds,
+        maxReadMs=round(scan.max_seconds * 1000) if scan else None,
+        slowSegmentsReadAgain=scan.reread if scan and others else None, **speeds,
         smart={"before": before, "after": after, "increased": increased, "reason": reason})
     return entry
 
@@ -395,8 +431,25 @@ def overall(entries, stopped):
     return "passed"
 
 
-def run(session, t, progress, cancelled, targets=None):
-    """targets: {device: full}. Without it every drive is sampled."""
+def together(chosen, check, progress):
+    """check(drive, progress) for all drives at once. They do not slow each other down as places on one drive do."""
+    parts = dict.fromkeys((d["device"] for d in chosen), 0)
+
+    def one(drive):
+        def tell(text, part=0):
+            parts[drive["device"]] = part
+            progress(text, sum(parts.values()) / len(chosen))
+        return check(drive, tell)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chosen)) as pool:
+        return list(pool.map(one, chosen))
+
+
+def run(session, t, progress, cancelled, targets=None, others=None):
+    """targets: {device: full}. Without it every drive is sampled.
+
+    others: an Event, set when the checks that run beside this one have ended. The drives are then read all at
+    once, over as many places as the time allows."""
     started = session.clock()
     try:
         found, hidden = find_drives(session)
@@ -407,17 +460,21 @@ def run(session, t, progress, cancelled, targets=None):
     previous = session.records.get(KEY, {}).get("drives", [])
     entries = {e["device"]: e for e in previous if e["device"] in {d["device"] for d in found}}
     chosen = [d for d in found if targets is None or d["device"] in targets]
-    stopped = False
+    stopped, ready = False, []
+    if others and not cancelled():
+        ready = together(chosen, lambda drive, tell: check_drive(session, t, drive, False, tell, cancelled, others),
+                         progress)
     for at, drive in enumerate(chosen):
-        if cancelled():
+        if not ready and cancelled():
             stopped = True
             break
         full = bool(targets and targets[drive["device"]])
-        entry = check_drive(session, t, drive, full,
-                            lambda text, part=0: progress(text, (at + part) / len(chosen)), cancelled)
+        entry = ready[at] if ready else check_drive(
+            session, t, drive, full, lambda text, part=0: progress(text, (at + part) / len(chosen)), cancelled)
         old = entries.get(entry["device"])
         # Errors that were found stay, until the whole surface was read again without one.
-        complete = full and entry["status"] in ("passed", "attention") and not entry.get("stoppedBy")
+        complete = (entry["status"] in ("passed", "attention") and not entry.get("stoppedBy")
+                    and entry["bytesRead"] == entry["capacityBytes"])
         if not (old and old["status"] == "failed" and entry["status"] != "failed" and not complete):
             entries[entry["device"]] = entry
         stopped = cancelled()
@@ -440,7 +497,9 @@ def lines(record, t):
             rows.append((t("drives." + entry["reason"]), "", tone or "warning"))
         rows.append((t("drives.read." + entry["mode"]),
                      f"{collector.readable_bytes(entry['bytesRead'])} ({entry['coveragePercent']:g}%)", ""))
-        if entry["stoppedBy"]:
+        if entry["mode"] == "beside":
+            rows.append((t("drives.besideAbout"), "", "dim"))
+        if entry["stoppedBy"] == "tooManyErrors" or entry["stoppedBy"] and entry["mode"] != "beside":
             rows.append((t("drives." + entry["stoppedBy"]), "", "warning"))
         if entry["readErrors"]:
             rows.append((t("drives.errors"), t("drives.errorsAt", n=entry["readErrors"], lba=entry["errorLbas"][0]),
@@ -539,6 +598,9 @@ TEXT = {
     "drives.noDrive": ("内蔵ドライブが見つかりません。", "No drive was found inside this PC."),
     "drives.listFailed": ("ドライブの一覧を読めませんでした。", "Could not read the list of drives."),
     "drives.read.quick": ("抜き取りで読んだ量", "Read as a sample"),
+    "drives.read.beside": ("ほかの検査の間に読んだ量", "Read during the other checks"),
+    "drives.besideAbout": ("CPU とメモリの検査の間に読みました。速さは少し低めに出ることがあります。",
+                           "Read while the CPU and the memory were checked. The speed can come out a little lower."),
     "drives.read.full": ("全面の読み取りで読んだ量", "Read of the whole drive"),
     "drives.timeLimit": ("時間の上限で抜き取りを終えました。", "The sample ended at its time limit."),
     "drives.tooManyErrors": ("エラーが多いので、途中でやめました。", "Stopped early: too many errors."),
