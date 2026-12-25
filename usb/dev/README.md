@@ -17,12 +17,18 @@ The network and the code work as usual: nothing listens until "Start connection"
 The start for erasing is the usual one, without any of this.
 
 ```sh
-python usb/dev/client.py <address> <port> <code> "run:dmesg | tail" put:file load choose wifi
+python usb/dev/client.py <address> <port> <code> "run:dmesg | tail" put:file load stick:pcmieru-usb-dev.zip choose wifi
 ```
 
 - `load` packs `usb/app` and `usb/collector` of this work tree. The screen starts
   again within seconds with the same port and code. If the main PC does not get
   back in within two minutes, the program before returns by itself.
+- `stick:<zip>` replaces the files of the stick itself while the PC runs from it;
+  they are used from the next start on. Only what differs is sent, and it is read
+  back from the stick. Use a ZIP made with `PCM_DEV=1`, or the next start no longer
+  takes commands. Not while a check runs. If the power fails in the moment the
+  files change places, the stick may not start: the files before are in its
+  folder `previous`.
 - `choose` opens the page for wireless networks. Someone at the keyboard chooses
   one and types the password once; `wifi` then joins it again as often as needed.
 - Everything, the password too, is in memory (`/run/pcmieru-dev`, root only) and

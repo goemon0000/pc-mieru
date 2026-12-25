@@ -5,16 +5,20 @@
 run:<command>  runs it as root and prints its output; the exit code is the one of this program
 put:<file>     copies a file to /run/pcmieru-dev/files
 load           replaces the program with the one of this work tree and connects again
+stick:<zip>    puts the files of a development ZIP on the stick itself, for the next start (only what differs)
 choose         shows the page to choose a wireless network
 wifi           joins the network chosen last once more, and prints the record
 Everything else is passed on to linkclient.py."""
 import base64
+import hashlib
 import io
 import json
+import shlex
 from pathlib import Path
 import sys
 import tarfile
 import time
+import zipfile
 
 USB = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(USB / "app/tests"))
@@ -22,6 +26,7 @@ sys.path.insert(0, str(USB / "app/tests"))
 import linkclient  # noqa: E402
 
 CHUNK = 45000  # as base64 it must fit into a message of 64 KiB
+PART = 32 * 1024 * 1024  # of a file for the stick; it waits in the memory of the PC under test
 
 
 def good(answer):
@@ -45,6 +50,49 @@ def follow(client, number, out):
 def put(client, name, data):
     for at in range(0, len(data) or 1, CHUNK):
         good(client.call("put", name=name, at=at, data=base64.b64encode(data[at:at + CHUNK]).decode())[0])
+
+
+def stick(client, path):
+    """Replaces what differs on the stick while the PC runs from it (stick.py). No check may run meanwhile."""
+    put(client, "stick.py", (USB / "dev/stick.py").read_bytes())
+
+    def on_stick(*words):
+        out, command = io.BytesIO(), shlex.join(["python3", "-B", "files/stick.py", *words])
+        ended = follow(client, good(client.call("run", command=command)[0])["job"], out)
+        if ended:
+            raise SystemExit(f"stick {words[0]}: {out.getvalue().decode(errors='replace')}")
+        return out.getvalue()
+
+    with zipfile.ZipFile(path) as archive:
+        if not any(i.filename == "live/filesystem.squashfs" for i in archive.infolist()):
+            raise SystemExit("not a ZIP of the USB edition")
+        wanted = {}
+        for entry in archive.infolist():
+            if not entry.is_dir():
+                with archive.open(entry) as file:
+                    wanted[entry.filename] = hashlib.file_digest(file, "sha256").hexdigest()
+        here = json.loads(on_stick("list"))
+        new = {name: value for name, value in wanted.items() if here.get(name) != value}
+        print(f"{len(new)} of {len(wanted)} files differ; on the stick only: {sorted(set(here) - set(wanted)) or 'none'}")
+        if not new:
+            return
+        try:
+            on_stick("open", str(sum(archive.getinfo(name).file_size for name in new)))
+            for name in new:
+                with archive.open(name) as file:
+                    data = file.read(PART)
+                    while True:  # also an empty file arrives
+                        put(client, "part", data)
+                        on_stick("add", name, "files/part")
+                        data = file.read(PART)
+                        if not data:
+                            break
+                print("sent", name, flush=True)
+            put(client, "wanted", json.dumps(new).encode())
+            on_stick("swap", "files/wanted")
+        finally:
+            on_stick("close")
+    print("the stick has the new files and was read back; they are used from the next start on")
 
 
 def program(usb=USB):
@@ -87,6 +135,8 @@ def main(arguments):
                 ended = follow(client, good(client.call("wifi")[0])["job"], sys.stdout.buffer)
             elif op.startswith("put:"):
                 put(client, Path(op[4:]).name, Path(op[4:]).read_bytes())
+            elif op.startswith("stick:"):
+                stick(client, op[6:])
             elif op == "load":
                 put(client, "program.tar.gz", program())
                 good(client.call("load", name="program.tar.gz")[0])
