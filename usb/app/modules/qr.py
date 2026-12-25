@@ -1,5 +1,6 @@
 """A short summary of the results as a QR code, so a phone can take it along as text."""
 import re
+import sys
 
 from pages import JobPage
 from ui import Button, Label, Page, Widget
@@ -101,7 +102,7 @@ def summary(session, t):
     found = {}
     for key, record in session.records.items():
         status, person = record["status"], record.get("by") == "person"
-        word = t("status." + status)
+        word = t(getattr(sys.modules.get("modules." + key), "WORDS", {}).get(status, "status." + status))
         if person:
             word = t("qr.seen") if status == "passed" else word + t("qr.byEye")
         found.setdefault((ORDER.index(status), word), []).append(t(key + ".title"))

@@ -1,7 +1,11 @@
 # Used only after "start connection" on the screen: nothing else starts systemd-networkd (SPEC-USB-TOOLS.md, section 6).
-# Wired cards only. The address and the subnet are all that is taken from the network.
+# The program turns on the one card that was chosen, wired or wireless; networkd itself turns none on.
+# The address and the subnet are all that is taken from the network.
 [Match]
-Type=ether
+Type=ether wlan
+
+[Link]
+ActivationPolicy=manual
 
 [Network]
 DHCP=ipv4

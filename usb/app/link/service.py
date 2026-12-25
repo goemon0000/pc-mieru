@@ -19,6 +19,7 @@ class Link:
         self.pause, self.options, self.operations = pause, options, operations
         self.state, self.problem, self.server, self.thread = "off", None, None, None
         self.ending, self.wake, self.renewing = threading.Event(), threading.Event(), False
+        self.wifi, self.layout = None, None  # the wireless network of this connection; the keyboard chosen for passwords
         self.lock, self.machine = threading.Lock(), machine  # lock: for state, which two threads change
 
     @property
@@ -29,9 +30,11 @@ class Link:
             return None
         return server.connection
 
-    def start(self):
+    def start(self, wifi=None):
+        """wifi: the wireless network to use; without it, the wired one."""
         if self.state != "off":
             return
+        self.wifi = wifi
         self.state, self.problem, self.renewing = "starting", None, False
         self.ending, self.wake = threading.Event(), threading.Event()
         self.thread = threading.Thread(target=self.work, daemon=True)
@@ -80,7 +83,7 @@ class Link:
         try:
             if self.machine is None:  # Here and not when asked: the other side waits 15 seconds for an answer.
                 self.machine = about_machine(self.session)
-            found = None if ending.is_set() else self.network.start(ending.is_set)
+            found = None if ending.is_set() else self.network.start(ending.is_set, self.wifi)
             if found:
                 self.server = self.listen(*found)
             while found and not ending.is_set():
@@ -98,7 +101,7 @@ class Link:
                 word = self.check()
                 misses = misses + 1 if word == "lost" else 0
                 if word and (word != "lost" or misses >= MISSES):
-                    problem = word
+                    problem = "wifiLost" if word == "lost" and self.wifi else word
                     break
                 if self.renewing and not misses:
                     self.renewing = False

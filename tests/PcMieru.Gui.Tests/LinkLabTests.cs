@@ -16,6 +16,9 @@ public class LinkLabTests
     private static readonly string Out = Environment.GetEnvironmentVariable("PCMIERU_LINK_LAB_OUT") ?? string.Empty;
     private const int Minutes = 60_000;
 
+    /// <summary>The virtual PC is at the end of a tunnel. Any other address is somebody's real PC, and nothing is ever erased there.</summary>
+    private static readonly bool Virtual = Lab.Length > 0 && Lab[0] == "127.0.0.1";
+
     private sealed class LabFactAttribute : FactAttribute
     {
         public LabFactAttribute() => Skip = Lab.Length == 3 && Out.Length > 0 ? null : "Needs a PC started from the USB drive (PCMIERU_LINK_LAB).";
@@ -32,7 +35,7 @@ public class LinkLabTests
             using var theme = new ThemeService(ThemeMode.Light);
             var root = Path.Combine(Out, "listing");
             var opened = new List<string>();
-            using var dialog = new LinkPcsDialog(theme, Lab[0] == "127.0.0.1" ? ThroughTunnel : LinkedPcAdapter.ConnectAsync, opened.Add, root)
+            using var dialog = new LinkPcsDialog(theme, Virtual ? ThroughTunnel : LinkedPcAdapter.ConnectAsync, opened.Add, root)
             {
                 StartPosition = FormStartPosition.Manual, Location = new Point(-24000, -24000),
             };
@@ -72,6 +75,7 @@ public class LinkLabTests
             var lost = 0;
             row.Pc.Changed += () => { if (row.Pc is { State: LinkState.Reconnecting }) Interlocked.Increment(ref lost); };
 
+            Assert.True(Virtual || !row.Erases, "A real PC that was started to erase drives: not touched.");
             if (row.Erases) Erase(dialog, row, Until, root);
             else Check(dialog, row, Until, opened);
 
@@ -98,7 +102,8 @@ public class LinkLabTests
 
     private static void Check(LinkPcsDialog dialog, LinkRow row, Func<Func<bool>, int, bool> until, List<string> opened)
     {
-        if (row.Pc!.Status is not { Measured: true })
+        // Somebody may have measured, or cancelled, at a real PC before this visit.
+        if (!Virtual || row.Pc!.Status is not { Measured: true })
         {
             Find<Button>(dialog, "linkStartAll").PerformClick();
             Assert.True(until(() => row.Pc!.Status!.Job is { Fraction: > 0 }, 3 * Minutes));
@@ -106,7 +111,7 @@ public class LinkLabTests
             Shot(dialog, "3-running");
         }
 
-        Assert.True(until(() => row.Connected && row.Pc!.Status is { Job: null, Measured: true, Busy: false, Saved: true }, 25 * Minutes));
+        Assert.True(until(() => row.Connected && row.Pc!.Status is { Job: null, Measured: true, Busy: false, Saved: true }, (Virtual ? 25 : 90) * Minutes));
         Step("MEASURED " + string.Join(", ", row.Pc!.Status!.Records.Select(r => r.Key + "=" + r.Value)));
         Shot(dialog, "4-measured");
 
@@ -116,7 +121,7 @@ public class LinkLabTests
         Find<Button>(dialog, "linkPicture").PerformClick();
         Step("WAITING FOR ANOTHER SCREEN");
         var next = Environment.TickCount64 + 5000; // short-wait-ok: how often to look, not a limit
-        Assert.True(until(
+        var copied = until(
             () =>
             {
                 if (picture is null && Environment.TickCount64 > next)
@@ -127,9 +132,16 @@ public class LinkLabTests
 
                 return picture is not null;
             },
-            5 * Minutes));
-        File.WriteAllBytes(Path.Combine(Out, "picture.png"), picture!.Png);
-        using (var decoded = LinkPictureDialog.Decode(picture.Png)) Assert.NotNull(decoded);
+            5 * Minutes);
+        // Nobody may be sitting at a real PC. The lists are still worth fetching then.
+        Assert.True(copied || !Virtual);
+        Step(copied ? "PICTURE" : "NO PICTURE");
+        if (picture is not null)
+        {
+            File.WriteAllBytes(Path.Combine(Out, "picture.png"), picture.Png);
+            using var decoded = LinkPictureDialog.Decode(picture.Png);
+            Assert.NotNull(decoded);
+        }
 
         foreach (var time in new[] { 1, 2 })
         {

@@ -22,7 +22,7 @@ The ZIP can be extracted directly to a FAT32 stick. The rootfs is a
 mmdebstrap tar streamed to mksquashfs, retaining original file ownership
 even in unshare mode. The Debian archive is fixed at
 [20261222T000000Z](https://snapshot.debian.org/archive/debian/20261222T000000Z/)
-(trixie main, amd64). Its Release file dates from 2026-11-21.
+(trixie main and non-free-firmware, amd64). Its Release file dates from 2026-11-21.
 
 The build gates are the two distinct Microsoft image signature issuers,
 the signed Debian GRUB prefix, Debian GRUB/kernel signature listings,
@@ -44,10 +44,15 @@ The protocol and its rules are in docs/SPEC-USB-TOOLS.md, section 6; the code
 is in `usb/app/link/`. The network stays off until "Start connection": the
 image keeps the networkd socket and wait-online service masked, does not
 enable the service, and `pcmieru-link.network` takes only an address and a
-subnet on wired cards. The key and certificate are made by the `openssl`
-command in a folder in `/run` that is removed once they are loaded. No NIC
-firmware from non-free-firmware is in the image, so some network cards may
-not work.
+subnet. It turns no card on: the program turns on the wired cards, or the one
+wireless card that was chosen. For a wireless network the program writes the
+settings for `wpa_supplicant` to a file in `/run`, starts
+`pcmieru-wifi@<card>.service`, and removes the file once the network was
+joined or not. Networks with WPA2 or WPA3 and a password can be joined; open
+ones, WEP/WPA1 and those with a user name (802.1X) cannot. The key and certificate are made by the `openssl`
+command in a folder in `/run` that is removed once they are loaded. The
+firmware packages for wireless cards come from non-free-firmware; a card
+whose firmware is in none of them does not work.
 
 `usb/app/tests/linkclient.py` plays the main PC, for example against a
 virtual machine whose network card is reachable from the host:

@@ -79,6 +79,7 @@ To ask about a fault, add what goes wrong after this text.
 - drives[].smartLog, errorLog, idController: nvme-cli JSON. temperature, wctemp, cctemp are Kelvin. data_units_* are units of 512000 bytes. percent_used is the maker's wear estimate (100 = rated life used).
 - drives[].lifeTime, preEolInfo (eMMC): 0x01-0x0A = 0-100% of life used in steps of 10; preEolInfo 0x01 normal, 0x02 and 0x03 reserve running out.
 - kernelMessages: dmesg, levels emerg to warn, this start of the USB system only. Numbers in [ ] are seconds since start. Many warnings are harmless firmware quirks.
+- wifiJoining: the latest try to join a Wi-Fi network from the screen, from "way:" to "result:" for each way that was tried. Absent when Wi-Fi was not used.
 - sensors: Linux hwmon and thermal zones. temp* are millidegrees Celsius, fan* rpm.
 - powerSupplies: Linux sysfs. energy_* µWh, charge_* µAh, voltage_* µV, current_now µA, power_now µW, capacity percent.
 - meminfo: kB means KiB.
@@ -336,6 +337,8 @@ def collect(session, cancelled=lambda: False):
         "versions": part("versions", g.versions),
         "notCollected": g.missed,
     }
+    if session.wifi_notes:
+        document["wifiJoining"] = list(session.wifi_notes)
     redactor = redact.Redactor(session.identifiers)
     redactor.add(g.identifiers)
     redactor.add(part("identifiers", lambda: redact.from_sysfs(session)) or [])

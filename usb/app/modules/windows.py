@@ -13,6 +13,7 @@ TONE = {"met": "", "unmet": "warning", "unknown": "dim"}
 
 TEXT = {
     "windows.title": ("Windows 11 の要件", "Windows 11 requirements"),
+    "windows.passed": ("読めた項目は満たす（対応 CPU は未確認）", "Met where read (CPU list not checked)"),
     "windows.about": ("Windows 11 の最小要件のうち、この道具で読める項目を調べます。Windows 11 が動くと約束するものではありません。",
                       "Checks the minimum requirements of Windows 11 that this tool can read. "
                       "It does not promise that Windows 11 will run."),
@@ -137,6 +138,9 @@ def run(session, t, progress, cancelled):
         # "No fault found" would claim more than was read.
         record.update(status="unsupported", reason="notAllRead")
     return record
+
+
+WORDS = {"passed": "windows.passed"}  # whether Microsoft lists the CPU is never known here
 
 
 def lines(record, t):

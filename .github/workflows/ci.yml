@@ -32,6 +32,10 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends python3-pil python3-qrcode fonts-ipaexfont-gothic
           /usr/bin/python3 -B -m unittest discover -s tests -t . -v
 
+      - name: Development stick tests
+        working-directory: usb/dev
+        run: /usr/bin/python3 -B -m unittest -v test_dev
+
       - name: Build script tests
         working-directory: usb/build
         run: |

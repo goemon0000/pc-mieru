@@ -18,9 +18,12 @@ F12 で、その時の画面を画像として USB に保存します。
 それでも出ない時は Text screen を選ぶと、文字だけの画面で計測して保存します。
 
 [母艦とつなぐ]
-同じ有線 LAN につないだ Windows の PCミエル（母艦）から、この PC の検査を
+同じ LAN（有線か無線）につないだ Windows の PCミエル（母艦）から、この PC の検査を
 始めて結果を取り込めます。最初の画面の「母艦とつなぐ」で「接続を始める」を
-選び、出たアドレス・ポート・8 桁の番号を母艦に入れます。無線 LAN は使えません。
+選び、出たアドレス・ポート・8 桁の番号を母艦に入れます。無線の時は「無線 LAN を使う」
+で名前を選び、パスワードを入れます（この PC のキーボードが要ります）。使えるのは
+WPA2 か WPA3 のパスワード方式だけで、パスワードは USB にも結果にも残しません。
+動かない無線 LAN カードもあります。その時は有線でつないでください。
 USB の LAN アダプターは使える場合があります。「終わる」か電源を切ると、
 待ち受けも番号も消え、ネットワークを切ります。
 
@@ -58,11 +61,15 @@ results. Use the arrow keys, Enter and Esc, or a mouse or touchpad. F12 saves
 a picture of the screen. If the screen looks broken, choose Basic display in
 the boot menu. Text screen measures and saves without graphics.
 
-PCMieru for Windows on another PC (the main PC) on the same wired network
+PCMieru for Windows on another PC (the main PC) on the same local
+network, wired or Wi-Fi,
 can start the checks and fetch the results. Choose "Connect to the main PC"
 on the first page, then "Start connection", and enter the address, the port
-and the 8-digit code shown into the main PC. Wireless is not supported; a
-USB network adapter may work. "End" or turning the PC off discards the code
+and the 8-digit code shown into the main PC. For Wi-Fi, choose
+"Use Wi-Fi", the name of the network, and type its password on the keyboard
+of this PC. Only WPA2 or WPA3 networks with a password work, and the password
+is kept neither on the USB stick nor in the results. Some Wi-Fi cards do not
+work; use a cable then. A USB network adapter may work. "End" or turning the PC off discards the code
 and disconnects the network.
 
 To erase a drive, choose Erase drives in the boot menu. Everything on the
