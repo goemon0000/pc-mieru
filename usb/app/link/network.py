@@ -253,12 +253,23 @@ class Network:
             self.session.sleep(0.5)
 
     def check(self):
-        """None while the connection can go on, else the word for why not."""
+        """None while the connection can go on, else the word for why not.
+
+        "moved": the router gave another address, which is in self.address now. It can answer late, after
+        an address that needs none was taken; the card then loses that one."""
         up = self.joined if self.wifi else self.cable
-        if not up(self.interface) or (ipaddress.ip_address(self.address), self.prefix) not in \
-                self.addresses().get(self.interface, []):
+        if not up(self.interface):
             return "lost"
-        return "route" if self.routed() else None
+        listed = self.addresses().get(self.interface, [])
+        if (ipaddress.ip_address(self.address), self.prefix) in listed:
+            return "route" if self.routed() else None
+        if not listed or any(address.is_link_local or not any(address in net for net in PRIVATE) for address, _ in listed):
+            return "lost"
+        if self.routed():
+            return "route"
+        address, self.prefix = min(listed)
+        self.address = str(address)
+        return "moved"
 
     def stop(self):
         """Best effort, step by step: one that fails must not leave the others undone."""

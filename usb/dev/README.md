@@ -14,8 +14,9 @@ PCM_DEV=1 bash usb/build/build.sh root <folder>      # pcmieru-usb-dev.zip and .
 
 The bottom of the screen says "Development only", and the version ends in `+dev`.
 The connection by cable begins by itself after the start and is tried again until
-there is one, or until someone presses "End" or opens another page. The code is a
-new one in every start, except after `reboot`.
+there is one, or until someone presses "End" or opens another page. When it is lost
+later, it begins again in the same way, with a new code. The code is a new one in
+every start, except after `reboot`.
 The start for erasing is the usual one, without any of this.
 
 ```sh

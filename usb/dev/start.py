@@ -277,7 +277,8 @@ def install(server, operations, network, ui, link_page, wifi):
             resume = MEMORY / "resume"
             if not resume.exists():
                 return super().bind(address, device)
-            resume.unlink()
+            if not address.startswith("169.254."):  # else the router may still give another address, for the same code
+                resume.unlink()
             kept = json.loads((MEMORY / "code").read_text(encoding="utf-8"))
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -324,12 +325,16 @@ def install(server, operations, network, ui, link_page, wifi):
         return plain_run(self)
 
     def connect(app, page):
-        """The cable or the router can take a while. Whoever ends it or opens another page decides from there on."""
-        while app.page is page:
-            page.link.start()
-            while page.link.state == "starting":
+        """The cable or the router can take a while, and can be gone for a while later, during a check too.
+
+        Whoever ends it, chooses Wi-Fi or, before it was connected once, opens another page decides from there on."""
+        link, was_on, choosing = page.link, False, link_page.WifiPage.__module__
+        while app.page is page or was_on and type(app.page).__module__ != choosing:
+            link.start()
+            while link.state != "off":
+                was_on = was_on or link.state == "on"
                 time.sleep(0.2)
-            if page.link.state != "off" or page.link.problem is None:
+            if link.problem in (None, "locked", "wifiLost"):
                 return
             time.sleep(PAUSE)
 

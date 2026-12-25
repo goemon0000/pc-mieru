@@ -191,6 +191,16 @@ class Development(unittest.TestCase):
             self.addCleanup(one.close)
             self.assertEqual(one.code == "12345678", same)
 
+    def test_the_code_waits_for_the_address_of_the_router(self):
+        (self.memory / "code").write_text(json.dumps({"code": "12345678", "port": 50000}))
+        (self.memory / "resume").touch()
+        service = sys.modules[operations.__name__.rpartition(".")[0] + ".service"]
+        for address, waits in (("169.254.3.4", True), ("192.168.10.20", False)):
+            one = types.SimpleNamespace()
+            with mock.patch.object(start.socket, "socket"):
+                service.Server.bind(one, address, None)
+            self.assertEqual((one.code, (self.memory / "resume").exists()), ("12345678", waits))
+
     def on_stick(self):
         """A stick whose file for the next start is in the folder of this test; mounting needs root."""
         medium = self.home.parent / "medium"
@@ -278,9 +288,18 @@ class Development(unittest.TestCase):
         return link
 
     def test_the_connection_begins_by_itself(self):
-        link = self.link(("off", "noCable"), ("off", "noAddress"), ("on", None))
-        self.started(link)
-        self.assertEqual((link.starts, link.state), (3, "on"))
+        link = self.link(("off", "noCable"), ("off", "noAddress"), ("on", None), ("off", None))
+        seen = []
+
+        def lost(app):
+            """A check is on the screen when the router goes away."""
+            if link.state == "on":
+                seen.append(link.starts)
+                if len(seen) == 100:  # long enough to have been noticed
+                    app.open("the page of a check")
+                    link.state, link.problem = "off", "lost"
+        self.started(link, lost)
+        self.assertEqual((link.starts, set(seen)), (4, {3}))
 
     def test_someone_at_the_keyboard_decides(self):
         link = self.link(("off", None))  # "End" was pressed
@@ -289,6 +308,17 @@ class Development(unittest.TestCase):
         link = self.link(*[("off", "noCable")] * 1000)
         self.started(link, lambda app: app.open("the page for wireless networks"))
         self.assertLess(link.starts, 3)
+        for problem, page in (("locked", None), ("wifiLost", None), ("lost", object.__new__(link_page.WifiPage))):
+            link, looks = self.link(("on", None), ("off", None)), []
+
+            def stop(app):
+                looks.append(1)
+                if len(looks) == 100:
+                    if page:
+                        app.open(page)
+                    link.state, link.problem = "off", problem
+            self.started(link, stop)
+            self.assertEqual(link.starts, 1, problem)
 
     def test_a_network_is_tried_beside_the_cable(self):
         app, session = mock.Mock(), types.SimpleNamespace(wifi_notes=["way: usual"], command=mock.Mock())

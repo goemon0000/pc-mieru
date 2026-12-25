@@ -99,6 +99,8 @@ class Link:
                     problem = "locked"
                     break
                 word = self.check()
+                if word == "moved":
+                    found, word, self.renewing = (found[0], self.network.address, self.network.prefix), None, True
                 misses = misses + 1 if word == "lost" else 0
                 if word and (word != "lost" or misses >= MISSES):
                     problem = "wifiLost" if word == "lost" and self.wifi else word
