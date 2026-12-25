@@ -38,6 +38,38 @@ def cmdline_words(cmdline):
     return found
 
 
+class Beside:
+    """A check on its own thread while others run. quiet: seconds to leave the PC at rest first."""
+
+    def __init__(self, session, module, t, cancelled, quiet):
+        self.session, self.module, self.t, self.cancelled, self.quiet = session, module, t, cancelled, quiet
+        self.others, self.ended = threading.Event(), threading.Event()
+        self.text, self.part, self.record = "", 0, {"status": "error"}
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def tell(self, text, part=None):
+        self.text, self.part = text, part or 0
+
+    def work(self):
+        try:
+            begin = self.session.clock()
+            while (not self.others.is_set() and not self.cancelled()
+                   and self.session.clock() - begin < self.quiet):
+                self.session.sleep(0.2)
+            self.record = self.module.run(self.session, self.t, self.tell, self.cancelled, others=self.others)
+        except Exception:
+            pass
+        finally:
+            self.ended.set()
+
+    def finish(self, progress):
+        """Says that the other checks have ended, and waits for the result."""
+        self.others.set()
+        while not self.ended.wait(0.2):
+            progress(self.text, self.part)
+        return self.record
+
+
 class Session:
     """root, command, sleep, clock and now are replaced in tests, so a module never needs the real PC."""
 
@@ -95,17 +127,35 @@ class Session:
         if not self.condition:
             progress(t("measure.running"))
             self.measure()
-        for at, module in enumerate(modules):
-            if cancelled():
-                break
-            name = f"{at + 1}/{len(modules)}  {t(module.KEY + '.title')}"
-            progress(name, at / len(modules))
-            try:
-                record = module.run(self, t, lambda text, part=None: progress(f"{name}\n{text}", (at + (part or 0)) / len(modules)),
-                                    cancelled)
-            except Exception:  # One broken check must not lose the results of the others.
-                record = {"status": "error"}
-            self.record(module, record)
+        beside = {}  # KEY -> the check that already runs while the ones before it do
+        try:
+            for at, module in enumerate(modules):
+                if cancelled():
+                    break
+                for other in modules[at + 1:]:
+                    if module.KEY in getattr(other, "BESIDE", ()) and other.KEY not in beside:
+                        beside[other.KEY] = Beside(self, other, t, cancelled, getattr(module, "QUIET_SECONDS", 0))
+                name = f"{at + 1}/{len(modules)}  {t(module.KEY + '.title')}"
+                running = [b for b in beside.values() if b.module is not module]
+
+                def tell(text, part=None):
+                    rest = [f"{t(b.module.KEY + '.title')}: {b.part:.0%}" for b in running if not b.ended.is_set()]
+                    progress("\n".join([name, text, *rest]), (at + (part or 0)) / len(modules))
+
+                progress(name, at / len(modules))
+                if module.KEY in beside:
+                    record = beside.pop(module.KEY).finish(tell)
+                else:
+                    try:
+                        record = module.run(self, t, tell, cancelled)
+                    except Exception:  # One broken check must not lose the results of the others.
+                        record = {"status": "error"}
+                    if running:  # a condition of the check, for whoever looks at its values later
+                        record["beside"] = [b.module.KEY for b in running]
+                self.record(module, record)
+        finally:
+            for other in beside.values():  # after a stop: what it found until then still counts
+                self.record(other.module, other.finish(lambda text, part=None: None))
         if self.identity is not None:
             self.save()
 

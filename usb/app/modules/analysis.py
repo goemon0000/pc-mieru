@@ -74,7 +74,7 @@ To ask about a fault, add what goes wrong after this text.
 
 === 値の単位と意味 / Units and meaning ===
 - condition: pcm-condition/1. Each value is {status, value, source}; only status "ok" has a value. capacityBytes and *Bytes are bytes, *Mhz MHz, *MtPerSec MT/s, *Mwh milliwatt-hours, *Mm / Inches as named.
-- checkup: the checks run on this USB. status: passed (no fault found in what was examined, not a promise), attention, failed, unsupported (cannot be checked), cancelled, error (did not run). Names carry units (maxCelsius, seconds).
+- checkup: the checks run on this USB. status: passed (no fault found in what was examined, not a promise), attention, failed, unsupported (cannot be checked), cancelled, error (did not run). Names carry units (maxCelsius, seconds). beside: checks that ran at the same time; drives of mode "beside" were read meanwhile, so their speeds can be a little low.
 - drives[].smartctl: smartctl -x -j. temperature is Celsius; ata_smart_attributes raw values are maker-specific.
 - drives[].smartLog, errorLog, idController: nvme-cli JSON. temperature, wctemp, cctemp are Kelvin. data_units_* are units of 512000 bytes. percent_used is the maker's wear estimate (100 = rated life used).
 - drives[].lifeTime, preEolInfo (eMMC): 0x01-0x0A = 0-100% of life used in steps of 10; preEolInfo 0x01 normal, 0x02 and 0x03 reserve running out.

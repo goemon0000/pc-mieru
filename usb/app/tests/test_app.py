@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest.mock import patch
@@ -97,6 +98,88 @@ class Flow(unittest.TestCase):
         session.save()
         self.assertEqual(len(self.files), 2)
         self.assertEqual(len(self.files["pcm-condition-20261224-000000.json"]["checks"]), 3)
+
+    def beside_modules(self, run, first="passed"):
+        """cpu, memory, and drives that runs beside them."""
+        found = [fake_module("cpu", first), fake_module("memory"), fake_module("drives", kind="storage")]
+        found[2].BESIDE, found[2].run = ("cpu", "memory"), run
+        return found
+
+    def test_the_drives_are_read_while_the_others_run(self):
+        begun, told, seen = threading.Event(), [], []
+
+        def drives(session, t, progress, cancelled, others=None):
+            progress("reading", 0.25)
+            seen.append(others.is_set())
+            begun.set()
+            self.assertTrue(others.wait(5))
+            return {"status": "attention"}
+        found = self.beside_modules(drives)
+        found[0].run = lambda session, t, progress, cancelled: (
+            begun.wait(5), progress("working", 0.5), {"status": "passed"})[-1]
+        app, session, home = make(found)
+        session.run_all(found, app.words, lambda text, part=None: told.append((threading.current_thread(), text, part)),
+                        lambda: False)
+        self.assertEqual(seen, [False])
+        self.assertEqual([(k, r["status"], r.get("beside")) for k, r in session.records.items()],
+                         [("cpu", "passed", ["drives"]), ("memory", "passed", ["drives"]), ("drives", "attention", None)])
+        self.assertEqual({thread for thread, _, _ in told}, {threading.current_thread()})
+        self.assertIn("1/3  見本\nworking\n見本: 25%", [text for _, text, _ in told])
+        parts = [part for _, _, part in told if part is not None]
+        self.assertEqual(sorted(parts), parts)
+        self.assertEqual(len(self.files), 2)
+
+    def test_what_runs_beside_waits_for_the_rest_temperature(self):
+        waited = []
+
+        def drives(session, t, progress, cancelled, others=None):
+            waited.append(session.clock())
+            return {"status": "passed"}
+        found = self.beside_modules(drives)
+        now = [0.0]
+        found[0].QUIET_SECONDS = 21
+        done = threading.Event()
+        found[0].run = lambda *args: (done.wait(5), {"status": "passed"})[-1]
+        app, session, home = make(found)
+
+        def sleep(seconds):
+            now[0] += seconds
+            if now[0] > 22:
+                done.set()
+        session.sleep, session.clock = sleep, lambda: now[0]
+        session.run_all(found, app.words, lambda *args: None, lambda: False)
+        self.assertGreaterEqual(waited[0], 21)
+
+    def test_a_stop_keeps_what_the_drives_found(self):
+        begun, stop = threading.Event(), []
+
+        def drives(session, t, progress, cancelled, others=None):
+            begun.set()
+            while not cancelled():
+                time.sleep(0.001)
+            return {"status": "failed"}
+        found = self.beside_modules(drives)
+        found[0].run = lambda *args: (begun.wait(5), stop.append(1), {"status": "cancelled"})[-1]
+        app, session, home = make(found)
+        session.run_all(found, app.words, lambda *args: None, lambda: bool(stop))
+        self.assertEqual({k: r["status"] for k, r in session.records.items()}, {"cpu": "cancelled", "drives": "failed"})
+        self.assertEqual(len(self.files), 2)
+
+    def test_a_broken_check_beside_the_others_loses_only_itself(self):
+        def drives(session, t, progress, cancelled, others=None):
+            raise KeyError("SECRET")
+        found = self.beside_modules(drives, "raise")
+        app, session, home = make(found)
+        session.run_all(found, app.words, lambda *args: None, lambda: False)
+        self.assertEqual([r["status"] for r in session.records.values()], ["error", "passed", "error"])
+        self.assertNotIn("SECRET", json.dumps(self.files))
+
+    def test_alone_it_runs_as_before(self):
+        given = []
+        found = self.beside_modules(lambda *args, **kw: given.append(kw) or {"status": "passed"})[2:]
+        app, session, home = make(found)
+        session.run_all(found, app.words, lambda *args: None, lambda: False)
+        self.assertEqual(given, [{}])
 
     def test_checks_are_written_as_the_sample_that_the_windows_version_reads(self):
         session = sessions.Session(identity=("8:1", "sda"), now=lambda: datetime.datetime(2026, 12, 22, tzinfo=datetime.timezone.utc))
