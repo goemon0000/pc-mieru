@@ -13,11 +13,14 @@ PCM_DEV=1 bash usb/build/build.sh root <folder>      # pcmieru-usb-dev.zip and .
 ```
 
 The bottom of the screen says "Development only", and the version ends in `+dev`.
-The network and the code work as usual: nothing listens until "Start connection".
+The connection by cable begins by itself after the start and is tried again until
+there is one, or until someone presses "End" or opens another page. When it is lost
+later, it begins again in the same way, with a new code. The code is a new one in
+every start, except after `reboot`.
 The start for erasing is the usual one, without any of this.
 
 ```sh
-python usb/dev/client.py <address> <port> <code> "run:dmesg | tail" put:file load stick:pcmieru-usb-dev.zip choose wifi
+python usb/dev/client.py <address> <port> <code> "run:dmesg | tail" put:file load stick:pcmieru-usb-dev.zip reboot choose wifi
 ```
 
 - `load` packs `usb/app` and `usb/collector` of this work tree. The screen starts
@@ -29,9 +32,15 @@ python usb/dev/client.py <address> <port> <code> "run:dmesg | tail" put:file loa
   takes commands. Not while a check runs. If the power fails in the moment the
   files change places, the stick may not start: the files before are in its
   folder `previous`.
+- `reboot` restarts the PC and connects again with the same port and code, without
+  anyone at the keyboard: `stick:<zip> reboot` tries a new image. For this the port
+  and the code wait on the stick (`PCMieru/dev-once.json`); the start after it removes
+  them before it uses them. Only by cable, because the password of a wireless network
+  is not kept. The PC must start from the stick by itself, and the router must give it
+  the same address again (they usually do).
 - `choose` opens the page for wireless networks. Someone at the keyboard chooses
   one and types the password once; `wifi` then joins it again as often as needed.
-- Everything, the password too, is in memory (`/run/pcmieru-dev`, root only) and
+- Everything else, the password too, is in memory (`/run/pcmieru-dev`, root only) and
   gone when the power is off. Do not print the file `wifi` in that folder.
 - The internal drives stay read-only at the block level, as on every stick, but
   root could change that. Do not.

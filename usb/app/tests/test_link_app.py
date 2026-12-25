@@ -441,6 +441,16 @@ class Lifetime(unittest.TestCase):
             self.wait(lambda: len(given) == 2)
         self.assertEqual((order, given), (["name", "network"], [{"vendor": None, "product": "X"}] * 2))
 
+    def test_the_address_changes(self):
+        link = self.link()
+        first, asked, words = link.server, [], ["lost", "moved"]
+        link.listen = lambda *found: asked.append(found) or Served()
+        link.network.address, link.network.prefix = "192.168.10.77", 16
+        link.network.check = lambda: words.pop(0) if words else None
+        self.wait(lambda: link.server is not first)
+        self.wait(lambda: not link.renewing)
+        self.assertEqual((asked, first.closed, link.state), ([("eth0", "192.168.10.77", 16)], True, "on"))
+
     def test_the_cable_is_pulled(self):
         link = self.link()
         link.network.word = "lost"
@@ -527,8 +537,9 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.network.start(lambda: False), ("eth0", "192.168.10.20", 24))
         self.assertIn(["systemctl", "start", "systemd-networkd.service"], self.run)
         self.assertIsNone(self.network.check())
-        self.addresses = {"eth0": ["192.168.10.21"]}
-        self.assertEqual(self.network.check(), "lost")
+        for gone in ([], ["169.254.3.4"], ["203.0.113.5"], ["192.168.10.21", "203.0.113.5"]):
+            self.addresses = {"eth0": gone, "eth1": ["10.0.0.1"]}
+            self.assertEqual((self.network.check(), self.network.address), ("lost", "192.168.10.20"), gone)
         self.addresses = {"eth0": ["192.168.10.20"]}
         self.routes = [{"dst": "default"}]
         self.assertEqual(self.network.check(), "route")
@@ -540,6 +551,16 @@ class Wired(unittest.TestCase):
         self.addresses = {"eth0": ["169.254.3.4"]}
         self.assertEqual(self.network.start(lambda: False)[1], "169.254.3.4")
         self.assertGreaterEqual(self.time, networks.DHCP)
+
+    def test_the_router_answers_late(self):
+        self.card("eth0")
+        self.addresses = {"eth0": ["169.254.3.4"]}
+        self.network.start(lambda: False)
+        self.addresses, self.routes = {"eth0": ["192.168.10.20"]}, [{"dst": "default"}]
+        self.assertEqual((self.network.check(), self.network.address), ("route", "169.254.3.4"))
+        self.routes = []
+        self.assertEqual((self.network.check(), self.network.address), ("moved", "192.168.10.20"))
+        self.assertIsNone(self.network.check())
 
     def test_why_it_does_not_start(self):
         self.card("eth0", carrier="0")

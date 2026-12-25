@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -190,6 +191,135 @@ class Development(unittest.TestCase):
             self.addCleanup(one.close)
             self.assertEqual(one.code == "12345678", same)
 
+    def test_the_code_waits_for_the_address_of_the_router(self):
+        (self.memory / "code").write_text(json.dumps({"code": "12345678", "port": 50000}))
+        (self.memory / "resume").touch()
+        service = sys.modules[operations.__name__.rpartition(".")[0] + ".service"]
+        for address, waits in (("169.254.3.4", True), ("192.168.10.20", False)):
+            one = types.SimpleNamespace()
+            with mock.patch.object(start.socket, "socket"):
+                service.Server.bind(one, address, None)
+            self.assertEqual((one.code, (self.memory / "resume").exists()), ("12345678", waits))
+
+    def on_stick(self):
+        """A stick whose file for the next start is in the folder of this test; mounting needs root."""
+        medium = self.home.parent / "medium"
+        (medium / "PCMieru").mkdir(parents=True)
+        mount = mock.Mock()
+        for patch in (mock.patch.object(start, "MEDIUM", medium), mock.patch.object(start.subprocess, "run", mount)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return medium / start.ONCE, mount
+
+    def test_after_a_restart_the_code_and_port_count_once_more(self):
+        once, mount = self.on_stick()
+        self.app.link.wifi = None
+        with mock.patch.object(operations.Operations, "on_screen", lambda self, call: call()):
+            with mock.patch.object(operations.Operations, "may_start", return_value=False):
+                with self.assertRaisesRegex(server.Refused, "busy"):
+                    self.ask("reboot")
+            with mock.patch.object(operations.Operations, "may_start", return_value=True):
+                self.app.link.wifi = "a network"
+                with self.assertRaisesRegex(server.Refused, "wifi"):
+                    self.ask("reboot")
+                self.assertFalse(once.exists())
+                self.later.assert_not_called()
+                self.app.link.wifi = None
+                self.ask("reboot")
+        self.later.assert_called_once_with(1, "pcmieru-dev-reboot", "systemctl", "reboot")
+        self.assertEqual([call.args[0][2] for call in mount.call_args_list], ["remount,rw", "remount,ro"])
+        mount.reset_mock()
+        for back in (True, False):  # the next start, and the one after it
+            start.install(server, operations, network, ui, link_page, wifi)
+            self.assertFalse(once.exists())
+            self.assertEqual((self.memory / "resume").exists(), back)
+            (self.memory / "resume").unlink(missing_ok=True)
+        self.assertEqual([call.args[0][2] for call in mount.call_args_list], ["remount,rw", "remount,ro"])
+        self.assertEqual(json.loads((self.memory / "code").read_text()), {"code": "12345678", "port": 50000})
+
+    def test_something_else_on_the_stick_is_no_code(self):
+        once, mount = self.on_stick()
+        for text in ("", "[]", "{}", '{"code": "1234567", "port": 50000}', '{"code": "12345678", "port": 80}',
+                     '{"code": "12345678", "port": "50000"}', '{"code": 12345678, "port": 50000}'):
+            once.write_text(text)
+            start.came_back()
+            self.assertFalse(once.exists(), text)
+            self.assertFalse((self.memory / "resume").exists(), text)
+
+    def test_a_code_that_stays_on_the_stick_is_not_used(self):
+        once, mount = self.on_stick()
+        once.write_text('{"code": "12345678", "port": 50000}')
+        with mock.patch.object(Path, "unlink", side_effect=OSError):
+            start.came_back()
+        self.assertFalse((self.memory / "resume").exists())
+        self.assertEqual(mount.call_args.args[0][2], "remount,ro")
+
+    def started(self, link, meanwhile=None):
+        """Runs the screen of a start with this connection until the thread that connects has ended."""
+        page = types.SimpleNamespace(link=link)
+
+        class App(ui.App):
+            def __init__(self):
+                self.pages, self.done = [(types.SimpleNamespace(session=None), None, 0)], False
+                self.limit = time.monotonic() + 10
+
+            def open(self, page):
+                self.pages.append((page, None, 0))
+
+            def step(self):
+                if meanwhile and self.page is page:
+                    meanwhile(self)
+                time.sleep(0.01)
+                running = any(t.name == "connect" for t in threading.enumerate())
+                self.done = not running or time.monotonic() > self.limit
+
+        with mock.patch.object(link_page, "page", return_value=page), mock.patch.object(start, "PAUSE", 0.05):
+            App().run()
+        self.assertFalse([t for t in threading.enumerate() if t.name == "connect"])
+
+    def link(self, *ends):
+        """Each start ends with the next (state, problem)."""
+        ends, link = iter(ends), types.SimpleNamespace(state="off", problem=None, starts=0)
+
+        def begin():
+            link.starts += 1
+            link.state, link.problem = next(ends)
+        link.start = begin
+        return link
+
+    def test_the_connection_begins_by_itself(self):
+        link = self.link(("off", "noCable"), ("off", "noAddress"), ("on", None), ("off", None))
+        seen = []
+
+        def lost(app):
+            """A check is on the screen when the router goes away."""
+            if link.state == "on":
+                seen.append(link.starts)
+                if len(seen) == 100:  # long enough to have been noticed
+                    app.open("the page of a check")
+                    link.state, link.problem = "off", "lost"
+        self.started(link, lost)
+        self.assertEqual((link.starts, set(seen)), (4, {3}))
+
+    def test_someone_at_the_keyboard_decides(self):
+        link = self.link(("off", None))  # "End" was pressed
+        self.started(link)
+        self.assertEqual(link.starts, 1)
+        link = self.link(*[("off", "noCable")] * 1000)
+        self.started(link, lambda app: app.open("the page for wireless networks"))
+        self.assertLess(link.starts, 3)
+        for problem, page in (("locked", None), ("wifiLost", None), ("lost", object.__new__(link_page.WifiPage))):
+            link, looks = self.link(("on", None), ("off", None)), []
+
+            def stop(app):
+                looks.append(1)
+                if len(looks) == 100:
+                    if page:
+                        app.open(page)
+                    link.state, link.problem = "off", problem
+            self.started(link, stop)
+            self.assertEqual(link.starts, 1, problem)
+
     def test_a_network_is_tried_beside_the_cable(self):
         app, session = mock.Mock(), types.SimpleNamespace(wifi_notes=["way: usual"], command=mock.Mock())
         app.link = link = link_page.Link(app, session, network=mock.Mock(), machine={})
@@ -218,6 +348,39 @@ class MainPc(unittest.TestCase):
         with zipfile.ZipFile(packed) as archive, mock.patch.object(client, "PART", 4):
             self.assertEqual(client.hashes(archive), {"live/a": hashlib.sha256(b"0123456789").hexdigest(),
                                                       "empty": hashlib.sha256(b"").hexdigest()})
+
+
+    def test_after_a_restart_it_waits_for_the_other_start(self):
+        made = []
+
+        class Fake:
+            """The PC before the restart, then nobody, then one that is cut, then the PC after it."""
+            starts = [b"one", OSError, b"one", ConnectionError, b"two"]
+
+            def __init__(self, *where):
+                self.start, self.closed = self.starts[len(made)], False
+                made.append(self)
+                self.where, self.asked = where, []
+                if self.start is OSError:
+                    raise OSError
+
+            def call(self, op, **fields):
+                self.asked.append(op)
+                if op == "job" and self.start is ConnectionError:
+                    raise ConnectionError
+                return ({"ok": True, "job": 1, "ended": 0}, self.start) if op == "job" else ({"ok": True, "job": 1}, None)
+
+            def close(self):
+                self.closed = True
+
+        with mock.patch.object(client.linkclient, "Client", Fake), mock.patch.object(client.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            client.main(["192.0.2.1", "50000", "12345678", "reboot"])
+        self.assertEqual(len(made), 5)
+        self.assertEqual([one.asked.count("reboot") for one in made], [1, 0, 0, 0, 0])
+        self.assertEqual({one.where for one in made}, {("192.0.2.1", 50000, "12345678")})
+        self.assertTrue(all(one.closed for one in made if one.start is not OSError))
+        self.assertIn("started again", said.getvalue())
 
 
 class Erasing(unittest.TestCase):

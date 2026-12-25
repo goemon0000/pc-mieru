@@ -57,6 +57,12 @@ def status_key(record, module=None):
     return getattr(module, "WORDS", {}).get(record["status"], "status." + record["status"])
 
 
+def status_tone(record, module):
+    """The color of that text. A pass with a word of its own leaves something open, so it is not green."""
+    status = record["status"]
+    return "" if status == "passed" and status in getattr(module, "WORDS", {}) else TONE.get(status, "")
+
+
 def usb_gone(session):
     """Whether the USB drive this PC started from is no longer there, by its device number at the start."""
     return session.identity is not None and not session.path("/sys/dev/block/" + session.identity[0]).exists()
@@ -125,7 +131,7 @@ class CheckPage(Page):
         widgets = [Label(self.t(self.module.KEY + ".about"), tone="dim")]
         record = self.session.records.get(self.module.KEY)
         if record:
-            widgets.append(Label(self.t(status_key(record, self.module)), 20, TONE.get(record["status"], "")))
+            widgets.append(Label(self.t(status_key(record, self.module)), 20, status_tone(record, self.module)))
             if record["status"] != "error":  # A check that broke left no values.
                 widgets += [Row(name, value, tone) for name, value, tone in self.module.lines(record, self.t)]
         return widgets
@@ -179,7 +185,7 @@ class HomePage(Page):
         record = self.session.records.get(module.KEY)
         if not record:
             return self.t("home.none"), "dim"
-        return self.t(status_key(record, module)), TONE.get(record["status"], "")
+        return self.t(status_key(record, module)), status_tone(record, module)
 
     def body(self):
         widgets = [Label(self.t("home.about"), 14, "dim")]

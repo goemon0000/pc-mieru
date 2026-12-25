@@ -240,6 +240,33 @@ class CardTest(unittest.TestCase):
                         self.assertEqual(listing.card(facts).size, (1080, 1080))
                     self.assertLessEqual(used[-1], 1080)
 
+    def test_a_pass_that_leaves_something_open_is_whole_and_not_green(self):
+        session = normal()
+        session.records["windows"] = passed(items={})
+        for language, word in (("ja", "読めた項目は満たす（対応 CPU は未確認）"),
+                               ("en", "Met where read (CPU list not checked)")):
+            with self.subTest(language=language):
+                facts = listing.Facts(session, language)
+                tones = {text: tone for _, text, tone in facts.checks}
+                self.assertEqual(tones[word], "")
+                self.assertIn("good", tones.values())
+                drawn, clipped = [], listing.clipped
+
+                def record(text, *args):
+                    drawn.append((text, "".join(clipped(text, *args))))
+                    return clipped(text, *args)
+                with mock.patch.object(listing, "clipped", record):
+                    listing.card(facts)
+                shown = [lines for text, lines in drawn if text == word]
+                self.assertTrue(shown)
+                self.assertEqual({lines.replace(" ", "") for lines in shown}, {word.replace(" ", "")})
+
+    def test_an_unread_cycle_count_is_named_on_the_picture(self):
+        battery = v({"present": v(True), "designMwh": v(48200), "fullMwh": v(43200), "cycleCount": gone()})
+        for language, words in (("ja", "充電回数: 測れませんでした"), ("en", "charge cycles: not measured")):
+            specs = dict(listing.Facts(make(condition(battery=battery)), language).specs)
+            self.assertIn(words, " ".join(specs.values()))
+
     def test_outputs_are_files(self):
         session = normal()
         session.language = "en"

@@ -3,8 +3,11 @@
 Only "PCM_DEV=1 build.sh" puts this file into an image. The program itself has no hook for it, so a stick that is
 given to others cannot do any of this. See README.md in this folder. The erasing start stays as it is.
 
-Everything is kept in memory and is gone when the power is off."""
+The connection by cable begins by itself, so that nobody has to be at the keyboard.
+Everything is kept in memory and is gone when the power is off, but for one thing: when the main PC asks for a restart,
+the port and the code of the connection wait on the stick for the next start, which removes them before it uses them."""
 import base64
+import contextlib
 import dataclasses
 import json
 import os
@@ -21,12 +24,15 @@ import time
 
 HOME = Path("/opt/pcmieru")
 MEMORY = Path("/run/pcmieru-dev")
+MEDIUM = Path("/run/live/medium")
+ONCE = "PCMieru/dev-once.json"  # on the stick, from the restart that the main PC asked for until the start after it
 PARTS = ("app", "collector")  # what a new program replaces; not this folder, so that the way back stays
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+-]{0,99}")
 SERVICE, UNDO = "pcmieru.service", "pcmieru-dev-undo"
 TRIAL = 120  # seconds a new program has until the main PC must have come back
 PIECE = 4 * 1024 * 1024  # of the output of a command, in one answer
 PATIENCE = 8  # seconds; the main PC must ask again within 15
+PAUSE = 10  # seconds before the next try to connect, long enough to press a button of the page
 TEXT = {
     "dev.mark": ("開発用（配布しないでください）", "Development only. Do not give away"),
     "dev.trying": ("無線 LAN を試しています（長くて 2 分ほど）", "Trying the Wi-Fi network (at most about 2 minutes)"),
@@ -48,6 +54,33 @@ def later(seconds, name, *command):
     subprocess.run(["systemd-run", "--quiet", "--collect", f"--on-active={seconds}", "--timer-property=AccuracySec=100ms",
                     f"--unit={name}", *command], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=10)
+
+
+@contextlib.contextmanager
+def writable():
+    """The stick, which is read-only again after."""
+    try:
+        subprocess.run(["mount", "-o", "remount,rw", str(MEDIUM)], check=True, timeout=120)
+        yield MEDIUM / ONCE
+    finally:
+        os.sync()
+        subprocess.run(["mount", "-o", "remount,ro", str(MEDIUM)], check=True, timeout=120)
+
+
+def came_back():
+    """After a restart that the main PC asked for: its port and code count once more, as after a new program."""
+    if not (MEDIUM / ONCE).exists():
+        return
+    try:
+        with writable() as path:
+            text = path.read_text(encoding="utf-8")
+            path.unlink()
+        kept = json.loads(text)
+        if re.fullmatch(r"[0-9]{8}", kept["code"]) and type(kept["port"]) is int and 1024 <= kept["port"] <= 65535:
+            private(MEMORY / "code", json.dumps({"code": kept["code"], "port": kept["port"]}))
+            (MEMORY / "resume").touch()
+    except Exception:  # a new code then, as in any other start
+        pass
 
 
 def swap(source, target):
@@ -97,6 +130,7 @@ def install(server, operations, network, ui, link_page, wifi):
     Refused, described = server.Refused, operations.described
     jobs = {}
     MEMORY.mkdir(mode=0o700, exist_ok=True)
+    came_back()
 
     def new_job():
         number = max([int(p.name[4:]) for p in MEMORY.glob("job-*")], default=0) + 1
@@ -171,6 +205,20 @@ def install(server, operations, network, ui, link_page, wifi):
         shutil.rmtree(MEMORY / "good", ignore_errors=True)
         return {}, None
 
+    def op_reboot(self, request, state):
+        """Restarts the PC. The main PC comes back with the same port and code, once and only by cable."""
+        def leave():
+            if not self.may_start():
+                raise Refused("busy")
+            link = self.app.link
+            if link.wifi:  # its password is not kept, so the PC would not come back
+                raise Refused("wifi")
+            with writable() as path:
+                private(path, json.dumps({"code": link.server.code, "port": link.server.port}))
+            later(1, "pcmieru-dev-reboot", "systemctl", "reboot")
+        self.on_screen(leave)
+        return {}, None
+
     def op_wifi(self, request, state):
         """Joins the network that was chosen on the screen once more, while the cable stays connected."""
         try:
@@ -229,7 +277,8 @@ def install(server, operations, network, ui, link_page, wifi):
             resume = MEMORY / "resume"
             if not resume.exists():
                 return super().bind(address, device)
-            resume.unlink()
+            if not address.startswith("169.254."):  # else the router may still give another address, for the same code
+                resume.unlink()
             kept = json.loads((MEMORY / "code").read_text(encoding="utf-8"))
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -251,7 +300,7 @@ def install(server, operations, network, ui, link_page, wifi):
             super().start(wifi)
 
     checking = operations.Operations
-    for method in (op_run, op_job, op_stop, op_put, op_load, op_keep, op_wifi, op_choose):
+    for method in (op_run, op_job, op_stop, op_put, op_load, op_keep, op_reboot, op_wifi, op_choose):
         setattr(checking, method.__name__, method)
         checking.OPS += (method.__name__[3:],)
     service = sys.modules[link_page.Link.__module__]
@@ -269,20 +318,25 @@ def install(server, operations, network, ui, link_page, wifi):
         self.pen.text((side, height - self.px(32)), self.words("dev.mark"), ui.DANGER, self.fonts.get(13), anchor="lm")
 
     def run(self):
-        if (MEMORY / "resume").exists():
+        if len(self.pages) == 1:
             page = link_page.page(self, self.pages[0][0].session)
             self.open(page)
-            threading.Thread(target=return_to, args=(page.link,), daemon=True).start()
+            threading.Thread(target=connect, args=(self, page), name="connect", daemon=True).start()
         return plain_run(self)
 
-    def return_to(link):
-        """The cable can take a moment after the restart."""
-        for _ in range(3):
+    def connect(app, page):
+        """The cable or the router can take a while, and can be gone for a while later, during a check too.
+
+        Whoever ends it, chooses Wi-Fi or, before it was connected once, opens another page decides from there on."""
+        link, was_on, choosing = page.link, False, link_page.WifiPage.__module__
+        while app.page is page or was_on and type(app.page).__module__ != choosing:
             link.start()
-            while link.state == "starting":
+            while link.state != "off":
+                was_on = was_on or link.state == "on"
                 time.sleep(0.2)
-            if link.state != "off":
+            if link.problem in (None, "locked", "wifiLost"):
                 return
+            time.sleep(PAUSE)
 
     ui.App.__init__, ui.App.layout, ui.App.run = init, layout, run
 

@@ -6,6 +6,7 @@ run:<command>  runs it as root and prints its output; the exit code is the one o
 put:<file>     copies a file to /run/pcmieru-dev/files
 load           replaces the program with the one of this work tree and connects again
 stick:<zip>    puts the files of a development ZIP on the stick itself, for the next start (only what differs)
+reboot         restarts the PC and connects again, by cable, with the same port and code
 choose         shows the page to choose a wireless network
 wifi           joins the network chosen last once more, and prints the record
 Everything else is passed on to linkclient.py."""
@@ -122,15 +123,30 @@ def program(usb=USB):
     return packed.getvalue()
 
 
-def again(address, port, code, seconds=90):
+def again(address, port, code, seconds=90, failed="the new program did not answer; the one before comes back after 2 minutes",
+          fits=lambda client: True):
     limit = time.monotonic() + seconds
     while True:
+        client = None
         try:
-            return linkclient.Client(address, port, code)
+            client = linkclient.Client(address, port, code)
+            if fits(client):
+                return client
         except OSError:
-            if time.monotonic() > limit:
-                raise SystemExit("the new program did not answer; the one before comes back after 2 minutes") from None
-            time.sleep(1)
+            pass
+        if client:
+            client.close()
+        if time.monotonic() > limit:
+            raise SystemExit(failed)
+        time.sleep(1)
+
+
+def start_of(client):
+    """A name for this start of the PC; it has another one after a restart."""
+    out = io.BytesIO()
+    if follow(client, good(client.call("run", command="cat /proc/sys/kernel/random/boot_id")[0])["job"], out):
+        raise SystemExit("the PC did not tell which start this is")
+    return out.getvalue()
 
 
 def main(arguments):
@@ -154,6 +170,13 @@ def main(arguments):
                 client = again(address, int(port), code)
                 good(client.call("keep")[0])
                 print("the new program runs")
+            elif op == "reboot":
+                before = start_of(client)
+                good(client.call("reboot")[0])
+                client.close()
+                client = again(address, int(port), code, 420, "the PC did not come back within 7 minutes",
+                               lambda new: start_of(new) != before)
+                print("the PC has started again")
             elif op == "choose":
                 good(client.call("choose")[0])
             else:
