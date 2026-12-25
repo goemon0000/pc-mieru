@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import tempfile
 import time
 import types
 import unittest
+import zipfile
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -19,6 +21,7 @@ import session  # noqa: E402, F401 - it makes the collector importable
 from link import network, operations, server, wifi  # noqa: E402
 import modules.link as link_page  # noqa: E402
 import start  # noqa: E402
+import stick  # noqa: E402
 import ui  # noqa: E402
 
 
@@ -72,6 +75,76 @@ class Development(unittest.TestCase):
         for name in ("../x", "/x", ".x", "", None):
             with self.assertRaises(server.Refused):
                 self.ask("put", name=name, at=0, data="")
+
+    def test_the_files_of_the_stick_are_replaced(self):
+        medium = self.home.parent / "medium"
+        files = {"live/filesystem.squashfs": b"one", "live/vmlinuz": b"same", "PCMieru/results/pcm-x.json": b"mine"}
+        for name, data in files.items():
+            (medium / name).parent.mkdir(parents=True, exist_ok=True)
+            (medium / name).write_bytes(data)
+        running = (medium / "live/filesystem.squashfs").open("rb")
+        self.addCleanup(running.close)
+        # The commands run here instead of on another PC; mounting and the caches need root.
+        patches = (mock.patch.object(stick, "MEDIUM", medium), mock.patch.object(stick, "MOVED", self.memory / "moved"),
+                   mock.patch.object(stick, "mount"), mock.patch.object(stick, "cold"), mock.patch.object(stick, "SPARE", 0),
+                   mock.patch.object(stick.subprocess, "run", return_value=mock.Mock(stdout="vfat\n")),
+                   mock.patch.object(client, "PART", 4))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        ends = {}
+
+        def call(op, **fields):
+            if op != "run":
+                return ({"ok": True, "ended": ends[fields["job"]][0]}, ends[fields["job"]][1][fields["at"]:]) if op == "job" \
+                    else self.call(op, **fields)
+            words, out, ended = client.shlex.split(fields["command"])[3:], io.StringIO(), 0
+            words = [str(self.memory / w) if w.startswith("files/") else w for w in words]
+            try:
+                with contextlib.redirect_stdout(out):
+                    stick.main(*words)
+            except SystemExit as exc:
+                ended, text = 1, str(exc)
+                out.write(text)
+            ends[len(ends)] = ended, out.getvalue().encode()
+            return {"ok": True, "job": len(ends) - 1}, None
+
+        def update(**changed):
+            path = self.home.parent / "new.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                for name, data in {"live/filesystem.squashfs": b"two, longer", "live/vmlinuz": b"same", **changed}.items():
+                    archive.writestr(name, data)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                client.stick(types.SimpleNamespace(call=call), path)
+            return said.getvalue()
+
+        def now():
+            return {name: path.read_bytes() for name, path in stick.files(medium).items()}
+
+        self.assertIn("1 of 2 files differ", update())
+        first = {**files, "live/filesystem.squashfs": b"two, longer", "previous/live/filesystem.squashfs": b"one"}
+        self.assertEqual(now(), first)
+        self.assertEqual(running.read(), b"one")
+        self.assertIn("0 of 2 files differ", update())
+        update(**{"live/filesystem.squashfs": b"three"})  # in the same start: "one" is what the PC runs from
+        self.assertEqual(now(), {**first, "live/filesystem.squashfs": b"three"})
+        (self.memory / "moved").unlink()  # started again
+        update(**{"live/filesystem.squashfs": b"four", "new/empty": b""})
+        last = {**first, "live/filesystem.squashfs": b"four", "previous/live/filesystem.squashfs": b"three", "new/empty": b""}
+        self.assertEqual(now(), last)
+        back = {**files, "live/filesystem.squashfs": b"three", "new/empty": b""}  # what the PC runs from
+        digest = stick.digest  # the stick gives something else back than was written
+        with mock.patch.object(stick, "digest", lambda path: digest(path) if "incoming" in path.parts else "wrong"):
+            with self.assertRaisesRegex(SystemExit, "files before are back"):
+                update()
+        self.assertEqual(now(), back)
+        with mock.patch.object(stick, "add", lambda name, piece: stick.inside(medium / "incoming", name).parent.mkdir(
+                parents=True, exist_ok=True) or stick.inside(medium / "incoming", name).write_bytes(b"broken")):
+            with self.assertRaisesRegex(SystemExit, "did not arrive whole"):
+                update()
+        self.assertEqual(now(), back)
+        with self.assertRaisesRegex(SystemExit, "not a path"):
+            update(**{"../x": b""})
 
     def test_a_new_program_replaces_the_old_one_and_can_go_back(self):
         client.put(self, "p.tar.gz", client.program())
@@ -133,6 +206,18 @@ class Development(unittest.TestCase):
         self.assertEqual((self.memory / "wifi").stat().st_mode & 0o777, 0o600)
         for call in session.command.call_args_list:
             self.assertIn("wlan0", " ".join(call.args[0]))
+
+
+class MainPc(unittest.TestCase):
+    def test_the_zip_is_compared_by_its_contents(self):  # runs on Windows too, with the Python of the main PC
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.writestr("live/", b"")
+            archive.writestr("live/a", b"0123456789")
+            archive.writestr("empty", b"")
+        with zipfile.ZipFile(packed) as archive, mock.patch.object(client, "PART", 4):
+            self.assertEqual(client.hashes(archive), {"live/a": hashlib.sha256(b"0123456789").hexdigest(),
+                                                      "empty": hashlib.sha256(b"").hexdigest()})
 
 
 class Erasing(unittest.TestCase):
