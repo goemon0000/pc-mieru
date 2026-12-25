@@ -52,6 +52,19 @@ def put(client, name, data):
         good(client.call("put", name=name, at=at, data=base64.b64encode(data[at:at + CHUNK]).decode())[0])
 
 
+def hashes(archive):
+    """File name -> SHA-256. hashlib.file_digest needs Python 3.11, and the main PC has 3.10."""
+    found = {}
+    for entry in archive.infolist():
+        if not entry.is_dir():
+            digest = hashlib.sha256()
+            with archive.open(entry) as file:
+                while data := file.read(PART):
+                    digest.update(data)
+            found[entry.filename] = digest.hexdigest()
+    return found
+
+
 def stick(client, path):
     """Replaces what differs on the stick while the PC runs from it (stick.py). No check may run meanwhile."""
     put(client, "stick.py", (USB / "dev/stick.py").read_bytes())
@@ -66,11 +79,7 @@ def stick(client, path):
     with zipfile.ZipFile(path) as archive:
         if not any(i.filename == "live/filesystem.squashfs" for i in archive.infolist()):
             raise SystemExit("not a ZIP of the USB edition")
-        wanted = {}
-        for entry in archive.infolist():
-            if not entry.is_dir():
-                with archive.open(entry) as file:
-                    wanted[entry.filename] = hashlib.file_digest(file, "sha256").hexdigest()
+        wanted = hashes(archive)
         here = json.loads(on_stick("list"))
         new = {name: value for name, value in wanted.items() if here.get(name) != value}
         print(f"{len(new)} of {len(wanted)} files differ; on the stick only: {sorted(set(here) - set(wanted)) or 'none'}")

@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -205,6 +206,18 @@ class Development(unittest.TestCase):
         self.assertEqual((self.memory / "wifi").stat().st_mode & 0o777, 0o600)
         for call in session.command.call_args_list:
             self.assertIn("wlan0", " ".join(call.args[0]))
+
+
+class MainPc(unittest.TestCase):
+    def test_the_zip_is_compared_by_its_contents(self):  # runs on Windows too, with the Python of the main PC
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.writestr("live/", b"")
+            archive.writestr("live/a", b"0123456789")
+            archive.writestr("empty", b"")
+        with zipfile.ZipFile(packed) as archive, mock.patch.object(client, "PART", 4):
+            self.assertEqual(client.hashes(archive), {"live/a": hashlib.sha256(b"0123456789").hexdigest(),
+                                                      "empty": hashlib.sha256(b"").hexdigest()})
 
 
 class Erasing(unittest.TestCase):
