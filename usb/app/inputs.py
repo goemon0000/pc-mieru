@@ -113,7 +113,8 @@ class Device:
         lower = name.lower()
         vendor = read("id/vendor").lower()
         self.xbox = vendor in ("045e", "28de")
-        self.apple = vendor == "05ac" or "apple spi" in lower or "bcm5974" in lower
+        self.apple = vendor == "05ac" or "apple spi" in lower or "bcm5974" in lower or (
+            "apple" in lower and ("bcm" in lower or self.connection == "spi"))
         # Bluetooth names can be personal. Check the entire name before shortening it.
         if self.connection == "bluetooth" or uniq and uniq.lower() in lower:
             return
