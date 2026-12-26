@@ -95,6 +95,8 @@ DOC = {
     "full": ("満充電容量", "full charge capacity"),
     "oddBattery": ("設計の {ratio}（PC の報告した容量は不自然です）",
                    "{ratio} of design (implausible capacity reported by PC)"),
+    "cell": ("電池 {n}", "Battery {n}"),
+    "cardOmitted": ("一部の項目を省略（詳細は説明文へ）", "Some rows omitted. See the description."),
     "batteryValue": ("設計 {design} → 満充電 {full}（{ratio}）", "design {design} -> full charge {full} ({ratio})"),
     "cycles": ("充電回数", "charge cycles"),
     "bios": ("BIOS 日付", "BIOS date"),
@@ -126,7 +128,6 @@ DOC = {
     "footer": ("PCミエル USB 版で測定 {date}（PC の時計）", "Measured with PCMieru USB {date} (PC clock)"),
     "footerPlain": ("PCミエル USB 版", "PCMieru USB"),
     "moreDrives": ("ほか {n} 台", "{n} more drives"),
-    "moreWarnings": ("ほか {n} 件（説明文に記載）", "{n} more in the description"),
     "cardCaution": ("注意", "Caution"),
     "cardChecks": ("動作の点検", "Checks"),
     "cardBattery": ("設計の {ratio}（{full} / {design}）・充電回数: {cycles}",
@@ -170,6 +171,7 @@ class Facts:
         self.missing, self.warnings, self.sections = {}, [], []
         self.specs, self.drives, self.checks = [], [], []  # for the picture
         self.observations, self.has_looks = [], False
+        self.keep_on_card = set()
         self.model = self.s("noMeasurement")
         condition = session.condition
         self.date = condition["measuredAtUtc"][:16].replace("T", " ") if condition else self.s("noMeasurement")
@@ -400,32 +402,50 @@ class Facts:
             lines.append((self.pair(part, ", ".join(kinds) or self.s("none")), PERIPHERAL))
         self.section("peripheral", lines)
 
+    def cell(self, cell, t):
+        ratio = cell["fullPercentOfDesign"]
+        design, full = cell["designWh"], cell["fullWh"]
+        value = f"{ratio:.2f}".rstrip("0").rstrip(".") + "%" if ratio is not None else self.s("missing")
+        if design is not None and design < 10:
+            return self.s("oddBattery", ratio=value)
+        if not design or full is None:
+            return t("battery.ratio", n=value.rstrip("%")) if ratio is not None else value
+        return self.s("batteryValue", design=f"{design:.1f} Wh", full=f"{full:.1f} Wh", ratio=value)
+
     def observation(self, key, record, module, t, name, lines):
-        if key == "looks" and all(a == "skip" for a in record["answers"].values()):
-            return
-        rows = module.lines(record, t)
-        if key == "sound":
-            rows = [row for row in rows if row[1] != t("sound.skip")]
-        if key == "ports":
-            rows = [(label, value, tone) for label, value, tone in rows if value != t("ports.unknown")]
         if key == "battery":
-            if not record["batteries"]:
-                return
-            # Include the capacity and ratio on the card.
-            omit = {t("battery." + field) for field in ("power", "state", "cycles")}
-            rows = [r for r in rows if r[0] not in omit]
-        parts = [self.pair(label, value) if label else value for label, value, _ in rows]
-        if parts:
-            if key == "looks":
-                self.has_looks = True
-            detail = self.join(parts)
-            self.observations.append((name, detail))
-            lines.append((self.pair(name, detail), KEEP))
-            if record["status"] == "attention":
-                warning = t("status.attention")
-                if record.get("by") == "person":
-                    warning += self.s("byEye")
-                self.warnings.append(self.s("warnFound", name=name, status=warning))
+            cells = record["batteries"]
+            for i, cell in enumerate(cells, 1):
+                label = self.s("cell", n=i) if len(cells) > 1 else self.s("battery")
+                detail = self.cell(cell, t)
+                self.observations.append((label, detail))
+                self.keep_on_card.add(label)
+                lines.append((self.pair(label, detail), KEEP))
+                ratio = cell["fullPercentOfDesign"]
+                if ratio is not None and ratio < 80:
+                    self.warnings.append(self.s("warnFound", name=label, status=t("status.attention")))
+            return
+
+        if key == "ports":
+            detail = module.sale_summary(record, t, self.language)
+        else:
+            rows = module.lines(record, t)
+            if key in ("looks", "sound"):
+                rows = [r for r in rows if r[1] != t(key + ".skip")]
+            detail = self.join([self.pair(label, value) if label else value for label, value, _ in rows])
+        if not detail:
+            return
+        if key == "looks":
+            self.has_looks = True
+        if record["status"] == "attention" or key == "looks":
+            self.keep_on_card.add(name)
+        self.observations.append((name, detail))
+        lines.append((self.pair(name, detail), KEEP))
+        if record["status"] == "attention":
+            warning = t("status.attention")
+            if record.get("by") == "person":
+                warning += self.s("byEye")
+            self.warnings.append(self.s("warnFound", name=name, status=warning))
 
     def read_checks(self):
         records = self.session.records
@@ -553,7 +573,7 @@ def clipped(text, font, width, most):
     return lines
 
 
-def render(facts, scale, drives_shown):
+def render(facts, scale, drives_shown, compact=0):
     """(image, height used). The sizes stay readable when the picture is shown small."""
     fonts = ui.Fonts(scale)
     image = Image.new("RGB", (SIDE, SIDE), ui.SURFACE)
@@ -582,9 +602,23 @@ def render(facts, scale, drives_shown):
     y = head + px(16)
 
     drives = facts.drives[:drives_shown]
-    if len(facts.drives) > drives_shown:
+    omitted = len(facts.drives) > drives_shown
+    if omitted:
         drives = drives + [(facts.s("storage"), facts.s("moreDrives", n=len(facts.drives) - drives_shown))]
     specs = facts.specs[:3] + drives + facts.specs[3:]
+    checks, details = facts.checks, facts.observations
+    # First remove repeated verdicts (the cautions below stay), then the
+    # peripheral specs, then routine observations. Keep the person's damage report.
+    if compact:
+        checks = []
+    if compact >= 2:
+        specs = facts.specs[:3] + drives
+    if compact >= 3:
+        details = [(name, value) for name, value in details if name in facts.keep_on_card]
+    if compact >= 4:
+        specs = []
+    omitted |= (len(specs) < len(facts.specs) + len(drives) or len(checks) < len(facts.checks)
+                or len(details) < len(facts.observations))
     column = px(230)
     for number, (label, value) in enumerate(specs):
         left = write(MARGIN, y + px(6), label, 34, ui.DIM, column - px(12))
@@ -593,34 +627,40 @@ def render(facts, scale, drives_shown):
         y = max(left, right) + px(8)
 
     if facts.warnings:
-        worst = [facts.safe(w) for w in facts.warnings]
-        lines = []
-        for warning in worst[:3]:
-            lines += clipped(warning, fonts.get(36), inner - px(24), 2)
-        if len(worst) > 3:
-            lines.append(facts.s("moreWarnings", n=len(worst) - 3))
-        tall = px(36 * 1.3) * (len(lines) + 1) + px(20)
+        # Balance the full warning texts across two columns on a busy card.
+        columns = 2 if len(facts.warnings) > 3 else 1
+        width = (inner - px(24)) // columns
+        step = px(36 * 1.3)
+        groups = [[] for _ in range(columns)]
+        for warning in facts.warnings:
+            shortest = min(groups, key=len)
+            shortest.extend(ui.wrap(facts.safe(warning), fonts.get(36), width - px(12)))
+        tall = step * (max(map(len, groups)) + 1) + px(20)
         pen.rectangle((MARGIN - 12, y + px(6), SIDE - MARGIN + 12, y + px(6) + tall), (253, 236, 236), ui.DANGER, 4)
         at = y + px(14)
-        for line in [facts.s("cardCaution")] + lines:
-            pen.text((MARGIN + px(8), at), line, ui.DANGER, fonts.get(36))
-            at += px(36 * 1.3)
+        pen.text((MARGIN + px(8), at), facts.s("cardCaution"), ui.DANGER, fonts.get(36))
+        for i, lines in enumerate(groups):
+            for j, line in enumerate(lines, 1):
+                pen.text((MARGIN + px(8) + i * width, at + j * step), line, ui.DANGER, fonts.get(36))
         y += tall + px(18)
 
-    pen.line((MARGIN, y + px(6), SIDE - MARGIN, y + px(6)), ui.BORDER, 3)
-    y = write(MARGIN, y + px(16), facts.s("cardChecks"), 34, ui.DIM, inner) + px(4)
-    third = inner // 3
-    for first in range(0, len(facts.checks), 3):
-        bottom = y
-        for at, (name, word, tone) in enumerate(facts.checks[first:first + 3]):
-            x = MARGIN + at * third
-            below = write(x, y, name, 30, ui.DIM, third - px(12))
-            bottom = max(bottom, write(x, below, word, 36, ui.TONES[tone], third - px(12), 4))
-        y = bottom + px(8)
+    if checks:
+        pen.line((MARGIN, y + px(6), SIDE - MARGIN, y + px(6)), ui.BORDER, 3)
+        y = write(MARGIN, y + px(16), facts.s("cardChecks"), 34, ui.DIM, inner) + px(4)
+        third = inner // 3
+        for first in range(0, len(checks), 3):
+            bottom = y
+            for at, (name, word, tone) in enumerate(checks[first:first + 3]):
+                x = MARGIN + at * third
+                below = write(x, y, name, 30, ui.DIM, third - px(12))
+                bottom = max(bottom, write(x, below, word, 36, ui.TONES[tone], third - px(12), 4))
+            y = bottom + px(8)
 
-    for name, detail in facts.observations:
+    for name, detail in details:
         y = write(MARGIN, y, facts.pair(name, detail), 32, ui.TEXT, inner, 100) + px(8)
 
+    if omitted:
+        y = write(MARGIN, y, facts.s("cardOmitted"), 32, ui.DIM, inner) + px(8)
     foot = SIDE - px(30 * 1.3) - px(16)
     footer = facts.s("footer", date=facts.date[:10]) if facts.session.condition else facts.s("footerPlain")
     write(MARGIN, foot, footer, 30, ui.DIM, inner, 1)
@@ -628,14 +668,16 @@ def render(facts, scale, drives_shown):
 
 
 def card(facts):
-    for scale in (1.15, 1.0, 0.92, 0.84, 0.76, 0.68, 0.6, 0.54, 0.48, 0.42, 0.36):
-        for drives in (3, 2, 1):
+    for scale in (1.15, 1.0, 0.92, 0.84, 0.76, 0.68, 0.6):
+        for drives in range(min(3, max(1, len(facts.drives))), 0, -1):
             image, used = render(facts, scale, drives)
             if used <= SIDE:
                 return image
-            if len(facts.drives) <= 1:
-                break
-    return image
+    for compact in range(1, 5):
+        image, used = render(facts, 0.6, 1, compact)
+        if used <= SIDE:
+            return image
+    raise ValueError("cardOverflow")
 
 
 def text_file(session):

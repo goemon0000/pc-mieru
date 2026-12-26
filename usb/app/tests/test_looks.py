@@ -69,3 +69,9 @@ class LooksTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.app.run()
         self.assertNotIn("looks", self.s.records)
+
+    def test_all_skipped_is_cancelled(self):
+        for _ in looks.PARTS:
+            self.page.answer("skip")
+        self.page.save()
+        self.assertEqual(self.s.records["looks"]["status"], "cancelled")

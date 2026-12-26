@@ -28,10 +28,13 @@ class SaleTests(unittest.TestCase):
         speaker = sound.page(self.app, self.s)
         speaker.answer(sound.ITEMS[0])
         speaker.finish()
-        camera.page(self.app, self.s).answer("seen")
+        lens = camera.page(self.app, self.s)
+        lens.worker.show(object())
+        lens.answer("seen")
         panel = ports.page(self.app, self.s)
-        panel.snapshot = {"observed": {k: True for k in ports.TESTS}, "hardware": sorted(ports.RADIOS),
-                          "usbPaths": [{"speedMbps": 480, "boot": True}, {"speedMbps": 5000, "boot": False}]}
+        panel.worker.snapshot = {
+            "observed": {k: True for k in ports.TESTS}, "hardware": sorted(ports.RADIOS),
+            "usbPaths": [{"speedMbps": 480, "boot": True}, {"speedMbps": 5000, "boot": False}]}
         panel.finish()
         path = self.s.path("/sys/class/power_supply/BAT0")
         path.mkdir(parents=True)
@@ -83,3 +86,68 @@ class SaleTests(unittest.TestCase):
                 image = listing.card(facts)
             self.assertEqual(image.size, (1080, 1080))
             self.assertLessEqual(drawn[-1], 1080)
+
+    def test_usb_summary_for_buyer(self):
+        self.complete()
+        record = self.s.records["ports"]
+        record["usbPaths"] += [{"boot": False, "speedMbps": 12}] * 2
+        for lang in ("ja", "en"):
+            facts = listing.Facts(self.s, lang)
+            detail = dict(facts.observations)[ports.TEXT["ports.title"][lang == "en"]]
+            self.assertIn("USB 3" if lang == "ja" else "3 USB", detail)
+            for word in ("480", "5000", "Mb/s", "boot", "起動"):
+                self.assertNotIn(word, detail)
+                self.assertNotIn(word, facts.text()[0])
+        record["usbPaths"] = record["usbPaths"][:1]
+        record["observed"] = {"display": None}
+        self.assertNotIn(ports.TEXT["ports.title"][0], dict(listing.Facts(self.s, "ja").observations))
+
+    def test_partial_cosmetic_answers(self):
+        self.complete()
+        answers = self.s.records["looks"]["answers"]
+        answers[looks.PARTS[0]] = "skip"
+        for i, lang in enumerate(("ja", "en")):
+            facts = listing.Facts(self.s, lang)
+            detail = dict(facts.observations)[looks.TEXT["looks.title"][i]]
+            for text in (detail, facts.text()[0]):
+                self.assertNotIn(looks.TEXT["looks.skip"][i], text)
+                self.assertNotIn(looks.TEXT["looks." + looks.PARTS[0]][i], text)
+                self.assertIn(looks.TEXT["looks." + looks.PARTS[1]][i], text)
+
+    def test_warning_has_each_design_and_full_charge(self):
+        self.complete()
+        batteries = self.s.records["battery"]["batteries"]
+        cell = batteries[0]
+        cell.update(designWh=60, fullWh=45)
+        batteries.append(dict(cell, designWh=40, fullWh=34, fullPercentOfDesign=85))
+        for lang in ("ja", "en"):
+            facts = listing.Facts(self.s, lang)
+            for i, ratio, design, full in ((1, 75, 60, 45), (2, 85, 40, 34)):
+                name = facts.s("cell", n=i)
+                detail = facts.s("batteryValue", design=f"{design:.1f} Wh", full=f"{full:.1f} Wh", ratio=f"{ratio}%")
+                self.assertEqual(dict(facts.observations)[name], detail)
+                self.assertIn(facts.pair(name, detail), facts.text()[0])
+                self.assertEqual(any(name in w for w in facts.warnings), i == 1)
+
+    def test_readable_card_keeps_warnings(self):
+        facts = listing.Facts(examples.many(), "en")
+        facts.checks *= 4
+        calls = []
+        render = listing.render
+
+        def inspect(*args):
+            draw.reset_mock()
+            image, used = render(*args)
+            calls.append((args[1], used))
+            return image, used
+
+        with patch.object(listing, "render", inspect), patch.object(
+                listing.ImageDraw.ImageDraw, "text", autospec=True) as draw:
+            listing.card(facts)
+        self.assertGreaterEqual(min(scale for scale, _ in calls), 0.6)
+        self.assertLessEqual(calls[-1][1], listing.SIDE)
+        printed = [call.args[2] for call in draw.call_args_list]
+        self.assertIn(facts.s("cardOmitted"), printed)
+        compact = "".join("".join(printed).split())
+        for warning in facts.warnings:
+            self.assertIn("".join(warning.split()), compact)

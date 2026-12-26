@@ -95,8 +95,10 @@ class LooksPage(Page):
 
     def save(self):
         damage = any(v in ("large", "crack") for v in self.answers.values())
+        checked = any(v != "skip" for v in self.answers.values())
+        status = "attention" if damage else "passed"
         self.session.record(sys.modules[__name__], {
-            "status": "attention" if damage else "passed", "by": "person",
+            "status": status if checked else "cancelled", "by": "person",
             "seconds": int(self.session.clock() - self.start), "answers": dict(self.answers)})
         self.app.back()
 

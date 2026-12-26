@@ -2,14 +2,23 @@
 import os
 import re
 import sys
-import threading
 
 import inputs
+from modules._worker import Worker
 from ui import Button, Label, Page, Row
 
 KEY, KIND, AUTO, GROUP = "ports", None, False, "hand"
 WORDS = {"passed": "ports.observed"}
 TEXT = {
+    "ports.busy": ("前の端子の読み取りがまだ終わりません。少し待って開き直してください。",
+                   "The previous port check is still waiting for a device. Wait a moment and reopen it."),
+    "ports.count": ("USB {n}か所", "{n} USB paths"),
+    "ports.phonesShort": ("イヤホン", "headphones"),
+    "ports.lidShort": ("ふたの開閉", "lid switch"),
+    "ports.chargerOnShort": ("充電器の接続", "charger connection"),
+    "ports.chargerOffShort": ("充電器の取り外し", "charger removal"),
+    "ports.displayShort": ("外部画面", "external display"),
+    "ports.cardShort": ("カード", "memory card"),
     "ports.title": ("端子と接続", "Ports and connections"),
     "ports.about": ("1 か所ずつ挿し、表示が変わってから抜いてください。ふたは一度閉じて開きます。起動 USB は抜かないでください。",
                     "Plug in one at a time. Wait for the display to change before unplugging. Close and reopen the lid. Leave the boot USB in."),
@@ -182,30 +191,13 @@ def lines(record, t, hardware=True):
     return rows
 
 
-class PortsPage(Page):
-    refresh = 0.4
-
-    def __init__(self, app, session):
-        super().__init__(app)
-        self.session, self.start = session, session.clock()
+class Scanner(Worker):
+    def __init__(self, session):
+        super().__init__(session)
         self.handles, self.incomplete = {}, False
         self.previous, self.paths, self.observed, self.hardware = None, {}, {}, set()
         self.has_usb, self.lid = False, None
         self.snapshot = {"observed": {}, "hardware": [], "usbPaths": None}
-        self.stop = threading.Event()
-        self.thread = threading.Thread(target=self.watch, daemon=True)
-
-    def title(self):
-        return self.t("ports.title")
-
-    def opened(self):
-        self.thread.start()
-
-    def closed(self):
-        self.stop.set()
-        if self.thread.ident is not None:
-            self.thread.join()
-        self.close_switches()
 
     def close_switches(self):
         while self.handles:
@@ -247,11 +239,44 @@ class PortsPage(Page):
         self.snapshot = {"observed": dict(self.observed), "hardware": sorted(self.hardware),
                          "usbPaths": list(self.paths.values()) if self.has_usb else None}
 
+
+def confirmed(record):
+    count = sum(not path["boot"] for path in record["usbPaths"] or [])
+    seen = [key for key in TESTS if record["observed"].get(key)]
+    return count, seen
+
+
+def sale_summary(record, t, language):
+    count, seen = confirmed(record)
+    parts = [t("ports.count", n=count)] if count else []
+    parts += [t("ports." + key + "Short") for key in seen]
+    return ("・" if language == "ja" else ", ").join(parts)
+
+
+class PortsPage(Page):
+    refresh = 0.4
+
+    def __init__(self, app, session):
+        super().__init__(app)
+        self.session, self.start = session, session.clock()
+        self.worker, self.blocked = Scanner(session), False
+
+    def title(self):
+        return self.t("ports.title")
+
+    def opened(self):
+        self.blocked = not self.worker.launch(self.worker.watch)
+
+    def closed(self):
+        self.worker.close()
+
     def body(self):
+        if self.blocked:
+            return [Label(self.t("ports.busy"))]
         rows = [Label(self.t("ports.about")), Label(self.t("ports.scope"), 14, "dim")]
-        record = self.snapshot
+        record = self.worker.snapshot
         found = lines(record, self.t, hardware=False)
-        if self.incomplete:
+        if self.worker.incomplete:
             rows.append(Label(self.t("ports.interrupted"), tone="warning"))
         if not found and not record["hardware"]:
             return rows + [Label(self.t("ports.none"))]
@@ -263,12 +288,16 @@ class PortsPage(Page):
         return rows
 
     def buttons(self):
+        if self.blocked:
+            return super().buttons()
         return super().buttons() + [Button(self.t("ports.done"), self.finish, "finish", primary=True)]
 
     def finish(self):
         self.closed()
-        record = dict(self.snapshot, seconds=int(self.session.clock() - self.start), status="passed")
-        if self.incomplete:
+        record = dict(self.worker.snapshot, seconds=int(self.session.clock() - self.start), status="passed")
+        if not any(confirmed(record)):
+            record["status"] = "cancelled"
+        if self.worker.incomplete:
             record.update(status="error", reason="readFailed")
         self.session.record(sys.modules[__name__], record)
         self.app.back()

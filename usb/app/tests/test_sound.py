@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import time
 import unittest
 
 from modules import sound
@@ -33,7 +34,7 @@ class SoundTest(unittest.TestCase):
             self.assertTrue(str(self.path).startswith("/proc/"))
             self.path.write_bytes(b"\x00\x70" * sound.RATE * 6)
             self.assertFalse(kwargs["cancelled"]())
-            self.assertGreater(self.page.level, 0)
+            self.assertGreater(self.page.worker.level, 0)
 
     def test_missing(self):
         self.s.command = lambda *a, **k: ""
@@ -50,7 +51,7 @@ class SoundTest(unittest.TestCase):
         self.page.body()[2].action()
         self.assertTrue(self.page.outputs[0][2])
         self.page.step()
-        self.page.work(False)
+        self.page.worker.work(self.page.outputs, self.page.inputs, self.page.volume, False)
         self.assertIn("30%", str(self.calls))
         self.assertTrue(any("plughw:0,3" in args for args in self.calls))
         self.app.back()
@@ -60,7 +61,7 @@ class SoundTest(unittest.TestCase):
         self.assertEqual(self.page.outputs, [(1, 0, False), (0, 3, True)])
         self.assertNotIn("SerialSecret", str(vars(self.page)))
         self.app.draw()
-        self.page.work(False)
+        self.page.worker.work(self.page.outputs, self.page.inputs, self.page.volume, False)
         self.assertEqual(len(self.played), 3)
         left, right, both = (memoryview(pcm).cast("h") for pcm in self.played)
         self.assertFalse(any(left[1::2]))
@@ -77,7 +78,7 @@ class SoundTest(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "memfd_create"), "Linux")
     def test_recording_dropped_after_close(self):
         self.app.open(self.page)
-        self.page.work(True)
+        self.page.worker.work(self.page.outputs, self.page.inputs, self.page.volume, True)
         self.assertEqual(len(self.played), 1)
         self.assertEqual(len(self.played[0]), sound.RATE * 12)
         self.assertLessEqual(max(memoryview(self.played[0]).cast("h")), 22000)
@@ -85,7 +86,7 @@ class SoundTest(unittest.TestCase):
         self.page.answer("mic")
         self.page.finish()
         self.assertFalse(self.path.exists())
-        self.assertEqual(self.page.level, 0)
+        self.assertEqual(self.page.worker.level, 0)
         for value in vars(self.page).values():
             self.assertNotIsInstance(value, (bytes, memoryview, bytearray, sound.array.array))
 
@@ -109,8 +110,8 @@ class SoundTest(unittest.TestCase):
                 raise collector.Unavailable("error")
 
         self.s.command = unplug
-        self.page.work(True)
-        self.assertEqual(self.page.state, "unavailable")
+        self.page.worker.work(self.page.outputs, self.page.inputs, self.page.volume, True)
+        self.assertEqual(self.page.worker.state, "unavailable")
         self.assertFalse(self.path.exists())
         started = threading.Event()
 
@@ -118,7 +119,7 @@ class SoundTest(unittest.TestCase):
             if args[0] == "arecord":
                 self.path = Path(args[-1])
                 started.set()
-                self.page.stop.wait(2)
+                self.page.worker.stop.wait(2)
                 self.assertTrue(kw["cancelled"]())
 
         self.s.command = hang
@@ -127,5 +128,57 @@ class SoundTest(unittest.TestCase):
         self.app.step = lambda: 1 / 0
         with self.assertRaises(ZeroDivisionError):
             self.app.run()
-        self.assertFalse(self.page.thread.is_alive())
+        self.assertFalse(self.page.worker.thread.is_alive())
         self.assertFalse(self.path.exists())
+
+    def test_refresh_only_during_audio(self):
+        self.app.open(self.page)
+        self.assertIsNone(self.page.refresh)
+        started = threading.Event()
+
+        def command(args, **kw):
+            if args[0] == "aplay":
+                started.set()
+                self.page.worker.stop.wait(4)
+        self.s.command = command
+        self.addCleanup(self.page.closed)
+        self.page.start_audio(False)
+        self.assertTrue(started.wait(2))
+        self.assertAlmostEqual(self.page.refresh, 0.12)
+        self.page.worker.stop.set()
+        self.page.worker.thread.join(1)
+        self.assertIsNone(self.page.refresh)
+
+    def test_stalled_read_close_and_reopen(self):
+        started, release = threading.Event(), threading.Event()
+        files = []
+
+        def hang(args, **kwargs):
+            if args[0] == "aplay":
+                files.append(Path(args[-1]))
+                started.set()
+                release.wait(7)
+                if kwargs["cancelled"]():
+                    raise collector.Unavailable("cancelled")
+
+        self.app.open(self.page)
+        self.s.command = hang
+        self.page.start_audio(False)
+        try:
+            self.assertTrue(started.wait(2))
+            thread = self.page.worker.thread
+            self.assertTrue(thread.daemon)
+            before = time.monotonic()
+            self.app.back()
+            self.assertLess(time.monotonic() - before, 2.2)
+            self.assertTrue(thread.is_alive())
+            again = sound.page(self.app, self.s)
+            self.app.open(again)
+            self.assertIn(self.app.words("sound.busy"), str(again.body()[0].text))
+            self.assertIsNone(again.worker.thread)
+            self.app.back()
+        finally:
+            release.set()
+            self.page.worker.thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(files[0].exists())

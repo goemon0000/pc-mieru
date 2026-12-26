@@ -2,6 +2,7 @@ import io
 import os
 import struct
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -44,7 +45,7 @@ class CameraTest(unittest.TestCase):
     def test_missing(self):
         self.assertFalse(camera.present(self.s))
         self.app.open(self.page)
-        self.page.thread.join(1)
+        self.page.worker.thread.join(1)
         self.app.step(0)
         self.assertEqual(self.s.records["camera"]["reason"], "noCamera")
         self.assertEqual(self.s.records["camera"]["status"], "unsupported")
@@ -83,13 +84,13 @@ class CameraTest(unittest.TestCase):
 
     def test_private_and_close(self):
         ready = threading.Event()
-        original = self.page.show
+        original = self.page.worker.show
 
         def show(frame):
             original(frame)
             ready.set()
 
-        self.page.show = show
+        self.page.worker.show = show
         self.open()
         self.assertTrue(ready.wait(2))
         self.assertTrue(self.page.private)
@@ -97,7 +98,7 @@ class CameraTest(unittest.TestCase):
         self.app.draw()
         self.assertTrue(self.app.secret)
         self.assertIsNone(self.app.corner)
-        self.assertEqual(self.page.count, 2)
+        self.assertEqual(self.page.worker.count, 2)
         self.page.answer("seen")
         self.assertEqual(self.s.records["camera"]["answer"], "seen")
         self.assertNotIn("Secret", str(self.s.records))
@@ -105,8 +106,8 @@ class CameraTest(unittest.TestCase):
         self.check_closed()
 
     def check_closed(self):
-        self.assertFalse(self.page.thread.is_alive())
-        self.assertIsNone(self.page.frame)
+        self.assertFalse(self.page.worker.thread.is_alive())
+        self.assertIsNone(self.page.worker.frame)
         self.assertTrue(self.files)
         for fd in set(self.files):
             with self.assertRaises(OSError):
@@ -118,14 +119,14 @@ class CameraTest(unittest.TestCase):
         def fake(fd, session, stopped, show):
             show(Image.new("L", (4, 4)))
             signal.set()
-            self.page.change.wait(2)
+            self.page.worker.change.wait(2)
         with patch.object(camera, "preview", fake):
             self.open()
             self.assertTrue(signal.wait(2))
             signal.clear()
-            self.page.change.set()
+            self.page.worker.change.set()
             self.assertTrue(signal.wait(2))
-            self.assertEqual(self.page.index, 1)
+            self.assertEqual(self.page.worker.index, 1)
             self.app.back()
         self.check_closed()
 
@@ -145,3 +146,51 @@ class CameraTest(unittest.TestCase):
         self.assertFalse(self.s.records)
         self.assertIn(camera.STOP, self.calls)
         self.check_closed()
+
+    def test_first_frame_focus_and_enter(self):
+        self.page.opened = lambda: None
+        self.app.open(self.page)
+        self.page.worker.count = 1
+        self.app.draw()
+        self.assertNotEqual(self.app.focus, "seen")
+        self.page.answer("seen")
+        self.assertNotIn("camera", self.s.records)
+        self.page.worker.show(Image.new("L", (4, 4)))
+        self.app.draw()
+        self.assertEqual(self.app.focus, "seen")
+        self.assertTrue(next(b for b in self.page.buttons() if b.id == "seen").primary)
+        self.app.handle(("key", "enter", 28, 1))
+        self.assertEqual(self.s.records["camera"]["answer"], "seen")
+
+    def test_stalled_read_close_and_reopen(self):
+        started, release = threading.Event(), threading.Event()
+        files = []
+
+        def hang(fd, session, stopped, show):
+            files.append(fd)
+            started.set()
+            release.wait(7)
+            show(Image.new("L", (4, 4)))
+
+        with patch.object(camera, "preview", hang):
+            self.open()
+            try:
+                self.assertTrue(started.wait(2))
+                thread = self.page.worker.thread
+                self.assertTrue(thread.daemon)
+                os.fstat(files[0])
+                before = time.monotonic()
+                self.app.back()
+                self.assertLess(time.monotonic() - before, 2.2)
+                self.assertTrue(thread.is_alive())
+                again = camera.page(self.app, self.s)
+                self.app.open(again)
+                self.assertIn(self.app.words("camera.busy"), str(again.body()[0].text))
+                self.assertIsNone(again.worker.thread)
+                self.app.back()
+            finally:
+                release.set()
+                self.page.worker.thread.join(2)
+            self.assertFalse(thread.is_alive())
+            with self.assertRaises(OSError):
+                os.fstat(files[0])

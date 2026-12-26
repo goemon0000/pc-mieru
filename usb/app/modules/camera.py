@@ -10,6 +10,7 @@ import threading
 
 from PIL import Image
 
+from modules._worker import Worker
 from ui import Button, Drawing, Label, Page
 
 try:
@@ -19,6 +20,8 @@ except ImportError:
 
 KEY, KIND, AUTO, GROUP = "camera", None, False, "hand"
 TEXT = {
+    "camera.busy": ("前のカメラがまだ応答しません。しばらく待ってから開き直してください。",
+                    "The previous camera is still unresponsive. Wait a moment and reopen this check."),
     "camera.title": ("カメラ", "Camera"),
     "camera.about": ("顔を動かして映像を確かめてください。映像は保存も送信もしません。",
                      "Move to check the live picture. No images are saved or sent."),
@@ -30,7 +33,7 @@ TEXT = {
     "camera.retry": ("再接続", "Retry"),
     "camera.next": ("次のカメラ", "Next camera"),
     "camera.seen": ("映った", "Picture seen"),
-    "camera.issue": ("気になる所あり", "Problem seen"),
+    "camera.issue": ("映らない", "No picture"),
     "camera.skip": ("試していない", "Not tried"),
 }
 
@@ -144,33 +147,16 @@ def lines(record, t):
     return [("", t("camera." + record["answer"]), "warning" if record["answer"] == "issue" else "")]
 
 
-class CameraPage(Page):
-    private = True
-    refresh = 0.12
-
-    def __init__(self, app, session):
-        super().__init__(app)
-        self.session, self.start = session, session.clock()
+class Preview(Worker):
+    def __init__(self, session):
+        super().__init__(session)
         self.frame, self.index, self.count = None, 0, 0
         self.state = "opening"
-        self.stop, self.change = threading.Event(), threading.Event()
-        self.thread = threading.Thread(target=self.work, daemon=True)
-
-    def title(self):
-        return self.t("camera.title")
-
-    def opened(self):
-        self.thread.start()
-
-    def closed(self):
-        self.stop.set()
-        self.change.set()
-        if self.thread.ident is not None:
-            self.thread.join()
-        self.frame = None
+        self.change = threading.Event()
 
     def show(self, image):
-        self.frame = image
+        if not self.change.is_set():
+            self.frame = image
 
     def work(self):
         try:
@@ -188,7 +174,6 @@ class CameraPage(Page):
             self.count = len(paths)
             if not paths:
                 self.state = "none"
-                self.app.post(self.missing)
                 return
             while not self.stop.is_set():
                 self.change.clear()
@@ -205,17 +190,43 @@ class CameraPage(Page):
                 self.index = (self.index + 1) % len(paths)
         except Exception:
             self.state = "unavailable"
+        finally:
+            self.frame = None
 
-    def missing(self):
-        if not self.stop.is_set():
-            self.save(status="unsupported", reason="noCamera")
+
+class CameraPage(Page):
+    private = True
+    refresh = 0.12
+
+    def __init__(self, app, session):
+        super().__init__(app)
+        self.session, self.start = session, session.clock()
+        self.worker = Preview(session)
+        self.blocked = self.ready = self.reported = False
+
+    def title(self):
+        return self.t("camera.title")
+
+    def opened(self):
+        self.blocked = not self.worker.launch(self.worker.work)
+
+    def closed(self):
+        self.worker.stop.set()
+        self.worker.change.set()
+        self.worker.close()
+        self.worker.frame = None
+
+    def switch(self):
+        self.worker.change.set()
+        self.worker.frame = None
+        self.ready = False
 
     def paint_frame(self, pen, box, ui):
-        image = self.frame
+        image = self.worker.frame
         pen.rectangle(box, "black")
         x, y, right, bottom = box
         if image is None:
-            pen.text(((x + right) // 2, (y + bottom) // 2), self.t("camera." + self.state),
+            pen.text(((x + right) // 2, (y + bottom) // 2), self.t("camera." + self.worker.state),
                      "white", ui.fonts.get(16), anchor="mm")
             return
         scale = min((right - x) / image.width, (bottom - y) / image.height)
@@ -223,27 +234,39 @@ class CameraPage(Page):
         ui.canvas.paste(image.resize((w, h)), ((x + right - w) // 2, (y + bottom - h) // 2))
 
     def body(self):
-        if self.state == "none":
+        if self.blocked:
+            return [Label(self.t("camera.busy"))]
+        if self.worker.state == "none":
+            if not self.reported:
+                self.save(status="unsupported", reason="noCamera")
+                self.reported = True
             return [Label(self.t("camera.none"))]
-        position = f"    {self.index + 1} / {self.count}" if self.count else ""
+        position = f"    {self.worker.index + 1} / {self.worker.count}" if self.worker.count else ""
         return [Label(self.t("camera.about") + position), Drawing(432, self.paint_frame)]
 
     def buttons(self):
         buttons = super().buttons()
-        if self.count > 1:
-            buttons.append(Button(self.t("camera.next"), self.change.set, "next"))
-        if self.state == "unavailable" and self.count == 1:
-            buttons.append(Button(self.t("camera.retry"), self.change.set, "retry"))
-        if self.count:
+        if self.worker.count > 1:
+            buttons.append(Button(self.t("camera.next"), self.switch, "next"))
+        if self.worker.state == "unavailable" and self.worker.count == 1:
+            buttons.append(Button(self.t("camera.retry"), self.switch, "retry"))
+        if self.worker.count:
+            ready = self.worker.frame is not None and not self.worker.change.is_set()
+            # Back has focus during opening. Move it only on the first picture.
+            if ready and not self.ready and self.app.page is self:
+                self.app.focus = "seen"
+            self.ready = ready
             for key in ("seen", "issue", "skip"):
                 buttons.append(Button(self.t("camera." + key), lambda k=key: self.answer(k), key,
-                                      enabled=key == "skip" or self.frame is not None))
+                                      primary=key == "seen", enabled=key != "seen" or ready))
         return buttons
 
     def save(self, **fields):
         self.session.record(sys.modules[__name__], dict(fields, seconds=int(self.session.clock() - self.start)))
 
     def answer(self, key):
+        if key == "seen" and (self.worker.frame is None or self.worker.change.is_set()):
+            return
         self.save(status={"seen": "passed", "issue": "attention", "skip": "cancelled"}[key], by="person", answer=key)
         self.app.back()
 

@@ -4,8 +4,8 @@ import math
 import os
 import re
 import sys
-import threading
 
+from modules._worker import Worker
 from session import collector
 from ui import Button, Label, Page, Progress, Row
 
@@ -14,6 +14,8 @@ ITEMS = ("speakerLeft", "speakerRight", "phonesLeft", "phonesRight", "mic")
 LEVELS = (15, 30, 50, 70)
 RATE = 48000
 TEXT = {
+    "sound.busy": ("前の音声処理がまだ終わりません。少し待って開き直してください。",
+                   "The previous audio check is still waiting for a device. Wait a moment and reopen it."),
     "sound.title": ("音とマイク", "Sound and microphone"),
     "sound.about": ("耳から離して小さい音から。左、右、両方の順に鳴ります。イヤホンも挿して試してください。",
                     "Start quietly, away from your ears. Listen for left, right, then both. Try headphones too."),
@@ -92,113 +94,19 @@ def lines(record, t):
             for key, answer in record["answers"].items()]
 
 
-class SoundPage(Page):
-    refresh = 0.12
+class Audio(Worker):
+    def __init__(self, session, post):
+        super().__init__(session)
+        self.post = post
+        self.state, self.level = "idle", 0
 
-    def __init__(self, app, session):
-        super().__init__(app)
-        self.session, self.start = session, session.clock()
-        self.outputs, self.inputs, self.picking = [], [], None
-        self.answers = {key: "skip" for key in ITEMS}
-        self.volume, self.state, self.level = 0, "idle", 0
-        self.stop, self.thread = threading.Event(), None
-
-    def title(self):
-        return self.t("sound.title")
-
-    def opened(self):
-        self.outputs, self.inputs = devices(self.session, "aplay"), devices(self.session, "arecord")
-        if not self.outputs and not self.inputs:
-            self.save(status="unsupported", reason="noSound")
-
-    def closed(self):
-        self.stop.set()
-        if self.thread and self.thread.ident is not None:
-            self.thread.join()
-        self.level = 0
-
-    def busy(self):
-        return self.thread is not None and self.thread.is_alive()
-
-    def body(self):
-        if not self.outputs and not self.inputs:
-            return [Label(self.t("sound.none"))]
-
-        def describe(device):
-            card, number, digital = device
-            kind = "HDMI / DP" if digital else self.t("sound.analog")
-            return f"{card}.{number}   {kind}"
-
-        if self.picking:
-            devices_list = self.picking
-            rows = [Label(self.t("sound.pick"))]
-            for i, device in enumerate(devices_list):
-                rows.append(Row(describe(device), "●" if i == 0 else "", id=str(i), action=lambda n=i: self.pick(n)))
-            return rows
-
-        rows = [Label(self.t("sound.about"))]
-        for key, devices_list in (("output", self.outputs), ("input", self.inputs)):
-            if not devices_list:
-                rows.append(Label(self.t("sound.noInput" if key == "input" else "sound.noOutput"), 14, "dim"))
-            else:
-                rows.append(Row(self.t("sound." + key), describe(devices_list[0]), id=key,
-                                action=lambda d=devices_list: self.select(d), enabled=len(devices_list) > 1 and not self.busy()))
-        rows += [Row(self.t("sound.volume"), f"{LEVELS[self.volume]}%", action=self.step, enabled=not self.busy()),
-                 Label(self.t("sound." + self.state), tone="accent"), Progress(self.level),
-                 Label(self.t("sound.answer"), 14, "dim")]
-        for key, (label, value, tone_name) in zip(self.answers, lines({"answers": self.answers}, self.t)):
-            rows.append(Row(label, value, tone_name, id=key, action=lambda k=key: self.answer(k)))
-        return rows
-
-    def select(self, choices):
-        self.picking = choices
-        self.app.hits, self.app.scroll = [], 0
-
-    def pick(self, index):
-        self.picking.insert(0, self.picking.pop(index))
-        self.select(None)
-
-    def back(self):
-        if self.picking:
-            self.select(None)
-            return False
-        return True
-
-    def step(self):
-        self.volume = (self.volume + 1) % len(LEVELS)
-
-    def answer(self, key):
-        choices = ("skip", "yes", "no")
-        self.answers[key] = choices[(choices.index(self.answers[key]) + 1) % len(choices)]
-
-    def buttons(self):
-        buttons = super().buttons()
-        if self.picking:
-            return buttons
-        if self.busy():
-            return buttons + [Button(self.t("sound.stop"), self.stop.set, "stop")]
-        if self.outputs:
-            buttons.append(Button(self.t("sound.play"), lambda: self.start_audio(False), "play", primary=True))
-            if self.inputs:
-                buttons.append(Button(self.t("sound.record"), lambda: self.start_audio(True), "record"))
-        if self.outputs or self.inputs:
-            buttons.append(Button(self.t("sound.finish"), self.finish, "finish"))
-        return buttons
-
-    def save(self, **fields):
-        self.session.record(sys.modules[__name__], dict(fields, seconds=int(self.session.clock() - self.start)))
-
-    def finish(self):
-        status = "attention" if "no" in self.answers.values() else "passed" if "yes" in self.answers.values() else "cancelled"
-        self.save(status=status, by="person", answers=dict(self.answers))
-        self.app.back()
-
-    def start_audio(self, mic):
-        if self.busy() or not self.outputs or mic and not self.inputs:
-            return
-        self.stop.clear()
-        self.thread = threading.Thread(target=self.work, args=(mic,), daemon=True)
-        self.thread.start()
+    def work(self, outputs, inputs, volume, mic):
+        self.outputs, self.inputs, self.volume = outputs, inputs, volume
+        try:
+            self.play(mic)
+        finally:
+            if not self.stop.is_set():
+                self.post(lambda: None)  # Draw the idle controls once after the last meter update.
 
     def mixer(self, card, controls):
         for control in controls:
@@ -211,7 +119,7 @@ class SoundPage(Page):
             except collector.Unavailable:
                 pass  # A USB device may have no mixer.
 
-    def work(self, mic):
+    def play(self, mic):
         try:
             self.mixer(self.outputs[0][0], ("Master", "PCM", "Speaker", "Headphone"))
             if mic:
@@ -267,6 +175,118 @@ class SoundPage(Page):
                 os.write(fd, tone(side, LEVELS[self.volume]))
             if not self.stop.is_set():
                 self.session.command(command("aplay", self.outputs[0]) + [path], timeout=6, cancelled=self.stop.is_set)
+
+
+class SoundPage(Page):
+    @property
+    def refresh(self):
+        return 0.12 if self.busy() else None
+
+    def __init__(self, app, session):
+        super().__init__(app)
+        self.session, self.start = session, session.clock()
+        self.outputs, self.inputs, self.picking = [], [], None
+        self.answers = {key: "skip" for key in ITEMS}
+        self.volume, self.worker = 0, Audio(session, app.post)
+        self.blocked = False
+
+    def title(self):
+        return self.t("sound.title")
+
+    def opened(self):
+        self.blocked = self.worker.occupied()
+        if self.blocked:
+            return
+        self.outputs, self.inputs = devices(self.session, "aplay"), devices(self.session, "arecord")
+        if not self.outputs and not self.inputs:
+            self.save(status="unsupported", reason="noSound")
+
+    def closed(self):
+        self.worker.close()
+        self.worker.level = 0
+
+    def busy(self):
+        return self.worker.thread is not None and self.worker.thread.is_alive()
+
+    def body(self):
+        if self.blocked:
+            return [Label(self.t("sound.busy"))]
+        if not self.outputs and not self.inputs:
+            return [Label(self.t("sound.none"))]
+
+        def describe(device):
+            card, number, digital = device
+            kind = "HDMI / DP" if digital else self.t("sound.analog")
+            return f"{card}.{number}   {kind}"
+
+        if self.picking:
+            devices_list = self.picking
+            rows = [Label(self.t("sound.pick"))]
+            for i, device in enumerate(devices_list):
+                rows.append(Row(describe(device), "●" if i == 0 else "", id=str(i), action=lambda n=i: self.pick(n)))
+            return rows
+
+        rows = [Label(self.t("sound.about"))]
+        for key, devices_list in (("output", self.outputs), ("input", self.inputs)):
+            if not devices_list:
+                rows.append(Label(self.t("sound.noInput" if key == "input" else "sound.noOutput"), 14, "dim"))
+            else:
+                rows.append(Row(self.t("sound." + key), describe(devices_list[0]), id=key,
+                                action=lambda d=devices_list: self.select(d), enabled=len(devices_list) > 1 and not self.busy()))
+        rows += [Row(self.t("sound.volume"), f"{LEVELS[self.volume]}%", action=self.step, enabled=not self.busy()),
+                 Label(self.t("sound." + self.worker.state), tone="accent"), Progress(self.worker.level),
+                 Label(self.t("sound.answer"), 14, "dim")]
+        for key, (label, value, tone_name) in zip(self.answers, lines({"answers": self.answers}, self.t)):
+            rows.append(Row(label, value, tone_name, id=key, action=lambda k=key: self.answer(k)))
+        return rows
+
+    def select(self, choices):
+        self.picking = choices
+        self.app.hits, self.app.scroll = [], 0
+
+    def pick(self, index):
+        self.picking.insert(0, self.picking.pop(index))
+        self.select(None)
+
+    def back(self):
+        if self.picking:
+            self.select(None)
+            return False
+        return True
+
+    def step(self):
+        self.volume = (self.volume + 1) % len(LEVELS)
+
+    def answer(self, key):
+        choices = ("skip", "yes", "no")
+        self.answers[key] = choices[(choices.index(self.answers[key]) + 1) % len(choices)]
+
+    def buttons(self):
+        buttons = super().buttons()
+        if self.picking:
+            return buttons
+        if self.busy():
+            return buttons + [Button(self.t("sound.stop"), self.worker.stop.set, "stop")]
+        if self.outputs:
+            buttons.append(Button(self.t("sound.play"), lambda: self.start_audio(False), "play", primary=True))
+            if self.inputs:
+                buttons.append(Button(self.t("sound.record"), lambda: self.start_audio(True), "record"))
+        if self.outputs or self.inputs:
+            buttons.append(Button(self.t("sound.finish"), self.finish, "finish"))
+        return buttons
+
+    def save(self, **fields):
+        self.session.record(sys.modules[__name__], dict(fields, seconds=int(self.session.clock() - self.start)))
+
+    def finish(self):
+        status = "attention" if "no" in self.answers.values() else "passed" if "yes" in self.answers.values() else "cancelled"
+        self.save(status=status, by="person", answers=dict(self.answers))
+        self.app.back()
+
+    def start_audio(self, mic):
+        if self.busy() or not self.outputs or mic and not self.inputs:
+            return
+        self.worker.launch(self.worker.work, list(self.outputs), list(self.inputs), self.volume, mic)
 
 
 page = SoundPage
