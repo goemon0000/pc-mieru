@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -175,6 +176,19 @@ class BuildTests(unittest.TestCase):
         self.assertIn("pcmieru.mode=erase", erase[0].split())
         self.assertIn("libata.allow_tpm=1", erase[0].split())
         self.assertFalse([line for line in lines[:-1] if "allow_tpm" in line])
+
+    def test_the_readme_names_every_kind_of_file_that_is_saved(self):
+        app = HERE.parent / "app"
+        source = "\n".join(path.read_text(encoding="utf-8") for path in app.rglob("*.py") if "tests" not in path.parts)
+        kinds = set(re.findall(r"pcm-([a-z]+)-\{", source))
+        for outputs in re.findall(r"^OUTPUTS = \{(.+)\}$", source, re.M):
+            kinds.update(re.findall(r'"([a-z]+)": \(', outputs))
+        kinds.update(re.findall(r'found\.append\(\("([a-z]+)", "json"', source))
+        self.assertLessEqual({"condition", "checkup", "listing", "card", "analysis", "screen", "erase"}, kinds)
+        # People decide from this list what to delete before the stick goes to someone else.
+        japanese, english = (HERE / "README.txt").read_text(encoding="utf-8").split("-" * 70)
+        for text in (japanese, english):
+            self.assertEqual(set(re.findall(r"pcm-([a-z]+)\b", text)), kinds)
 
     def test_kernel_failure_restarts_instead_of_hanging(self):
         for line in self.kernel_lines():
