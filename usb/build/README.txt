@@ -26,6 +26,17 @@ Windows が入っていない PC でも使えます。
 使えない物: 32bit の CPU の PC、Apple シリコン（M1 以降）の Mac、Arm の PC、
 スマートフォン。起動できても、機種によって動かない部品や測れない項目があります。
 
+[実機で確かめた機種]
+開発中の版で、起動・計測・まとめて検査・USB への保存まで動いた PC です。
+・NEC PC-GN232HSA7
+・TOSHIBA dynabook T642/T6GW
+次の物は仮想の PC でしか確かめていません。
+・UEFI が 32bit の PC と、レガシー BIOS の PC での起動
+・電池の容量、音とマイク、カメラ、端子と接続、外観の記録
+・データの消去
+Mac、Steam Deck などの携帯ゲーム機、ChromeOS Flex の PC では、まだ試していません。
+上の一覧に無い機種で必ず動くとは言えません。
+
 [使い方]
 「まとめて検査する」を選ぶと、計測と検査をして USB に保存します。
 矢印キー・Enter・Esc で操作できます。マウスとタッチパッドも使えます。
@@ -53,11 +64,30 @@ USB の LAN アダプターは使える場合があります。「終わる」�
 
 [結果]
 結果は USB の PCMieru/results に日時付きの名前で入ります。
+・pcm-condition  計測した中身と検査の要約（JSON）
+・pcm-checkup    検査ごとの細かい値（JSON）
+・pcm-listing    出品用の文
+・pcm-card       出品用の画像
+・pcm-analysis   AI などに分析を頼む時のファイル
+・pcm-screen     F12 で保存した画面の画像
+・pcm-erase      消去記録（Erase drives を使った時だけ）
 PC の時計のタイムゾーンは不明なため、時刻は未確認として記録します。
 機器の報告値と検査の結果です。将来の動作を保証するものではありません。
 Erase drives で消去を始めた時のほかは、対象 PC のディスクに書き込みません。
 ネットワークを使うのは「母艦とつなぐ」で接続を始めた時だけです。その時も
 渡し先は番号を入れた母艦だけで、インターネットへは送信しません。
+
+[保存する物と、しない物]
+保存する物: PC と部品の型番・容量・状態、検査の結果、確かめた人が選んだ答え、
+つないだ入力機器の製品名（Bluetooth の物を除く）。
+保存しない物: シリアル番号、UUID、MAC アドレス、IP アドレス、PC の名前、持ち主の
+名前、Windows のキー、無線 LAN の名前とパスワード、録音した音、カメラの映像、
+ドライブの中のファイルとその名前。
+例外は消去記録です。どのドライブを消したか分かるように、シリアル番号の末尾 4 桁を
+残します。
+結果は USB に残り続けます。USB を人に渡す時は、先に PCMieru/results の中を確かめ、
+要らない物を消してください。母艦に取り込んだ結果は、母艦のドキュメントの PCMieru
+フォルダーに入ります。
 ライセンスとソース一覧は PCMieru/licenses にあります。
 
 ----------------------------------------------------------------------
@@ -85,6 +115,14 @@ installed: Windows, Linux, SteamOS, ChromeOS Flex or none.
 Unsupported: 32-bit processors, Macs with Apple silicon (M1 and later), Arm
 PCs and phones. On a PC that starts, some parts may still not work or not be
 measurable.
+
+Tested on real PCs with development versions (start, measurement, all checks
+and saving to the stick): NEC PC-GN232HSA7 and TOSHIBA
+dynabook T642/T6GW.
+Tested only on virtual PCs: starting with a 32-bit UEFI or a legacy BIOS; the
+checks of the battery, sound and microphone, camera, ports and appearance;
+and erasing drives. Not tried yet: Macs, handheld gaming PCs such as the Steam
+Deck, and PCs with ChromeOS Flex. Other models are not certain to work.
 
 The screen starts in Japanese. Choose "English" at the bottom of the first
 page to change it. "Run all checks" measures the PC, checks it and saves the
@@ -118,4 +156,25 @@ operation. Nothing is written to internal disks except when you start an
 erasure in Erase drives. The network is used only after you start the
 connection to the main PC. Results go only to the main PC that was given the
 code and are not sent to the internet.
+
+Files in PCMieru/results:
+- pcm-condition: what was measured and a summary of the checks (JSON)
+- pcm-checkup: the details of each check (JSON)
+- pcm-listing: the text for a sale
+- pcm-card: the picture for a sale
+- pcm-analysis: a file to have an AI or a person analyze
+- pcm-screen: pictures of the screen saved with F12
+- pcm-erase: erasure records (only when Erase drives was used)
+Saved: models, sizes and condition of the PC and its parts, results of the
+checks, the answers chosen by the person, and product names of connected input
+devices (except Bluetooth ones).
+Not saved: serial numbers, UUIDs, MAC and IP addresses, the names of the PC
+and its owner, Windows keys, Wi-Fi names and passwords, recorded sound, camera
+pictures and the files on the drives or their names. The exception is an erasure record: it
+keeps the last 4 characters of the drive's serial number to tell which drive
+was erased.
+The results stay on the stick. Before you give it to someone, look into
+PCMieru/results and delete what is not needed. Results fetched by the main PC
+are in the PCMieru folder of its Documents.
+
 License texts and source inventories are in PCMieru/licenses.
