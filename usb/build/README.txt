@@ -1,4 +1,4 @@
-PCMieru USB (UEFI x64)
+PCMieru USB
 
 中古の PC を売る前に、USB メモリから起動して中身の計測と検査をします。
 Windows が入っていない PC でも使えます。
@@ -8,7 +8,23 @@ Windows が入っていない PC でも使えます。
 直下に ZIP の中身をすべて展開し、UEFI の起動メニューで USB を選びます。
 フォーマットすると USB 上の既存データは消えます。exFAT / NTFS は対象外です。
 第三者 UEFI CA が無効な機種では、ファームウェアの設定で有効にしてください。
-レガシー BIOS、Arm、T2 以降の Mac は対象外です。
+
+[使える機種]
+64bit の Intel か AMD の CPU の PC です。Windows、Linux、SteamOS、ChromeOS Flex など、
+入っている OS は問いません。OS が無くても使えます。
+・UEFI の PC と携帯ゲーム機: ZIP を展開した USB で起動します。
+・UEFI が 32bit の PC（Atom の小型タブレットなど）: 同じ USB で起動します。
+  セキュアブートは切ってください。
+・UEFI の無い古い PC（レガシー BIOS）: ZIP を展開した USB では起動しません。
+  pcmieru-usb.img を、イメージを書き込むソフト（Rufus の「DD イメージ」など）で
+  USB に書き込んでください。この USB は上の 2 つの PC でも使えます。
+・Intel の Mac: Option キーを押しながら電源を入れ、EFI Boot を選びます。
+  T2 チップの Mac（2018～2020 年ごろ）は、先に macOS 復旧の「起動セキュリティ
+  ユーティリティ」で外部からの起動を許可し、セキュリティを「なし」にします。
+  T2 の Mac では内蔵のキーボードとトラックパッドが動かないので、USB の物をつないで
+  ください。
+使えない物: 32bit の CPU の PC、Apple シリコン（M1 以降）の Mac、Arm の PC、
+スマートフォン。起動できても、機種によって動かない部品や測れない項目があります。
 
 [使い方]
 「まとめて検査する」を選ぶと、計測と検査をして USB に保存します。
@@ -52,8 +68,23 @@ Windows does not need to be installed.
 Use a FAT32 USB stick (32 GB or smaller recommended). Formatting erases
 existing USB contents. Extract the entire ZIP to its root and select the
 USB from the UEFI boot menu. exFAT and NTFS are unsupported. Enable the
-third-party UEFI CA in firmware if required. Legacy BIOS, Arm and Macs
-with T2 or later are unsupported.
+third-party UEFI CA in firmware if required.
+
+It works on PCs with a 64-bit Intel or AMD processor, whatever system is
+installed: Windows, Linux, SteamOS, ChromeOS Flex or none.
+- PCs and handheld gaming PCs with UEFI: use the stick with the extracted ZIP.
+- PCs with a 32-bit UEFI (small tablets with an Atom): the same stick. Turn
+  Secure Boot off.
+- Old PCs without UEFI (legacy BIOS): a stick with the extracted ZIP does not
+  start. Write pcmieru-usb.img to the stick with a program for images, such as
+  Rufus in "DD image" mode. That stick also works on the PCs above.
+- Intel Macs: hold Option while turning it on and choose EFI Boot. On a Mac
+  with the T2 chip (about 2018 to 2020), first use Startup Security Utility in
+  macOS Recovery to allow starting from external media and to set "No
+  Security". Its own keyboard and trackpad do not work there; connect USB ones.
+Unsupported: 32-bit processors, Macs with Apple silicon (M1 and later), Arm
+PCs and phones. On a PC that starts, some parts may still not work or not be
+measurable.
 
 The screen starts in Japanese. Choose "English" at the bottom of the first
 page to change it. "Run all checks" measures the PC, checks it and saves the

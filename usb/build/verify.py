@@ -15,12 +15,14 @@ def dual_signatures(text):
 
 
 def grub_prefix(pe):
-    # PE section table; GRUB's mods section starts with grub_module_info64.
+    # PE section table; GRUB's mods section starts with grub_module_info64, or 32 in a 32-bit file.
     pe_offset, = struct.unpack_from("<I", pe, 0x3c)
     if pe[pe_offset:pe_offset+4] != b"PE\0\0":
         raise ValueError("Not PE")
     count, = struct.unpack_from("<H", pe, pe_offset + 6)
     optional_size, = struct.unpack_from("<H", pe, pe_offset + 20)
+    kind, = struct.unpack_from("<H", pe, pe_offset + 24)
+    layout = {0x20b: "<I4xQQ", 0x10b: "<III"}[kind]
     table = pe_offset + 24 + optional_size
     for i in range(count):
         section = table + i * 40
@@ -28,8 +30,8 @@ def grub_prefix(pe):
             continue
         size, offset = struct.unpack_from("<II", pe, section + 16)
         mods = pe[offset:offset+size]
-        magic, start, end = struct.unpack_from("<I4xQQ", mods)
-        if magic != 0x676d696d or not 24 <= start <= end <= len(mods):
+        magic, start, end = struct.unpack_from(layout, mods)
+        if magic != 0x676d696d or not struct.calcsize(layout) <= start <= end <= len(mods):
             raise ValueError("Invalid GRUB module table")
         prefixes = []
         while start < end:
@@ -47,4 +49,5 @@ def grub_prefix(pe):
 
 if __name__ == "__main__":
     dual_signatures(Path(sys.argv[1]).read_text())
-    print(grub_prefix(Path(sys.argv[2]).read_bytes()))
+    for name in sys.argv[2:]:
+        print(grub_prefix(Path(name).read_bytes()))

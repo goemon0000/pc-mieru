@@ -1,5 +1,6 @@
 #!/bin/bash
 # lab.sh start <name> <stick.img> [mem MiB] [more qemu arguments] - the PC under test, booted from a copy of the stick image
+#                                              FIRMWARE=uefi32 or bios instead of 64-bit UEFI with Secure Boot (see README.md)
 # lab.sh erase <name> <stick.img> [mem MiB]  - the same with a third, slow drive full of marks, up to the first page of the erase entry
 # lab.sh main  <name>                        - the main PC; FWD=<port> also makes its port 7000 reachable on this host
 # lab.sh net   <name>                        - gives the main PC its address and a DHCP server (it needs about two minutes to start first)
@@ -31,13 +32,23 @@ case $do in
 start)
   image=$(realpath "${3:?stick image}"); [ -f "$image" ] || { echo "the stick must be an image file" >&2; exit 2; }
   mem=${4:-3072}; shift 3; [ $# -eq 0 ] || shift
-  mkdir "$lab"; cp --reflink=auto "$image" "$lab/stick.img"; cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$lab/vars.fd"
+  mkdir "$lab"; cp --reflink=auto "$image" "$lab/stick.img"; machine=q35; firmware=()
+  case ${FIRMWARE:-uefi} in
+  uefi) code=/usr/share/OVMF/OVMF_CODE_4M.ms.fd vars=/usr/share/OVMF/OVMF_VARS_4M.ms.fd  # Secure Boot is on
+    machine=q35,smm=on; firmware=(-global "driver=cfi.pflash01,property=secure,value=on") ;;
+  uefi32) code=${OVMF32:?set OVMF32}/OVMF32_CODE_4M.fd vars=$OVMF32/OVMF32_VARS_4M.fd ;;
+  bios) code='' ;;
+  *) echo "FIRMWARE: uefi, uefi32 or bios" >&2; exit 2 ;;
+  esac
+  if [ -n "$code" ]; then
+    cp "$vars" "$lab/vars.fd"
+    firmware+=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$code" -drive "if=pflash,format=raw,unit=1,file=$lab/vars.fd")
+  fi
   for drive in nvme sata; do truncate -s 2G "$lab/$drive.raw"; mkfs.ext4 -q -F -L SECRETEXT "$lab/$drive.raw" 1300M; done
   sha256sum "$lab/nvme.raw" "$lab/sata.raw" | cut -c1-64 > "$lab/before"
   # The only network is a unix socket to the main PC: a cable between the two, nothing else.
-  nohup timeout "${LIMIT:-3600}" qemu-system-x86_64 -name "lab-$name" -machine q35,smm=on,accel=kvm -cpu host -smp "${CPUS:-2}" -m "$mem" \
-    -display none -no-reboot -global driver=cfi.pflash01,property=secure,value=on \
-    -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd -drive "if=pflash,format=raw,unit=1,file=$lab/vars.fd" \
+  nohup timeout "${LIMIT:-3600}" qemu-system-x86_64 -name "lab-$name" -machine "$machine,accel=kvm" -cpu host -smp "${CPUS:-2}" -m "$mem" \
+    -display none -no-reboot "${firmware[@]}" \
     -smbios "type=1,manufacturer=TestCo,product=TestBook 14,serial=${mark}SYS,uuid=11111111-2222-3333-4444-555555555555" \
     -smbios "type=3,serial=${mark}CHS,asset=1" \
     -device qemu-xhci,id=x -drive "if=none,id=u,format=raw,file=$lab/stick.img" \
@@ -68,7 +79,7 @@ wifi)
     > "$layer/root/etc/systemd/system/lab-wifi.service"
   ln -s ../lab-wifi.service "$layer/root/etc/systemd/system/multi-user.target.wants/"
   mksquashfs "$layer/root" "$layer/lab.squashfs" -all-root -quiet -no-progress
-  cp --reflink=auto "$image" "$layer/stick.img"; mcopy -i "$layer/stick.img" "$layer/lab.squashfs" ::/live/
+  cp --reflink=auto "$image" "$layer/stick.img"; mcopy -i "$layer/stick.img@@1M" "$layer/lab.squashfs" ::/live/
   "$0" start "$name" "$layer/stick.img" "${4:-3072}" -device virtio-serial \
     -chardev "socket,id=c,path=$layer/ctl,server=on,wait=off" -device virtserialport,chardev=c,name=ctl
   mkdir "$main"; ln -s "$layer/ctl" "$main/ctl" ;;
@@ -102,7 +113,7 @@ check)
   bad=0
   if sha256sum "$lab/nvme.raw" "$lab/sata.raw" | cut -c1-64 | cmp -s - "$lab/before"; then echo "PASS internal drives unchanged"
   else echo "FAIL internal drives CHANGED"; bad=1; fi
-  rm -rf -- "$lab/results"; mcopy -n -s -i "$lab/stick.img" ::/PCMieru/results "$lab/"; ls "$lab/results"
+  rm -rf -- "$lab/results"; mcopy -n -s -i "$lab/stick.img@@1M" ::/PCMieru/results "$lab/"; ls "$lab/results"
   # README.txt is on every stick from the start.
   [ -n "$(find "$lab/results" -type f -size +0 ! -name README.txt -print -quit)" ] || { echo "FAIL no results on the stick"; exit 1; }
   if grep -rqiE "SECRET|11111111-2222" "$lab/results"; then echo "FAIL identifiers in the results"; bad=1; else echo "PASS no identifiers in the results"; fi

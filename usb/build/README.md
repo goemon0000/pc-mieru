@@ -17,15 +17,17 @@ sudo bash usb/build/build.sh root "$PWD/usb/build/out"
 bash usb/build/build.sh unshare "$PWD/usb/build/out"
 ```
 
-Outputs are `pcmieru-usb.zip` and `pcmieru-usb.img` (FAT32 superfloppy).
-The ZIP can be extracted directly to a FAT32 stick. The rootfs is a
+Outputs are `pcmieru-usb.zip` and `pcmieru-usb.img`, a disk with one FAT32
+partition that starts at 1 MiB. The ZIP can be extracted directly to a FAT32
+stick; that stick starts PCs with UEFI. The image also starts PCs without
+UEFI, because `image.py` puts GRUB for legacy BIOS in front of the partition. The rootfs is a
 mmdebstrap tar streamed to mksquashfs, retaining original file ownership
 even in unshare mode. The Debian archive is fixed at
 [20261222T000000Z](https://snapshot.debian.org/archive/debian/20261222T000000Z/)
 (trixie main and non-free-firmware, amd64). Its Release file dates from 2026-11-21.
 
 The build gates are the two distinct Microsoft image signature issuers,
-the signed Debian GRUB prefix, Debian GRUB/kernel signature listings,
+the prefix of the signed Debian GRUB and of the 32-bit one, Debian GRUB/kernel signature listings,
 copyright for every installed package, and squashfs strictly below 4 GiB.
 It reports if the ZIP exceeds the 600 MB goal. The ZIP includes full
 copyright texts, `packages.tsv`, `sources.tsv` (including Built-Using and
@@ -77,6 +79,15 @@ entries. APT will authenticate snapshot metadata on the build machine.
 | kernel | linux-image-6.12.117+deb13-amd64 6.12.117-1 | `sbverify --list` on boot/vmlinuz-6.12.117+deb13-amd64 reports Debian Secure Boot CA / Debian Secure Boot Signer 2022 - linux. |
 | live-boot | live-boot and live-boot-initramfs-tools 1:20250815~deb13u1 | Inspected /usr/lib/live/boot/0001-init-vars.sh, 9990-main.sh, 9990-misc-helpers.sh, 3020-swap and initramfs hooks. The medium mount is /run/live/medium; stock find_livefs falls back to scanning all disks. The hook copies all live-boot components into the initramfs and /usr/bin/live-boot sources them in filename order. |
 
+Two more ways to start exist for PCs that cannot use the signed chain. Both
+read the same `grub.cfg` and start the same 64-bit kernel; with a 32-bit
+processor the menu is replaced by a message.
+
+| PC | Loader | Notes |
+|---|---|---|
+| 32-bit UEFI | `EFI/BOOT/BOOTIA32.EFI`, the monolithic GRUB of grub-efi-ia32-unsigned | Not signed by anyone, so Secure Boot has to be off. The kernel gets `efi=noruntime`: in virtual machines 4 of 15 starts crashed inside a call into the 32-bit firmware, and none of 10 with the option. Secure Boot is therefore reported as not readable. |
+| No UEFI | `boot.img` and a `core.img` made by `grub-mkimage` from grub-pc-bin | Only in the image. GRUB asks for 1024x768 or 800x600, because the program needs a picture and not text mode. |
+
 The build copies the signed binaries byte-for-byte to
 `EFI/BOOT/BOOTX64.EFI`, `EFI/BOOT/grubx64.efi`, and `live/vmlinuz`.
 It supplies `EFI/debian/grub.cfg` for the embedded prefix and a copy in
@@ -115,8 +126,8 @@ cd usb/build/vm
 cp ../out/pcmieru-usb.img usb.img
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
 sed 's/ loglevel=3$/ loglevel=3 pcmieru.mode=text pcmieru.autopoweroff/' ../grub.cfg > grub.cfg
-mcopy -o -i usb.img grub.cfg ::/EFI/debian/grub.cfg
-mcopy -o -i usb.img grub.cfg ::/EFI/BOOT/grub.cfg
+mcopy -o -i usb.img@@1M grub.cfg ::/EFI/debian/grub.cfg
+mcopy -o -i usb.img@@1M grub.cfg ::/EFI/BOOT/grub.cfg
 truncate -s 2G nvme.raw
 truncate -s 2G sata.raw
 sha256sum nvme.raw sata.raw > disks.before
@@ -133,8 +144,8 @@ qemu-system-x86_64 -enable-kvm -machine q35,smm=on -cpu host -m 4096 \
     -device ide-hd,bus=ide.0,drive=satadisk,serial=PCM-UNIQUE-SATA-882134 \
     -nic none -serial file:serial.log -no-reboot
 sha256sum -c disks.before
-mdir -i usb.img ::/PCMieru/results
-mcopy -i usb.img '::/PCMieru/results/*.json' .
+mdir -i usb.img@@1M ::/PCMieru/results
+mcopy -i usb.img@@1M '::/PCMieru/results/*.json' .
 python3 -m json.tool pcm-condition-*.json > result.pretty
 grep -F 'Saved' serial.log
 # Expect no matching lines, in either JSON or serial output:

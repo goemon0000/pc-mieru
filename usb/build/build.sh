@@ -39,7 +39,7 @@ if [[ ${1:-} == --configure ]]; then
         systemd-resolved.service networking.service NetworkManager.service \
         wpa_supplicant.service systemd-timesyncd.service \
         smartmontools.service smartd.service nvmefc-boot-connections.service nvmf-autoconnect.service \
-        udisks2.service lvm2-monitor.service lvm2-lvmpolld.service mdmonitor.service \
+        udisks2.service lvm2-monitor.service lvm2-lvmpolld.service mdmonitor.service grub-common.service \
         sleep.target suspend.target hibernate.target hybrid-sleep.target ctrl-alt-del.target \
         systemd-logind.service; do
         ln -sf /dev/null "/etc/systemd/system/$unit"
@@ -71,6 +71,13 @@ if [[ ${1:-} == --configure ]]; then
     mkdir -p /export/EFI/BOOT /export/EFI/debian /export/live /export/PCMieru/results
     cp /usr/lib/shim/shimx64.efi.signed /export/EFI/BOOT/BOOTX64.EFI
     cp /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed /export/EFI/BOOT/grubx64.efi
+    # PCs whose UEFI is 32-bit (tablets with an Atom, Macs before 2008). Nobody signs a shim for them.
+    cp /usr/lib/grub/i386-efi/monolithic/grubia32.efi /export/EFI/BOOT/BOOTIA32.EFI
+    # PCs without UEFI. Everything grub.cfg uses is in the one file, which image.py puts in front of the partition.
+    mkdir /bios
+    cp /usr/lib/grub/i386-pc/boot.img /bios/
+    grub-mkimage -O i386-pc -p '(,msdos1)/EFI/debian' -o /bios/core.img \
+        biosdisk part_msdos fat normal linux probe test echo sleep reboot cpuid all_video
     cp grub.cfg /export/EFI/debian/grub.cfg
     cp grub.cfg /export/EFI/BOOT/grub.cfg
     kernels=(/boot/vmlinuz-*)
@@ -123,11 +130,11 @@ mmdebstrap --mode="$MODE" --architectures=amd64 --variant=minbase \
     --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --aptopt='APT::Install-Recommends "false"' \
-    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,wpasupplicant,iw,wireless-regdb,firmware-iwlwifi,firmware-realtek,firmware-atheros,firmware-brcm80211,firmware-mediatek,firmware-misc-nonfree,firmware-libertas,openssl,pciutils,pci.ids \
+    --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,grub-efi-ia32-unsigned,grub-pc-bin,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,wpasupplicant,iw,wireless-regdb,firmware-iwlwifi,firmware-realtek,firmware-atheros,firmware-brcm80211,firmware-mediatek,firmware-misc-nonfree,firmware-libertas,openssl,pciutils,pci.ids \
     --customize-hook="copy-in $WORK/pcmieru /opt" \
     --customize-hook='chroot "$1" /bin/bash /opt/pcmieru/build.sh --configure' \
-    --customize-hook="copy-out /export $WORK" \
-    --customize-hook='rm -rf "$1/export"' \
+    --customize-hook="copy-out /export /bios $WORK" \
+    --customize-hook='rm -rf "$1/export" "$1/bios"' \
     trixie "$WORK/root.tar" "deb $MIRROR trixie main non-free-firmware"
 mv "$WORK/export/"* "$WORK/stick/"
 STICK="$WORK/stick"
@@ -135,7 +142,7 @@ SHIM="$STICK/EFI/BOOT/BOOTX64.EFI"
 GRUB="$STICK/EFI/BOOT/grubx64.efi"
 sbverify --list "$SHIM" > "$STICK/PCMieru/licenses/shim-signatures.txt"
 # Require separate image signatures and inspect GRUB's prefix module.
-python3 -B "$BASE/verify.py" "$STICK/PCMieru/licenses/shim-signatures.txt" "$GRUB" \
+python3 -B "$BASE/verify.py" "$STICK/PCMieru/licenses/shim-signatures.txt" "$GRUB" "$STICK/EFI/BOOT/BOOTIA32.EFI" \
     > "$STICK/PCMieru/licenses/grub-prefix.txt"
 sbverify --list "$GRUB" > "$STICK/PCMieru/licenses/grub-signatures.txt"
 sbverify --list "$STICK/live/vmlinuz" > "$STICK/PCMieru/licenses/kernel-signatures.txt"
@@ -146,13 +153,14 @@ grep -Fq 'grubx64.efi' "$WORK/shim-strings"
 squash "$STICK/live/filesystem.squashfs" < "$WORK/root.tar"
 SIZE=$(stat -c %s "$STICK/live/filesystem.squashfs")
 (( SIZE < 4294967296 )) || { echo 'Squashfs exceeds FAT32 file limit' >&2; exit 1; }
-# Build a removable FAT32 superfloppy (no loop device or mount necessary).
+# Build a disk with one FAT32 partition (no loop device or mount necessary).
 # Allow 256 MiB for result files, FAT metadata, and the other boot files.
 BYTES=$(du -sb "$STICK" | cut -f1)
-MIB=$(( (BYTES + 1048575) / 1048576 + 256 ))
+MIB=$(( (BYTES + 1048575) / 1048576 + 257 ))
 truncate -s "${MIB}M" "$WORK/$NAME.img"
-mkfs.fat -F 32 -n PCMIERU "$WORK/$NAME.img"
-mcopy -i "$WORK/$NAME.img" -s "$STICK/"* ::/
+mkfs.fat -F 32 -n PCMIERU --offset 2048 -h 2048 "$WORK/$NAME.img"
+python3 -B "$BASE/image.py" "$WORK/bios" "$WORK/$NAME.img"
+mcopy -i "$WORK/$NAME.img@@1M" -s "$STICK/"* ::/
 (
     cd "$STICK"
     zip -q -r "$WORK/$NAME.zip" .

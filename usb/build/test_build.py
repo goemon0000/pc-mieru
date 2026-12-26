@@ -1,12 +1,14 @@
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
+from image import head
 from manifest import inventories
-from verify import dual_signatures
+from verify import dual_signatures, grub_prefix
 
 OLD = "signature 1\nimage signature issuers:\n - /CN=Microsoft Corporation UEFI CA 2011\nimage signature certificates:\n"
 NEW = "signature 2\nimage signature issuers:\n - /CN=Microsoft UEFI CA 2023\nimage signature certificates:\n"
@@ -189,6 +191,115 @@ class BuildTests(unittest.TestCase):
         # The first entry starts by itself, so it must be the plain one.
         self.assertNotIn("pcmieru.", lines[0])
         self.assertIn("set default=0", (HERE / "grub.cfg").read_text())
+
+    def test_pcs_without_a_64_bit_uefi_can_start(self):
+        text = (HERE / "build.sh").read_text()
+        include = next(line for line in text.splitlines() if "--include=" in line)
+        packages = include.split("=", 1)[1].split()[0].split(",")
+        for package in ("shim-signed", "grub-efi-amd64-signed", "grub-efi-ia32-unsigned", "grub-pc-bin"):
+            self.assertIn(package, packages)
+        self.assertRegex(text, r"cp \S+/grubia32\.efi /export/EFI/BOOT/BOOTIA32\.EFI\n")
+        self.assertRegex(text, r'verify\.py" .*"\$GRUB" "\$STICK/EFI/BOOT/BOOTIA32\.EFI"')
+        # The partition starts where image.py says, and no file is written in front of it.
+        self.assertIn('--offset 2048 -h 2048 "$WORK/$NAME.img"', text)
+        self.assertIn('mcopy -i "$WORK/$NAME.img@@1M"', text)
+        # Nothing can be loaded later in a PC without UEFI: every command of the menu is built in.
+        modules = text.split("-o /bios/core.img", 1)[1].split("\n", 2)[1].split()
+        menu = (HERE / "grub.cfg").read_text()
+        for module in ("biosdisk", "part_msdos", "fat", "normal", "linux", "probe", "test", "echo", "sleep", "reboot", "cpuid", "all_video"):
+            self.assertIn(module, modules)
+        commands = {line.split()[0] for line in menu.splitlines() if line.strip() and not line.startswith("#")}
+        self.assertEqual(commands, {"set", "if", "else", "fi", "menuentry", "}", "linux", "initrd",
+                                    "insmod", "echo", "sleep", "reboot", "probe"})
+
+    @unittest.skipUnless(shutil.which("sh"), "needs a shell")
+    def test_the_menu_on_every_kind_of_pc(self):
+        # The part in front of the entries is close enough to a shell script to run as one.
+        text = (HERE / "grub.cfg").read_text().split("\nmenuentry", 1)[0]
+        lines = [line.replace("set ", "", 1) if line.strip().startswith("set ") else line
+                 for line in text.splitlines() if not line.startswith("probe ")]
+        script = """cpuid() { [ "$long" = 1 ]; }
+insmod() { echo "insmod $1"; }
+sleep() { :; }
+reboot() { echo reboot; exit; }
+""" + "\n".join(lines) + '\necho "$pcm_args|$gfxpayload"\n'
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "menu.sh"
+            path.write_bytes(script.encode())
+
+            def menu(cpu, platform, long):
+                done = subprocess.run([shutil.which("sh"), str(path)], capture_output=True, text=True,
+                                      env={**os.environ, "grub_cpu": cpu, "grub_platform": platform, "long": long, "gfxpayload": ""})
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                return done.stdout
+            signed, small, old = menu("x86_64", "efi", "1"), menu("i386", "efi", "1"), menu("i386", "pc", "1")
+            for platform in ("efi", "pc"):
+                refused = menu("i386", platform, "0")
+                self.assertIn("32-bit processor", refused)
+                self.assertTrue(refused.endswith("reboot\n"))
+        # Secure Boot allows no other modules, and only the 32-bit UEFI must not be called.
+        self.assertNotIn("insmod", signed)
+        self.assertNotIn("efi=", signed + old)
+        self.assertIn(" panic=10 efi=noruntime|\n", small)
+        self.assertTrue(signed.endswith("|\n"))
+        self.assertIn("insmod all_video", small)
+        self.assertIn("insmod all_video", old)
+        self.assertRegex(old, r"\|1024x768x32,.*,auto\n$")
+
+    def grub(self, size=3000):
+        boot = bytearray(512)
+        boot[0x5c:0x64] = struct.pack("<Q", 1)
+        boot[0x66] = 0xeb
+        boot[510:] = b"\x55\xaa"
+        core = bytearray(b"c" * size)
+        core[500:510] = struct.pack("<QH", 2, (size + 511) // 512 - 1)
+        return boot, core
+
+    def test_the_image_has_grub_in_front_of_one_active_partition(self):
+        boot, core = self.grub()
+        data = head(bytes(boot), bytes(core), 1_000_000)
+        self.assertEqual(data[512:], bytes(core))
+        self.assertEqual(data[510:512], b"\x55\xaa")
+        self.assertEqual(data[0x66:0x68], b"\x90\x90")
+        self.assertEqual((data[446], data[450], struct.unpack_from("<II", data, 454)), (0x80, 0x0c, (2048, 997_952)))
+        self.assertEqual(data[462:510], bytes(48))
+        self.assertNotEqual(data[440:444], head(bytes(boot), bytes(core), 1_000_000)[440:444])
+
+    def test_an_unexpected_grub_gives_no_image(self):
+        def broken(change, size=3000, sectors=1_000_000):
+            boot, core = self.grub(size)
+            change(boot, core)
+            with self.assertRaises(ValueError):
+                head(bytes(boot), bytes(core), sectors)
+        broken(lambda boot, core: boot.pop())
+        broken(lambda boot, core: boot.__setitem__(510, 0))
+        broken(lambda boot, core: boot.__setitem__(0x5c, 2))
+        broken(lambda boot, core: boot.__setitem__(0x66, 0x90))
+        broken(lambda boot, core: core.__setitem__(500, 3))
+        broken(lambda boot, core: core.__setitem__(508, 1))
+        broken(lambda boot, core: None, size=2047 * 512 + 1)
+        broken(lambda boot, core: None, sectors=2048)
+        broken(lambda boot, core: None, sectors=1 << 32)
+        boot, core = self.grub(2047 * 512)
+        self.assertEqual(len(head(bytes(boot), bytes(core), 1_000_000)), 1 << 20)
+
+    def test_the_prefix_is_read_from_32_and_64_bit_grub(self):
+        for kind, layout in ((0x20b, "<I4xQQ"), (0x10b, "<III")):
+            start = struct.calcsize(layout)
+            prefix = struct.pack("<II", 3, 8 + 16) + b"/EFI/debian".ljust(16, b"\0")
+            mods = struct.pack(layout, 0x676d696d, start, start + len(prefix)) + prefix
+            pe = bytearray(0x200)
+            pe[0x3c:0x40] = struct.pack("<I", 0x40)
+            pe[0x40:0x44] = b"PE\0\0"
+            pe[0x46:0x48] = struct.pack("<H", 1)
+            pe[0x54:0x56] = struct.pack("<H", 2)
+            pe[0x58:0x5a] = struct.pack("<H", kind)
+            pe[0x5a:0x62] = b"mods".ljust(8, b"\0")
+            pe[0x6a:0x72] = struct.pack("<II", len(mods), 0x200)
+            self.assertEqual(grub_prefix(bytes(pe) + mods), "/EFI/debian")
+            wrong = bytes(pe) + mods.replace(b"debian", b"ubuntu")
+            with self.assertRaises(ValueError):
+                grub_prefix(wrong)
 
     def test_dual_signatures(self):
         dual_signatures(OLD + NEW)
