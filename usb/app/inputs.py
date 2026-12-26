@@ -1,10 +1,12 @@
-"""Keyboard, mouse, touchpad and touchscreen from /dev/input, without a display server."""
+"""Keyboard, pointer and gamepad from /dev/input, without a display server."""
 import array
 import os
 from pathlib import Path
 import select
 import struct
 import time
+
+import redact
 
 EVENT = struct.Struct("llHHi")
 EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
@@ -45,10 +47,142 @@ def _released(fd, down):
 def _absolute(fd, axis):
     buffer = array.array("i", [0] * 6)
     fcntl.ioctl(fd, (2 << 30) | (24 << 16) | (0x45 << 8) | (0x40 + axis), buffer)
-    return buffer[1], buffer[2]
+    return buffer[0], buffer[1], buffer[2]
 
 
-class Pointer:
+BUTTONS = {BTN_RIGHT: "right", 0x112: "middle", 0x113: "side", 0x114: "extra"}
+GAME_BUTTONS = dict(enumerate(("south", "east", "c", "north", "west", "z", "tl", "tr", "tl2", "tr2",
+                               "select", "start", "mode", "thumbL", "thumbR"), 0x130))
+GAME_BUTTONS.update(enumerate(("up", "down", "left", "right"), 0x220))
+GAME_AXES = dict(enumerate(("x", "y", "z", "rx", "ry", "rz", "throttle", "rudder", "wheel", "gas", "brake")))
+GAME_AXES.update(enumerate((f"hat{i}{side}" for i in range(4) for side in "XY"), 0x10))
+TRIGGERS = {"z", "rz", "gas", "brake"}
+BUSES = {"0003": "usb", "0005": "bluetooth", "0011": "ps2", "0018": "i2c", "001c": "spi"}
+POINTERS = {"mouse", "pad", "screen", "tablet"}
+
+
+LIZARD = "/sys/module/hid_steam/parameters/lizard_mode"
+
+
+def lizard_mode(path, enabled):
+    try:
+        if path.exists():
+            path.write_text("Y" if enabled else "N")
+    except OSError:
+        pass  # The driver can go away with the device.
+
+
+class Event(tuple):
+    def __new__(cls, device, *parts):
+        event = super().__new__(cls, parts)
+        event.device = device
+        return event
+
+
+def connected(source, kinds):
+    return [d for _, d in getattr(source, "devices", {}).values() if d.kind in kinds]
+
+
+def classify(absolute, relative, keys, props):
+    if 6 in props:  # INPUT_PROP_ACCELEROMETER
+        return None
+    xy = {ABS_X, ABS_Y} <= absolute
+    typing = {29, 30, 57} <= keys  # Ctrl, A and Space: a keyboard can declare gamepad buttons too.
+    if not typing and (0x130 in keys or xy and any(0x120 <= k < 0x130 for k in keys)):
+        return "gamepad"
+    if xy:
+        if PROP_DIRECT in props:
+            return "screen"
+        if PROP_POINTER in props or BTN_FINGER in keys:
+            return "pad"
+        return "tablet"
+    return "mouse" if {0, 1} <= relative else "keyboard"
+
+
+class Device:
+    connection, name, apple, xbox = "other", None, False, False
+
+    def identify(self, folder):
+        def read(key):
+            try:
+                return (folder / key).read_text(errors="replace").strip()
+            except OSError:
+                return ""
+
+        bus = read("id/bustype").lower()
+        self.connection = BUSES.get(bus, "other")
+        name, uniq = read("name"), read("uniq")
+        lower = name.lower()
+        vendor = read("id/vendor").lower()
+        self.xbox = vendor in ("045e", "28de")
+        self.apple = vendor == "05ac" or "apple spi" in lower or "bcm5974" in lower or (
+            "apple" in lower and ("bcm" in lower or self.connection == "spi"))
+        # Bluetooth names can be personal. Check the entire name before shortening it.
+        if not bus or self.connection == "bluetooth" or uniq and uniq.lower() in lower:
+            return
+        safe = "".join(c for c in name if " " <= c <= "~").strip()
+        if safe and redact.Redactor([uniq]).text(safe) == safe:
+            self.name = safe[:40]
+
+    def info(self):
+        return {"kind": self.kind, "connection": self.connection, "name": self.name}
+
+
+class Gamepad(Device):
+    kind = "gamepad"
+
+    def __init__(self, keys, axes):
+        self.buttons = {code: GAME_BUTTONS.get(code, f"btn{code}") for code in sorted(keys)}
+        self.axes, self.values, self.triggers = {}, {}, set()
+        for code, (value, low, high) in sorted(axes.items()):
+            name = GAME_AXES.get(code, f"abs{code}")
+            self.axes[code] = (name, low, high)
+            # hid-steam uses HAT2 for the two analog triggers.
+            if name in TRIGGERS or name in ("hat2X", "hat2Y") and low == 0 and high > 2:
+                self.triggers.add(name)
+            self.axis(code, value)
+
+    def axis(self, code, value):
+        name, low, high = self.axes[code]
+        if high <= low:
+            normal = None
+        elif name in self.triggers:
+            normal = (value - low) / (high - low)
+        else:
+            centre = 0 if abs(high + low) <= 1 and low < 0 < high else (high + low) / 2
+            normal = (value - centre) / (high - centre if value >= centre else centre - low)
+        if normal is not None:
+            normal = round(max(-1, min(1, normal)), 5)
+        self.values[name] = normal
+        return Event(self, "axis", name, normal)
+
+    def resync(self, fd):
+        events = []
+        for code in self.axes:
+            try:
+                value = _absolute(fd, code)[0]
+            except OSError:
+                continue
+            old = self.values[self.axes[code][0]]
+            event = self.axis(code, value)
+            if old != event[2]:
+                events.append(event)
+        return events
+
+
+def navigation(event):
+    _, name, value = event
+    if event[0] == "button" and value == 1:
+        return {"east": "esc", "south": "enter", "up": "up", "down": "down",
+                "left": "left", "right": "right"}.get(name)
+    if event[0] == "axis" and name in ("hat0X", "hat0Y") and value:
+        # hid-steam reports an analog touchpad on HAT0, with separate D-pad keys.
+        _, low, high = event.device.axes[16 if name == "hat0X" else 17]
+        if high - low == 2:
+            return (("left", "right") if name == "hat0X" else ("up", "down"))[value > 0]
+
+
+class Pointer(Device):
     """Turns the events of one device into moves, presses and scrolls. Pure logic, no device access."""
 
     def __init__(self, kind, x=(0, 1), y=(0, 1), screen=(1, 1), clock=time.monotonic):
@@ -56,6 +190,7 @@ class Pointer:
         self.at, self.last, self.touching, self.fingers = {}, None, False, 1
         self.began, self.moved, self.rel, self.wheel, self.out = 0, 0, [0, 0], 0, []
         self.carry = 0
+        self.rotation, self.horizontal = 0, 0
 
     def feed(self, kind, code, number):
         if kind == EV_REL:
@@ -63,11 +198,13 @@ class Pointer:
                 self.rel[code] += number
             elif code == 8:
                 self.wheel += number
+            elif code == 6:
+                self.horizontal += number
         elif kind == EV_ABS and code in (ABS_X, ABS_Y):
             self.at[code] = number
-        elif kind == EV_KEY and code in (BTN_LEFT, BTN_RIGHT):
+        elif kind == EV_KEY and (code == BTN_LEFT or code in BUTTONS):
             if number in (0, 1):
-                self.out.append(("press" if number else "release",) if code == BTN_LEFT else ("right", number))
+                self.out.append(("press" if number else "release",) if code == BTN_LEFT else (BUTTONS[code], number))
         elif kind == EV_KEY and code == BTN_DOUBLETAP:
             self.fingers, self.last = (2 if number else 1), None
             self.moved = 1 << 20
@@ -96,6 +233,9 @@ class Pointer:
         if self.wheel:
             events.append(("scroll", -self.wheel))
             self.wheel = 0
+        if self.horizontal:
+            events.append(("hscroll", self.horizontal))
+            self.horizontal = 0
         if len(self.at) == 2:
             position = (self.at[ABS_X], self.at[ABS_Y])
             if self.kind == "pad":
@@ -114,15 +254,24 @@ class Pointer:
                 self.last = position if self.touching else None
             elif position != self.last:
                 self.last = position
-                events.append(("to", *(int((p - a[0]) * (s - 1) / max(1, a[1] - a[0]))
-                                       for p, a, s in zip(position, (self.x, self.y), self.screen))))
-        return events + [("press",) if e == ("touch",) else e for e in out]
+                rotation = self.rotation if self.kind == "screen" else 0
+                size = self.screen[::-1] if rotation % 2 else self.screen
+                x, y = (int((p - a[0]) * (s - 1) / max(1, a[1] - a[0]))
+                        for p, a, s in zip(position, (self.x, self.y), size))
+                width, height = size
+                for _ in range(rotation):
+                    x, y = y, width - 1 - x
+                    width, height = height, width
+                events.append(("to", x, y))
+        events += [("press",) if e == ("touch",) else e for e in out]
+        return [Event(self, *e) for e in events]
 
 
 class Inputs:
     """All input devices. New ones are picked up while running; a removed one is dropped."""
 
-    def __init__(self, screen, folder=Path("/dev/input")):
+    def __init__(self, screen, folder=Path("/dev/input"), rotation=0, sysfs=Path("/sys/class/input")):
+        self.rotation, self.sysfs = rotation, sysfs
         self.screen, self.folder, self.devices, self.scanned = screen, folder, {}, 0
         self.shift, self.down, self.dropped = False, {}, set()
         self.scan()
@@ -137,27 +286,40 @@ class Inputs:
                 fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
             except OSError:
                 continue
-            absolute, keys, props = _bits(fd, 0x20 + EV_ABS, 8), _bits(fd, 0x20 + EV_KEY, 96), _bits(fd, 0x09, 4)
-            kind, x, y = "mouse", (0, 1), (0, 1)
-            if {ABS_X, ABS_Y} <= absolute:
-                try:
-                    x, y = _absolute(fd, ABS_X), _absolute(fd, ABS_Y)
-                except OSError:
-                    os.close(fd)
-                    continue
-                if PROP_DIRECT in props:
-                    kind = "screen"
-                elif PROP_POINTER in props or BTN_FINGER in keys:
-                    kind = "pad"
+            absolute = _bits(fd, 0x20 + EV_ABS, 8)
+            keys = _bits(fd, 0x20 + EV_KEY, 96)
+            kind = classify(absolute, _bits(fd, 0x20 + EV_REL, 4), keys, _bits(fd, 0x09, 4))
+            if kind is None:
+                os.close(fd)
+                continue
+            try:
+                if kind == "gamepad":
+                    device = Gamepad(keys, {axis: _absolute(fd, axis) for axis in absolute})
+                elif kind == "keyboard":
+                    device = Device()
+                    device.kind = kind
                 else:
-                    kind = "tablet"
-            self.devices[fd] = (path, Pointer(kind, x, y, self.screen))
+                    x, y = (0, 1), (0, 1)
+                    if kind != "mouse":
+                        x, y = _absolute(fd, ABS_X)[1:], _absolute(fd, ABS_Y)[1:]
+                    device = Pointer(kind, x, y, self.screen)
+                    device.rotation = self.rotation
+            except OSError:
+                os.close(fd)
+                continue
+            device.identify(self.sysfs / path.name / "device")
+            self.devices[fd] = path, device
+
+    def resize(self, screen, rotation):
+        self.screen, self.rotation = screen, rotation
+        for pointer in connected(self, POINTERS):
+            pointer.screen, pointer.rotation, pointer.last = screen, rotation, None
 
     def kinds(self):
         return {pointer.kind for _, pointer in self.devices.values()}
 
     def read(self, timeout):
-        """Events: ("key", name, code, down) and the pointer events of Pointer."""
+        """Read all devices, preserving the source even for synthetic releases."""
         if time.monotonic() - self.scanned > 2:
             self.scan()
         events = []
@@ -167,13 +329,16 @@ class Inputs:
             for _ in range(32):
                 try:
                     data = os.read(fd, EVENT.size * 64)
+                    if not data:
+                        raise OSError
                 except BlockingIOError:
                     break
                 except OSError:
-                    del self.devices[fd]
                     os.close(fd)
                     # A keyboard pulled out with a key down never says that the key came up.
-                    events += [self.key(fd, code, 0) for code in sorted(self.down.pop(fd, ()))]
+                    events += [self.key(fd, code, 0) for code in sorted(self.down.get(fd, ()))]
+                    self.down.pop(fd, None)
+                    del self.devices[fd]
                     self.dropped.discard(fd)
                     break
                 for _, _, kind, code, number in EVENT.iter_unpack(data[:len(data) // EVENT.size * EVENT.size]):
@@ -181,25 +346,38 @@ class Inputs:
         return events
 
     def take(self, fd, kind, code, number):
+        device = self.devices[fd][1]
         if kind == EV_SYN and code == SYN_DROPPED:
             self.dropped.add(fd)
         elif fd in self.dropped:
             # What comes before the next report is incomplete.
-            if kind == EV_SYN:
+            if kind == EV_SYN and code == 0:
                 self.dropped.discard(fd)
-                return [self.key(fd, c, 0) for c in _released(fd, self.down.get(fd, set()))]
-        elif kind == EV_KEY and code < 0x100:
+                events = [self.key(fd, c, 0) for c in _released(fd, self.down.get(fd, set()))]
+                if device.kind == "gamepad":
+                    events += device.resync(fd)
+                return events
+        elif device.kind == "gamepad":
+            if kind == EV_KEY and code in device.buttons:
+                return [self.key(fd, code, number)]
+            if kind == EV_ABS and code in device.axes:
+                return [device.axis(code, number)]
+        elif kind == EV_KEY and (code < 0x100 or device.kind == "keyboard" and code >= 0x160):
             return [self.key(fd, code, number)]
-        else:
-            return self.devices[fd][1].feed(kind, code, number)
+        elif device.kind in POINTERS:
+            return device.feed(kind, code, number)
         return []
 
     def key(self, fd, code, number):
-        name, down = KEYS.get(code, ""), self.down.setdefault(fd, set())
+        device = self.devices[fd][1]
+        down = self.down.setdefault(fd, set())
         (down.add if number else down.discard)(code)
+        if device.kind == "gamepad":
+            return Event(device, "button", device.buttons[code], number)
+        name = KEYS.get(code, "")
         if name == "shift":
             self.shift = number != 0
-        return "key", name, code, number
+        return Event(device, "key", name, code, number)
 
     def close(self):
         for fd in self.devices:

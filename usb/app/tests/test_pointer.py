@@ -91,14 +91,41 @@ class Case(unittest.TestCase):
         self.assertIs(self.app.page, self.page)
         self.assertEqual(self.session.records, {})
 
+    def test_two_mice_stay_separate_even_with_identical_names(self):
+        self.open()
+        first, second = inputs.Pointer("mouse"), inputs.Pointer("mouse")
+        first.name = second.name = "Mouse"
+        first.connection = second.connection = "usb"
+        pad = inputs.Pointer("pad")
+        pad.connection = "i2c"
+        keys = inputs.Device()
+        keys.kind = "keyboard"
+        source = self.app.inputs
+        source.devices = {i: ("event", d) for i, d in enumerate((first, second, keys, pad, inputs.Gamepad([], {})))}
+        for mouse, event in ((first, ("to", 0, 0)), (first, ("press",)), (second, ("to", 1365, 767)),
+                             (second, ("side", 1)), (second, ("middle", 1)), (second, ("extra", 1)),
+                             (first, ("scroll", 2)), (second, ("hscroll", -1)), (second, ("hscroll", 1))):
+            self.app.handle(inputs.Event(mouse, *event))
+        self.app.draw()
+        self.assertEqual(self.page.unused(), [pad])
+        self.assertEqual(self.page.active.down, {"side", "middle", "extra"})
+        record = self.page.record("noProblem")
+        self.assertEqual(record["cellsVisited"], 2)
+        self.assertEqual(record["leftPresses"], 1)
+        self.assertEqual(len(record["devices"]), 3)
+        a, b, unused = record["devices"]
+        self.assertEqual((a["edgesReached"], b["edgesReached"]), (["left", "top"], ["right", "bottom"]))
+        self.assertEqual((a["leftPresses"], b["leftPresses"]), (1, 0))
+        self.assertEqual((a["sidePresses"], b["sidePresses"]), (0, 1))
+        self.assertEqual((a["verticalSteps"], b["horizontalSteps"]), (2, 2))
+        self.assertEqual((b["verticalSteps"], a["horizontalSteps"]), (0, 0))
+        self.assertEqual(unused, {**pad.info(), "used": False})
+        self.assertEqual(module.lines(record, self.app.words)[-1][1], self.app.words("pointer.unused"))
+
     def test_the_right_button_reaches_the_page(self):
-        # Needs the change in inputs.Pointer.feed; skipped until the base has it.
         pointer = inputs.Pointer("mouse")
         pointer.feed(inputs.EV_KEY, inputs.BTN_RIGHT, 1)
-        events = pointer.feed(inputs.EV_SYN, 0, 0)
-        if not events:
-            self.skipTest("inputs.py drops the right button")
-        self.assertEqual(events, [("right", 1)])
+        self.assertEqual(pointer.feed(inputs.EV_SYN, 0, 0), [("right", 1)])
 
 
 if __name__ == "__main__":

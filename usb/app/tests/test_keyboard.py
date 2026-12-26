@@ -1,6 +1,9 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
+import inputs
 import modules
 import pages
 import screen
@@ -43,7 +46,7 @@ class Case(unittest.TestCase):
         self.app.draw()
 
     def test_layouts_have_every_key_once(self):
-        for layout, count in (("jis109", 109), ("us104", 104)):
+        for layout, count in (("jis109", 109), ("us104", 104), ("macUs", 77), ("macJis", 79)):
             codes = [k[0] for k in keyboard.LAYOUTS[layout]]
             self.assertEqual((len(codes), len(set(codes))), (count, count))
             names = [keyboard.key_name(layout, c) for c in codes]
@@ -58,6 +61,48 @@ class Case(unittest.TestCase):
                 self.assertLessEqual(a[3], keyboard.TALL)
                 for b in boxes[i + 1:]:
                     self.assertFalse(a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3], (a, b))
+
+    def test_mac_choices_and_jis_keys(self):
+        self.click("layout")
+        self.click("layout")
+        self.assertEqual(self.page.layout, "macJis")
+        self.tap(123)
+        self.assertEqual(self.page.record("stopped")["pressCounts"], {"英数": 1})
+        self.tap(93, 93)
+        self.assertEqual(self.page.record("stopped")["pressCounts"], {"英数": 1, "かな": 2})
+        self.tap(122, 94, 125, 126, 464, 124)
+        self.assertEqual(self.page.record("allWorked")["pressCounts"],
+                         {"英数": 2, "かな": 3, "LCmd": 1, "RCmd": 1, "Fn": 1, "¥": 1})
+        self.click("layout")
+        self.assertEqual(self.page.layout, "macUs")
+        self.tap(123)
+        self.assertEqual(self.page.layout, "macJis")
+
+    def test_apple_suggestion_keyboard_sources_and_extra_keys(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "id").mkdir()
+            source = self.app.inputs = inputs.Inputs((1366, 768), root)
+            other = inputs.Device()
+            other.kind = "keyboard"
+            for vendor, name in (("05ac", "Keyboard"), ("0000", "Apple SPI Keyboard"), ("0000", "Apple BCM Keyboard")):
+                (root / "id/vendor").write_text(vendor)
+                (root / "name").write_text(name)
+                device = inputs.Device()
+                device.kind = "keyboard"
+                device.identify(root)
+                source.devices = {3: ("event3", device), 4: ("event4", other)}
+                for language, layout in (("ja", "macJis"), ("en", "macUs")):
+                    self.app.words.language = language
+                    page = keyboard.page(self.app, self.session)
+                    self.assertEqual(page.layout, layout)
+            for fd, code in ((3, 464), (3, 30), (4, 30), (4, 183)):
+                page.raw(source.take(fd, 1, code, 1)[0])
+            self.assertIn("#183", page.body()[3].text)
+            record = page.record("stopped")
+            self.assertEqual(record["pressCounts"]["A"], 2)
+            self.assertEqual(record["devices"], [{**device.info(), "pressCounts": {"Fn": 1, "A": 1}},
+                                                 {**other.info(), "pressCounts": {"A": 1, "#183": 1}}])
 
     def test_navigation_keys_are_tested_not_obeyed(self):
         for code, name in ((103, "up"), (28, "enter"), (1, "esc"), (88, "f12"), (15, "tab")):

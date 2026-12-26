@@ -20,6 +20,12 @@ cd usb/lab
 ./build-vm.sh $PCM_LAB/out                                # or usb/build/build.sh on the host
 ```
 
+The PC has a 64-bit UEFI with Secure Boot. `FIRMWARE=bios` in front of `start`, `erase` or
+`wifi` gives it a legacy BIOS instead, and `FIRMWARE=uefi32` a 32-bit UEFI. The latter needs
+`OVMF32=<folder>` with `OVMF32_CODE_4M.fd` and `OVMF32_VARS_4M.fd` from the package
+`ovmf-ia32` of Debian 13. `-cpu host,-lm` at the end of `start` hides the 64-bit mode of the
+processor.
+
 ## Checks, and the connection to a main PC
 
 ```sh

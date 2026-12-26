@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+from inputs import Event, KEYS, navigation
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 # The colors of the PCMieru window (src/PcMieru.Gui/Theme/ThemeService.cs, light).
@@ -238,6 +239,9 @@ class Page:
         """Esc or the back button. False keeps the page open."""
         return True
 
+    def opened(self):
+        pass
+
     def closed(self):
         pass
 
@@ -284,6 +288,17 @@ class App:
         self.picture_failure = lambda: ("ui.pictureFailed", "danger")  # tell() arguments
         self.notice, self.notice_ends = ("", ""), 0
 
+    def turn(self):
+        self.screen.turn()
+        width, height = self.screen.width, self.screen.height
+        if self.inputs:
+            self.inputs.resize((width, height), self.screen.rotation)
+        self.scale = max(0.75, min(width / 1024, height / 768, 4))
+        self.fonts = Fonts(self.scale, self.fonts.path)
+        self.cursor, self.pointing = [width // 2, height // 2], False
+        self.shown, self.hits, self.corner, self.scroll = None, [], None, 0
+        self.draw()
+
     # --- pages
     @property
     def page(self):
@@ -295,6 +310,7 @@ class App:
         self.pages.append((page, None, 0))
         self.focus, self.scroll, self.dirty, self.follow = None, 0, True, True
         self.hits = []  # Input that arrives before the next drawing must not press buttons of the page before.
+        page.opened()
 
     def back(self):
         if len(self.pages) > 1 and self.page.back():
@@ -474,7 +490,12 @@ class App:
             self.dirty = True
             return
         kind = event[0]
-        if kind == "key":
+        if kind in ("button", "axis"):
+            name = navigation(event)
+            if name:
+                code = next(c for c, key in KEYS.items() if key == name)
+                self.handle(Event(event.device, "key", name, code, 1))
+        elif kind == "key":
             _, name, _, down = event
             if not down:
                 return
@@ -541,8 +562,12 @@ class App:
             self.draw()
 
     def run(self):
-        while not self.done:
-            self.step()
+        try:
+            while not self.done:
+                self.step()
+        finally:
+            while self.pages:
+                self.pages.pop()[0].closed()
 
 
 class Over:

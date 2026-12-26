@@ -5,6 +5,7 @@ No X server and no toolkit: the PC under test may have little memory and a slow 
 import ctypes
 import mmap
 import os
+from pathlib import Path
 
 from PIL import Image
 
@@ -44,6 +45,14 @@ def raw_mode(var):
     return modes[layout]
 
 
+def panel_rotation(path=Path("/sys/class/graphics/fbcon/rotate")):
+    try:
+        value = int(path.read_text())
+        return value if value in range(4) else 0
+    except (OSError, ValueError):
+        return 0
+
+
 class Framebuffer:
     def __init__(self, path="/dev/fb0", tty="/dev/tty1"):
         self.fd = os.open(path, os.O_RDWR)
@@ -57,6 +66,9 @@ class Framebuffer:
             self.stride = fix.line_length
             self.start = var.yoffset * self.stride + var.xoffset * self.pixel
             self.map = mmap.mmap(self.fd, self.start + self.height * self.stride)
+            self.rotation = panel_rotation()
+            if self.rotation % 2:
+                self.width, self.height = self.height, self.width
             self.tty = os.open(tty, os.O_RDWR | os.O_NOCTTY)
             old = ctypes.c_int()
             fcntl.ioctl(self.tty, KDGKBMODE, old)
@@ -68,15 +80,29 @@ class Framebuffer:
             self.close()
             raise
 
+    def turn(self):
+        self.rotation = (self.rotation + 1) % 4
+        self.width, self.height = self.height, self.width
+
     def show(self, image, box):
         left, top, right, bottom = box
         left, top = max(0, left), max(0, top)
         right, bottom = min(self.width, right), min(self.height, bottom)
         if left >= right or top >= bottom:
             return
-        data = image.crop((left, top, right, bottom)).tobytes("raw", self.mode)
-        row = (right - left) * self.pixel
-        for y in range(bottom - top):
+        tile = image.crop((left, top, right, bottom))
+        if self.rotation == 1:
+            tile = tile.transpose(Image.Transpose.ROTATE_270)
+            left, top = self.height - bottom, left
+        elif self.rotation == 2:
+            tile = tile.transpose(Image.Transpose.ROTATE_180)
+            left, top = self.width - right, self.height - bottom
+        elif self.rotation == 3:
+            tile = tile.transpose(Image.Transpose.ROTATE_90)
+            left, top = top, self.width - right
+        data = tile.tobytes("raw", self.mode)
+        row = tile.width * self.pixel
+        for y in range(tile.height):
             at = self.start + (top + y) * self.stride + left * self.pixel
             self.map[at:at + row] = data[y * row:(y + 1) * row]
 
@@ -100,7 +126,12 @@ class MemoryScreen:
     def __init__(self, width=1366, height=768):
         self.width, self.height = width, height
         self.image = Image.new("RGB", (width, height))
-        self.copied = 0
+        self.copied, self.rotation = 0, 0
+
+    def turn(self):
+        self.rotation = (self.rotation + 1) % 4
+        self.width, self.height = self.height, self.width
+        self.image = Image.new("RGB", (self.width, self.height))
 
     def show(self, image, box):
         self.image.paste(image.crop(box), box[:2])

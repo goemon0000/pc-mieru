@@ -256,11 +256,11 @@ class Development(unittest.TestCase):
 
     def started(self, link, meanwhile=None):
         """Runs the screen of a start with this connection until the thread that connects has ended."""
-        page = types.SimpleNamespace(link=link)
+        page = types.SimpleNamespace(link=link, closed=mock.Mock())
 
         class App(ui.App):
             def __init__(self):
-                self.pages, self.done = [(types.SimpleNamespace(session=None), None, 0)], False
+                self.pages, self.done = [(types.SimpleNamespace(session=None, closed=mock.Mock()), None, 0)], False
                 self.limit = time.monotonic() + 10
 
             def open(self, page):
@@ -296,19 +296,21 @@ class Development(unittest.TestCase):
             if link.state == "on":
                 seen.append(link.starts)
                 if len(seen) == 100:  # long enough to have been noticed
-                    app.open("the page of a check")
+                    app.open(mock.Mock(name="the page of a check"))
                     link.state, link.problem = "off", "lost"
         self.started(link, lost)
         self.assertEqual((link.starts, set(seen)), (4, {3}))
 
     def test_someone_at_the_keyboard_decides(self):
+        wireless = object.__new__(link_page.WifiPage)
+        wireless.job = None
         link = self.link(("off", None))  # "End" was pressed
         self.started(link)
         self.assertEqual(link.starts, 1)
         link = self.link(*[("off", "noCable")] * 1000)
-        self.started(link, lambda app: app.open("the page for wireless networks"))
+        self.started(link, lambda app: app.open(mock.Mock(name="the page for wireless networks")))
         self.assertLess(link.starts, 3)
-        for problem, page in (("locked", None), ("wifiLost", None), ("lost", object.__new__(link_page.WifiPage))):
+        for problem, page in (("locked", None), ("wifiLost", None), ("lost", wireless)):
             link, looks = self.link(("on", None), ("off", None)), []
 
             def stop(app):
