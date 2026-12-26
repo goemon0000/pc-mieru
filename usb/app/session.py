@@ -106,14 +106,16 @@ class Session:
 
     def power_supply(self):
         battery, external = [], None
-        discharging = False
+        charging = discharging = False
         for supply in self.path("/sys/class/power_supply").glob("*"):
             base = "/sys/class/power_supply/" + supply.name + "/"
             if self.read(base + "scope") == "Device":
                 continue
             kind = self.read(base + "type", "")
             if kind == "Battery" and self.read(base + "present") != "0":
-                discharging |= self.read(base + "status") == "Discharging"
+                status = self.read(base + "status")
+                charging |= status == "Charging"
+                discharging |= status == "Discharging"
                 value = self.read(base + "capacity", "")
                 if value.isdecimal() and len(value) <= 3 and int(value) <= 100:
                     battery.append(int(value))
@@ -124,7 +126,9 @@ class Session:
                 elif kind == "Mains" and online == "0" and external is None:
                     external = False
         # An offline USB port says nothing about power through a different connector.
-        if external is None and discharging:
+        if charging and not external:
+            external = None
+        elif external is None and discharging:
             external = False
         return battery, external
 

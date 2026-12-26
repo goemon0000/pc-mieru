@@ -4,6 +4,9 @@ import time
 import unittest
 from unittest.mock import patch
 
+import dashboard
+import erase.pages
+import modules.windows
 import pages
 import ui
 from link.operations import Operations
@@ -153,3 +156,113 @@ class Shell(unittest.TestCase):
         (power/"type").write_text("Battery")
         (power/"status").write_text("Discharging")
         self.assertIs(self.s.power_supply()[1], False)
+
+    def test_charging_without_known_source(self):
+        for name, kind, field, value in (("ac", "Mains", "online", "0"), ("BAT", "Battery", "status", "Charging")):
+            power = self.s.path("/sys/class/power_supply")/name
+            power.mkdir(parents=True)
+            (power/"type").write_text(kind)
+            (power/field).write_text(value)
+        self.assertIsNone(self.s.power_supply()[1])
+
+    def test_retry_hand(self):
+        for status in ("cancelled", "error"):
+            self.s.record(self.first, {"status": status})
+            self.s.record(self.last, {"status": "unsupported"})
+            self.assertEqual(self.home.pending(), [self.first])
+            self.home.guide()
+            guide = self.app.page
+            self.assertEqual(guide.steps, [self.first])
+            self.app.draw()
+            press(self.app, "left", "enter")
+            self.assertEqual(guide.skipped, {"first": "guide.skipped"})
+            self.app.back()
+            self.assertEqual(self.s.records["first"]["status"], status)
+
+    def test_progress_counts(self):
+        self.s.record(self.auto, {"status": "error"})
+        self.s.record(self.first, {"status": "cancelled"})
+        self.s.record(self.last, {"status": "failed", "seconds": 1})
+        self.assertEqual(self.home.counts(), [(0, 1), (1, 2)])
+        self.s.record(self.auto, {"status": "cancelled"})
+        self.s.record(self.first, {"status": "error"})
+        self.assertEqual(self.home.counts(), [(0, 1), (1, 2)])
+        counts, _ = pages.ResultsPage(self.home).report()
+        self.assertEqual(counts, {"status.error": 1, "status.cancelled": 1, "status.failed": 1})
+
+    def test_primary(self):
+        def check(name, keys, action):
+            self.app.draw()
+            button = next(w for w, _ in self.app.hits if getattr(w, "primary", False))
+            self.assertEqual((self.app.focus, button.name, button.action), (button.id, name, action))
+            self.assertEqual([w.id for w, _ in self.app.hits if w.id in ("all", "hand", "results")], keys)
+            return self.app.nav[button.id]
+
+        box = check("まとめて検査する", ["hand", "results"], self.home.start)
+        self.s.record(self.auto, {"status": "passed"})
+        self.assertEqual(check("続けて確かめる", ["all", "results"], self.home.guide), box)
+        for m in (self.first, self.last):
+            self.s.record(m, {"status": "passed"})
+        self.assertEqual(check("USB に保存する", ["all", "results"], self.home.save), box)
+        self.home.removed = True
+        check("検査結果", ["all"], self.home.results)
+        self.home.removed, self.s.saved = False, True
+        self.assertEqual(check("検査結果", ["all"], self.home.results), box)
+        press(self.app, "enter")
+        self.assertIsInstance(self.app.page, pages.ResultsPage)
+
+    def test_usb_ready(self):
+        self.s.condition = None
+        self.assertEqual(next(self.home.facts()), ("USB あり", "dim"))
+        self.s.record(self.auto, {"status": "passed"})
+        self.assertEqual(next(self.home.facts()), ("USB 未保存", "warning"))
+        self.s.written.add("condition")
+        self.s.saved = True
+        self.assertEqual(next(self.home.facts()), ("USB 保存済み", "good"))
+        self.s.records.clear()
+        self.s.written.clear()
+        self.app.words.language = "en"
+        home = erase.pages.start(self.app, self.s, io=object())
+        self.assertEqual(next(home.facts()), ("USB ready", "dim"))
+
+    def test_windows(self):
+        win = modules.windows
+        app, s, h = make([win])
+        self.addCleanup(s.folder.cleanup)
+        s.record(win, {"status": "passed"})
+        for language, text in (("ja", "読めた項目は満たす"), ("en", "Met where read")):
+            app.words.language = language
+            self.assertEqual(h.status(win), (text, ""))
+            widgets = pages.ResultsPage(h).body()
+            self.assertEqual(widgets[0].counts, [(text, "", 1)])
+            self.assertEqual(widgets[-1].status[0], text)
+            expected = app.words("windows.passed")
+            self.assertIn("CPU", expected)
+            self.assertEqual(pages.CheckPage(app, s, win).body()[1].status[0], expected)
+            self.assertEqual(pages.status_key(s.records["windows"], win), "windows.passed")
+
+    def test_summary(self):
+        results = pages.ResultsPage(self.home)
+        self.assertFalse(any(isinstance(w, dashboard.Totals) for w in results.body()))
+        self.s.record(self.first, {"status": "passed", "by": "person"})
+        summary, *rest = results.body()
+        row = next(w for w in rest if w.id == "first")
+        self.assertEqual(summary.counts, [(*row.status, 1)])
+        self.assertEqual(row.status[1], "good")
+
+    def test_reasons(self):
+        self.auto.lines = lambda r, t: [("first", "value", ""), ("warn", "this", "warning"), ("bad", "more", "danger")]
+        self.first.lines = lambda r, t: [("danger", "", "danger")]
+        self.last.lines = lambda r, t: [("none", "no reason", "dim")]
+        for module, status in ((self.auto, "attention"), (self.first, "failed"), (self.last, "attention")):
+            self.s.record(module, {"status": status, "reason": "SECRET"})
+        widgets = pages.ResultsPage(self.home).body()
+        rows = [w for w in widgets if isinstance(w, dashboard.Tile)]
+        self.assertEqual([w.reason for w in rows], ["danger", "warn  this", ""])
+        self.assertGreater(rows[0].height(self.app, 500), rows[2].height(self.app, 500))
+
+    def test_guide_heading(self):
+        guide = pages.GuidePage(self.home)
+        guide.advance()
+        self.assertEqual(guide.title(), "2/2  続けて確かめる")
+        self.assertEqual(guide.body()[0].title, self.app.words("last.title"))

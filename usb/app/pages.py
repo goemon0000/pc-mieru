@@ -14,7 +14,9 @@ TEXT = {
     "group.check": ("自動の検査", "Automatic checks"),
     "home.fresh": ("まだ計測していません", "Not measured yet"),
     "home.count": ("自動の検査 {auto}・手と目 {hand}", "Automatic {auto}   By hand {hand}"),
-    "home.next": ("次は　{step}", "Next   {step}"),
+    "home.saveNow": ("USB に保存する", "Save to USB"),
+    "home.ready": ("USB あり", "USB ready"),
+    "home.windows": ("読めた項目は満たす", "Met where read"),
     "home.guide": ("続けて確かめる", "Continue by hand"),
     "home.results": ("検査結果", "Check results"),
     "home.return": ("ホーム", "Home"),
@@ -88,6 +90,19 @@ def status_tone(record, module):
     """The color of that text. A pass with a word of its own leaves something open, so it is not green."""
     status = record["status"]
     return "" if status == "passed" and status in getattr(module, "WORDS", {}) else TONE.get(status, "")
+
+
+def compact(t, key):
+    # Only the overview uses a short label. Details and saved outputs keep the qualification.
+    return t("home.windows" if key == "windows.passed" else key)
+
+
+def reason(module, record, t):
+    if record and record["status"] in ("failed", "attention"):
+        for name, value, tone in module.lines(record, t):
+            if tone in ("warning", "danger"):
+                return "  ".join(str(part) for part in (name, value) if part != "").replace("\n", " ")
+    return ""
 
 
 def usb_gone(session):
@@ -257,8 +272,10 @@ class HomePage(Page):
             yield self.t("home.usb"), "dim"
         elif self.saved():
             yield self.t("home.written"), "good"
+        elif self.session.saved:
+            yield self.t("home.ready"), "dim"
         else:
-            yield self.t("home.pending"), "dim" if self.session.saved else "warning"
+            yield self.t("home.pending"), "warning"
         if ac is not None:
             yield self.t("home.ac" if ac else "home.unplugged"), None
         for value in battery:
@@ -278,7 +295,7 @@ class HomePage(Page):
         record = record or self.session.records.get(module.KEY)
         if not record:
             return self.t("home.none"), "dim"
-        return self.t(status_key(record, module)), status_tone(record, module)
+        return compact(self.t, status_key(record, module)), status_tone(record, module)
 
     def group(self, name):
         return [m for m in self.modules if getattr(m, "GROUP", "check") == name]
@@ -286,22 +303,30 @@ class HomePage(Page):
     def auto(self):
         return [m for m in self.modules if getattr(m, "AUTO", False)]
 
+    def done(self, module):
+        record = self.session.records.get(module.KEY)
+        return record is not None and record["status"] not in ("cancelled", "error")
+
     def pending(self):
-        return [m for m in self.group("hand") if m.KEY not in self.session.records]
+        return [m for m in self.group("hand") if not self.done(m)]
 
     def counts(self):
-        return [(sum(m.KEY in self.session.records for m in group), len(group))
+        return [(sum(self.done(m) for m in group), len(group))
                 for group in (self.auto(), self.group("hand"))]
 
-    def suggest(self):
+    def actions(self):
+        """First is the main action. Keep the others in their usual order."""
         auto, hand = self.counts()
-        if not self.session.condition or auto[0] < auto[1]:
-            return self.t("home.all")
+        run = "all", self.t("home.all"), self.start
+        guide = "hand", self.t("home.guide"), self.guide
+        results = "results", self.t("home.results"), self.results
+        if auto[0] < auto[1]:
+            return [run, guide, results] if hand[0] < hand[1] else [run, results]
         if hand[0] < hand[1]:
-            return self.t("home.guide")
-        if not self.session.saved and self.session.identity:
-            return self.t("home.save")
-        return self.t("home.results")
+            return [guide, run, results]
+        if not self.session.saved and self.session.identity and not self.removed:
+            return [("save", self.t("home.saveNow"), self.save), run, results]
+        return [results, run]
 
     def places(self, ui, width, height):
         groups = [(g, found) for g in GROUPS if (found := self.group(g))]
@@ -315,7 +340,7 @@ class HomePage(Page):
     def notes(self):
         key, tone = self.current_note()
         if key:
-            yield Label(self.t(key), 14, tone)
+            yield Label(self.t(key), 13 if key == "home.saved" else 14, tone)
         elif not self.session.saved:
             yield Label(self.t("home.unsaved"), 14, "warning")
         yield Label(self.t("home.about"), 14, "dim")
@@ -431,17 +456,18 @@ class ResultsPage(Page):
     def body(self):
         counts, checks = self.report()
         missing = counts.pop("results.none", 0)
-        for key in ("status.failed", "status.attention", "status.passed", "status.unsupported", "status.cancelled"):
-            counts.setdefault(key, 0)
-        widgets = [Totals([(self.t(k), TONE.get(k.removeprefix("status."), ""), n) for k, n in counts.items()])]
+        totals = [(compact(self.t, key), "good" if key == "status.seen" else TONE.get(key.removeprefix("status."), ""), n)
+                  for key, n in counts.items()]
+        widgets = [Totals(totals)] if totals else []
         key, tone = self.home.current_note()
         if key:
-            widgets.append(Label(self.t(key), 14, tone))
+            widgets.append(Label(self.t(key), 14, tone, 1))
         widgets.append(Label(self.t("results.missing", count=missing), 16, "dim", 2))
         for module in checks:
-            recorded = module.KEY in self.home.session.records
-            status = self.home.status(module) if recorded else (self.t("results.none"), "dim")
-            widgets.append(Tile(module.KEY, self.t(module.KEY+".title"), status, lambda m=module: self.show(m)))
+            record = self.home.session.records.get(module.KEY)
+            status = self.home.status(module) if record else (self.t("results.none"), "dim")
+            widgets.append(Tile(module.KEY, self.t(module.KEY+".title"), status, lambda m=module: self.show(m),
+                                reason(module, record, self.t)))
         return widgets
 
     def show(self, module):
@@ -475,7 +501,7 @@ class GuidePage(Page):
     def title(self):
         if self.at == len(self.steps):
             return self.t("home.guide")
-        return f"{self.at+1}/{len(self.steps)}  " + self.t(self.steps[self.at].KEY+".title")
+        return f"{self.at+1}/{len(self.steps)}  " + self.t("home.guide")
 
     def body(self):
         widgets = []
@@ -483,7 +509,7 @@ class GuidePage(Page):
             widgets.append(Label(self.t("guide.end"), 18))
         else:
             key = self.steps[self.at].KEY
-            widgets.append(FocusCard(key, self.title(), self.t(key+".about"), None))
+            widgets.append(FocusCard(key, self.t(key+".title"), self.t(key+".about"), None))
         for i, module in enumerate(self.steps):
             if module.KEY in self.skipped:
                 status = self.t(self.skipped[module.KEY]), "dim"
@@ -503,9 +529,9 @@ class GuidePage(Page):
             self.current = None
             self.advance()
 
-    def advance(self):
+    def advance(self, skip=False):
         module = self.steps[self.at]
-        if module.KEY not in self.home.session.records:
+        if skip or module.KEY not in self.home.session.records:
             self.skipped[module.KEY] = "guide.skipped"
         self.at += 1
         self.app.hits = []
@@ -516,7 +542,7 @@ class GuidePage(Page):
         if self.at == len(self.steps):
             return super().buttons()
         return [Button(self.t("guide.stop"), self.app.back, "stop"),
-                Button(self.t("ui.skip"), self.advance, "skip"),
+                Button(self.t("ui.skip"), lambda: self.advance(skip=True), "skip"),
                 Button(self.t("ui.start"), self.start, "start", primary=True)]
 
 

@@ -5,12 +5,12 @@ from ui import ACCENT, BORDER, DIM, SELECTION, SURFACE, TEXT, Widget, caption, c
 
 
 class Tile(Widget):
-    def __init__(self, key, name, status=("", ""), action=None):
+    def __init__(self, key, name, status=("", ""), action=None, reason=""):
         self.id, self.name, self.status = key, name, status
-        self.action = action
+        self.action, self.reason = action, reason
 
     def height(self, ui, width):
-        return max(40, ui.px(40))
+        return max(40, ui.px(58 if self.reason else 40))
 
     def draw(self, ui, box, focused):
         l, t, r, b = box
@@ -32,7 +32,11 @@ class Tile(Widget):
             icon(ui, "next", end-ui.px(8), y, ui.px(16), DIM)
             end -= ui.px(22)
         icon(ui, self.id, l+pad+ui.px(11), y, ui.px(22), ACCENT)
-        caption(ui, (x, t, end, b), self.name, 16)
+        if self.reason:
+            caption(ui, (x, t+ui.px(4), end, y), self.name, 16)
+            caption(ui, (x, y, end, b-ui.px(4)), self.reason, 14, DIM)
+        else:
+            caption(ui, (x, t, end, b), self.name, 16)
 
 
 class Heading(Widget):
@@ -80,10 +84,10 @@ class Computer(Widget):
 
 
 class Start(Widget):
-    id, primary = "all", True
+    id, primary = "primary", True
 
-    def __init__(self, home):
-        self.action = home.start
+    def __init__(self, key, name, action):
+        self.key, self.name, self.action = key, name, action
 
     def draw(self, ui, box, focused):
         l, t, r, b = box
@@ -91,9 +95,9 @@ class Start(Widget):
         if focused:
             w = ui.px(4)
             ui.pen.rounded_rectangle((l+w, t+w, r-w-1, b-w-1), ui.px(5), None, SURFACE, ui.px(2))
-        text = ui.words("home.all")
+        text = self.name
         x = (l+r-length(ui.fonts.get(22), text)-ui.px(34))//2
-        icon(ui, "play", x+ui.px(12), (t+b)//2, ui.px(24), SURFACE)
+        icon(ui, self.key, x+ui.px(12), (t+b)//2, ui.px(24), SURFACE)
         caption(ui, (x+ui.px(34), t, r-ui.px(10), b), text, 22, SURFACE)
 
 
@@ -110,7 +114,6 @@ class Summary(Widget):
         caption(ui, (l, t, r, t+ui.px(45)), counts, 16)
         y = t+ui.px(45)
         bar(ui, l, y, r, (auto[0]+hand[0])/max(1, auto[1]+hand[1]))
-        caption(ui, (l, y+ui.px(14), r, b), ui.words("home.next", step=self.home.suggest()), 15, ACCENT)
 
 
 def bar(ui, left, y, right, fraction):
@@ -132,13 +135,13 @@ def dashboard(home, ui, width, height, groups):
     x = left+px(22) if across else 0
     gap = px(12)
     y = 0
-    info = [(Computer(home), px(192)), (Start(home), px(72))]
+    primary, *others = home.actions()
+    info = [(Computer(home), px(192)), (Start(*primary), px(72))]
     if not across:
         info.reverse()
-    info.append((Summary(home), px(111)))
-    if home.pending():
-        info.append((Tile("hand", words("home.guide"), action=home.guide), max(40, px(50))))
-    info.append((Tile("results", words("home.results"), action=home.results), max(40, px(50))))
+    info.append((Summary(home), px(72)))
+    for key, name, action in others:
+        info.append((Tile(key, name, action=action), max(40, px(50))))
     for widget, tall in info:
         yield widget, (0, y, left, y+tall)
         y += tall+gap

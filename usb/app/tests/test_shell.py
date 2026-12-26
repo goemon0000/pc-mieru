@@ -39,7 +39,10 @@ def loaded(size, lang):
     session.condition = document([drive(0, nvme())])
     session.condition["system"]["manufacturer"] = ok("Maker " * 20)
     for m, status in zip(home.auto(), ("passed", "attention", "failed", "unsupported", "passed", "error")):
-        session.record(m, {"status": status})
+        record = {"status": status}
+        if m.KEY == "memory":
+            record.update(testedMb=0, bootTestBadKb=0, bootTestBadRanges=0, eccCorrected=2, eccUncorrected=0)
+        session.record(m, record)
     app.draw()
     return app, session, home
 
@@ -57,7 +60,7 @@ class Geometry(unittest.TestCase):
                     self.addCleanup(session.folder.cleanup)
                     if size in SIZES[:2]:
                         self.assertEqual(app.most, 0)
-                    expected = {"measure", "all", "hand", "results", "language", "turn", "power", "save", "help"}
+                    expected = {"measure", "primary", "hand", "results", "language", "turn", "power", "save", "help"}
                     expected.update(m.KEY for m in home.modules)
                     for page in (home, pages.ResultsPage(home)):
                         if page is not home:
