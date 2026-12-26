@@ -239,6 +239,9 @@ class Page:
         """Esc or the back button. False keeps the page open."""
         return True
 
+    def opened(self):
+        pass
+
     def closed(self):
         pass
 
@@ -307,6 +310,7 @@ class App:
         self.pages.append((page, None, 0))
         self.focus, self.scroll, self.dirty, self.follow = None, 0, True, True
         self.hits = []  # Input that arrives before the next drawing must not press buttons of the page before.
+        page.opened()
 
     def back(self):
         if len(self.pages) > 1 and self.page.back():
@@ -558,8 +562,12 @@ class App:
             self.draw()
 
     def run(self):
-        while not self.done:
-            self.step()
+        try:
+            while not self.done:
+                self.step()
+        finally:
+            while self.pages:
+                self.pages.pop()[0].closed()
 
 
 class Over:

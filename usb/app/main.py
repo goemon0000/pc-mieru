@@ -82,6 +82,8 @@ def run_screen(options):
 
 
 def main():
+    from inputs import LIZARD, lizard_mode
+    lizard_mode(Path(LIZARD), True)  # A previous start may have died on the gamepad page.
     options = cmdline_words(Path("/proc/cmdline").read_text())
     if options.get("mode") == "text":
         start_text()

@@ -134,7 +134,7 @@ DOC = {
 # The checks that are always listed, so that one that was not run says so.
 CHECKS = {"cpu": ("CPU", "CPU"), "memory": ("メモリ", "Memory"), "drives": ("記憶媒体", "Storage"),
           "windows": ("Windows", "Windows"), "keyboard": ("キーボード", "Keyboard"), "screen": ("画面", "Screen"),
-          "pointer": ("マウス・タッチ", "Mouse and touch")}
+          "pointer": ("マウス・タッチ", "Mouse and touch"), "gamepad": ("ゲームパッド", "Gamepad")}
 
 LIMIT = 1000  # characters of a description in the common flea market apps, counted like SPEC-RESALE section 4
 # What goes first when the text is too long; 0 stays.

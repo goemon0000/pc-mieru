@@ -61,6 +61,17 @@ BUSES = {"0003": "usb", "0005": "bluetooth", "0011": "ps2", "0018": "i2c", "001c
 POINTERS = {"mouse", "pad", "screen", "tablet"}
 
 
+LIZARD = "/sys/module/hid_steam/parameters/lizard_mode"
+
+
+def lizard_mode(path, enabled):
+    try:
+        if path.exists():
+            path.write_text("Y" if enabled else "N")
+    except OSError:
+        pass  # The driver can go away with the device.
+
+
 class Event(tuple):
     def __new__(cls, device, *parts):
         event = super().__new__(cls, parts)
@@ -88,7 +99,7 @@ def classify(absolute, relative, keys, props):
 
 
 class Device:
-    connection, name, apple = "other", None, False
+    connection, name, apple, xbox = "other", None, False, False
 
     def identify(self, folder):
         def read(key):
@@ -100,7 +111,9 @@ class Device:
         self.connection = BUSES.get(read("id/bustype").lower(), "other")
         name, uniq = read("name"), read("uniq")
         lower = name.lower()
-        self.apple = read("id/vendor").lower() == "05ac" or "apple spi" in lower or "bcm5974" in lower
+        vendor = read("id/vendor").lower()
+        self.xbox = vendor in ("045e", "28de")
+        self.apple = vendor == "05ac" or "apple spi" in lower or "bcm5974" in lower
         # Bluetooth names can be personal. Check the entire name before shortening it.
         if self.connection == "bluetooth" or uniq and uniq.lower() in lower:
             return
