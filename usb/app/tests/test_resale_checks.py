@@ -94,7 +94,7 @@ class SaleTests(unittest.TestCase):
         for lang in ("ja", "en"):
             facts = listing.Facts(self.s, lang)
             detail = dict(facts.observations)[ports.TEXT["ports.title"][lang == "en"]]
-            self.assertIn("USB 3" if lang == "ja" else "3 USB", detail)
+            self.assertIn("USB 3" if lang == "ja" else "USB seen at 3 places", detail)
             for word in ("480", "5000", "Mb/s", "boot", "起動"):
                 self.assertNotIn(word, detail)
                 self.assertNotIn(word, facts.text()[0])

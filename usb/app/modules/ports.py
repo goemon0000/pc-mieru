@@ -12,7 +12,7 @@ WORDS = {"passed": "ports.observed"}
 TEXT = {
     "ports.busy": ("前の端子の読み取りがまだ終わりません。少し待って開き直してください。",
                    "The previous port check is still waiting for a device. Wait a moment and reopen it."),
-    "ports.count": ("USB {n}か所", "{n} USB paths"),
+    "ports.count": ("USB {n}か所", "USB seen at {n} places"),
     "ports.phonesShort": ("イヤホン", "headphones"),
     "ports.lidShort": ("ふたの開閉", "lid switch"),
     "ports.chargerOnShort": ("充電器の接続", "charger connection"),
@@ -25,7 +25,7 @@ TEXT = {
     "ports.scope": ("USB は接続を見た経路だけを数えます。内蔵機器やハブもあります。",
                     "USB counts observed paths only. These may include internal devices and hubs."),
     "ports.observed": ("接続の記録", "Connections observed"),
-    "ports.usb": ("USB 接続を確認した経路", "USB paths observed"),
+    "ports.usb": ("USB 接続を確認した経路", "Places where USB was seen"),
     "ports.speed": ("接続速度", "Negotiated speed"),
     "ports.boot": ("起動 USB 使用中", "Boot USB in use"),
     "ports.phones": ("イヤホンを挿す", "Insert headphones"),

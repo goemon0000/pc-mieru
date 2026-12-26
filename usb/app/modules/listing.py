@@ -128,6 +128,7 @@ DOC = {
     "footer": ("PCミエル USB 版で測定 {date}（PC の時計）", "Measured with PCMieru USB {date} (PC clock)"),
     "footerPlain": ("PCミエル USB 版", "PCMieru USB"),
     "moreDrives": ("ほか {n} 台", "{n} more drives"),
+    "moreCautions": ("ほか {n} 件の注意（詳細は説明文へ）", "{n} more cautions (see the text)"),
     "cardCaution": ("注意", "Caution"),
     "cardChecks": ("動作の点検", "Checks"),
     "cardBattery": ("設計の {ratio}（{full} / {design}）・充電回数: {cycles}",
@@ -573,7 +574,7 @@ def clipped(text, font, width, most):
     return lines
 
 
-def render(facts, scale, drives_shown, compact=0):
+def render(facts, scale, drives_shown, compact=0, cautions=None):
     """(image, height used). The sizes stay readable when the picture is shown small."""
     fonts = ui.Fonts(scale)
     image = Image.new("RGB", (SIDE, SIDE), ui.SURFACE)
@@ -626,13 +627,16 @@ def render(facts, scale, drives_shown, compact=0):
         right = write(MARGIN + column, y, value, 44, ui.TEXT, inner - column, 1 if 3 <= number < 3 + len(drives) else 2)
         y = max(left, right) + px(8)
 
-    if facts.warnings:
+    warnings = facts.warnings
+    if cautions is not None and cautions < len(warnings):
+        warnings = warnings[:cautions] + [facts.s("moreCautions", n=len(warnings) - cautions)]
+    if warnings:
         # Balance the full warning texts across two columns on a busy card.
-        columns = 2 if len(facts.warnings) > 3 else 1
+        columns = 2 if len(warnings) > 3 else 1
         width = (inner - px(24)) // columns
         step = px(36 * 1.3)
         groups = [[] for _ in range(columns)]
-        for warning in facts.warnings:
+        for warning in warnings:
             shortest = min(groups, key=len)
             shortest.extend(ui.wrap(facts.safe(warning), fonts.get(36), width - px(12)))
         tall = step * (max(map(len, groups)) + 1) + px(20)
@@ -677,7 +681,12 @@ def card(facts):
         image, used = render(facts, 0.6, 1, compact)
         if used <= SIDE:
             return image
-    raise ValueError("cardOverflow")
+    # A PC with very many cautions: say how many are left out. A picture that cannot be made would also fail the save.
+    for cautions in range(len(facts.warnings) - 1, -1, -1):
+        image, used = render(facts, 0.6, 1, 4, cautions)
+        if used <= SIDE:
+            break
+    return image
 
 
 def text_file(session):
