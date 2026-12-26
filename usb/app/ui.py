@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+from inputs import Event, KEYS, navigation
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 # The colors of the PCMieru window (src/PcMieru.Gui/Theme/ThemeService.cs, light).
@@ -485,7 +486,12 @@ class App:
             self.dirty = True
             return
         kind = event[0]
-        if kind == "key":
+        if kind in ("button", "axis"):
+            name = navigation(event)
+            if name:
+                code = next(c for c, key in KEYS.items() if key == name)
+                self.handle(Event(event.device, "key", name, code, 1))
+        elif kind == "key":
             _, name, _, down = event
             if not down:
                 return
