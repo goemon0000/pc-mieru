@@ -43,8 +43,12 @@
 | `WORDS` | 任意。状態から表示用の語のキーへの辞書。たとえば `{"passed": "windows.passed"}`。判定に条件が付く時に使い、結果の形式は変えない |
 | `OUTPUTS` | 任意。`{名前: (拡張子, build(session) -> bytes)}`。保存のたびに `pcm-<名前>-*.<拡張子>` として書く。名前は英小文字、拡張子は `json`・`txt`・`png` |
 | `lines(record, t)` | 結果の行 `[(名前, 値, 色)]`。色は `""`・`"dim"`・`"good"`・`"warning"`・`"danger"` |
+| `present(session)` | 任意。手と目で使う機器が明らかにない時だけ False。機器を開かずに調べる |
 | `page(app, session)` | 任意。人が操作する物が自分の `Page` を返す。結果は `session.record(module, record)` で渡す |
 
+- `battery` は batteries に電池ごとの満充電と設計の比率 fullPercentOfDesign、容量 designWh・fullWh、cycles、state、powerWatts を残す。設計の 80% 未満があれば attention。設計が 10 Wh 未満なら容量の単位が疑わしいので、画面と出品には比率と断りだけを出す。100% を超えても報告のまま。電池がなければ unsupported（noBattery）。
+- `sound`・`camera`・`looks` は人の選んだ答えだけを answer または answers に残す。録音と映像は残さない。機器が見つからなければ unsupported（noSound・noCamera）。外観は大きな傷・割れや欠けだけが attention。
+- `ports` は USB の経路ごとの速度と起動用かどうか、接続を見た項目 observed、存在だけを見た通信機器 hardware を残す。経路そのものは残さない。未確認は null。筐体の端子数は推測しない。
 - record は JSON にできる dict。`status` は必須で `passed`・`attention`・`failed`・`unsupported`・`cancelled`・`error`、`seconds` は掛かった秒（整数）。人が答えた物は `"by": "person"`。値の名前は英語の camelCase で単位を付ける（`maxCelsius`）。**測れなかった値は `null`**。0 や既定値で埋めない。
 - `failed` は、その検査が確かに見つけた誤り（計算の答え違い・メモリの不一致・読み取りエラー）だけ。温度が高い、速度が落ちた、は `attention`。調べる手段が無い時は `unsupported`、調べようとして失敗した時は `error`。
 - `unsupported`・`error` には、分かる時だけ `"reason"` に決まった英語の語（例 `noSensor`・`commandFailed`）を入れる。機器やコマンドの文は入れない。
@@ -65,10 +69,15 @@
 | `drives` | 内蔵ドライブの読み取り（単独では 1 台 1 分まで、まとめて検査では `cpu`・`memory` と同時）と SMART・NVMe の自己申告。書き込まない | 入る | 検査 |
 | `faults` | 起動してからの機器のエラー（ドライブ・PCIe・メモリ・温度など） | 入る | 検査 |
 | `windows` | Windows 11 の要件に合うか | 入る | 検査 |
+| `battery` | 電池ごとに満充電の容量と設計値、充電回数、状態、現在の電力を読む | 入る | 検査 |
 | `keyboard` | 日本語・英語・Mac 日本語・Mac 英語の配列でキーを確かめる。Apple のキーボードには Mac 配列を先に出す | 入らない | 手と目 |
 | `screen` | 画面の色とムラを目で確かめる | 入らない | 手と目 |
 | `pointer` | マウス・タッチパッド・タッチ画面などの動き、左右・中央・サイド・追加ボタン、縦横のスクロールを機器ごとに確かめる | 入らない | 手と目 |
 | `gamepad` | 機器が持つと知らせたボタン・スティック・トリガーなどを人が確かめる | 入らない | 手と目 |
+| `sound` | スピーカーとイヤホンの左右、マイクを人が聞いて確かめる | 入らない | 手と目 |
+| `camera` | カメラを切り替えて映像を目で確かめる。画面の保存はできない | 入らない | 手と目 |
+| `ports` | USB・イヤホン・ふた・充電器・外部画面・カードの接続、無線 LAN・Bluetooth・有線 LAN の有無 | 入らない | 手と目 |
+| `looks` | 外観 7 か所と AC アダプターの有無を記録 | 入らない | 手と目 |
 | `listing` | 出品用の文と画像（`pcm-listing-*.txt`・`pcm-card-*.png`） | 入らない | 出力 |
 | `qr` | 出品用の短い文を QR で画面に出す | 入らない | 出力 |
 | `analysis` | 分析用の 1 ファイル（`pcm-analysis/1`） | 入らない | 出力 |
