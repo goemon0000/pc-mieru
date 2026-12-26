@@ -309,8 +309,12 @@ class Page:
             yield widget, (0, y, width, end)
             y = end + ui.px(6)
 
-    def resumed(self):
+    def resumed(self, closed):
         """The page directly above this one closed."""
+
+    def display_state(self):
+        """Values that can change in place without a button press or page transition."""
+        return None
 
     def paint(self, pen, box, ui):
         """Only for fullscreen pages."""
@@ -420,7 +424,7 @@ class App:
             self.pages.pop()[0].closed()
         _, self.focus, self.scroll = self.pages[-1]
         self.changed_page()
-        self.page.resumed()
+        self.page.resumed(page)
 
     def post(self, call):
         """The only method that another thread may use."""
@@ -460,6 +464,7 @@ class App:
         if page is self.last_page and getattr(page, "min_interval", 0) > self.clock() - self.drawn:
             return
         self.last_page = page
+        self.last_state = self.words.language, page.display_state()
         image = Image.new("RGB", (width, height), WINDOW)
         self.canvas, self.pen = image, ImageDraw.Draw(image)
         self.hits, self.nav, self.dirty, self.drawn = [], {}, False, self.clock()
@@ -727,6 +732,9 @@ class App:
         for event in self.inputs.read(timeout) if self.inputs else []:
             self.handle(event)
         while True:
+            # A queued picture may follow a change in the same batch. A status poll alone is idle.
+            if not self.dirty and self.last_state != (self.words.language, self.page.display_state()):
+                self.dirty = True
             try:
                 call = self.queue.get_nowait()
             except queue.Empty:

@@ -105,19 +105,28 @@ class Session:
             return default
 
     def power_supply(self):
-        battery, mains = [], []
+        battery, external = [], None
+        discharging = False
         for supply in self.path("/sys/class/power_supply").glob("*"):
             base = "/sys/class/power_supply/" + supply.name + "/"
-            kind = self.read(base + "type")
-            if kind == "Battery" and self.read(base + "scope") != "Device" and self.read(base + "present") != "0":
+            if self.read(base + "scope") == "Device":
+                continue
+            kind = self.read(base + "type", "")
+            if kind == "Battery" and self.read(base + "present") != "0":
+                discharging |= self.read(base + "status") == "Discharging"
                 value = self.read(base + "capacity", "")
                 if value.isdecimal() and len(value) <= 3 and int(value) <= 100:
                     battery.append(int(value))
-            elif kind == "Mains":
+            elif kind == "Mains" or kind.startswith("USB"):
                 online = self.read(base + "online")
-                if online in ("0", "1"):
-                    mains.append(online == "1")
-        return battery, any(mains) if mains else None
+                if online in ("1", "2"):
+                    external = True
+                elif kind == "Mains" and online == "0" and external is None:
+                    external = False
+        # An offline USB port says nothing about power through a different connector.
+        if external is None and discharging:
+            external = False
+        return battery, external
 
     def stamp(self):
         return self.now().strftime("%Y-%m-%dT%H:%M:%SZ")

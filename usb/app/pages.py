@@ -131,7 +131,7 @@ class JobPage(Page):
         self.finish(result, problem)
 
     def back(self):
-        self.stopping = True
+        self.stopping = self.app.dirty = True
         self.job.cancel()
         return False
 
@@ -230,6 +230,9 @@ class HomePage(Page):
         self.power_state = ([], None)
         self.removed = False
 
+    def display_state(self):
+        return self.session.revision, self.note, self.session.saved, self.saved()
+
     def watch_power(self):
         # Firmware may take seconds to answer. Never hold up drawing or button presses.
         def update(power, removed):
@@ -304,9 +307,15 @@ class HomePage(Page):
         groups = [(g, found) for g in GROUPS if (found := self.group(g))]
         return dashboard(self, ui, width, height, groups)
 
+    def current_note(self):
+        if self.note[0] == "home.saved" and not self.session.saved:
+            return "home.unsaved", "warning"
+        return self.note
+
     def notes(self):
-        if self.note[0]:
-            yield Label(self.t(self.note[0]), 14, self.note[1])
+        key, tone = self.current_note()
+        if key:
+            yield Label(self.t(key), 14, tone)
         elif not self.session.saved:
             yield Label(self.t("home.unsaved"), 14, "warning")
         yield Label(self.t("home.about"), 14, "dim")
@@ -340,9 +349,12 @@ class HomePage(Page):
                                   [Button(self.t("home.power"), self.app.power_off, "yes", primary=True)]))
 
     def open(self, module):
+        self.app.open(self.module_page(module))
+
+    def module_page(self, module):
         page = getattr(module, "page", None)
         self.note = ("", "")
-        self.app.open(page(self.app, self.session) if page else CheckPage(self.app, self.session, module))
+        return page(self.app, self.session) if page else CheckPage(self.app, self.session, module)
 
     def measure(self):
         if self.session.condition:
@@ -400,6 +412,9 @@ class ResultsPage(Page):
     def title(self):
         return self.t("home.results")
 
+    def display_state(self):
+        return self.home.display_state()
+
     def report(self):
         records = self.home.session.records
         checks = [m for m in self.home.modules if hasattr(m, "lines")]
@@ -419,8 +434,9 @@ class ResultsPage(Page):
         for key in ("status.failed", "status.attention", "status.passed", "status.unsupported", "status.cancelled"):
             counts.setdefault(key, 0)
         widgets = [Totals([(self.t(k), TONE.get(k.removeprefix("status."), ""), n) for k, n in counts.items()])]
-        if self.home.note[0]:
-            widgets.append(Label(self.t(self.home.note[0]), 14, self.home.note[1]))
+        key, tone = self.home.current_note()
+        if key:
+            widgets.append(Label(self.t(key), 14, tone))
         widgets.append(Label(self.t("results.missing", count=missing), 16, "dim", 2))
         for module in checks:
             recorded = module.KEY in self.home.session.records
@@ -443,7 +459,7 @@ class GuidePage(Page):
     def __init__(self, home):
         super().__init__(home.app)
         self.home, self.steps = home, home.pending()
-        self.at, self.skipped = 0, {}
+        self.at, self.skipped, self.current = 0, {}, None
 
     def opened(self):
         while self.at < len(self.steps):
@@ -478,8 +494,14 @@ class GuidePage(Page):
             widgets.append(Tile(module.KEY, self.t(module.KEY+".title"), status))
         return widgets
 
-    def resumed(self):
-        self.advance()
+    def start(self):
+        self.current = self.home.module_page(self.steps[self.at])
+        self.app.open(self.current)
+
+    def resumed(self, closed):
+        if closed is self.current:
+            self.current = None
+            self.advance()
 
     def advance(self):
         module = self.steps[self.at]
@@ -495,7 +517,7 @@ class GuidePage(Page):
             return super().buttons()
         return [Button(self.t("guide.stop"), self.app.back, "stop"),
                 Button(self.t("ui.skip"), self.advance, "skip"),
-                Button(self.t("ui.start"), lambda: self.home.open(self.steps[self.at]), "start", primary=True)]
+                Button(self.t("ui.start"), self.start, "start", primary=True)]
 
 
 assert set("status." + s for s in STATUSES) <= set(TEXT)
