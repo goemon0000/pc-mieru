@@ -240,6 +240,31 @@ class CardTest(unittest.TestCase):
                         self.assertEqual(listing.card(facts).size, (1080, 1080))
                     self.assertLessEqual(used[-1], 1080)
 
+    def test_too_many_cautions_are_counted_instead_of_failing(self):
+        for language, words in (("ja", "ほか {} 件の注意"), ("en", "{} more cautions")):
+            with self.subTest(language=language):
+                facts = listing.Facts(bad(), language)
+                facts.warnings = [f"Caution {n}: " + "long words " * 4 for n in range(120)]
+                drawn, text = [], listing.ImageDraw.ImageDraw.text
+
+                def record(self, xy, line, *args, **options):
+                    drawn.append((xy[1], line))
+                    return text(self, xy, line, *args, **options)
+                heights, render = [], listing.render
+
+                def measure(*args):
+                    drawn.clear()
+                    image, height = render(*args)
+                    heights.append(height)
+                    return image, height
+                with mock.patch.object(listing.ImageDraw.ImageDraw, "text", record), \
+                        mock.patch.object(listing, "render", measure):
+                    self.assertEqual(listing.card(facts).size, (1080, 1080))
+                self.assertLessEqual(heights[-1], 1080)
+                shown = sum(line.startswith("Caution ") and line[8:9].isdigit() for _, line in drawn)
+                self.assertGreater(shown, 10)
+                self.assertIn(words.format(120 - shown), " ".join(line for _, line in drawn))
+
     def test_a_pass_that_leaves_something_open_is_whole_and_not_green(self):
         session = normal()
         session.records["windows"] = passed(items={})

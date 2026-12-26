@@ -2,7 +2,7 @@
 import secrets
 
 from pages import HomePage, JobPage, MessagePage, save_failure
-from ui import Button, Check, Job, Label, Page, Progress, Row
+from ui import RED, Button, Check, Job, Label, Page, Progress, Row
 from . import TEXT as ERASE_TEXT, Stop, last4, lines, real_io
 from .desk import Desk
 
@@ -163,13 +163,21 @@ def outlast(home, say):
 
 
 class DrivesPage(HomePage):
+    erase_mode = True
+    wide = grid = False
+    places = Page.places
+
     def __init__(self, app, desk, link=None):
         super().__init__(app, desk.session, [])
+        app.header = RED
         self.desk, self.job, self.erasing = desk, None, None
         self.target = None  # the drive of the erasure that self.erasing does
         self.link = link  # the module of the connection screen, or None
         if desk.ready:
             self.look()
+
+    def saved(self):
+        return self.session.saved and bool(self.desk.entries)
 
     @property
     def refresh(self):

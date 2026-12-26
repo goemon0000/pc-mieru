@@ -131,6 +131,16 @@ class BuildTests(unittest.TestCase):
         self.assertIn("trixie main non-free-firmware", text)
         self.assertIn("trixie main non-free-firmware", (HERE / "sources.sh").read_text())
 
+    def test_audio_and_camera(self):
+        text = (HERE / "build.sh").read_text()
+        include = next(line for line in text.splitlines() if "--include=" in line)
+        packages = include.split("=", 1)[1].split()[0].split(",")
+        for package in ("alsa-utils", "alsa-ucm-conf", "firmware-sof-signed", "firmware-intel-sound", "firmware-cirrus"):
+            self.assertIn(package, packages)
+        for line in (text + (HERE / "grub.cfg").read_text()).splitlines():
+            if "blacklist" in line:
+                self.assertNotRegex(line, r"\b(snd[_-]|uvcvideo)")
+
     def test_only_a_development_build_obeys_commands(self):
         lines = (HERE / "build.sh").read_text().splitlines()
         inside, found = None, []

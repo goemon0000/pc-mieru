@@ -75,6 +75,10 @@ To ask about a fault, add what goes wrong after this text.
 === 値の単位と意味 / Units and meaning ===
 - condition: pcm-condition/1. Each value is {status, value, source}; only status "ok" has a value. capacityBytes and *Bytes are bytes, *Mhz MHz, *MtPerSec MT/s, *Mwh milliwatt-hours, *Mm / Inches as named.
 - checkup: the checks run on this USB. status: passed (no fault found in what was examined, not a promise), attention, failed, unsupported (cannot be checked), cancelled, error (did not run). Names carry units (maxCelsius, seconds). beside: checks that ran at the same time; drives of mode "beside" were read meanwhile, so their speeds can be a little low.
+- 電池は満充電と設計の比率で比べます。80% 未満は注意。設計が 10 Wh 未満なら単位が疑わしく、比率だけを使います。
+- 外観・音・カメラは人の回答です。端子は確認した接続だけで、通信機器は存在だけです。USB は起動用を含めて接続を見た経路です。
+- battery.batteries[].fullPercentOfDesign: full charge as a percentage of design. Below 80% needs attention. With designWh under 10, use only the ratio because units may be wrong.
+- looks, sound, camera: a person's answers. skip means not checked. ports: observed connections only, null for untried, hardware indicates presence only. usbPaths counts observed paths including the boot drive, not sockets on the case.
 - drives[].smartctl: smartctl -x -j. temperature is Celsius; ata_smart_attributes raw values are maker-specific.
 - drives[].smartLog, errorLog, idController: nvme-cli JSON. temperature, wctemp, cctemp are Kelvin. data_units_* are units of 512000 bytes. percent_used is the maker's wear estimate (100 = rated life used).
 - drives[].lifeTime, preEolInfo (eMMC): 0x01-0x0A = 0-100% of life used in steps of 10; preEolInfo 0x01 normal, 0x02 and 0x03 reserve running out.
