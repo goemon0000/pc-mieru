@@ -87,7 +87,8 @@ def classify(absolute, relative, keys, props):
     if 6 in props:  # INPUT_PROP_ACCELEROMETER
         return None
     xy = {ABS_X, ABS_Y} <= absolute
-    if 0x130 in keys or xy and any(0x120 <= k < 0x130 for k in keys):
+    typing = {29, 30, 57} <= keys  # Ctrl, A and Space: a keyboard can declare gamepad buttons too.
+    if not typing and (0x130 in keys or xy and any(0x120 <= k < 0x130 for k in keys)):
         return "gamepad"
     if xy:
         if PROP_DIRECT in props:

@@ -55,6 +55,10 @@ class Devices(unittest.TestCase):
                                       ([0x145], [], "pad"), ([], [0], "pad"), ([0x12f], [], "gamepad")):
             self.assertEqual(inputs.classify({0, 1}, set(), set(keys), set(props)), expected)
         self.assertEqual(inputs.classify(set(), {0, 1}, set(), set()), "mouse")
+        both = {29, 30, 57, 0x130}
+        self.assertEqual(inputs.classify(set(), set(), both, set()), "keyboard")
+        self.assertEqual(inputs.classify(set(), {0, 1}, both, set()), "mouse")
+        self.assertEqual(inputs.classify({0, 1}, set(), both, {0}), "pad")
         keyboard = self.scan({}, [30, 0x110], rel=[8])
         self.assertEqual(inputs.connected(self.source, inputs.POINTERS), [])
         self.assertIs(self.source.take(self.fd, 1, 30, 1)[0].device, keyboard)

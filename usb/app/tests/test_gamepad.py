@@ -89,9 +89,9 @@ class Controllers(unittest.TestCase):
 
     def test_no_gamepad(self):
         self.source.devices.clear()
+        self.session.records["gamepad"] = before = {"status": "passed"}
         self.open()
-        record = self.session.records["gamepad"]
-        self.assertEqual((record["status"], record["reason"]), ("unsupported", "noGamepad"))
+        self.assertIs(self.session.records["gamepad"], before)  # An earlier answer is kept.
         self.assertEqual(self.page.body()[0].text, self.app.words("gamepad.none"))
         self.app.back()
         self.assertEqual(self.file.read_text(), "Y")

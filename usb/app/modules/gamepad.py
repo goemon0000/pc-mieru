@@ -161,9 +161,6 @@ class GamepadPage(Page):
     def opened(self):
         for device in inputs.connected(self.app.inputs, {"gamepad"}):
             self.add(device)
-        if not self.controllers:
-            self.session.record(sys.modules[__name__], {"status": "unsupported", "reason": "noGamepad",
-                                                        "seconds": 0, "devices": []})
         if self.lizard.exists():
             # Let the UI loop finish its cleanup on a service stop.
             for number in (signal.SIGTERM, signal.SIGHUP):
@@ -249,8 +246,6 @@ def page(app, session):
 
 
 def lines(record, t):
-    if record.get("reason") == "noGamepad":
-        return [(t("gamepad.title"), t("gamepad.none"), "dim")]
     rows = [(t("gamepad.answer"), t("gamepad." + record["answer"]), "")]
     for i, device in enumerate(record["devices"], 1):
         rows.append((f"{i}  {t('gamepad.pressed')}", f"{len(device['pressed'])} / {len(device['buttons'])}", ""))
