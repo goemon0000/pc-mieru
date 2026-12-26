@@ -284,6 +284,17 @@ class App:
         self.picture_failure = lambda: ("ui.pictureFailed", "danger")  # tell() arguments
         self.notice, self.notice_ends = ("", ""), 0
 
+    def turn(self):
+        self.screen.turn()
+        width, height = self.screen.width, self.screen.height
+        if self.inputs:
+            self.inputs.resize((width, height), self.screen.rotation)
+        self.scale = max(0.75, min(width / 1024, height / 768, 4))
+        self.fonts = Fonts(self.scale, self.fonts.path)
+        self.cursor, self.pointing = [width // 2, height // 2], False
+        self.shown, self.hits, self.corner, self.scroll = None, [], None, 0
+        self.draw()
+
     # --- pages
     @property
     def page(self):

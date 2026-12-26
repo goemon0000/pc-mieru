@@ -32,6 +32,7 @@ TEXT = {
                      "you put it back. Before you power off, take photos of the screens."),
     "home.power": ("電源を切る", "Power off"),
     "home.powerAsk": ("電源を切りますか？", "Power off?"),
+    "home.turn": ("画面を回す", "Turn the screen"),
     "home.language": ("English", "日本語"),
     "home.none": ("まだ", "Not yet"),
     "status.passed": ("異常を検出せず", "No fault found"),
@@ -207,6 +208,7 @@ class HomePage(Page):
 
     def buttons(self):
         return [Button(self.t("home.language"), self.language, "language"),
+                Button(self.t("home.turn"), self.app.turn, "turn"),
                 Button(self.t("home.power"), self.power, "power"),
                 Button(self.t("home.save"), self.save, "save",
                        enabled=self.session.identity is not None and not self.session.saved)]

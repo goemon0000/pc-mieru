@@ -29,7 +29,7 @@ def run_screen(options):
 
     screen, app = Framebuffer(), None
     try:
-        inputs = Inputs((screen.width, screen.height))
+        inputs = Inputs((screen.width, screen.height), rotation=screen.rotation)
         words = Words()
         words.add(TEXT)
         app = App(screen, inputs, words)

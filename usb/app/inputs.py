@@ -56,6 +56,7 @@ class Pointer:
         self.at, self.last, self.touching, self.fingers = {}, None, False, 1
         self.began, self.moved, self.rel, self.wheel, self.out = 0, 0, [0, 0], 0, []
         self.carry = 0
+        self.rotation = 0
 
     def feed(self, kind, code, number):
         if kind == EV_REL:
@@ -114,15 +115,23 @@ class Pointer:
                 self.last = position if self.touching else None
             elif position != self.last:
                 self.last = position
-                events.append(("to", *(int((p - a[0]) * (s - 1) / max(1, a[1] - a[0]))
-                                       for p, a, s in zip(position, (self.x, self.y), self.screen))))
+                rotation = self.rotation if self.kind == "screen" else 0
+                size = self.screen[::-1] if rotation % 2 else self.screen
+                x, y = (int((p - a[0]) * (s - 1) / max(1, a[1] - a[0]))
+                        for p, a, s in zip(position, (self.x, self.y), size))
+                width, height = size
+                for _ in range(rotation):
+                    x, y = y, width - 1 - x
+                    width, height = height, width
+                events.append(("to", x, y))
         return events + [("press",) if e == ("touch",) else e for e in out]
 
 
 class Inputs:
     """All input devices. New ones are picked up while running; a removed one is dropped."""
 
-    def __init__(self, screen, folder=Path("/dev/input")):
+    def __init__(self, screen, folder=Path("/dev/input"), rotation=0):
+        self.rotation = rotation
         self.screen, self.folder, self.devices, self.scanned = screen, folder, {}, 0
         self.shift, self.down, self.dropped = False, {}, set()
         self.scan()
@@ -151,7 +160,14 @@ class Inputs:
                     kind = "pad"
                 else:
                     kind = "tablet"
-            self.devices[fd] = (path, Pointer(kind, x, y, self.screen))
+            pointer = Pointer(kind, x, y, self.screen)
+            pointer.rotation = self.rotation
+            self.devices[fd] = (path, pointer)
+
+    def resize(self, screen, rotation):
+        self.screen, self.rotation = screen, rotation
+        for _, pointer in self.devices.values():
+            pointer.screen, pointer.rotation, pointer.last = screen, rotation, None
 
     def kinds(self):
         return {pointer.kind for _, pointer in self.devices.values()}
