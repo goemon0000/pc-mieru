@@ -36,6 +36,16 @@ class Devices(unittest.TestCase):
             self.assertIs(events[0].device, pad)
         self.assertEqual(self.source.take(self.fd, 0, 0, 0), [])
 
+    def test_axis_info_and_steam_trigger_ranges(self):
+        def ioctl(fd, request, buffer):
+            self.assertEqual(request, 0x80184554)  # EVIOCGABS(ABS_HAT2X)
+            buffer[0], buffer[1], buffer[2] = 1000, 0, 4000
+        with patch.object(inputs.fcntl, "ioctl", ioctl):
+            axis = inputs._absolute(0, 20)
+        device = inputs.Gamepad([], {20: axis, 21: (-1, -1, 1), 0: (0, -32768, 32767), 1: (0, 0, 0)})
+        self.assertEqual(device.values, {"hat2X": .25, "hat2Y": -1, "x": 0, "y": None})
+        self.assertEqual(device.triggers, {"hat2X"})
+
     def test_sensor_is_ignored(self):
         self.assertIsNone(self.scan({0: (), 1: ()}, [], [6]))
         self.assertFalse(self.source.devices)

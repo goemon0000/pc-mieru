@@ -56,7 +56,7 @@ GAME_BUTTONS = dict(enumerate(("south", "east", "c", "north", "west", "z", "tl",
 GAME_BUTTONS.update(enumerate(("up", "down", "left", "right"), 0x220))
 GAME_AXES = dict(enumerate(("x", "y", "z", "rx", "ry", "rz", "throttle", "rudder", "wheel", "gas", "brake")))
 GAME_AXES.update(enumerate((f"hat{i}{side}" for i in range(4) for side in "XY"), 0x10))
-TRIGGERS = {"z", "rz", "gas", "brake", "hat2X", "hat2Y"}
+TRIGGERS = {"z", "rz", "gas", "brake"}
 BUSES = {"0003": "usb", "0005": "bluetooth", "0011": "ps2", "0018": "i2c", "001c": "spi"}
 POINTERS = {"mouse", "pad", "screen", "tablet"}
 
@@ -108,7 +108,8 @@ class Device:
             except OSError:
                 return ""
 
-        self.connection = BUSES.get(read("id/bustype").lower(), "other")
+        bus = read("id/bustype").lower()
+        self.connection = BUSES.get(bus, "other")
         name, uniq = read("name"), read("uniq")
         lower = name.lower()
         vendor = read("id/vendor").lower()
@@ -116,7 +117,7 @@ class Device:
         self.apple = vendor == "05ac" or "apple spi" in lower or "bcm5974" in lower or (
             "apple" in lower and ("bcm" in lower or self.connection == "spi"))
         # Bluetooth names can be personal. Check the entire name before shortening it.
-        if self.connection == "bluetooth" or uniq and uniq.lower() in lower:
+        if not bus or self.connection == "bluetooth" or uniq and uniq.lower() in lower:
             return
         safe = "".join(c for c in name if " " <= c <= "~").strip()
         if safe and redact.Redactor([uniq]).text(safe) == safe:
@@ -131,20 +132,23 @@ class Gamepad(Device):
 
     def __init__(self, keys, axes):
         self.buttons = {code: GAME_BUTTONS.get(code, f"btn{code}") for code in sorted(keys)}
-        self.axes, self.values = {}, {}
+        self.axes, self.values, self.triggers = {}, {}, set()
         for code, (value, low, high) in sorted(axes.items()):
             name = GAME_AXES.get(code, f"abs{code}")
             self.axes[code] = (name, low, high)
+            # hid-steam uses HAT2 for the two analog triggers.
+            if name in TRIGGERS or name in ("hat2X", "hat2Y") and low == 0 and high > 2:
+                self.triggers.add(name)
             self.axis(code, value)
 
     def axis(self, code, value):
         name, low, high = self.axes[code]
         if high <= low:
             normal = None
-        elif name in TRIGGERS:
+        elif name in self.triggers:
             normal = (value - low) / (high - low)
         else:
-            centre = 0 if abs(high + low) <= 1 and low < 0 else (high + low) / 2
+            centre = 0 if abs(high + low) <= 1 and low < 0 < high else (high + low) / 2
             normal = (value - centre) / (high - centre if value >= centre else centre - low)
         if normal is not None:
             normal = round(max(-1, min(1, normal)), 5)
@@ -158,7 +162,10 @@ class Gamepad(Device):
                 value = _absolute(fd, code)[0]
             except OSError:
                 continue
-            events.append(self.axis(code, value))
+            old = self.values[self.axes[code][0]]
+            event = self.axis(code, value)
+            if old != event[2]:
+                events.append(event)
         return events
 
 
@@ -321,6 +328,8 @@ class Inputs:
             for _ in range(32):
                 try:
                     data = os.read(fd, EVENT.size * 64)
+                    if not data:
+                        raise OSError
                 except BlockingIOError:
                     break
                 except OSError:

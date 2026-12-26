@@ -1,5 +1,6 @@
 """A person checks the controls reported by each controller."""
 import math
+import signal
 import sys
 
 import inputs
@@ -30,6 +31,10 @@ TEXT = {
     "gamepad.pressed": ("押したボタン", "Buttons pressed"),
     "gamepad.axes": ("軸ごとに、現在値・開始時の静止値・動いた範囲を表示します。",
                      "Each axis shows its current value, resting value at start and range reached."),
+    "gamepad.lt": ("左トリガー", "Left trigger"),
+    "gamepad.rt": ("右トリガー", "Right trigger"),
+    "gamepad.padL": ("左パッド", "Left pad"),
+    "gamepad.padR": ("右パッド", "Right pad"),
     "gamepad.south": ("下 (A / ×)", "Bottom (A / ×)"),
     "gamepad.east": ("右 (B / ○)", "Right (B / ○)"),
     "gamepad.north": ("上 (Y / △)", "Top (Y / △)"),
@@ -43,7 +48,7 @@ TEXT = {
     "gamepad.mode": ("モード", "Mode"),
 }
 LABELS = {"tl": "L1", "tr": "R1", "tl2": "L2", "tr2": "R2", "thumbL": "L3", "thumbR": "R3"}
-DECK = {"btn289": "L Pad", "btn290": "R Pad", "btn294": "…", "btn704": "L4", "btn705": "R4",
+DECK = {"btn289": "padL", "btn290": "padR", "btn294": "…", "btn704": "L4", "btn705": "R4",
         "btn706": "L5", "btn707": "R5"}
 
 
@@ -76,7 +81,7 @@ class Controller(Widget):
         if self.device.xbox:
             name = {"north": "west", "west": "north"}.get(name, name)
         if self.device.name == "Steam Deck" and name in DECK:
-            return DECK[name]
+            name = DECK[name]
         key = "gamepad." + name
         return t(key) if key in t.table else LABELS.get(name, name.upper())
 
@@ -87,11 +92,16 @@ class Controller(Widget):
         return (self.rows * ui.px(41) + math.ceil(len(self.sticks) / self.across) * ui.px(116)
                 + math.ceil(len(self.others) / self.across) * ui.px(52))
 
-    def reading(self, name):
+    def reading(self, name, t):
         axis = self.axes[name]
         values = [self.device.values[name], axis["rest"], axis["min"], axis["max"]]
         current, rest, low, high = ("—" if v is None else f"{v:+.3f}" for v in values)
-        return f"{name.upper()}    {current}    {rest}    [{low}, {high}]"
+        label = name.upper()
+        if name in self.device.triggers and name in ("z", "rz", "hat2X", "hat2Y"):
+            label = t("gamepad.lt" if name in ("z", "hat2Y") else "gamepad.rt") + "  " + label
+        elif self.device.name == "Steam Deck" and name.startswith(("hat0", "hat1")):
+            label = t("gamepad.padL" if name.startswith("hat0") else "gamepad.padR") + "  " + name[-1]
+        return f"{label}    {current}    {rest}    [{low}, {high}]"
 
     def draw(self, ui, box, focused):
         pen, px, left, y = ui.pen, ui.px, box[0], box[1]
@@ -113,19 +123,19 @@ class Controller(Widget):
             dx, dy = (self.device.values[k] for k in pair)
             if dx is not None and dy is not None:
                 scale = (radius - px(5)) / max(1, math.hypot(dx, dy))
-                cx, my = int(x + dx * scale), int(cy + dy * scale)
-                pen.ellipse((cx - px(5), my - px(5), cx + px(5), my + px(5)), ACCENT)
+                cx, dot_y = round(x + dx * scale), round(cy + dy * scale)
+                pen.ellipse((cx - px(5), dot_y - px(5), cx + px(5), dot_y + px(5)), ACCENT)
             for offset, name in zip((-14, 14), pair):
-                pen.text((x + px(60), cy + round(offset * ui.scale)), self.reading(name), INK, font, anchor="lm")
+                pen.text((x + px(60), cy + round(offset * ui.scale)), self.reading(name, ui.words), INK, font, anchor="lm")
         y += math.ceil(len(self.sticks) / self.across) * px(116)
         for i, name in enumerate(self.others):
             x, top = left + i % self.across * width, y + i // self.across * px(52)
-            pen.text((x + px(6), top), self.reading(name), INK, font)
+            pen.text((x + px(6), top), self.reading(name, ui.words), INK, font)
             start, end, top = x + px(6), x + width - px(16), top + px(24)
             pen.rectangle((start, top, end, top + px(10)), SURFACE, BORDER)
             value = self.device.values[name]
             if value:
-                origin = start if name in inputs.TRIGGERS else (start + end) // 2
+                origin = start if name in self.device.triggers else (start + end) // 2
                 at = origin + int(value * (end - origin))
                 pen.rectangle((min(origin, at), top, max(origin, at), top + px(10)), ACCENT)
 
@@ -138,6 +148,7 @@ class GamepadPage(Page):
         self.session, self.started = session, session.clock()
         self.controllers, self.at = {}, 0
         self.lizard = session.path(inputs.LIZARD)
+        self.signals = {}
 
     def title(self):
         return self.t("gamepad.title")
@@ -153,10 +164,19 @@ class GamepadPage(Page):
         if not self.controllers:
             self.session.record(sys.modules[__name__], {"status": "unsupported", "reason": "noGamepad",
                                                         "seconds": 0, "devices": []})
-        inputs.lizard_mode(self.lizard, False)
+        if self.lizard.exists():
+            # Let the UI loop finish its cleanup on a service stop.
+            for number in (signal.SIGTERM, signal.SIGHUP):
+                self.signals[number] = signal.signal(number, self.stop)
+            inputs.lizard_mode(self.lizard, False)
+
+    def stop(self, number, frame):
+        self.app.done = True
 
     def closed(self):
         inputs.lizard_mode(self.lizard, True)
+        for number, handler in self.signals.items():
+            signal.signal(number, handler)
 
     def raw(self, event):
         if event[0] in ("button", "axis"):

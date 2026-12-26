@@ -1,4 +1,5 @@
 import json
+import signal
 from pathlib import Path
 import tempfile
 import unittest
@@ -122,11 +123,32 @@ class Controllers(unittest.TestCase):
         self.app.run()
         self.assertEqual(self.file.read_text(), "Y")
 
+    def test_service_stop_restores_emulation_and_signal_handlers(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        self.open()
+        def stop(timeout):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            self.assertTrue(self.app.done)
+            return []
+        self.source.read = stop
+        self.app.run()
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+        self.assertEqual(self.file.read_text(), "Y")
+
     def test_reset_at_program_start(self):
         self.file.write_text("N")
         with patch.object(inputs, "LIZARD", str(self.file)), patch.object(main, "run_screen"), \
                 patch.object(main, "cmdline_words", return_value={}):
             main.main()
+        self.assertEqual(self.file.read_text(), "Y")
+
+    def test_text_mode_resets_driver_before_starting_collector(self):
+        self.file.write_text("N")
+        with patch.object(inputs, "LIZARD", str(self.file)), patch.object(main, "start_text", side_effect=SystemExit), \
+                patch.object(main, "cmdline_words", return_value={"mode": "text"}), patch.object(main, "run_screen") as run:
+            with self.assertRaises(SystemExit):
+                main.main()
+        run.assert_not_called()
         self.assertEqual(self.file.read_text(), "Y")
 
     def test_no_driver_creates_no_file(self):

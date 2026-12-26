@@ -1,13 +1,16 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
+import erase.pages
 import inputs
 import pages
 import screen
 import session
+from tests.test_erase_pages import main
 import ui
 
 
@@ -19,6 +22,26 @@ class Rotation(unittest.TestCase):
             for value, expected in (("1\n", 1), ("3", 3), ("4", 0), ("?", 0)):
                 path.write_text(value)
                 self.assertEqual(screen.panel_rotation(path), expected)
+
+    def test_automatic_rotation_also_applies_to_erase(self):
+        def ioctl(fd, request, target):
+            if request == screen.FBIOGET_VSCREENINFO:
+                target.xres, target.yres, target.bits = 800, 1280, 32
+                target.red.offset, target.green.offset = 16, 8
+            elif request == screen.FBIOGET_FSCREENINFO:
+                target.line_length = 3200
+
+        with patch.object(screen, "panel_rotation", return_value=1), patch.object(screen.os, "open", return_value=8), \
+                patch.object(screen.os, "close"), patch.object(screen.fcntl, "ioctl", ioctl), \
+                patch.object(screen.mmap, "mmap", return_value=bytearray(3200 * 1280)):
+            fb = screen.Framebuffer()
+        self.assertEqual((fb.width, fb.height, fb.rotation), (1280, 800, 1))
+        with patch.object(screen, "Framebuffer", return_value=fb), patch.object(fb, "close"), \
+                patch.object(inputs, "Inputs") as source, patch.object(main.medium, "live_medium", side_effect=OSError), \
+                patch.object(main.medium, "display"), patch.object(ui.App, "run"), patch.object(erase.pages, "real_io"):
+            main.run_screen({"mode": "erase"})
+        source.assert_called_once_with((1280, 800), rotation=1)
+        self.assertTrue(any(fb.map))
 
     def test_partial_box_matches_fbcon(self):
         # Unchanged pixels, the leading offset and the padding must all survive.
