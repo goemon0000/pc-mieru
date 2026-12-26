@@ -86,6 +86,8 @@ class Flow(unittest.TestCase):
         app, session, home = make(found)
         press(app, "enter")
         settle(app)
+        self.assertIsInstance(app.page, pages.ResultsPage)
+        press(app, "esc")
         self.assertIs(app.page, home)
         self.assertEqual(home.note, ("home.saved", "good"))
         self.assertEqual({n[:14] for n in self.files}, {"pcm-condition-", "pcm-checkup-20"})
@@ -298,7 +300,7 @@ class Flow(unittest.TestCase):
 
     def test_one_check_and_back(self):
         app, session, home = make([fake_module()])
-        press(app, "down", "down", "enter")
+        press(app, "right", "enter")
         self.assertIsInstance(app.page, pages.CheckPage)
         press(app, "enter")
         settle(app)
@@ -317,7 +319,7 @@ class Flow(unittest.TestCase):
             return {"status": "cancelled", "seconds": 1}
         module.run = run
         app, session, _ = make([module])
-        press(app, "down", "down", "enter", "enter")
+        press(app, "right", "enter", "enter")
         job = app.page
         press(app, "esc")
         self.assertIs(app.page, job)
@@ -327,7 +329,7 @@ class Flow(unittest.TestCase):
 
     def test_a_check_that_breaks_is_shown_without_values(self):
         app, session, _ = make([fake_module(status="raise")])
-        press(app, "down", "down", "enter", "enter")
+        press(app, "right", "enter", "enter")
         settle(app)
         self.assertEqual(session.records["demo"]["status"], "error")
         self.assertIsInstance(app.page, pages.CheckPage)

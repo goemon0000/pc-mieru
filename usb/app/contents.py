@@ -265,3 +265,18 @@ def battery(view, wrapped):
         for key, name in (("designMwh", "in.design"), ("fullMwh", "in.full")):
             view.field(t(name), values.get(key), count, lambda mwh: f"{mwh / 1000:.1f} Wh")
         view.field(t("in.cycles"), values.get("cycleCount"), count, lambda n: t("in.times", value=f"{n:,}"))
+
+
+def summary(document, t):
+    """Same filtered measurement as the details, with just the drive count and capacities."""
+    model = " ".join(filter(None, (ok(get(document, "system", k), text_of) for k in ("manufacturer", "product"))))
+    cpu = ok(get(document, "cpu", "name"), text_of)
+    memory = ok(get(document, "memory", "totalBytes"), count)
+    drives = ok(get(document, "storage"), list)
+    disk = "—"
+    if drives is not None:
+        sizes = [ok(get(d, "capacityBytes"), count) for d in drives]
+        disk = t("in.drivesCount", number=len(drives))
+        if sizes:
+            disk += "   " + " + ".join(collector.readable_bytes(n) if n else "?" for n in sizes)
+    return model or "—", cpu or "—", collector.readable_bytes(memory, True) if memory else "—", disk

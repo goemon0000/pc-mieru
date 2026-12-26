@@ -49,6 +49,7 @@ class Beside:
 
     def tell(self, text, part=None):
         self.text, self.part = text, part or 0
+        self.session.steps[self.module.KEY] = (text, part, None)
 
     def work(self):
         try:
@@ -56,10 +57,12 @@ class Beside:
             while (not self.others.is_set() and not self.cancelled()
                    and self.session.clock() - begin < self.quiet):
                 self.session.sleep(0.2)
+            self.session.steps[self.module.KEY] = ("", None, None)
             self.record = self.module.run(self.session, self.t, self.tell, self.cancelled, others=self.others)
         except Exception:
             pass
         finally:
+            self.session.steps[self.module.KEY] = ("", None, self.record)
             self.ended.set()
 
     def finish(self, progress):
@@ -82,6 +85,7 @@ class Session:
         self.names, self.written = {}, set()  # kind -> file name of this start; names that are on the USB drive
         self.newest = None
         self.screens = {}  # file name -> PNG of the pictures of this start
+        self.steps = {}  # current run only: key -> (progress text, fraction, completed record)
         self.revision = 0  # counts the changes of the results
         self.naming = threading.Lock()  # for newest and screens; never held during a write
         self.identifiers = set()  # serial numbers and addresses of this PC, normalized; only in memory, to keep them out of files
@@ -99,6 +103,21 @@ class Session:
             return self.path(name).read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             return default
+
+    def power_supply(self):
+        battery, mains = [], []
+        for supply in self.path("/sys/class/power_supply").glob("*"):
+            base = "/sys/class/power_supply/" + supply.name + "/"
+            kind = self.read(base + "type")
+            if kind == "Battery" and self.read(base + "scope") != "Device" and self.read(base + "present") != "0":
+                value = self.read(base + "capacity", "")
+                if value.isdecimal() and len(value) <= 3 and int(value) <= 100:
+                    battery.append(int(value))
+            elif kind == "Mains":
+                online = self.read(base + "online")
+                if online in ("0", "1"):
+                    mains.append(online == "1")
+        return battery, any(mains) if mains else None
 
     def stamp(self):
         return self.now().strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -124,6 +143,7 @@ class Session:
         """Measures and runs the checks one after another. Saves when the USB drive is known.
 
         No page is involved, so another way to operate this PC can call it too."""
+        self.steps = {}
         if not self.condition:
             progress(t("measure.running"))
             self.measure()
@@ -139,6 +159,8 @@ class Session:
                 running = [b for b in beside.values() if b.module is not module]
 
                 def tell(text, part=None):
+                    if module.KEY not in self.steps or not self.steps[module.KEY][2]:
+                        self.steps[module.KEY] = (text, part, None)
                     rest = [f"{t(b.module.KEY + '.title')}: {b.part:.0%}" for b in running if not b.ended.is_set()]
                     progress("\n".join([name, text, *rest]), (at + (part or 0)) / len(modules))
 
@@ -147,12 +169,14 @@ class Session:
                     record = beside.pop(module.KEY).finish(tell)
                 else:
                     try:
+                        self.steps[module.KEY] = ("", None, None)
                         record = module.run(self, t, tell, cancelled)
                     except Exception:  # One broken check must not lose the results of the others.
                         record = {"status": "error"}
                     if running:  # a condition of the check, for whoever looks at its values later
                         record["beside"] = [b.module.KEY for b in running]
                 self.record(module, record)
+                self.steps[module.KEY] = ("", None, record)
         finally:
             for other in beside.values():  # after a stop: what it found until then still counts
                 self.record(other.module, other.finish(lambda text, part=None: None))

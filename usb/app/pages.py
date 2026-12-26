@@ -1,5 +1,8 @@
 """The start page, the page of one check, and the unattended run of all checks."""
+from collections import Counter
+
 import contents
+from dashboard import FocusCard, Step, Tile, Totals, dashboard
 from session import STATUSES
 from ui import Button, Job, Label, Page, Progress, Row
 
@@ -8,7 +11,30 @@ TONE = {"passed": "good", "attention": "warning", "failed": "danger"}
 GROUPS = ("check", "hand", "output", "more")
 
 TEXT = {
-    "group.check": ("検査", "Checks"),
+    "group.check": ("自動の検査", "Automatic checks"),
+    "home.fresh": ("まだ計測していません", "Not measured yet"),
+    "home.count": ("自動の検査 {auto}・手と目 {hand}", "Automatic {auto}   By hand {hand}"),
+    "home.next": ("次は　{step}", "Next   {step}"),
+    "home.guide": ("続けて確かめる", "Continue by hand"),
+    "home.results": ("検査結果", "Check results"),
+    "home.return": ("ホーム", "Home"),
+    "home.details": ("この項目を開く", "Open check"),
+    "home.usb": ("USB なし", "No USB"),
+    "home.written": ("USB 保存済み", "USB saved"),
+    "home.pending": ("USB 未保存", "USB unsaved"),
+    "home.ac": ("AC 接続", "AC connected"),
+    "home.unplugged": ("AC 未接続", "AC unplugged"),
+    "home.battery": ("電池 {value}%", "Battery {value}%"),
+    "run.elapsed": ("経過時間　{time}", "Elapsed   {time}"),
+    "run.wait": ("待機中", "Waiting"),
+    "run.saving": ("保存しています", "Saving"),
+    "run.stopping": ("中止しています", "Stopping"),
+    "results.missing": ("未確認　{count} 件", "Not yet checked   {count}"),
+    "results.none": ("未確認", "Not checked"),
+    "guide.absent": ("対象がないため省略", "Skipped, not present"),
+    "guide.skipped": ("今回は省略", "Skipped"),
+    "guide.end": ("手と目での確認はここまでです。", "End of the hand checks."),
+    "guide.stop": ("ここで終わる", "Stop here"),
     "group.hand": ("手と目で確かめる", "Checks by hand and eye"),
     "group.output": ("出品と相談に使う", "For a sale or for advice"),
     "group.more": ("そのほか", "More"),
@@ -91,11 +117,12 @@ class MessagePage(Page):
 
 class JobPage(Page):
     """Shows a running job. Stop asks the job to end; the page closes when it has ended."""
-    refresh = 0.5
+    refresh = min_interval = 0.5
 
-    def __init__(self, app, title, run, done):
+    def __init__(self, app, title, run, done, home=None, module=None):
         super().__init__(app)
         self.name, self.finish = title, done
+        self.home, self.module, self.started = home, module, app.clock()
         self.stopping = False
         self.job = Job(app, run, self.ended)
 
@@ -112,7 +139,33 @@ class JobPage(Page):
         return self.name
 
     def body(self):
-        return [Label(self.job.message or self.t("status.running")), Progress(self.job.fraction)]
+        if getattr(self.app.pages[0][0], "erase_mode", False):
+            return [Label(self.job.message or self.t("status.running")), Progress(self.job.fraction)]
+        seconds = int(self.app.clock()-self.started)
+        widgets = [Label(self.t("run.elapsed", time=f"{seconds//60:02}:{seconds%60:02}"), 18)]
+        active = self.t("run.stopping" if self.stopping else "status.running"), "accent"
+        if not self.home:
+            key = self.module.KEY if self.module else "measure"
+            if self.name == self.t("home.save"):
+                active = self.t("run.saving"), "accent"
+            return widgets + [FocusCard(key, self.name, self.job.message, active, self.job.fraction)]
+        session = self.home.session
+        if not session.condition:
+            widgets.append(Step("measure", self.t("home.measure"), active, True, self.t("measure.running")))
+        steps = session.steps.copy()
+        for module in self.home.auto():
+            name = self.t(module.KEY+".title")
+            state = steps.get(module.KEY)
+            if not state:
+                widgets.append(Step(module.KEY, name, (self.t("run.wait"), "dim")))
+            elif state[2]:
+                widgets.append(Step(module.KEY, name, self.home.status(module, state[2])))
+            else:
+                widgets.append(Step(module.KEY, name, active, True, state[0], state[1]))
+        if session.identity and session.condition and all(s[2] for s in steps.values()) and (
+                self.stopping or len(steps) == len(self.home.auto())):
+            widgets.append(Label(self.t("run.saving"), 16, "accent"))
+        return widgets
 
     def buttons(self):
         return [Button(self.t("ui.cancel"), self.app.back, "cancel", enabled=not self.stopping)]
@@ -132,7 +185,8 @@ class CheckPage(Page):
         widgets = [Label(self.t(self.module.KEY + ".about"), tone="dim")]
         record = self.session.records.get(self.module.KEY)
         if record:
-            widgets.append(Label(self.t(status_key(record, self.module)), 20, status_tone(record, self.module)))
+            widgets.append(Tile(self.module.KEY, self.title(),
+                                (self.t(status_key(record, self.module)), status_tone(record, self.module))))
             if record["status"] != "error":  # A check that broke left no values.
                 widgets += [Row(name, value, tone) for name, value, tone in self.module.lines(record, self.t)]
         return widgets
@@ -143,7 +197,7 @@ class CheckPage(Page):
     def start(self):
         self.app.open(JobPage(self.app, self.title(),
                               lambda progress, cancelled: self.module.run(self.session, self.t, progress, cancelled),
-                              lambda record, problem: self.session.record(self.module, record or {"status": "error"})))
+                              lambda record, problem: self.session.record(self.module, record or {"status": "error"}), module=self.module))
 
 
 class MeasurePage(Page):
@@ -167,10 +221,45 @@ class MeasurePage(Page):
 
 
 class HomePage(Page):
+    wide = grid = True
+
     def __init__(self, app, session, modules):
         super().__init__(app)
         self.session, self.modules, self.note = session, modules, ("", "")
-        app.picture_failure = self.picture_failure
+        app.picture_failure, app.facts = self.picture_failure, self.facts
+        self.power_state = ([], None)
+        self.removed = False
+
+    def watch_power(self):
+        # Firmware may take seconds to answer. Never hold up drawing or button presses.
+        def update(power, removed):
+            if (self.power_state, self.removed) != (power, removed):
+                self.power_state, self.removed = power, removed
+                self.app.dirty = True
+
+        while self.app.pages:
+            try:
+                power, removed = self.session.power_supply(), usb_gone(self.session)
+                self.app.post(lambda p=power, r=removed: update(p, r))
+            except OSError:
+                pass
+            self.session.sleep(10)
+
+    def saved(self):
+        return self.session.saved and bool(self.session.written)
+
+    def facts(self):
+        battery, ac = self.power_state
+        if not self.session.identity or self.removed:
+            yield self.t("home.usb"), "dim"
+        elif self.saved():
+            yield self.t("home.written"), "good"
+        else:
+            yield self.t("home.pending"), "dim" if self.session.saved else "warning"
+        if ac is not None:
+            yield self.t("home.ac" if ac else "home.unplugged"), None
+        for value in battery:
+            yield self.t("home.battery", value=value), None
 
     def picture_failure(self):
         # Longer in the header than a usual notice: there is something to do before the power goes off.
@@ -182,36 +271,65 @@ class HomePage(Page):
     def back(self):
         return False
 
-    def status(self, module):
-        record = self.session.records.get(module.KEY)
+    def status(self, module, record=None):
+        record = record or self.session.records.get(module.KEY)
         if not record:
             return self.t("home.none"), "dim"
         return self.t(status_key(record, module)), status_tone(record, module)
 
-    def body(self):
-        widgets = [Label(self.t("home.about"), 14, "dim")]
+    def group(self, name):
+        return [m for m in self.modules if getattr(m, "GROUP", "check") == name]
+
+    def auto(self):
+        return [m for m in self.modules if getattr(m, "AUTO", False)]
+
+    def pending(self):
+        return [m for m in self.group("hand") if m.KEY not in self.session.records]
+
+    def counts(self):
+        return [(sum(m.KEY in self.session.records for m in group), len(group))
+                for group in (self.auto(), self.group("hand"))]
+
+    def suggest(self):
+        auto, hand = self.counts()
+        if not self.session.condition or auto[0] < auto[1]:
+            return self.t("home.all")
+        if hand[0] < hand[1]:
+            return self.t("home.guide")
+        if not self.session.saved and self.session.identity:
+            return self.t("home.save")
+        return self.t("home.results")
+
+    def places(self, ui, width, height):
+        groups = [(g, found) for g in GROUPS if (found := self.group(g))]
+        return dashboard(self, ui, width, height, groups)
+
+    def notes(self):
         if self.note[0]:
-            widgets.append(Label(*[self.t(self.note[0]), 16, self.note[1]]))
+            yield Label(self.t(self.note[0]), 14, self.note[1])
         elif not self.session.saved:
-            widgets.append(Label(self.t("home.unsaved"), 16, "warning"))
-        widgets.append(Row(self.t("home.all"), "", "", self.t("home.allAbout"), "all", self.run_all))
-        widgets.append(Row(self.t("home.measure"), "", "", "", "measure", self.measure))
-        for group in GROUPS:
-            found = [m for m in self.modules if getattr(m, "GROUP", "check") == group]
-            if found:
-                widgets.append(Label(self.t("group." + group), 14, "dim", 2))
-            for module in found:
-                # A page without a result of its own, like the text for a sale, shows no "Not yet".
-                name, tone = self.status(module) if hasattr(module, "lines") else ("", "")
-                widgets.append(Row(self.t(module.KEY + ".title"), name, tone, "", module.KEY, lambda m=module: self.open(m)))
-        return widgets
+            yield Label(self.t("home.unsaved"), 14, "warning")
+        yield Label(self.t("home.about"), 14, "dim")
+
+    def save_button(self):
+        return Button(self.t("home.save"), self.save, "save",
+                      enabled=self.session.identity is not None and not self.session.saved)
 
     def buttons(self):
-        return [Button(self.t("home.language"), self.language, "language"),
+        return [Button("?", self.app.help, "help"),
+                Button(self.t("home.language"), self.language, "language"),
                 Button(self.t("home.turn"), self.app.turn, "turn"),
-                Button(self.t("home.power"), self.power, "power"),
-                Button(self.t("home.save"), self.save, "save",
-                       enabled=self.session.identity is not None and not self.session.saved)]
+                Button(self.t("home.power"), self.power, "power"), self.save_button()]
+
+    def results(self):
+        self.app.open(ResultsPage(self))
+
+    def guide(self):
+        self.app.open(GuidePage(self))
+
+    def start(self):
+        # Only the local button opens results. A remote start returns to its previous page.
+        self.run_all(after=self.results)
 
     def language(self):
         self.app.words.language = self.session.language = "en" if self.app.words.language == "ja" else "ja"
@@ -241,7 +359,8 @@ class HomePage(Page):
             self.app.open(MeasurePage(self.app, self.session))
 
     def run_all(self, after=None):
-        modules = [m for m in self.modules if getattr(m, "AUTO", False)]
+        modules = self.auto()
+        self.session.steps = {}  # Hide the last run before the worker gets its first turn.
 
         def ended(result, problem):
             if problem:
@@ -252,12 +371,131 @@ class HomePage(Page):
                 after()
 
         self.app.open(JobPage(self.app, self.t("home.all"),
-                              lambda progress, cancelled: self.session.run_all(modules, self.t, progress, cancelled), ended))
+                              lambda progress, cancelled: self.session.run_all(modules, self.t, progress, cancelled), ended, home=self))
 
     def save(self):
         def ended(result, problem):
             self.note = save_failure(self.session) if problem else ("home.saved", "good")
         self.app.open(JobPage(self.app, self.t("home.save"), lambda progress, cancelled: self.session.save(), ended))
+
+
+class DetailsPage(CheckPage):
+    """A hand check's own page may start taking input immediately. Show its record first."""
+
+    def __init__(self, home, module):
+        super().__init__(home.app, home.session, module)
+        self.home = home
+
+    def buttons(self):
+        return Page.buttons(self) + [Button(self.t("home.details"), lambda: self.home.open(self.module), "open")]
+
+
+class ResultsPage(Page):
+    grid = True
+
+    def __init__(self, home):
+        super().__init__(home.app)
+        self.home = home
+
+    def title(self):
+        return self.t("home.results")
+
+    def report(self):
+        records = self.home.session.records
+        checks = [m for m in self.home.modules if hasattr(m, "lines")]
+        priority = ("status.failed", "status.attention", "status.error", "status.unsupported",
+                    "status.cancelled", "status.passed", "status.seen")
+
+        def key(m):
+            return status_key(records[m.KEY], m) if m.KEY in records else "results.none"
+
+        # A person's answer and a qualified pass must never inflate the machine's pass count.
+        checks.sort(key=lambda m: priority.index(key(m)) if key(m) in priority else len(priority))
+        return Counter(key(m) for m in checks), checks
+
+    def body(self):
+        counts, checks = self.report()
+        missing = counts.pop("results.none", 0)
+        for key in ("status.failed", "status.attention", "status.passed", "status.unsupported", "status.cancelled"):
+            counts.setdefault(key, 0)
+        widgets = [Totals([(self.t(k), TONE.get(k.removeprefix("status."), ""), n) for k, n in counts.items()])]
+        if self.home.note[0]:
+            widgets.append(Label(self.t(self.home.note[0]), 14, self.home.note[1]))
+        widgets.append(Label(self.t("results.missing", count=missing), 16, "dim", 2))
+        for module in checks:
+            recorded = module.KEY in self.home.session.records
+            status = self.home.status(module) if recorded else (self.t("results.none"), "dim")
+            widgets.append(Tile(module.KEY, self.t(module.KEY+".title"), status, lambda m=module: self.show(m)))
+        return widgets
+
+    def show(self, module):
+        if module.KEY in self.home.session.records:
+            self.app.open(DetailsPage(self.home, module))
+        else:
+            self.home.open(module)
+
+    def buttons(self):
+        return [Button(self.t("home.return"), self.app.back, "home"), self.home.save_button(),
+                Button(self.t("home.guide"), self.home.guide, "guide", primary=True, enabled=bool(self.home.pending()))]
+
+
+class GuidePage(Page):
+    def __init__(self, home):
+        super().__init__(home.app)
+        self.home, self.steps = home, home.pending()
+        self.at, self.skipped = 0, {}
+
+    def opened(self):
+        while self.at < len(self.steps):
+            module = self.steps[self.at]
+            try:
+                if not hasattr(module, "present") or module.present(self.home.session) is not False:
+                    break
+            except Exception:
+                break  # An unreadable device could still be present.
+            self.skipped[module.KEY] = "guide.absent"
+            self.at += 1
+
+    def title(self):
+        if self.at == len(self.steps):
+            return self.t("home.guide")
+        return f"{self.at+1}/{len(self.steps)}  " + self.t(self.steps[self.at].KEY+".title")
+
+    def body(self):
+        widgets = []
+        if self.at == len(self.steps):
+            widgets.append(Label(self.t("guide.end"), 18))
+        else:
+            key = self.steps[self.at].KEY
+            widgets.append(FocusCard(key, self.title(), self.t(key+".about"), None))
+        for i, module in enumerate(self.steps):
+            if module.KEY in self.skipped:
+                status = self.t(self.skipped[module.KEY]), "dim"
+            elif i == self.at:
+                status = self.t("ui.next"), "accent"
+            else:
+                status = self.home.status(module)
+            widgets.append(Tile(module.KEY, self.t(module.KEY+".title"), status))
+        return widgets
+
+    def resumed(self):
+        self.advance()
+
+    def advance(self):
+        module = self.steps[self.at]
+        if module.KEY not in self.home.session.records:
+            self.skipped[module.KEY] = "guide.skipped"
+        self.at += 1
+        self.app.hits = []
+        self.opened()
+        self.app.focus, self.app.scroll = None, 0
+
+    def buttons(self):
+        if self.at == len(self.steps):
+            return super().buttons()
+        return [Button(self.t("guide.stop"), self.app.back, "stop"),
+                Button(self.t("ui.skip"), self.advance, "skip"),
+                Button(self.t("ui.start"), lambda: self.home.open(self.steps[self.at]), "start", primary=True)]
 
 
 assert set("status." + s for s in STATUSES) <= set(TEXT)

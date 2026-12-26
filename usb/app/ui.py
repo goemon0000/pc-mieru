@@ -9,13 +9,14 @@ import threading
 import time
 from pathlib import Path
 
+from icons import icon
 from inputs import Event, KEYS, navigation
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-# The colors of the PCMieru window (src/PcMieru.Gui/Theme/ThemeService.cs, light).
-WINDOW, SURFACE, TEXT, DIM = (243, 243, 243), (255, 255, 255), (28, 28, 28), (86, 86, 86)
-ACCENT, BORDER, SELECTION = (0, 95, 184), (214, 214, 214), (204, 228, 247)
-GOOD, WARNING, DANGER = (20, 118, 60), (158, 80, 0), (190, 28, 28)
+NAVY, RED = (17, 32, 52), (112, 23, 33)
+WINDOW, SURFACE, TEXT, DIM = (239, 244, 249), (255, 255, 255), (23, 43, 66), (69, 89, 110)
+ACCENT, BORDER, SELECTION = (0, 95, 184), (205, 217, 229), (228, 241, 255)
+GOOD, WARNING, DANGER = (11, 100, 64), (137, 70, 0), (172, 29, 40)
 TONES = {"": TEXT, "dim": DIM, "good": GOOD, "warning": WARNING, "danger": DANGER, "accent": ACCENT}
 FONTS = ("/usr/share/fonts/opentype/ipaexfont-gothic/ipaexg.ttf", "C:/Windows/Fonts/YuGothM.ttc",
          "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
@@ -56,19 +57,92 @@ def wrap(text, font, width):
     for paragraph in str(text).split("\n"):
         line = ""
         for char in paragraph:
-            if line and font.getlength(line + char) > width:
-                space = line.rfind(" ")
-                if char != " " and space > 0 and char.isascii() and line[-1].isascii():
-                    lines.append(line[:space])
-                    line = line[space + 1:]
-                else:
-                    lines.append(line)
-                    line = ""
-                    if char == " ":
-                        continue
             line += char
+            if len(line) <= 1 or font.getlength(line) <= width:
+                continue
+            # Back up to a legal break. A single inseparable group may exceed a very small width.
+            cut = len(line) - 1
+            while cut and (line[cut - 1] in "（「『【〈《〔［｛([{“‘" or line[cut] in "、。）」』】〉》〕］｝)]}”’"):
+                cut -= 1
+            if cut:
+                if line[cut-1].isascii() and line[cut].isascii() and line[cut] != " ":
+                    cut = line.rfind(" ", 1, cut) + 1 or cut
+                lines.append(line[:cut])
+                line = line[cut:]
         lines.append(line)
     return tuple(lines)
+
+
+def card(ui, box, focused=False, fill=SURFACE):
+    l, t, r, b = box
+    ui.pen.rounded_rectangle((l, t, r-1, b-1), ui.px(7), fill, ACCENT if focused else BORDER,
+                             ui.px(2) if focused else 1)
+
+
+@functools.lru_cache(maxsize=1024)
+def length(font, text):
+    return round(font.getlength(text) + 0.5)
+
+
+def fit(ui, text, width, size=16):
+    """One line in a compact control. Keep the full wording when a smaller font fits."""
+    font = ui.fonts.get(size)
+    if length(font, text) > width:
+        font = ui.fonts.get(max(12, int(size * width / length(font, text))))
+    if length(font, text) > width:
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if length(font, text[:mid] + "…") > width:
+                hi = mid - 1
+            else:
+                lo = mid
+        text = text[:lo] + "…"
+    return text, font
+
+
+@functools.lru_cache(maxsize=128)
+def lettering(text, font, anchor):
+    # Cache the small masks of recurring tile labels, never entire pages.
+    l, t, r, b = font.getbbox(text, anchor=anchor)
+    mask = Image.new("L", (r-l, b-t))
+    ImageDraw.Draw(mask).text((-l, -t), text, 255, font, anchor=anchor)
+    return mask, l, t
+
+
+def write(ui, xy, text, ink, font, anchor):
+    if text:
+        mask, dx, dy = lettering(text, font, anchor)
+        ui.canvas.paste(ink, (xy[0]+dx, xy[1]+dy), mask)
+
+
+def caption(ui, box, text, size=16, ink=TEXT, center=False):
+    l, t, r, b = box
+    text, font = fit(ui, text, r-l, size)
+    write(ui, ((l+r)//2 if center else l, (t+b)//2), text, ink, font, anchor="mm" if center else "lm")
+
+
+def pill(ui, box, text, tone):
+    """Return the left edge, so a neighbouring title can use the rest of the row."""
+    l, t, r, b = box
+    ink = TONES[tone or "dim"]
+    fill = {"good": (221, 246, 233), "warning": (255, 239, 203), "danger": (255, 229, 231),
+            "accent": SELECTION}.get(tone, WINDOW)
+    text, font = fit(ui, text, r-l-ui.px(32), 13)
+    x, y, h = r-length(font, text)-ui.px(32), (t+b)//2, min(ui.px(12), (b-t)//2)
+    ui.pen.rounded_rectangle((x, y-h, r-1, y+h-1), h, fill)
+    write(ui, (r-ui.px(9), y), text, ink, font, anchor="rm")
+    c, d, w = x+ui.px(13), ui.px(5), ui.px(2)
+    if tone == "good":
+        ui.pen.line((c-d, y, c-1, y+d-1, c+d, y-d), ink, w)
+    elif tone == "danger":
+        ui.pen.line((c-d, y-d, c+d, y+d), ink, w)
+        ui.pen.line((c-d, y+d, c+d, y-d), ink, w)
+    elif tone == "warning":
+        ui.pen.polygon(((c, y-d-1), (c+d+1, y+d), (c-d-1, y+d)), ink)
+    else:
+        ui.pen.ellipse((c-d, y-d, c+d, y+d), ink if tone == "accent" else None, ink, w)
+    return x
 
 
 class Widget:
@@ -114,13 +188,11 @@ class Row(Widget):
     def height(self, ui, width):
         name, value, detail = self.parts(ui, width)
         pad = 20 if self.action else 12
-        return max(len(name), len(value)) * ui.px(23) + len(detail) * ui.px(19) + ui.px(pad)
+        return max(40 if self.action else 0, max(len(name), len(value)) * ui.px(23) + len(detail) * ui.px(19) + ui.px(pad))
 
     def draw(self, ui, box, focused):
         name, value, detail = self.parts(ui, box[2] - box[0])
-        ui.pen.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), SELECTION if focused else SURFACE, BORDER)
-        if focused:
-            ui.pen.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), None, ACCENT, ui.px(2))
+        card(ui, box, focused, SELECTION if focused else SURFACE)
         top = y = box[1] + ui.px(10 if self.action else 6)
         for line in name:
             ui.pen.text((box[0] + ui.px(12), y), line, TEXT if self.enabled else DIM, ui.fonts.get(16))
@@ -193,10 +265,10 @@ class Button(Widget):
         self.primary, self.danger, self.enabled = primary, danger, enabled
 
     def width(self, ui):
-        return int(ui.fonts.get(16).getlength(self.text)) + ui.px(36)
+        return max(40, length(ui.fonts.get(16), self.text) + ui.px(36))
 
     def height(self, ui, width):
-        return ui.px(40)
+        return max(40, ui.px(40))
 
     def draw(self, ui, box, focused):
         fill, ink = SURFACE, TEXT
@@ -204,14 +276,16 @@ class Button(Widget):
             fill, ink = WINDOW, DIM
         elif self.danger or self.primary:
             fill, ink = DANGER if self.danger else ACCENT, SURFACE
-        area = (box[0], box[1], box[2] - 1, box[3] - 1)
-        ui.pen.rectangle(area, fill, BORDER)
-        if focused:
-            ui.pen.rectangle(area, None, TEXT, ui.px(3))
-        ui.pen.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), self.text, ink, ui.fonts.get(16), anchor="mm")
+        card(ui, box, focused, SELECTION if focused and fill == SURFACE else fill)
+        if focused and ink == SURFACE:
+            l, t, r, b = box
+            w = ui.px(3)
+            ui.pen.rounded_rectangle((l+w, t+w, r-w-1, b-w-1), ui.px(5), None, SURFACE, ui.px(2))
+        caption(ui, (box[0]+ui.px(6), box[1], box[2]-ui.px(6), box[3]), self.text, ink=ink, center=True)
 
 
 class Page:
+    wide = grid = False
     fullscreen = False
     private = False  # True when the page shows something that must not be in a picture, like a serial number
     refresh = None  # seconds between redraws without input
@@ -227,6 +301,16 @@ class Page:
 
     def buttons(self):
         return [Button(self.t("ui.back"), self.app.back, "back")]
+
+    def places(self, ui, width, height):
+        y = 0
+        for widget in self.body():
+            end = y + widget.height(ui, width)
+            yield widget, (0, y, width, end)
+            y = end + ui.px(6)
+
+    def resumed(self):
+        """The page directly above this one closed."""
 
     def paint(self, pen, box, ui):
         """Only for fullscreen pages."""
@@ -258,7 +342,6 @@ class Job:
 
     def progress(self, message, fraction=None):
         self.message, self.fraction = message, fraction
-        self.app.post(lambda: None)
 
     def cancel(self):
         self.stop.set()
@@ -269,7 +352,11 @@ class Job:
         except Exception as exc:  # The page shows a fixed text; a device message could hold a serial number.
             result, problem = None, exc
         self.finished = True
-        self.app.post(lambda: self.done(result, problem))
+        def finish():
+            self.done(result, problem)
+            self.app.dirty = True
+
+        self.app.post(finish)
 
 
 class App:
@@ -282,6 +369,8 @@ class App:
         self.shown, self.secret = None, False
         self.pages, self.focus, self.hits, self.scroll, self.most = [], None, [], 0, 0
         self.follow = True
+        self.nav, self.drag, self.last_page = {}, None, None
+        self.header, self.facts = NAVY, lambda: []
         self.cursor, self.pointing, self.pressed = [screen.width // 2, screen.height // 2], False, None
         self.queue, self.done, self.dirty, self.drawn = queue.Queue(), False, True, 0
         self.capture, self.corner = None, None  # capture(image) saves a picture; corner is its place in the header
@@ -308,9 +397,16 @@ class App:
         if self.pages:
             self.pages[-1] = (self.page, self.focus, self.scroll)
         self.pages.append((page, None, 0))
-        self.focus, self.scroll, self.dirty, self.follow = None, 0, True, True
-        self.hits = []  # Input that arrives before the next drawing must not press buttons of the page before.
+        self.focus, self.scroll = None, 0
+        self.changed_page()
         page.opened()
+
+    def changed_page(self):
+        # Do not let input before the next drawing press a button of the previous page.
+        self.dirty, self.follow, self.hits, self.nav = True, True, [], {}
+        self.pressed, self.drag, self.corner = None, None, None
+        if self.notice[0] == "ui.keys":
+            self.notice = ("", "")
 
     def back(self):
         if len(self.pages) > 1 and self.page.back():
@@ -318,16 +414,23 @@ class App:
 
     def close(self, page):
         """Takes a page away, with every page on top of it, without asking them."""
+        if not any(p is page for p, _, _ in self.pages):
+            return
         while page in [one[0] for one in self.pages]:
             self.pages.pop()[0].closed()
         _, self.focus, self.scroll = self.pages[-1]
-        self.dirty, self.hits = True, []
+        self.changed_page()
+        self.page.resumed()
 
     def post(self, call):
         """The only method that another thread may use."""
         self.queue.put(call)
 
     # --- picture of the screen
+    def help(self):
+        if not self.page.private and not self.page.fullscreen and self.notice[0] != "ui.pictureSaving":
+            self.tell("ui.keys", seconds=10)
+
     def take_picture(self):
         # What counts is the page in the picture. The page on top may be a newer one that is not drawn yet.
         if not self.capture or self.secret or self.notice[0] == "ui.pictureSaving":
@@ -354,9 +457,12 @@ class App:
 
     def draw(self):
         page, width, height = self.page, self.screen.width, self.screen.height
+        if page is self.last_page and getattr(page, "min_interval", 0) > self.clock() - self.drawn:
+            return
+        self.last_page = page
         image = Image.new("RGB", (width, height), WINDOW)
         self.canvas, self.pen = image, ImageDraw.Draw(image)
-        self.hits, self.dirty, self.drawn = [], False, self.clock()
+        self.hits, self.nav, self.dirty, self.drawn = [], {}, False, self.clock()
         if page.fullscreen:
             page.paint(self.pen, (0, 0, width, height), self)
         else:
@@ -364,77 +470,120 @@ class App:
         self.image, self.secret = image, page.private
         self.flush()
 
-    def layout(self, page, width, height):
-        side = max(self.px(24), (width - self.px(960)) // 2)
-        head, foot = self.px(56), self.px(64)
-        body, buttons = page.body(), page.buttons()
-        targets = [w for w in body + buttons if w.action and w.enabled]
+    def button_rows(self, buttons, width, side):
+        gap, high = self.px(9), max(40, self.px(40))
+        inner = width-2*side
+        free = inner
+        if "dev.mark" in self.words.table:
+            # The development stick writes here after layout(), even on a wide page.
+            mark = max(side, (width-self.px(960))//2) + length(self.fonts.get(13), self.words("dev.mark"))
+            free = max(0, width-side-mark-gap)
+        rows, used = [[]], 0
+        for button in reversed(buttons):
+            size = min(button.width(self), inner)
+            if used + size > free:
+                rows.append([])
+                used, free = 0, inner
+            rows[-1].append((button, size))
+            used += size + gap
+        return rows, high, gap
+
+    def draw_body(self, page, buttons, side, inner, top, bottom):
+        visible = bottom-top
+        places = list(page.places(self, inner, visible))
+        order = [w for w, _ in places] + buttons
+        targets = [w for w in order if w.action and w.enabled]
         if self.focus not in [w.id for w in targets]:
             first = next((b for b in targets if getattr(b, "primary", False)), targets[0] if targets else None)
             self.focus = first.id if first else None
-        inner = width - side * 2
+        extent = max((box[3] for _, box in places), default=0)
+        self.most = max(0, extent-visible)
+        if self.follow:
+            for widget, (_, start_y, _, end) in places:
+                if widget.id == self.focus and widget.action:
+                    self.scroll = min(max(self.scroll, end-visible), start_y)
+            self.follow = False
+        self.scroll = max(0, min(self.scroll, self.most))
+        for widget, (l, t, r, b) in places:
+            box = (side+l, top+t-self.scroll, side+r, top+b-self.scroll)
+            shown = box[3] > top and box[1] < bottom
+            if shown:
+                widget.draw(self, box, bool(widget.action) and widget.id == self.focus)
+            if widget.action and widget.enabled:
+                self.nav[widget.id] = (l, t, r, b)
+                hit = (box[0], max(top, box[1]), box[2], min(bottom, box[3]))
+                self.hits.append((widget, hit if shown else None))
+        return order
+
+    def layout(self, page, width, height):
+        side = self.px(24)
+        if not page.wide:
+            side = max(side, (width - self.px(960)) // 2)
+        inner, head = width - side * 2, self.px(56)
+        buttons = page.buttons()
+        rows, high, gap = self.button_rows(buttons, width, side)
+        foot = high + self.px(24) + (len(rows)-1)*(high+gap)
+
+        title = page.title()
+        start = side + self.px(42)
+        title, font = fit(self, title, width-side-start, 21)
+        limit = start + length(font, title) + self.px(20)
         text, tone = (self.words(self.notice[0]), TONES[self.notice[1]]) if self.notice[0] else ("", DIM)
         if not text and self.capture and not page.private:
             text = self.words("ui.picture")
-        left = width - side - int(self.fonts.get(13).getlength(text))
-        # A long title wins on a narrow screen. The key works without the text.
-        fits = left > side + self.fonts.get(20).getlength(page.title()) + self.px(16)
-        # A notice must be read, so one too long for the header gets lines of its own below it.
+        small = self.fonts.get(14)
+        left = width - side - length(small, text)
+        fits = left >= limit and length(small, text) <= self.px(740)
         band = wrap(text, self.fonts.get(16), inner) if self.notice[0] and not fits else ()
         under = head + (len(band) * self.px(23) + self.px(12) if band else 0)
-        top, bottom = under + self.px(12), height - foot - self.px(4)
-        places, y = [], 0
-        for widget in body:
-            tall = widget.height(self, inner)
-            places.append((widget, y, y + tall))
-            y += tall + self.px(6)
-        self.most = max(0, y - (bottom - top))
-        if self.follow:
-            for widget, start, end in places:
-                if widget.id == self.focus and widget.action:
-                    self.scroll = min(max(self.scroll, end - (bottom - top)), start)
-            self.follow = False
-        self.scroll = max(0, min(self.scroll, self.most))
-        for widget, start, end in places:
-            box = (side, top + start - self.scroll, side + inner, top + end - self.scroll)
-            if box[3] <= top or box[1] >= bottom:
-                if widget.action and widget.enabled:
-                    self.hits.append((widget, None))
-                continue
-            widget.draw(self, box, bool(widget.action) and widget.id == self.focus)
-            if widget.action and widget.enabled:
-                self.hits.append((widget, (box[0], max(top, box[1]), box[2], min(bottom, box[3]))))
-        self.pen.rectangle((0, 0, width, head), SURFACE)
-        self.pen.line((0, head, width, head), BORDER)
-        self.pen.text((side, head // 2), page.title(), TEXT, self.fonts.get(20), anchor="lm")
+        top, bottom = under + self.px(10), height - foot - self.px(10)
+        visible = bottom-top
+        order = self.draw_body(page, buttons, side, inner, top, bottom)
+        # Clip the scrolled cards before painting the fixed edges.
+        self.pen.rectangle((0, 0, width, top-1), WINDOW)
+        self.pen.rectangle((0, bottom, width, height), WINDOW)
+        self.pen.rectangle((0, 0, width, head-1), self.header)
+        icon(self, "logo", side+self.px(15), head//2, self.px(30), SURFACE)
+        self.pen.text((start, head//2), title, SURFACE, font, anchor="lm")
         self.corner = None
+        right = width-side
         if text and fits:
-            self.pen.text((width - side, head // 2), text, tone, self.fonts.get(13), anchor="rm")
+            self.pen.text((right, head//2), text, SURFACE, small, anchor="rm")
             if not self.notice[0]:
-                self.corner = (left - self.px(8), 0, width - side + self.px(8), head)
+                self.corner = (left-self.px(8), 0, right+self.px(8), head)
+            right = left-self.px(26)
+        for fact, state in self.facts():
+            if right-length(small, fact)-self.px(32) < limit:
+                break
+            if state:
+                right = pill(self, (limit, 0, right, head), fact, state)
+            else:
+                self.pen.text((right, head//2), fact, SURFACE, small, anchor="rm")
+                right -= length(small, fact)
+            right -= self.px(26)
         if band:
-            self.pen.rectangle((0, head + 1, width, under), SURFACE)
-            self.pen.line((0, under, width, under), BORDER)
+            self.pen.rectangle((0, head, width, under), SURFACE)
             for at, line in enumerate(band):
                 self.pen.text((side, head + self.px(6) + at * self.px(23)), line, tone, self.fonts.get(16))
         self.pen.rectangle((0, height - foot, width, height), SURFACE)
         self.pen.line((0, height - foot, width, height - foot), BORDER)
         if self.most:
-            track = bottom - top
-            tall = max(self.px(24), track * track // (track + self.most))
-            y = top + (track - tall) * self.scroll // self.most
-            self.pen.rectangle((side + inner + self.px(8), y, side + inner + self.px(13), y + tall), DIM)
-        # Too many buttons for a narrow screen shrink their gaps, not their text.
-        x, gap = width - side, self.px(10)
-        for button in reversed(buttons):
-            box = (x - button.width(self), height - foot + self.px(12), x, height - self.px(12))
-            button.draw(self, box, button.id == self.focus)
-            if button.action and button.enabled:
-                self.hits.append((button, box))
-            x = box[0] - gap
-        # Keyboard order is the reading order.
-        order = {id(w): i for i, w in enumerate(body + buttons)}
-        self.hits.sort(key=lambda hit: order[id(hit[0])])
+            tall = max(self.px(24), visible * visible // (visible + self.most))
+            y = top + (visible - tall) * self.scroll // self.most
+            self.pen.rectangle((side+inner+self.px(8), y, side+inner+self.px(13), y+tall), DIM)
+        y = height - self.px(12)
+        for row in rows:
+            x = width-side
+            for button, size in row:
+                box = (x-size, y-high, x, y)
+                button.draw(self, box, button.id == self.focus)
+                if button.action and button.enabled:
+                    self.hits.append((button, box))
+                    self.nav[button.id] = (x-size-side, y-high-top+self.most, x-side, y-top+self.most)
+                x -= size + gap
+            y -= high + gap
+        ranks = {id(w): i for i, w in enumerate(order)}
+        self.hits.sort(key=lambda hit: ranks[id(hit[0])])
 
     def flush(self):
         """Copies the changed part to the screen, and the pointer over it."""
@@ -485,6 +634,30 @@ class App:
             at = ids.index(self.focus) if self.focus in ids else -1
             self.focus, self.dirty, self.follow = ids[(at + by) % len(ids)], True, True
 
+    def direction(self, name):
+        if not self.page.grid:
+            self.step_focus(-1 if name in ("up", "left") else 1)
+            return
+        if self.focus not in self.nav:
+            return
+        axis = int(name in ("up", "down"))
+        sign = 1 if name in ("down", "right") else -1
+
+        def edges(box):
+            a, b = box[axis], box[axis+2]
+            return (a if sign > 0 else -b, b if sign > 0 else -a, box[1-axis], box[3-axis])
+
+        _, end, left, right = edges(self.nav[self.focus])
+        choices = []
+        for key, box in self.nav.items():
+            start, _, low, high = edges(box)
+            if start >= end:
+                # Prefer the same row or column. Break ties by centre distance.
+                offset = max(0, low-right, left-high)
+                choices.append((offset > 0, (start-end)**2 + offset**2, abs(low+high-left-right), key))
+        if choices:
+            self.focus, self.dirty, self.follow = min(choices)[-1], True, True
+
     def handle(self, event):
         if self.page.raw(event):
             self.dirty = True
@@ -503,10 +676,10 @@ class App:
                 if down == 1:
                     self.take_picture()
                 return
-            if name in ("up", "left"):
-                self.step_focus(-1)
-            elif name in ("down", "right"):
-                self.step_focus(1)
+            if name == "f1" and down == 1:
+                self.help()
+            elif name in ("up", "left", "down", "right"):
+                self.direction(name)
             elif name == "tab":
                 self.step_focus(-1 if self.inputs and self.inputs.shift else 1)
             elif name in ("pageup", "pagedown"):
@@ -524,6 +697,9 @@ class App:
             self.move_to(self.cursor[0] + event[1], self.cursor[1] + event[2])
         elif kind == "to":
             self.move_to(event[1], event[2])
+            if self.drag is not None and self.most and abs(self.drag - event[2]) >= self.px(6):
+                self.scroll += self.drag - event[2]
+                self.drag, self.pressed, self.dirty = event[2], None, True
         elif kind == "scroll":
             self.scroll += self.px(60) * event[1]
             self.dirty = True
@@ -531,11 +707,13 @@ class App:
             if self.on_corner():
                 self.pressed = self.corner
                 return
+            self.drag = self.cursor[1]
             widget = self.hit()
             self.pressed = widget.id if widget else None
             if widget:
                 self.focus, self.dirty = widget.id, True
         elif kind == "release":
+            self.drag = None
             widget = self.hit()
             if self.pressed and self.pressed == self.corner and self.on_corner():
                 self.take_picture()
@@ -554,7 +732,6 @@ class App:
             except queue.Empty:
                 break
             call()
-            self.dirty = True
         if self.notice[0] and self.clock() >= self.notice_ends:
             self.notice, self.dirty = ("", ""), True
         refresh = self.page.refresh
@@ -581,6 +758,8 @@ class Over:
 
 
 COMMON = {
+    "ui.keys": ("矢印で移動　Enter で選択　Esc で戻る　F12 で画像を保存　F1 で操作方法を表示",
+                "Arrows to move   Enter to select   Esc to go back   F12 to save a picture   F1 for keys"),
     "ui.back": ("戻る", "Back"),
     "ui.picture": ("画面を画像で保存（F12）", "Save a picture (F12)"),
     "ui.pictureSaving": ("画像を保存しています", "Saving the picture"),

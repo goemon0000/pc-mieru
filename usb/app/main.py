@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import signal
 import sys
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -53,6 +54,7 @@ def run_screen(options):
                 session.outputs.update(getattr(module, "OUTPUTS", {}))
             home = HomePage(app, session, found)
         app.open(home)
+        threading.Thread(target=home.watch_power, daemon=True).start()
         app.draw()
         medium.display("Screen ready")
         if "autopoweroff" in options and options.get("mode") != "erase":
