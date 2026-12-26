@@ -63,7 +63,7 @@ erase)
   image=${3:?stick image}; slow=$work/slow-$name.raw
   [ ! -e "$slow" ] || { echo "$slow exists" >&2; exit 2; }
   python3 "$self/mkslow.py" "$slow" "${SLOW_MIB:-3072}"
-  CPUS=${CPUS:-4} LIMIT=${LIMIT:-5400} "$0" start "$name" "$image" "${4:-1024}" \
+  CPUS=${CPUS:-4} LIMIT=${LIMIT:-5400} bash "$self/lab.sh" start "$name" "$image" "${4:-1024}" \
     -drive "if=none,id=t,format=raw,file=$slow,throttling.bps-write=20971520" -device "ide-hd,bus=ide.1,drive=t,serial=${mark}SLOW"
   # The erase entry is the last one in the start menu. When the menu appears is not known, so keep pressing down.
   keys=(); for _ in $(seq 24); do keys+=("nxdown:1" "wait:.4"); done
@@ -80,7 +80,7 @@ wifi)
   ln -s ../lab-wifi.service "$layer/root/etc/systemd/system/multi-user.target.wants/"
   mksquashfs "$layer/root" "$layer/lab.squashfs" -all-root -quiet -no-progress
   cp --reflink=auto "$image" "$layer/stick.img"; mcopy -i "$layer/stick.img@@1M" "$layer/lab.squashfs" ::/live/
-  "$0" start "$name" "$layer/stick.img" "${4:-3072}" -device virtio-serial \
+  bash "$self/lab.sh" start "$name" "$layer/stick.img" "${4:-3072}" -device virtio-serial \
     -chardev "socket,id=c,path=$layer/ctl,server=on,wait=off" -device virtserialport,chardev=c,name=ctl
   mkdir "$main"; ln -s "$layer/ctl" "$main/ctl" ;;
 main)
