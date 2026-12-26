@@ -123,7 +123,7 @@ class Geometry(unittest.TestCase):
             if not value.strip():
                 return
             x, y = xy
-            l, t, r, b = font.getbbox(value, anchor=anchor)
+            l, t, r, b = font.getbbox(value.rstrip(" "), anchor=anchor)
             rect = x+l, y+t, x+r, y+b
             bounds = area[-1] if area else (0, 0, app.screen.width, app.screen.height)
             self.assertTrue(bounds[0] <= rect[0] and rect[2] <= bounds[2], (value, rect, bounds))
@@ -342,9 +342,17 @@ class Flow(unittest.TestCase):
                 lines = ui.wrap(text, font, width)
                 self.assertEqual("".join(lines), text)
                 for line in lines:
-                    self.assertLessEqual(font.getlength(line), width, line)
+                    self.assertLessEqual(font.getlength(line.rstrip(" ")), width, line)
                     self.assertNotIn(line[-1], "「（【")
                     self.assertNotIn(line[0], "、。）」】")
+
+    def test_no_line_starts_with_a_space(self):
+        font = ui.Fonts(1).get(16)
+        text = "Nothing is written to the drives in this PC. This only reads and checks."
+        for width in range(64, 400):
+            lines = ui.wrap(text, font, width)
+            self.assertEqual("".join(lines), text)
+            self.assertFalse([line for line in lines if line.startswith(" ")], width)
 
     def test_help_and_link(self):
         keyboard = modules.load(("keyboard",))[0]

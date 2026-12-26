@@ -374,7 +374,7 @@ class Look(unittest.TestCase):
         for text in ("内蔵ドライブには書き込みません。" * 5, "one two three four five six seven " * 4, "x" * 200):
             lines = ui.wrap(text, font, 200)
             self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
-            self.assertTrue(all(font.getlength(line) <= 200 for line in lines))
+            self.assertTrue(all(font.getlength(line.rstrip(" ")) <= 200 for line in lines))
 
 
 class Rules(unittest.TestCase):

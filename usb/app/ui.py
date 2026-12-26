@@ -67,6 +67,8 @@ def wrap(text, font, width):
             if cut:
                 if line[cut-1].isascii() and line[cut].isascii() and line[cut] != " ":
                     cut = line.rfind(" ", 1, cut) + 1 or cut
+                if line[cut] == " ":
+                    cut += 1  # a space at the edge is not seen, one that starts a line is
                 lines.append(line[:cut])
                 line = line[cut:]
         lines.append(line)
