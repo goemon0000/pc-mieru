@@ -15,6 +15,8 @@ internal sealed class RecordingControl(IProcessControl inner) : IProcessControl
 
     public TerminatePlan? PlanOverride { get; set; }
 
+    public Func<ProcessKey, TerminatePlan?>? PlanAnswer { get; set; }
+
     public Task<OperationResult> CloseWindowAsync(ProcessKey key, CancellationToken ct = default) => inner.CloseWindowAsync(key, ct);
 
     public Task<OperationResult> TerminateAsync(ProcessKey key, CancellationToken ct = default)
@@ -26,7 +28,7 @@ internal sealed class RecordingControl(IProcessControl inner) : IProcessControl
     public Task<TerminatePlan> PlanTerminateTreeAsync(ProcessKey root, CancellationToken ct = default)
     {
         Calls.Add("plan:" + root.Pid);
-        return PlanOverride is { } plan ? Task.FromResult(plan) : inner.PlanTerminateTreeAsync(root, ct);
+        return (PlanAnswer?.Invoke(root) ?? PlanOverride) is { } plan ? Task.FromResult(plan) : inner.PlanTerminateTreeAsync(root, ct);
     }
 
     public Task<OperationResult> TerminateTreeAsync(TerminatePlan plan, CancellationToken ct = default)

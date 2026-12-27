@@ -376,6 +376,99 @@ public sealed class KillCommandTests
         Assert.Equal(["plan:7200", "tree:7200:4"], rig.Control.Calls);
     }
 
+    // chrome 7200 (match) > chrome 7340 (protected, another name) > chrome 7388 (match): the plan of 7200 stops at 7340.
+    [Theory]
+    [InlineData]
+    [InlineData("--dry-run")]
+    public async Task A_match_below_a_protected_descendant_is_handled_on_its_own(params string[] more)
+    {
+        var (top, middle, below) = (await Fx.KeyAsync(7200), await Fx.KeyAsync(7340), await Fx.KeyAsync(7388));
+        using var rig = new Rig
+        {
+            EditProcess = p => p.Key.Pid switch
+            {
+                7200 => p with { Name = "twice.exe" },
+                7388 => p with { Name = "twice.exe", ParentKey = middle },
+                _ => p,
+            },
+            PlanAnswer = root => root == top ? new TerminatePlan(top, [top], [middle]) : new TerminatePlan(root, [root], []),
+        };
+
+        var r = await rig.RunAsync(["kill", "--name", "twice", "--all", "--tree", .. more]);
+
+        Assert.Equal(0, r.ExitCode);
+        string[] expected = more.Length == 0
+            ? ["plan:7200", "tree:7200:1", "plan:7388", "tree:7388:1"]
+            : ["plan:7200", "plan:7388"];
+        Assert.Equal(expected, rig.Control.Calls);
+        Assert.Contains(below.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture), r.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_match_below_a_refused_match_is_still_ended_and_the_refusal_is_reported()
+    {
+        var csrss = await Fx.KeyAsync(780);
+        using var rig = new Rig
+        {
+            EditProcess = p => p.Key.Pid switch
+            {
+                780 => p with { Name = "twice.exe" },
+                9600 => p with { Name = "twice.exe", ParentKey = csrss },
+                _ => p,
+            },
+        };
+
+        var r = await rig.RunAsync("kill", "--name", "twice", "--all", "--tree");
+
+        Assert.NotEqual(0, r.ExitCode);
+        Assert.Equal(["plan:9600", "tree:9600:1"], rig.Control.Calls);
+        Assert.Contains("Protected target", r.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_protected_match_below_another_match_is_not_a_success()
+    {
+        var (top, csrss) = (await Fx.KeyAsync(9600), await Fx.KeyAsync(780));
+        using var rig = new Rig
+        {
+            EditProcess = p => p.Key.Pid switch
+            {
+                9600 => p with { Name = "twice.exe" },
+                780 => p with { Name = "twice.exe", ParentKey = top },
+                _ => p,
+            },
+            PlanAnswer = root => new TerminatePlan(root, [root], [csrss]),
+        };
+
+        var tree = await rig.RunAsync("kill", "--name", "twice", "--all", "--tree");
+        Assert.Equal(["plan:9600", "tree:9600:1"], rig.Control.Calls);
+        var each = await rig.RunAsync("kill", "--name", "twice", "--all");
+
+        Assert.NotEqual(0, tree.ExitCode);
+        Assert.Equal(each.ExitCode, tree.ExitCode);
+    }
+
+    [Fact]
+    public async Task The_upper_match_is_planned_first_even_when_its_child_has_the_lower_pid()
+    {
+        var (top, below) = (await Fx.KeyAsync(9600), await Fx.KeyAsync(7452));
+        using var rig = new Rig
+        {
+            EditProcess = p => p.Key.Pid switch
+            {
+                9600 => p with { Name = "twice.exe" },
+                7452 => p with { Name = "twice.exe", ParentKey = top },
+                _ => p,
+            },
+            PlanAnswer = root => root == top ? new TerminatePlan(top, [top, below], []) : null,
+        };
+
+        var r = await rig.RunAsync("kill", "--name", "twice", "--all", "--tree");
+
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(["plan:9600", "tree:9600:2"], rig.Control.Calls);
+    }
+
     // Discord and Steam under one name: two trees, neither inside the other.
     [Theory]
     [InlineData(OperationCode.Ok, OperationCode.Gone, 0)]

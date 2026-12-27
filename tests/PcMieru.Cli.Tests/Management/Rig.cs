@@ -29,6 +29,9 @@ internal sealed class Rig : IDisposable
 
     public TerminatePlan? PlanOverride { get; set; }
 
+    /// <summary>The plan for one root of several; null leaves it to <see cref="PlanOverride"/> or the Fake.</summary>
+    public Func<ProcessKey, TerminatePlan?>? PlanAnswer { get; set; }
+
     /// <summary>Changes the process list the command sees.</summary>
     public Func<ProcessInfo, ProcessInfo>? EditProcess { get; set; }
 
@@ -47,7 +50,7 @@ internal sealed class Rig : IDisposable
             language: language,
             configure: registry =>
             {
-                Control = new RecordingControl(registry.Get<IProcessControl>()) { Forced = Forced, TerminateAnswer = TerminateAnswer, PlanOverride = PlanOverride };
+                Control = new RecordingControl(registry.Get<IProcessControl>()) { Forced = Forced, TerminateAnswer = TerminateAnswer, PlanOverride = PlanOverride, PlanAnswer = PlanAnswer };
                 registry.Set<IProcessControl>(Control);
                 if (Ended.Count > 0)
                 {

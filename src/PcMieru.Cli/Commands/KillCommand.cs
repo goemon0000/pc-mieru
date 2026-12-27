@@ -186,13 +186,16 @@ public sealed class KillCommand : ICliCommand
     {
         var control = context.Services().ProcessControl;
         var byKey = processes.ToDictionary(p => p.Key);
-        // One that has ended takes no tree with it: a match below it still has to be handled on its own.
-        var matched = targets.Where(t => !t.Verdict.Ended).Select(t => t.Process.Key).ToHashSet();
+        var matched = targets.Select(t => t.Process.Key).ToHashSet();
+        // What a plan really took along. Having a matched ancestor is not enough: a plan stops at a protected process, and
+        // a refused or ended root has no plan at all, so a match below those still has to be handled (and reported) itself.
+        var covered = new HashSet<ProcessKey>();
         var codes = new List<OperationCode>();
-        foreach (var (root, verdict) in targets)
+        // The upper matches first (a child can have the lower PID), so that one tree is not ended in pieces.
+        foreach (var (root, verdict) in targets.OrderBy(t => MatchedAncestors(t.Process, byKey, matched)))
         {
-            // A match inside another match's tree is ended with that tree; planning it again would only fail on a vanished PID.
-            if (HasMatchedAncestor(root, byKey, matched))
+            // A match inside another match's plan is ended with that tree; planning it again would only fail on a vanished PID.
+            if (covered.Contains(root.Key))
             {
                 continue;
             }
@@ -205,6 +208,7 @@ public sealed class KillCommand : ICliCommand
             }
 
             var plan = await control.PlanTerminateTreeAsync(root.Key, context.Ct).ConfigureAwait(false);
+            covered.UnionWith(plan.Targets);
             context.Out.WriteLine(context.Text("cli.kill.treeTargets"));
             context.Out.Write(ProcessTargets.Table(context, plan.Targets.Select(k => (Process: Describe(byKey, k), Verdict: new ProtectionVerdict(ProtectionKind.None, null))).ToList()));
             if (plan.SkippedProtected.Count > 0)
@@ -241,20 +245,21 @@ public sealed class KillCommand : ICliCommand
     private static ProcessInfo Describe(Dictionary<ProcessKey, ProcessInfo> byKey, ProcessKey key) =>
         byKey.TryGetValue(key, out var found) ? found : ProcessTargets.Placeholder(key);
 
-    private static bool HasMatchedAncestor(ProcessInfo process, Dictionary<ProcessKey, ProcessInfo> byKey, HashSet<ProcessKey> matched)
+    private static int MatchedAncestors(ProcessInfo process, Dictionary<ProcessKey, ProcessInfo> byKey, HashSet<ProcessKey> matched)
     {
         var seen = new HashSet<ProcessKey> { process.Key };
+        var count = 0;
         var parent = process.ParentKey;
         while (parent is { } key && seen.Add(key))
         {
             if (matched.Contains(key))
             {
-                return true;
+                count++;
             }
 
             parent = byKey.TryGetValue(key, out var up) ? up.ParentKey : null;
         }
 
-        return false;
+        return count;
     }
 }
