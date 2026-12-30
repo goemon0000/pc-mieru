@@ -43,7 +43,7 @@ def command(args):
 class Network:
     address = "127.0.0.1"
 
-    def start(self, cancelled):
+    def start(self, cancelled, wifi=None):
         return None, self.address, 8
 
     def check(self):

@@ -72,6 +72,11 @@ jobs:
       - name: Build
         run: dotnet build PcMieru.slnx -c Release --nologo
 
+      # RealServerTests connect the main PC's code to the USB edition's Python server. That server draws with Pillow; without it they were skipped here and stayed broken for days,
+      # so PCM_REQUIRE_USB_SIDE below turns a missing piece into a failure.
+      - name: Pillow for the USB edition's side of the link tests
+        run: python -m pip install --only-binary :all: --disable-pip-version-check pillow==12.0.0
+
       # RealMachine tests read live hardware, spawn real processes or compare against the host's registry/processes;
       # a headless CI runner (few processes, no interactive desktop, no discrete GPU) cannot satisfy them. They run
       # locally on a real workstation. Everything environment-independent runs here.
@@ -83,6 +88,8 @@ jobs:
       #
       # The WARP tests use every CPU of the runner, so they are not here: they run after, alone.
       - name: Test
+        env:
+          PCM_REQUIRE_USB_SIDE: "1"
         run: dotnet test PcMieru.slnx -c Release --no-build --nologo --filter "Category!=RealMachine&Category!=Warp" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "console;verbosity=normal"
 
       # WARP (software D3D11) tests use every CPU of the runner, so nothing else runs beside them.

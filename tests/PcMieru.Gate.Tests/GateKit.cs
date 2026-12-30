@@ -110,6 +110,7 @@ internal sealed class Scratch : IDisposable
     public Action Deny(string path, FileSystemRights rights)
     {
         Assert.StartsWith(Root, path, StringComparison.OrdinalIgnoreCase);
+        BackupPrivilege.Off();
         var user = WindowsIdentity.GetCurrent().User!;
         var rule = new FileSystemAccessRule(user, rights, AccessControlType.Deny);
         if (Directory.Exists(path))
@@ -658,4 +659,58 @@ public sealed class ShortNameFactAttribute : FactAttribute
             Skip = why;
         }
     }
+}
+
+/// <summary>
+/// A deny entry does not stop a process whose backup privilege is on, and an elevated Git Bash turns it on for everything it starts. A PC Mieru started by a person has it off, so the tests that deny
+/// something turn it off in the test host too. (Not held at all, as in a process that is not elevated, is as good as off.)
+/// </summary>
+internal static class BackupPrivilege
+{
+    private const uint AdjustPrivileges = 0x20;
+    private const int NotAllAssigned = 1300;
+
+    public static void Off()
+    {
+        Assert.True(OpenProcessToken(GetCurrentProcess(), AdjustPrivileges, out var token), "OpenProcessToken: " + Marshal.GetLastPInvokeError());
+        try
+        {
+            var off = new Privilege { Count = 1 };
+            Assert.True(LookupPrivilegeValueW(null, "SeBackupPrivilege", out off.Luid), "LookupPrivilegeValue: " + Marshal.GetLastPInvokeError());
+            var done = AdjustTokenPrivileges(token, false, in off, 0, 0, 0);
+            var error = Marshal.GetLastPInvokeError();
+            Assert.True(done && (error is 0 or NotAllAssigned), "AdjustTokenPrivileges: " + error);
+        }
+        finally
+        {
+            CloseHandle(token);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct Privilege
+    {
+        public uint Count;
+        public long Luid;
+        public uint Attributes;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(nint handle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(nint process, uint access, out nint token);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LookupPrivilegeValueW(string? system, string name, out long luid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AdjustTokenPrivileges(nint token, [MarshalAs(UnmanagedType.Bool)] bool disableAll, in Privilege state, uint length, nint previous, nint returned);
 }

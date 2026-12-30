@@ -32,5 +32,6 @@ Every test of every project (CI filter, then `Warp`, then `RealMachine`, one aft
 ## Rules
 
 - A new test goes with its tier and its time in the pull request. One that takes more than about 30 seconds gets a line above when it is not in CI.
+- A skipped test proves nothing. Look at the count of skipped tests in CI and in the full run, and make a test that CI can run fail there instead of skipping (`PCM_REQUIRE_USB_SIDE` in `ci.yml`).
 - No looser threshold and no deleted test to make a run pass. A test that goes needs its reason written down first.
 - Heavy runs stay within the CPU share of the PC and do not start while a game or a recording runs.

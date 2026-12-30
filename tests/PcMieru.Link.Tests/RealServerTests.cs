@@ -290,7 +290,8 @@ internal sealed class RealServerFactAttribute : FactAttribute
 {
     public RealServerFactAttribute()
     {
-        Skip = RealServer.Missing;
+        // ci.yml installs what is needed and sets this, so a missing piece fails there. Skipped on CI, these tests had stayed broken for days.
+        Skip = Environment.GetEnvironmentVariable("PCM_REQUIRE_USB_SIDE") == "1" ? null : RealServer.Missing;
     }
 }
 
@@ -314,6 +315,7 @@ internal sealed class RealServer : IAsyncDisposable
 
     public static async Task<RealServer> StartAsync(params string[] more)
     {
+        Assert.True(Missing is null, Missing);
         var (process, errors) = Run(Tools.Value.Python!, Tools.Value.Openssl!, more);
         var server = new RealServer(process, errors);
         try
