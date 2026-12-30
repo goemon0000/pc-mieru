@@ -27,7 +27,7 @@ A change to shared code (`PcMieru.Core` models, the test helpers, the build file
 
 ## 3. Once a night, when `main` moved since the last full run
 
-Every test of every project (CI filter, then `Warp`, then `RealMachine`, one after the other), with the count compared with `--list-tests`. The tests that break something on purpose are ordinary tests or CI steps here (`test-repo-hygiene.ps1`, the negative controls, the fault matrix), so they are part of it. A failure is fixed before the next release.
+Every test of every project (CI filter, then `Warp`, then `RealMachine`, one after the other), with every test name compared with `--list-tests`. The tests that break something on purpose are ordinary tests or CI steps here (`test-repo-hygiene.ps1`, the negative controls, the fault matrix), so they are part of it. A failure is fixed before the next release.
 
 ## Rules
 
