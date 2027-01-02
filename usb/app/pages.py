@@ -73,7 +73,7 @@ TEXT = {
     "finish.discard": ("保存せずに終了", "Finish without saving"),
     "finish.discardAsk": ("未保存の結果は失われます。電源を切りますか？", "Unsaved results will be lost. Power off?"),
     "leave.ask": ("まだ記録していない回答があります。記録せずに戻りますか？",
-                  "You have unrecorded answers. Go back without recording them?"),
+                  "Some answers are not recorded yet. Go back without recording them?"),
     "leave.stay": ("回答を続ける", "Keep answering"),
     "leave.drop": ("記録せずに戻る", "Go back without recording"),
     "home.power": ("電源を切る", "Power off"),
