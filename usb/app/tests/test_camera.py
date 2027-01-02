@@ -49,6 +49,7 @@ class CameraTest(unittest.TestCase):
         self.app.step(0)
         self.assertEqual(self.s.records["camera"]["reason"], "noCamera")
         self.assertEqual(self.s.records["camera"]["status"], "unsupported")
+        self.assertEqual(self.page.body()[-1].text, self.app.words("camera.nextSwitch"))
         self.app.back()
 
     def test_metadata(self):

@@ -41,6 +41,7 @@ class BatteryTest(unittest.TestCase):
         self.assertNotIn("Secret", json.dumps(result))
         (base / "charge_full_design").unlink()
         self.assertIsNone(self.check()["batteries"][0]["fullPercentOfDesign"])
+        self.assertEqual(battery.after(self.check()), ["battery.nextReport"])
         self.assertEqual(self.check()["status"], "unsupported")
 
     def test_threshold(self):

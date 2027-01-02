@@ -65,6 +65,7 @@ class SoundTest(unittest.TestCase):
         self.app.open(self.page)
         self.assertEqual(self.s.records["sound"]["reason"], "noSound")
         self.assertEqual(self.s.records["sound"]["status"], "unsupported")
+        self.assertEqual(self.page.body()[-1].text, self.app.words("sound.nextWindows"))
         self.app.draw()
         self.app.back()
 

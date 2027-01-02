@@ -84,6 +84,7 @@ class Fake(unittest.TestCase):
         self.meminfo(480, 200)
         record = self.run_check()
         self.assertEqual((record["status"], record["reason"], record["testedMb"]), ("unsupported", "lowMemory", None))
+        self.assertEqual(memory.after(record), ["memory.nextBoot"])
         self.assertEqual(self.calls, [])
 
     def test_no_meminfo(self):

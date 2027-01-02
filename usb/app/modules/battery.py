@@ -19,6 +19,13 @@ TEXT = {
     "battery.full": ("満充電", "Full"),
     "battery.idle": ("充電していない", "Not charging"),
     "battery.unknown": ("未確認", "Unknown"),
+    "battery.nextFitted": ("ノート PC なら、電池の搭載有無と BIOS の電池表示を確認してください。",
+                           "On a laptop, check whether a battery is fitted and whether the BIOS lists it."),
+    "battery.nextReport": ("Windows では powercfg /batteryreport で設計容量と満充電容量を確認してください。",
+                           "If Windows is available, run powercfg /batteryreport to check design and full charge "
+                           "capacities."),
+    "battery.nextAgain": ("電池情報の取得に時間がかかったため、電池の検査だけをもう一度試してください。",
+                          "Reading battery details timed out, so try the battery check on its own."),
 }
 STATES = {"Charging": "charging", "Discharging": "discharging", "Full": "full", "Not charging": "idle"}
 
@@ -85,6 +92,16 @@ def run(session, t, progress, cancelled):
         return dict(record, status="unsupported", reason="noCapacity")
     low = any(c["fullPercentOfDesign"] is not None and c["fullPercentOfDesign"] < 80 for c in cells)
     return dict(record, status="attention" if low else "passed")
+
+
+def after(record):
+    if record["status"] == "cancelled":
+        return []
+    key = {"noBattery": "battery.nextFitted", "timeout": "battery.nextAgain"}.get(record.get("reason"))
+    if key:
+        return [key]
+    unknown = any(cell.get("fullPercentOfDesign") is None for cell in record.get("batteries", []))
+    return ["battery.nextReport"] if unknown else []
 
 
 def lines(record, t):

@@ -75,6 +75,7 @@ TEXT = {
     "status.cancelled": ("中止", "Stopped"),
     "status.error": ("検査できず", "Check did not run"),
     "status.running": ("検査中", "Checking"),
+    "check.next": ("次に確かめる所", "What to check next"),
     "measure.running": ("計測しています", "Measuring"),
     "measure.failed": ("計測できませんでした。", "The measurement did not work."),
     **contents.TEXT,
@@ -114,6 +115,13 @@ def reason(module, record, t):
             if tone in ("warning", "danger"):
                 return "  ".join(str(part) for part in (name, value) if part != "").replace("\n", " ")
     return ""
+
+
+def next_steps(module, record, t):
+    """What a person can look at next, where this check could not tell. Only screens show it, not the outputs."""
+    found = getattr(module, "after", None)
+    keys = found(record) if found and record else []
+    return [Label(t("check.next"), 14, "accent")] + [Label(t(key), 16, gap=12) for key in keys] if keys else []
 
 
 def usb_gone(session):
@@ -215,6 +223,7 @@ class CheckPage(Page):
                                 (self.t(status_key(record, self.module)), status_tone(record, self.module))))
             if record["status"] != "error":  # A check that broke left no values.
                 widgets += [Row(name, value, tone) for name, value, tone in self.module.lines(record, self.t)]
+            widgets += next_steps(self.module, record, self.t)
         return widgets
 
     def buttons(self):

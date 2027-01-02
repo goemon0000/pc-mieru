@@ -29,6 +29,7 @@ TEXT = {
     "memory.boot": ("起動時の検査", "Test at startup"),
     "memory.bootNotRun": ("していません。起動メニューの「Memory test before start」で起動すると行います",
                           "Not done. Start with \"Memory test before start\" in the boot menu to do it"),
+    "memory.bootNot": ("していません", "Not done"),
     "memory.bootNone": ("異常を検出せず", "No fault found"),
     "memory.bootBad": ("異常を検出（{ranges}合計 {size}）", "Fault found ({ranges}{size} in all)"),
     "memory.ranges": ("{n} か所・", "{n} places, "),
@@ -40,6 +41,10 @@ TEXT = {
     "memory.noMemoryInfo": ("メモリの量が読めません", "The amount of memory cannot be read"),
     "memory.commandFailed": ("検査の道具が最後まで動きませんでした", "The test program did not finish"),
     "memory.timeout": ("時間内に終わりませんでした", "The test did not finish in time"),
+    "memory.nextBoot": ("結果を保存し、USB の起動メニューで「Memory test before start」を選んでください。",
+                        "Save your results, then select \"Memory test before start\" in the USB boot menu."),
+    "memory.nextMaker": ("起動時の検査とは別に、PC メーカーが案内するメモリ検査を確認してください。",
+                         "For a separate memory test, check the PC manufacturer's instructions."),
 }
 
 
@@ -185,6 +190,13 @@ def size_text(mb):
     return f"{mb / 1024:.1f} GB" if mb >= 1024 else f"{mb} MB"
 
 
+def after(record):
+    if record.get("reason") not in ("lowMemory", "noTool", "noMemoryInfo", "timeout", "commandFailed"):
+        return []
+    done = record.get("bootTestPasses") or record.get("bootTestBadKb") is not None
+    return ["memory.nextMaker" if done else "memory.nextBoot"]
+
+
 def lines(record, t):
     rows = []
     if record["testedMb"]:
@@ -202,7 +214,7 @@ def lines(record, t):
     elif bad == 0:
         rows.append((t("memory.boot"), t("memory.bootNone"), ""))
     else:
-        rows.append((t("memory.boot"), t("memory.bootNotRun"), "dim"))
+        rows.append((t("memory.boot"), t("memory.bootNot" if "memory.nextBoot" in after(record) else "memory.bootNotRun"), "dim"))
     if record["eccCorrected"] is not None:
         tone = "danger" if record["eccUncorrected"] else "warning" if record["eccCorrected"] else ""
         rows.append((t("memory.ecc"), t("memory.eccValue", ce=record["eccCorrected"], ue=record["eccUncorrected"]), tone))
