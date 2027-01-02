@@ -8,6 +8,17 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 A section marked "(draft, not released)" is a draft of a version that has not been published.
 
+## USB 版 0.10.1-preview.1（試用版・草案・未公開）
+
+USB メモリから起動して PC を検品する版です。PC ミエル本体とは別に、`usb-v` で始まるタグで配ります。本体の自動更新では入りません。
+
+- CPU・メモリ・ドライブ・温度などの計測と検査をします。キーボード（Fn キーを含む）・タッチパッド・画面・音・マイク・カメラ・端子は、画面を見ながら人が確かめます。
+- 検査の結果は USB メモリに残ります。中古販売のページの「USB の結果を開く」で読めます。有線か無線で本体とつなぐこともできます。
+- データの消去もできますが、確かめたのは仮想の PC だけです。本物の PC ではまだ試していません。
+- 使い方・確かめた範囲・感想の送り先は、ZIP の中の `README.txt` にあります。
+
+English (preview, draft, not released): an edition that starts a PC from a USB stick and checks it. It is published separately, under tags that start with `usb-v`, and the app does not update to it. Erasing has been tried in virtual PCs only, never on a real PC. See `README.txt` inside the ZIP for how to use it, what was checked, and where to send feedback.
+
 ## 0.10.1（草案・未公開）
 
 PC ミエルのプログラムに、コード署名を付けました。機能は 0.10.0 と同じです。

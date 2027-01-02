@@ -187,11 +187,17 @@ pulled out during an erasure, Ctrl+Alt+Del, SysRq and the power button during
 an erasure, and the connection to the main PC over DHCP and a direct cable.
 On one real PC (2026-12-24, an earlier build without the graphical screen): start
 with Secure Boot on, measuring, saving, and Windows starting afterwards.
+On one real laptop (2027-01-02, a development build of the same program): the
+checks a person answers for the keyboard with its Fn keys, the touchpad, the
+screen, the speakers, the microphone and the camera, an SD card, and unplugging
+and plugging the charger.
+On real laptops: the connection over a cable and over wireless, driven by
+`linkclient.py`; over wireless not yet from the window of PCMieru.
 
 Not checked: Sanitize, NVMe secure erase and SECURITY ERASE on real drives,
 removing a leftover password on a real drive, drives behind Intel RST/VMD or
-a RAID card, SAS, eMMC, more than one real PC, and the connection between two
-real PCs.
+a RAID card, SAS, eMMC, erasing anything on a real PC, and on real PCs 32-bit
+UEFI, legacy BIOS, the headphone jack, video outputs and the lid switch.
 
 ## Rules of the records
 
