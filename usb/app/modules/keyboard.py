@@ -424,6 +424,10 @@ def page(app, session):
     return KeyboardPage(app, session)
 
 
+def partly(record):
+    return bool(record.get("notPressed")) or record.get("fnKey") == "fnUnknown"
+
+
 def lines(record, t):
     tone = {"passed": "good", "attention": "warning"}.get(record["status"], "")
     rows = [(t("keyboard.answer"), t("keyboard." + record["answer"]), tone),

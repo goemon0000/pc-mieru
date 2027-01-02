@@ -63,8 +63,10 @@ TEXT = {
     "home.turn": ("画面を回す", "Turn the screen"),
     "home.language": ("English", "日本語"),
     "home.none": ("まだ", "Not yet"),
+    "home.absent": ("対象なし", "Not present"),
     "status.passed": ("異常を検出せず", "No fault found"),
     "status.seen": ("問題なし（目視）", "No problem seen"),
+    "status.partly": ("一部だけ確認（目視）", "Partly checked by eye"),
     "status.attention": ("注意", "Attention"),
     "status.failed": ("異常を検出", "Fault found"),
     "status.unsupported": ("調べられない", "Cannot be checked"),
@@ -77,19 +79,26 @@ TEXT = {
 }
 
 
+def partly(record, module):
+    """A person found nothing wrong but left a part unchecked. A module that can tell has partly(record)."""
+    found = getattr(module, "partly", None)
+    return bool(found and record["status"] == "passed" and record.get("by") == "person" and found(record))
+
+
 def status_key(record, module=None):
     """What a person looked at is "seen", not "no fault found" by a measurement.
 
     A module may have WORDS {status: key} where "no fault found" would say more than was checked."""
     if record["status"] == "passed" and record.get("by") == "person":
-        return "status.seen"
+        return "status.partly" if partly(record, module) else "status.seen"
     return getattr(module, "WORDS", {}).get(record["status"], "status." + record["status"])
 
 
 def status_tone(record, module):
     """The color of that text. A pass with a word of its own leaves something open, so it is not green."""
     status = record["status"]
-    return "" if status == "passed" and status in getattr(module, "WORDS", {}) else TONE.get(status, "")
+    open_end = partly(record, module) or status == "passed" and status in getattr(module, "WORDS", {})
+    return "" if open_end else TONE.get(status, "")
 
 
 def compact(t, key):
@@ -294,7 +303,7 @@ class HomePage(Page):
     def status(self, module, record=None):
         record = record or self.session.records.get(module.KEY)
         if not record:
-            return self.t("home.none"), "dim"
+            return self.t("home.absent" if self.absent(module) else "home.none"), "dim"
         return compact(self.t, status_key(record, module)), status_tone(record, module)
 
     def group(self, name):
@@ -307,12 +316,24 @@ class HomePage(Page):
         record = self.session.records.get(module.KEY)
         return record is not None and record["status"] not in ("cancelled", "error")
 
-    def pending(self):
+    def absent(self, module):
+        """True only when it is sure that this PC has nothing to check. Plugging it in changes the answer."""
+        try:
+            return hasattr(module, "present") and module.present(self.session) is False
+        except Exception:
+            return False  # An unreadable device could still be present.
+
+    def unfinished(self):
         return [m for m in self.group("hand") if not self.done(m)]
 
+    def pending(self):
+        return [m for m in self.unfinished() if not self.absent(m)]
+
     def counts(self):
-        return [(sum(self.done(m) for m in group), len(group))
-                for group in (self.auto(), self.group("hand"))]
+        """(done, all) of the automatic checks and of those by hand. What is not in this PC is in neither number."""
+        auto, hand = self.auto(), self.group("hand")
+        done = sum(self.done(m) for m in hand)
+        return [(sum(self.done(m) for m in auto), len(auto)), (done, done + len(self.pending()))]
 
     def actions(self):
         """First is the main action. Keep the others in their usual order."""
@@ -444,10 +465,12 @@ class ResultsPage(Page):
         records = self.home.session.records
         checks = [m for m in self.home.modules if hasattr(m, "lines")]
         priority = ("status.failed", "status.attention", "status.error", "status.unsupported",
-                    "status.cancelled", "status.passed", "status.seen")
+                    "status.cancelled", "status.partly", "status.passed", "status.seen")
 
         def key(m):
-            return status_key(records[m.KEY], m) if m.KEY in records else "results.none"
+            if m.KEY in records:
+                return status_key(records[m.KEY], m)
+            return "home.absent" if self.home.absent(m) else "results.none"
 
         # A person's answer and a qualified pass must never inflate the machine's pass count.
         checks.sort(key=lambda m: priority.index(key(m)) if key(m) in priority else len(priority))
@@ -456,6 +479,7 @@ class ResultsPage(Page):
     def body(self):
         counts, checks = self.report()
         missing = counts.pop("results.none", 0)
+        counts.pop("home.absent", None)
         totals = [(compact(self.t, key), "good" if key == "status.seen" else TONE.get(key.removeprefix("status."), ""), n)
                   for key, n in counts.items()]
         widgets = [Totals(totals)] if totals else []
@@ -465,7 +489,8 @@ class ResultsPage(Page):
         widgets.append(Label(self.t("results.missing", count=missing), 16, "dim", 2))
         for module in checks:
             record = self.home.session.records.get(module.KEY)
-            status = self.home.status(module) if record else (self.t("results.none"), "dim")
+            status = (self.home.status(module) if record or self.home.absent(module)
+                      else (self.t("results.none"), "dim"))
             widgets.append(Tile(module.KEY, self.t(module.KEY+".title"), status, lambda m=module: self.show(m),
                                 reason(module, record, self.t)))
         return widgets
@@ -484,17 +509,14 @@ class ResultsPage(Page):
 class GuidePage(Page):
     def __init__(self, home):
         super().__init__(home.app)
-        self.home, self.steps = home, home.pending()
+        self.home, self.steps = home, home.unfinished()
         self.at, self.skipped, self.current = 0, {}, None
 
     def opened(self):
         while self.at < len(self.steps):
             module = self.steps[self.at]
-            try:
-                if not hasattr(module, "present") or module.present(self.home.session) is not False:
-                    break
-            except Exception:
-                break  # An unreadable device could still be present.
+            if not self.home.absent(module):
+                break
             self.skipped[module.KEY] = "guide.absent"
             self.at += 1
 

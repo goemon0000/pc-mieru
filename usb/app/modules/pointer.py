@@ -256,6 +256,16 @@ def page(app, session):
     return PointerPage(app, session)
 
 
+def partly(record):
+    devices = record.get("devices", [])
+    buttons = ["leftPresses", "rightPresses"]
+    if devices and all(d["kind"] == "screen" for d in devices):
+        buttons = []  # A finger has no right button.
+    # Many laptops list a mouse that does not exist beside the touchpad, so an unused mouse proves nothing.
+    return (len(record.get("edgesReached", EDGES)) < len(EDGES) or any(record.get(b) == 0 for b in buttons)
+            or any(not d["used"] and d["kind"] != "mouse" for d in devices))
+
+
 def lines(record, t):
     tone = {"passed": "good", "attention": "warning"}.get(record["status"], "")
     rows = [(t("pointer.answer"), t("pointer." + record["answer"]), tone),

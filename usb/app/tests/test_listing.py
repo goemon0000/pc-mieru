@@ -98,6 +98,16 @@ class TextTest(unittest.TestCase):
             self.assertIn(part, text)
         self.assertNotRegex(text, "[ぁ-んァ-ヶ一-龠]")
 
+    def test_a_part_left_unchecked_is_not_called_fine(self):
+        record = passed(by="person", answer="restUnknown", keysPressed=70, keysTotal=75, notPressed=["Q"],
+                        stuckKeys=[])
+        facts = listing.Facts(make(condition(), {"keyboard": record}), "ja")
+        text = facts.text()[0]
+        self.assertIn("キーボード: 一部だけ確認（目視）\n", text)
+        self.assertIn("・キーボード: 一部だけ確認（目視）", text)
+        self.assertNotIn("キーボード: 問題なし", text)
+        self.assertIn(("キーボード", "一部だけ確認（目視）", ""), facts.checks)
+
     def test_checks_not_run_are_said_so(self):
         text = text_of(normal())
         for name in ("内蔵ドライブの読み取り検査", "Windows 11 の要件", "画面の表示", "マウス・タッチ"):

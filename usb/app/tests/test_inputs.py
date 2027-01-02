@@ -63,6 +63,22 @@ class Devices(unittest.TestCase):
         self.assertEqual(inputs.connected(self.source, inputs.POINTERS), [])
         self.assertIs(self.source.take(self.fd, 1, 30, 1)[0].device, keyboard)
 
+    def test_kinds_are_known_without_opening_a_device(self):
+        folder = self.root / "class"
+        self.assertEqual(inputs.listed(folder), set())
+        for number, (absolute, relative, keys, props, expected) in enumerate((
+                ("0", "0", "1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe", "0", {"keyboard"}),
+                ("2e0800000000003", "0", "e520 10000 0 0 0 0", "5", {"keyboard", "pad"}),
+                ("3003f", "0", "7cdb000000000000 0 0 0 0", "0", {"keyboard", "pad", "gamepad"}))):
+            device = folder / f"event{number}" / "device"
+            (device / "capabilities").mkdir(parents=True)
+            for name, text in (("abs", absolute), ("rel", relative), ("key", keys)):
+                (device / "capabilities" / name).write_text(text + "\n")
+            (device / "properties").write_text(props + "\n")
+            self.assertEqual(inputs.listed(folder), expected)
+        (device / "properties").unlink()
+        self.assertRaises(OSError, inputs.listed, folder)
+
     def test_only_a_pad_without_a_right_button_is_one_big_button(self):
         axes = {0: (0, 1264, 5678), 1: (0, 1122, 4732), 0x2F: (1, 0, 1)}
         for keys, props, clickpad in (([0x145, 0x110], [0, 2], True), ([0x145, 0x110, 0x111], [0, 2], False),

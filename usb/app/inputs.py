@@ -100,6 +100,19 @@ def classify(absolute, relative, keys, props):
     return "mouse" if {0, 1} <= relative else "keyboard"
 
 
+def listed(folder):
+    """The kinds of the devices in /sys/class/input, without opening one. Raises OSError when one is unreadable."""
+    def bits(path):
+        number = 0
+        for word in path.read_text().split():  # 64 bits each, the highest first
+            number = number << 64 | int(word, 16)
+        return {i for i in range(number.bit_length()) if number >> i & 1}
+
+    return {classify(*(bits(event / "device" / part) for part in
+                       ("capabilities/abs", "capabilities/rel", "capabilities/key", "properties")))
+            for event in folder.glob("event*")}
+
+
 class Device:
     connection, name, apple, xbox = "other", None, False, False
 

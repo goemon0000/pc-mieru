@@ -36,6 +36,10 @@ def present(session):
     return True
 
 
+def partly(record):
+    return "skip" in record.get("answers", {}).values()
+
+
 def lines(record, t):
     rows = []
     for key in PARTS:

@@ -245,6 +245,14 @@ def page(app, session):
     return GamepadPage(app, session)
 
 
+def present(session):
+    return "gamepad" in inputs.listed(session.path("/sys/class/input"))
+
+
+def partly(record):
+    return any(len(device["pressed"]) < len(device["buttons"]) for device in record.get("devices", []))
+
+
 def lines(record, t):
     rows = [(t("gamepad.answer"), t("gamepad." + record["answer"]), "")]
     for i, device in enumerate(record["devices"], 1):

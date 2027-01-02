@@ -106,6 +106,7 @@ DOC = {
     "on": ("有効", "On"),
     "off": ("無効", "Off"),
     "byEye": ("（目視）", " (by eye)"),
+    "partlyByEye": ("一部だけ確認（目視）", "partly checked (by eye)"),
     "noProblemByEye": ("問題なし（目視）", "no problem (by eye)"),
     "warnFound": ("{name}: {status}", "{name}: {status}"),
     "warnUnfinished": ("{name}: 最後まで調べられていません（{status}）", "{name}: the check did not finish ({status})"),
@@ -483,7 +484,10 @@ class Facts:
                         self.lack(name, self.s("missing"))
                 continue
             word = t(getattr(module, "WORDS", {}).get(status, "status." + status))
-            if by_person and status == "passed":
+            if pages.partly(record, module):
+                word = self.s("partlyByEye")
+                self.lack(name, word)
+            elif by_person and status == "passed":
                 word = self.s("noProblemByEye")
             elif by_person and status in ("attention", "failed"):
                 word += self.s("byEye")

@@ -189,6 +189,8 @@ class Case(unittest.TestCase):
             self.assertEqual(len(record["absentKeys"]), 90 if "restAbsent" in ids else 0)
             json.dumps(record)
             self.assertTrue(keyboard.lines(record, self.app.words))
+            wanted = {"restUnknown": "status.partly", "allWorked": "status.seen"}.get(answer, "status." + status)
+            self.assertEqual(pages.status_key(record, keyboard), wanted, ids)
 
     def test_nothing_pressed_cannot_be_called_working_and_enter_only_goes_back(self):
         for codes in ((), (30,)):

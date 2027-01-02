@@ -151,6 +151,10 @@ def judge(samples):
     return {"result": result, "peakDb": round(decibels(best))}
 
 
+def partly(record):
+    return "skip" in record.get("answers", {}).values()
+
+
 def lines(record, t):
     if record.get("reason") == "noSound":
         return [("", t("sound.none"), "dim")]
