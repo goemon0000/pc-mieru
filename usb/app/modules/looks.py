@@ -1,6 +1,7 @@
 """One fixed choice for each surface. The list is also the review and correction screen."""
 import sys
 
+from pages import may_leave
 from ui import Button, Label, Page, Row
 
 KEY, KIND, AUTO, GROUP = "looks", None, False, "hand"
@@ -80,6 +81,9 @@ class LooksPage(Page):
             return True
         return False
 
+    def back(self):
+        return may_leave(self, self.answers)
+
     def move(self, index):
         self.index = index
         self.app.focus, self.app.scroll, self.app.hits = None, 0, []
@@ -104,7 +108,7 @@ class LooksPage(Page):
         self.session.record(sys.modules[__name__], {
             "status": status if checked else "cancelled", "by": "person",
             "seconds": int(self.session.clock() - self.start), "answers": dict(self.answers)})
-        self.app.back()
+        self.app.close(self)
 
 
 page = LooksPage

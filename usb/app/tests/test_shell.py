@@ -34,6 +34,7 @@ def nineteen():
 def loaded(size, lang):
     app, session, home = make(nineteen(), size)
     app.capture = session.save_screen
+    app.power_off = lambda: None
     app.words.language = lang
     home.power_state = ([78], False)
     session.condition = document([drive(0, nvme())])
@@ -195,6 +196,43 @@ class Geometry(unittest.TestCase):
                             self.check_layout(app)
                             app.close(app.page)
 
+    def test_the_way_out_at_each_size(self):
+        states = {"nothing": {}, "saved": {"saved": True}, "unsaved": {}, "noUsb": {}, "usbGone": {}, "failed": {}}
+        for size in SIZES + ((640, 480),):
+            for lang in ("ja", "en"):
+                for state in states:
+                    with self.subTest(size=size, lang=lang, state=state):
+                        app, s, h = loaded(size, lang)
+                        self.addCleanup(s.folder.cleanup)
+                        s.saved = state == "saved"
+                        if state == "nothing":
+                            s.condition, s.records = None, {}
+                        elif state == "saved":
+                            s.written.add("one")
+                        elif state == "noUsb":
+                            s.identity = None
+                        elif state == "usbGone":
+                            s.path("/sys/dev/block/8_1").rmdir()
+                        elif state == "failed":
+                            h.note = "home.saveFailed", "danger"
+                        h.power()
+                        self.assertEqual(app.page.state(), state)
+                        self.check_layout(app)
+                        self.assertEqual(app.most, 0)
+                        if state not in ("nothing", "saved"):
+                            app.page.discard()
+                            self.check_layout(app)
+                            self.assertEqual(app.most, 0)
+            for lang in ("ja", "en"):
+                app, s, h = loaded(size, lang)
+                self.addCleanup(s.folder.cleanup)
+                page = next(m for m in modules.load() if m.KEY == "looks").page(app, s)
+                app.open(page)
+                page.answer("clear")
+                app.back()
+                self.assertIsInstance(app.page, pages.MessagePage)
+                self.check_layout(app)
+
     def test_dev_footer(self):
         spec = importlib.util.spec_from_file_location("stick_start", Path(__file__).parents[2]/"dev/start.py")
         dev = importlib.util.module_from_spec(spec)
@@ -246,10 +284,15 @@ class Flow(unittest.TestCase):
         self.assertEqual(opened, ["first", "last"])
         self.assertEqual(set(s.records), {"done", "first"})
         press(app, "enter")
+        self.assertIsInstance(app.page, pages.FinishPage)
+        press(app, "esc")
+        self.assertIs(app.page, guide)
+        self.assertEqual(guide.at, len(guide.steps))
+        press(app, "esc")
         self.assertIs(app.page, home)
         home.guide()
         app.draw()
-        press(app, "left", "left", "enter")
+        press(app, "left", "left", "left", "enter")
         self.assertIs(app.page, home)
         self.assertEqual(opened, ["first", "last"])
 

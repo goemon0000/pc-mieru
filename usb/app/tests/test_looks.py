@@ -3,12 +3,12 @@ from unittest.mock import patch
 
 from inputs import Event
 from modules import looks
-from tests.test_app import make
+from tests.test_app import make, press
 
 
 class LooksTest(unittest.TestCase):
     def setUp(self):
-        self.app, self.s, _ = make([looks])
+        self.app, self.s, self.home = make([looks])
         self.addCleanup(self.s.folder.cleanup)
         self.page = looks.page(self.app, self.s)
         self.app.open(self.page)
@@ -62,8 +62,19 @@ class LooksTest(unittest.TestCase):
     def test_back_and_exception_do_not_save_a_partial_answer(self):
         self.assertTrue(looks.present(self.s))
         self.page.answer("clear")
-        self.app.back()
+        for name in ("enter", "esc"):  # Both go on with the answers.
+            press(self.app, "esc")
+            self.assertIsNot(self.app.page, self.page)
+            press(self.app, name)
+            self.assertIs(self.app.page, self.page)
+            self.assertEqual(self.page.answers, {looks.PARTS[0]: "clear"})
+        press(self.app, "esc", "right", "enter")
+        self.assertIs(self.app.page, self.home)
         self.assertNotIn("looks", self.s.records)
+        # Nothing is answered yet, so nothing is asked.
+        self.app.open(looks.page(self.app, self.s))
+        press(self.app, "esc")
+        self.assertIs(self.app.page, self.home)
         self.app.open(looks.page(self.app, self.s))
         with patch.object(self.app, "step", side_effect=ValueError):
             with self.assertRaises(ValueError):
