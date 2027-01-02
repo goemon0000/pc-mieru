@@ -195,6 +195,63 @@ class Check(unittest.TestCase):
         self.assertEqual((record["status"], record["coreThrottleEvents"], record["packageThrottleEvents"]),
                          ("attention", 2, None))
 
+    def supply(self, wh, online=1, **more):
+        for name, text in {"AC/type": "Mains", "AC/online": online, "BAT0/type": "Battery", "BAT0/status": "Full",
+                           "BAT0/energy_now": round(wh * 1_000_000), **more}.items():
+            self.put("sys/class/power_supply/" + name, text)
+
+    def drain(self, wh, **more):
+        """One check of 100 s with the battery at wh(second) Wh."""
+        self.change(LOAD_SECONDS=100)
+        self.now, self.started = 0, []
+        self.workers()
+        self.each = lambda: self.supply(wh(self.now), **{k: v(self.now) for k, v in more.items()})
+        self.each()
+        return self.run_check()
+
+    def test_a_battery_that_empties_while_plugged_in_is_attention(self):
+        record = self.drain(lambda now: 30 - now * 0.003)
+        self.assertEqual((record["status"], record["drainedOnAc"], record["batteryLossWh"]), ("attention", True, 0.27))
+        supply = [r for r in cpu.lines(record, self.words) if r[0] == "電源の余力"]
+        self.assertEqual([r[2] for r in supply], ["warning"])
+        self.assertIn("0.27 Wh", supply[0][1])
+        self.assertIn("0.27 Wh", pages.reason(cpu, record, self.words))
+
+    def test_a_battery_that_keeps_its_charge_is_fine(self):
+        for wh in (lambda now: 30, lambda now: 30 + now * 0.01, lambda now: 30 - now * 0.001,
+                   lambda now: 30 - 0.5 * (now > 60),  # the PC corrected its estimate once
+                   lambda now: 30 - now * 0.005 + 0.2 * (now > 60)):
+            record = self.drain(wh)
+            self.assertEqual((record["status"], record["drainedOnAc"]), ("passed", False))
+            self.assertIn(("電源の余力", self.words("cpu.kept"), "dim"), cpu.lines(record, self.words))
+
+    def test_no_word_about_the_adapter_when_it_was_not_seen(self):
+        fall = lambda now: 30 - now * 0.01
+        seen = self.drain(fall, online=lambda now: int(not 50 < now < 70))  # unplugged for a moment
+        self.assertEqual((seen["status"], seen["drainedOnAc"], seen["batteryLossWh"]), ("passed", None, None))
+        self.assertNotIn("電源の余力", str(cpu.lines(seen, self.words)))
+        self.assertIsNone(self.drain(fall, online=lambda now: 0)["drainedOnAc"])
+        self.put("sys/class/power_supply/BAT1/type", "Battery")  # a second battery that does not say
+        self.assertIsNone(self.drain(fall)["drainedOnAc"])
+        self.put("sys/class/power_supply/BAT1/scope", "Device")  # a mouse
+        self.assertTrue(self.drain(fall)["drainedOnAc"])
+        self.change(CHARGE_SECONDS=200)  # the load ended too early
+        self.assertIsNone(self.drain(fall)["drainedOnAc"])
+
+    def test_charge_is_turned_into_energy_with_the_design_voltage(self):
+        self.put("sys/class/power_supply/BAT0/type", "Battery")
+        self.put("sys/class/power_supply/BAT0/charge_now", 2_000_000)
+        session = sessions.Session(root=self.root)
+        self.assertIsNone(cpu.charge_left(session))
+        self.put("sys/class/power_supply/BAT0/voltage_min_design", 11_000_000)
+        self.assertEqual(cpu.charge_left(session), 22)
+
+    def test_a_result_of_an_earlier_version_still_shows(self):
+        self.workers()
+        record = self.run_check()
+        del record["drainedOnAc"], record["batteryLossWh"]
+        self.assertTrue(cpu.lines(record, self.words))
+
     def test_fewer_workers_when_memory_is_short(self):
         self.put("proc/meminfo", f"MemTotal: 500000 kB\nMemAvailable: {cpu.WORKER_KB + 5} kB\n")
         self.workers()
