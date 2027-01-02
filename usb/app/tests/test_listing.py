@@ -119,6 +119,12 @@ class TextTest(unittest.TestCase):
         self.assertIn("計測していません", text)
         self.assertIn("CPU の検査: 調べていません", text)
 
+    def test_free_memory_slots_are_what_the_pc_said(self):
+        measured = condition()
+        measured["memory"]["slotsTotal"] = v(4)
+        self.assertIn("・PC の報告では空き 2）", text_of(make(measured)))
+        self.assertIn(", 2 free slots reported by the PC)", text_of(make(measured), "en"))
+
     def test_no_battery_and_battery_over_design(self):
         self.assertIn("【電池（計測）】\nなし", text_of(make(condition(battery=v({"present": v(False)})))))
         battery = v({"present": v(True), "designMwh": v(50000), "fullMwh": v(52000), "cycleCount": v(1)})

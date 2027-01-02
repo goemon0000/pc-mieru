@@ -57,6 +57,8 @@ TEXT = {
     "in.batteryNone": ("なし", "None"),
     "in.design": ("設計容量", "Design capacity"),
     "in.full": ("満充電容量", "Full charge capacity"),
+    "in.ratio": ("満充電 / 設計", "Full / design"),
+    "in.oddBattery": ("PC の報告した容量は不自然です。", "The capacity reported by the PC is implausible."),
     "in.cycles": ("充電回数", "Charge cycles"),
     "in.atThatTime": ("計測した時点の値です。今後の動作は分かりません。",
                       "Values at the time of measurement. They do not tell how the PC will work later."),
@@ -262,8 +264,13 @@ def battery(view, wrapped):
     elif present is None:
         view.field(t("in.batteryPresent"), values.get("present"), flag)
     else:
-        for key, name in (("designMwh", "in.design"), ("fullMwh", "in.full")):
-            view.field(t(name), values.get(key), count, lambda mwh: f"{mwh / 1000:.1f} Wh")
+        design, full = ok(values.get("designMwh"), count), ok(values.get("fullMwh"), count)
+        if design and design < 10000:  # Some PCs report a tenth of it. The ratio still holds.
+            view.row(t("in.ratio"), f"{full * 100 / design:.0f}%" if full is not None else view.missing("error"),
+                     "warning", t("in.oddBattery"))
+        else:
+            for key, name in (("designMwh", "in.design"), ("fullMwh", "in.full")):
+                view.field(t(name), values.get(key), count, lambda mwh: f"{mwh / 1000:.1f} Wh")
         view.field(t("in.cycles"), values.get("cycleCount"), count, lambda n: t("in.times", value=f"{n:,}"))
 
 

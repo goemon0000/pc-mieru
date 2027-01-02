@@ -68,6 +68,13 @@ class Contents(unittest.TestCase):
                 texts.append(widget.text)
         return rows, "\n".join(texts)
 
+    def test_an_implausible_battery_has_only_the_ratio(self):
+        odd = {"present": ok(True), "designMwh": ok(4500), "fullMwh": ok(3667), "cycleCount": ok(0)}
+        rows, text = self.shown(document(battery=odd))
+        self.assertEqual(rows["満充電 / 設計"][0].value, "81%")
+        self.assertIn("不自然", rows["満充電 / 設計"][0].detail)
+        self.assertNotIn("Wh", text)
+
     def test_values_in_readable_units(self):
         rows, text = self.shown(document([drive(0, nvme())]))
         for name, value in (("PC の時計", "2026-01-02 03:04:05"), ("メモリ", "16 GB"), ("メモリモジュール 1", "8 GB、DDR4"),
