@@ -205,5 +205,14 @@ public static class ResaleStrings
         new("report.resale.compare.unpaired", "{item}（{side}）: 組になる相手を決められませんでした", "{item} ({side}): no counterpart could be determined"),
         new("report.resale.compare.unitsDiffer", "単位が違う可能性があります", "the units may differ"),
         new("report.resale.compare.shortName", "片方の型番が途中で切れています", "one model name is cut short"),
+        new("report.resale.claims.title", "出品説明との見比べ", "Listing text and measurement"),
+        new("report.resale.claims.listing", "出品説明", "Listing"),
+        new("report.resale.claims.measured", "今回の計測", "Measured"),
+        new("report.resale.claims.notStated", "記入なし", "not entered"),
+        new("report.resale.claims.notMeasured", "測れず", "not measured"),
+        new("report.resale.claims.byEye", "目視で確認", "compare by eye"),
+        new("report.resale.claims.same", "一致", "same"),
+        new("report.resale.claims.different", "差あり", "different"),
+        new("report.resale.claims.note", "自動で一致・差ありを出すのは、搭載量が分かったメモリだけです。入力した内容は保存しません。", "Only memory whose installed size is known is marked as the same or different. What you typed is not saved."),
     ];
 }

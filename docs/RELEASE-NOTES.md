@@ -19,6 +19,13 @@ USB メモリから起動して PC を検品する版です。PC ミエル本体
 
 English (preview, draft, not released): an edition that starts a PC from a USB stick and checks it. It is published separately, under tags that start with `usb-v`, and the app does not update to it. Erasing has been tried in virtual PCs only, never on a real PC. See `README.txt` inside the ZIP for how to use it, what was checked, and where to send feedback.
 
+## 0.11.0（草案・未公開）
+
+- 「中古販売」に「出品説明と見比べる（手入力）」を足しました。買った PC の説明文にある CPU・メモリ・ドライブを写すと、計測と並べて見られます。出品者からファイルをもらっていなくても使えます。
+- 「一致」「差あり」を自動で出すのは、搭載量が分かったメモリだけです。ほかは並べて出すので、目で確かめてください。入力した内容は保存しません。
+
+English (draft, not released): the Resale page can now show what a listing says (CPU, memory and drive, typed by you) next to the measurement, without a file from the seller. Only memory whose installed size is known is marked as the same or different. What you type is not saved.
+
 ## 0.10.1（草案・未公開）
 
 PC ミエルのプログラムに、コード署名を付けました。機能は 0.10.0 と同じです。

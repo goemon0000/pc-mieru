@@ -46,6 +46,7 @@ internal sealed partial class ResalePage
         var host = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         host.Controls.Add(draft);
         host.Controls.Add(column);
+        host.Controls.Add(ClaimsColumn());
         return host;
     }
 
@@ -72,6 +73,7 @@ internal sealed partial class ResalePage
                 operation.Token).ConfigureAwait(true);
             if (!CurrentImport(operation)) return;
             _seller = document;
+            _claiming = false;
             _sellerPath = path;
             _unfolded = false;
             _importError = null;
@@ -122,7 +124,8 @@ internal sealed partial class ResalePage
         _fold.Enabled = text is { MatchCount: > 0 };
         _copyComparison.Enabled = _saveComparison.Enabled = _active && text is not null;
         _comparisonColumn.Visible = IsComparing;
-        _draftColumn.Visible = !IsComparing;
+        _claimsColumn.Visible = _claiming;
+        _draftColumn.Visible = !IsComparing && !_claiming;
         return text;
     }
 

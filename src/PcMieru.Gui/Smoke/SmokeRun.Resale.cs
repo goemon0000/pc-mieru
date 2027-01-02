@@ -82,6 +82,19 @@ internal static partial class SmokeRun
                 }
             }
             page.CloseComparison();
+            page.OpenClaims();
+            page.ClaimInput("memory").Text = "16 GB";
+            Check("resale: listing text (" + label + ")", page.IsClaiming && page.CopyClaimsButton.Enabled &&
+                page.VisibleClaims.Contains("Example Ryzen 5 9999", StringComparison.Ordinal) &&
+                page.VisibleClaims.Contains(Strings.Get("report.resale.disclaimer"), StringComparison.Ordinal), page.StatusText);
+            CheckResaleLayout(page, label + "/claims");
+            if (shotsDirectory is not null)
+            {
+                var scale = dpiPercent > 0 ? "@" + dpiPercent : "";
+                _shots.Add(await Capture(shotsDirectory, $"{SmokeLanguages.Tag(language)}-{theme.ToString().ToLowerInvariant()}-resale-claims{scale}.png"));
+            }
+            page.ClaimInput("memory").Text = "";
+            page.CloseClaims();
             await page.MeasureAsync();
         }
 
