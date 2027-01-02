@@ -4,8 +4,9 @@ Only "PCM_DEV=1 build.sh" puts this file into an image. The program itself has n
 given to others cannot do any of this. See README.md in this folder. The erasing start stays as it is.
 
 The connection by cable begins by itself, so that nobody has to be at the keyboard.
-Everything is kept in memory and is gone when the power is off, but for one thing: when the main PC asks for a restart,
-the port and the code of the connection wait on the stick for the next start, which removes them before it uses them."""
+Everything is kept in memory and is gone when the power is off, but for the port and the code of the connection: when the
+main PC asks for a restart they wait on the stick for the next start, which removes them before it uses them. Someone can
+also put them on the stick to stay (STAY); then every start and every new connection has the same ones."""
 import base64
 import contextlib
 import dataclasses
@@ -26,6 +27,7 @@ HOME = Path("/opt/pcmieru")
 MEMORY = Path("/run/pcmieru-dev")
 MEDIUM = Path("/run/live/medium")
 ONCE = "PCMieru/dev-once.json"  # on the stick, from the restart that the main PC asked for until the start after it
+STAY = "PCMieru/dev-stay.json"  # the same two, for every start; nothing here writes it
 PARTS = ("app", "collector")  # what a new program replaces; not this folder, so that the way back stays
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+-]{0,99}")
 SERVICE, UNDO = "pcmieru.service", "pcmieru-dev-undo"
@@ -67,20 +69,28 @@ def writable():
         subprocess.run(["mount", "-o", "remount,ro", str(MEDIUM)], check=True, timeout=120)
 
 
+def use(text):
+    """The next connection has this port and code. Anything else than a port and a code is an error."""
+    kept = json.loads(text)
+    if not re.fullmatch(r"[0-9]{8}", kept["code"]) or type(kept["port"]) is not int or not 1024 <= kept["port"] <= 65535:
+        raise ValueError("not a port and a code")
+    private(MEMORY / "code", json.dumps({"code": kept["code"], "port": kept["port"]}))
+    (MEMORY / "resume").touch()
+
+
 def came_back():
-    """After a restart that the main PC asked for: its port and code count once more, as after a new program."""
-    if not (MEDIUM / ONCE).exists():
-        return
-    try:
-        with writable() as path:
-            text = path.read_text(encoding="utf-8")
-            path.unlink()
-        kept = json.loads(text)
-        if re.fullmatch(r"[0-9]{8}", kept["code"]) and type(kept["port"]) is int and 1024 <= kept["port"] <= 65535:
-            private(MEMORY / "code", json.dumps({"code": kept["code"], "port": kept["port"]}))
-            (MEMORY / "resume").touch()
-    except Exception:  # a new code then, as in any other start
-        pass
+    """After a restart that the main PC asked for its port and code count once more, as after a new program.
+    Those that stay on the stick count in every start."""
+    if (MEDIUM / ONCE).exists():
+        with contextlib.suppress(Exception):  # a new code then, as in any other start
+            with writable() as path:
+                text = path.read_text(encoding="utf-8")
+                path.unlink()
+            use(text)
+    if (MEDIUM / STAY).exists():
+        with contextlib.suppress(Exception):
+            use((MEDIUM / STAY).read_text(encoding="utf-8"))
+            (MEMORY / "stay").touch()
 
 
 def swap(source, target):
@@ -277,7 +287,8 @@ def install(server, operations, network, ui, link_page, wifi):
             resume = MEMORY / "resume"
             if not resume.exists():
                 return super().bind(address, device)
-            if not address.startswith("169.254."):  # else the router may still give another address, for the same code
+            # Without the router it may still give another address, for the same code.
+            if not address.startswith("169.254.") and not (MEMORY / "stay").exists():
                 resume.unlink()
             kept = json.loads((MEMORY / "code").read_text(encoding="utf-8"))
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

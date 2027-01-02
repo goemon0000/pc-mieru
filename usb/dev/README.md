@@ -16,7 +16,7 @@ The bottom of the screen says "Development only", and the version ends in `+dev`
 The connection by cable begins by itself after the start and is tried again until
 there is one, or until someone presses "End" or opens another page. When it is lost
 later, it begins again in the same way, with a new code. The code is a new one in
-every start, except after `reboot`.
+every start, except after `reboot` or when they stay (below).
 The start for erasing is the usual one, without any of this.
 
 ```sh
@@ -38,6 +38,11 @@ python usb/dev/client.py <address> <port> <code> "run:dmesg | tail" put:file loa
   them before it uses them. Only by cable, because the password of a wireless network
   is not kept. The PC must start from the stick by itself, and the router must give it
   the same address again (they usually do).
+- To reach the PC after every start without reading its screen, put a file
+  `PCMieru/dev-stay.json` on the stick: `{"code": "<8 digits>", "port": <1024 to 65535>}`.
+  Nothing removes it, and every connection then has that code and port; `find` in the
+  place of the address looks for the PC in the network. Use digits by chance, and
+  delete the file to end it: whoever reads the stick can read the code.
 - `choose` opens the page for wireless networks. Someone at the keyboard chooses
   one and types the password once; `wifi` then joins it again as often as needed.
 - Everything else, the password too, is in memory (`/run/pcmieru-dev`, root only) and
