@@ -41,8 +41,10 @@ TEXT = {
     "group.output": ("出品と相談に使う", "For a sale or for advice"),
     "group.more": ("そのほか", "More"),
     "home.title": ("PCミエル USB", "PCMieru USB"),
-    "home.about": ("内蔵ドライブには書き込みません。読み取りと検査だけを行います。",
-                   "Nothing is written to the drives in this PC. This only reads and checks."),
+    "home.about": ("この画面の検査は読み取りだけで、内蔵ドライブには書き込みません。"
+                   "データを消去する画面は、起動メニューの Erase drives から開きます。",
+                   "Nothing is written to the drives in this PC: the checks here only read. "
+                   "The screen that erases data opens from Erase drives in the boot menu."),
     "home.all": ("まとめて検査する", "Run all checks"),
     "home.allAbout": ("計測と、時間のかからない検査を続けて行い、USB メモリに保存します。",
                       "Measures the PC, runs the shorter checks and saves the results to the USB drive."),

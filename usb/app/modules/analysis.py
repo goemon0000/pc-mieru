@@ -78,6 +78,7 @@ To ask about a fault, add what goes wrong after this text.
 - 電池は満充電と設計の比率で比べます。80% 未満は注意。設計が 10 Wh 未満なら単位が疑わしく、比率だけを使います。
 - 外観・音・カメラは人の回答です。端子は確認した接続だけで、通信機器は存在だけです。USB は起動用を含めて接続を見た経路です。
 - battery.batteries[].fullPercentOfDesign: full charge as a percentage of design. Below 80% needs attention. With designWh under 10, use only the ratio because units may be wrong.
+- cpu.drainedOnAc: true when the battery charge went down in several steps during the load although the PC was plugged in (batteryLossWh). Possible causes: a weak adapter, a PC that uses the battery together with the adapter by design, a setting that limits charging. null: not seen, or with a batteryLossWh, not clear.
 - looks, sound, camera: a person's answers. skip means not checked. ports: observed connections only, null for untried, hardware indicates presence only. usbPaths counts observed paths including the boot drive, not sockets on the case.
 - drives[].smartctl: smartctl -x -j. temperature is Celsius; ata_smart_attributes raw values are maker-specific.
 - drives[].smartLog, errorLog, idController: nvme-cli JSON. temperature, wctemp, cctemp are Kelvin. data_units_* are units of 512000 bytes. percent_used is the maker's wear estimate (100 = rated life used).

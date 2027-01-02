@@ -20,6 +20,9 @@ STOP_SECONDS = 5  # a worker that does not end by then is killed
 MARGIN_CELSIUS, DEFAULT_CRITICAL = 3, 100
 # Average clock at the start of the load against the end. Turbo ending is normal, so only a large drop counts.
 SKIP_SAMPLES, EARLY_SAMPLES, LATE_SAMPLES, SLOWDOWN_PERCENT = 2, 10, 30, 30
+# The charge left is read rarely, because some PCs answer slowly. A smaller loss is the grain of the reading.
+CHARGE_EVERY, CHARGE_SECONDS, DRAIN_MICROWATT_HOURS = 10, 60, 150_000
+CHARGE_WAIT = 0.2  # the temperature is not watched for this long at most while the battery answers
 WORKER_KB = 32 * 1024  # generous memory for one worker; a PC with little memory gets fewer of them
 # SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV on Linux. SIGKILL is not here: that is how memory running out looks.
 FAULT_SIGNALS = (4, 6, 7, 8, 11)
@@ -59,6 +62,14 @@ TEXT = {
     "cpu.ac": ("電源アダプター", "Power adapter"),
     "cpu.acYes": ("接続", "Connected"),
     "cpu.acNo": ("接続していません", "Not connected"),
+    "cpu.supply": ("電源の余力", "Power supply"),
+    "cpu.drain": ("電源につないだままで、計算中に電池が {wh} Wh 減りました。アダプターの出力が足りない時のほか、"
+                  "電池も一緒に使う機種や、充電を控える設定でも起こります。アダプターの W 数を、この機種の指定と比べてください",
+                  "The battery lost {wh} Wh during the load although the PC was plugged in. The adapter may be too weak, "
+                  "but some PCs also use the battery by design or are set to limit charging. Compare the watts of the adapter with what this model needs"),
+    "cpu.unclear": ("計算中に電池の残量が {wh} Wh 下がりましたが、続けて減ったのかは判定できません",
+                    "The battery reading fell by {wh} Wh during the load, but it is not clear if it kept falling"),
+    "cpu.kept": ("計算中も、電池の目立つ減りはありません", "No clear battery loss during the load"),
 }
 
 # Made once: pseudo-random, so zlib has to work, and the same on every PC.
@@ -249,19 +260,72 @@ class Probe:
         return {kind: {p: number(self.session, p, 0, 2**63) for p in paths} for kind, paths in self.throttle.items()}
 
 
-def on_ac(session):
-    """True or False, or None when the PC does not say (most desktops)."""
-    mains, discharging = [], False
+def charge_left(session):
+    """{battery: (how it was read, µWh)} of this PC, or None when there is none or one of them does not say."""
+    found = {}
     for name in names(session, "/sys/class/power_supply", "*"):
         base = f"/sys/class/power_supply/{name}"
-        kind = session.read(base + "/type")
-        if kind == "Mains":
-            mains.append(session.read(base + "/online"))
-        elif kind == "Battery" and session.read(base + "/scope") != "Device":
-            discharging = discharging or session.read(base + "/status") == "Discharging"
-    if "1" in mains:
-        return True
-    return False if "0" in mains or discharging else None
+        if (session.read(base + "/type") != "Battery" or session.read(base + "/scope") == "Device"
+                or session.read(base + "/present") == "0"):
+            continue
+        value, volts = number(session, base + "/energy_now", 0, 10**9), None
+        if value is None:
+            # The design voltage, because the present one sags under load and would look like a loss.
+            charge = number(session, base + "/charge_now", 0, 10**9)
+            volts = number(session, base + "/voltage_min_design", 1, 10**8)
+            if charge is None or volts is None:
+                return None
+            value = charge * volts // 1_000_000
+        found[name] = volts, value
+    return found or None
+
+
+def battery_loss(readings):
+    """µWh lost while plugged in all the time, and whether the battery kept falling (None: not clear).
+
+    (None, None) when it was not seen: too short, unplugged, or a battery came, went or was read in another way.
+    readings: [(second, plugged in, charge_left())]. The status of the battery is not used: some PCs say "Full"
+    while it helps out.
+    """
+    if (not readings or readings[-1][0] - readings[0][0] < CHARGE_SECONDS
+            or any(external is not True or not left for _, external, left in readings)
+            or len({tuple((name, how) for name, (how, _) in left.items()) for _, _, left in readings}) > 1):
+        return None, None
+    values = [sum(value for _, value in left.values()) for _, _, left in readings]
+    loss = max(0, values[0] - values[-1])
+    if loss < DRAIN_MICROWATT_HOURS:
+        return loss, False
+    # One step alone can be the PC correcting its own estimate.
+    return loss, all(b <= a for a, b in zip(values, values[1:])) and len(set(values)) > 2 or None
+
+
+class Supply:
+    """Watches power and battery from a thread of its own, so a slow PC never holds up the watch on the heat."""
+
+    def __init__(self, session):
+        self.session, self.readings, self.due, self.thread, self.late = session, [], 0, None, False
+
+    def read(self, elapsed):
+        start = self.session.clock()
+        self.readings.append((elapsed, self.session.power_supply()[1], charge_left(self.session)))
+        if self.session.clock() - start > CHARGE_EVERY:
+            self.late = True
+
+    def watch(self, elapsed):
+        if elapsed >= self.due and not (self.thread and self.thread.is_alive()):
+            self.due = elapsed + CHARGE_EVERY
+            self.thread = threading.Thread(target=self.read, args=(elapsed,), daemon=True)
+            self.thread.start()
+            self.thread.join(CHARGE_WAIT)
+
+    def result(self):
+        """(plugged in all the time, µWh lost, clear or not). An answer that came late or never leaves a gap
+        in which the adapter could have been pulled, so then only "not plugged in" can be said."""
+        gap = self.late or self.thread is not None and self.thread.is_alive()
+        readings = list(self.readings)
+        seen = [external for _, external, _ in readings]
+        ac = False if False in seen else True if seen and None not in seen and not gap else None
+        return ac, *((None, None) if gap else battery_loss(readings))
 
 
 def increase(before, after):
@@ -285,7 +349,7 @@ def available_workers(session, cpus):
 def run(session, t, progress, cancelled):
     probe, cpus = Probe(session), logical_cpus()
     chosen = available_workers(session, cpus)
-    begin, ac = session.clock(), on_ac(session)
+    begin, supply = session.clock(), Supply(session)
     total = IDLE_SECONDS + LOAD_SECONDS + COOL_SECONDS
     samples, hot, spent, before = [], False, {"idle": 0, "load": 0, "cool": 0}, probe.throttle_counts()
 
@@ -307,12 +371,14 @@ def run(session, t, progress, cancelled):
             if at_limit and name != "cool":
                 hot = True
                 return False
+            if name == "load":  # After the limit: stopping for heat comes first.
+                supply.watch(elapsed)
             if elapsed >= seconds or running and all(p.poll() is not None for _, p in running):
                 return True
             session.sleep(min(1, seconds - elapsed))
 
     workers, results, stopped = [], [], not phase("idle", IDLE_SECONDS, 0)
-    after = before
+    after, power = before, (None, None, None)
     if not stopped:
         expected = work()
         try:
@@ -321,13 +387,13 @@ def run(session, t, progress, cancelled):
                     break
                 workers.append((cpu, spawn(cpu, expected, LOAD_SECONDS + 60)))
             stopped = not phase("load", LOAD_SECONDS, IDLE_SECONDS, workers)
+            # Here and not later: what the battery loses after the load says nothing about the adapter.
+            power = supply.result()
             after = probe.throttle_counts()
         finally:  # No worker may outlive the check, whatever happens here.
             results = stop(workers)
     if not cancelled():
         phase("cool", COOL_SECONDS, IDLE_SECONDS + LOAD_SECONDS)
-    if ac and on_ac(session) is False:
-        ac = False
 
     def column(phase_name, key):
         return [s[key] for s in samples if s["phase"] == phase_name and s[key] is not None]
@@ -340,6 +406,7 @@ def run(session, t, progress, cancelled):
         early, late = mean(clocks[:EARLY_SAMPLES]), mean(clocks[-LATE_SAMPLES:])
         slowdown = max(0, round((1 - late / early) * 100))
         early, late = round(early), round(late)
+    ac, loss, drained = power
     core, package = (increase(before[k], after[k]) for k in ("core", "package"))
     wrong = [{"cpu": r["cpu"], "count": r["wrong"]} for r in results if r["wrong"]]
     crashed = [{"cpu": r["cpu"], "signal": r["signal"]} for r in results if r["signal"]]
@@ -349,6 +416,7 @@ def run(session, t, progress, cancelled):
         "threads": len(cpus), "workers": len(results), "pinned": all(r["pinned"] for r in results),
         "rounds": sum(r["rounds"] for r in results), "computeErrors": sum(w["count"] for w in wrong),
         "errorsByCpu": wrong, "crashes": crashed, "stoppedForHeat": hot, "onAc": ac,
+        "batteryLossWh": None if loss is None else round(loss / 1_000_000, 3), "drainedOnAc": drained,
         "temperatureSource": probe.source if everything else None,
         "temperatureReason": None if everything else "noSensor",
         "idleCelsius": round(mean(idle), 1) if idle else None,
@@ -368,7 +436,7 @@ def run(session, t, progress, cancelled):
         record["status"] = "attention"
     elif any(r["broken"] for r in results) or not record["rounds"]:
         record["status"], record["reason"] = "error", "workerStopped"
-    elif slowed(record) or core or package:
+    elif slowed(record) or core or package or drained:
         record["status"] = "attention"
     else:
         record["status"] = "passed"
@@ -405,6 +473,10 @@ def lines(record, t):
         rows.append((t("cpu.slow"), t("cpu.slowdown", percent=record["slowdownPercent"]), "warning"))
     if record["coreThrottleEvents"] or record["packageThrottleEvents"]:
         rows.append((t("cpu.slow"), t("cpu.throttled"), "warning"))
+    if record.get("batteryLossWh") is not None:  # Absent in results of earlier versions.
+        drained = record["drainedOnAc"]
+        word = {True: "cpu.drain", False: "cpu.kept", None: "cpu.unclear"}[drained]
+        rows.append((t("cpu.supply"), t(word, wh=f"{record['batteryLossWh']:.2f}"), "warning" if drained else "dim"))
     if record["maxFanRpm"] is not None:
         rows.append((t("cpu.fan"), t("cpu.rpm", rpm=record["maxFanRpm"]), ""))
     rows.append((t("cpu.conditions"), t("cpu.ran", workers=record["workers"], threads=record["threads"],
