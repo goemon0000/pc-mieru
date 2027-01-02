@@ -70,6 +70,15 @@ TEXT = {
     "cpu.unclear": ("計算中に電池の残量が {wh} Wh 下がりましたが、続けて減ったのかは判定できません",
                     "The battery reading fell by {wh} Wh during the load, but it is not clear if it kept falling"),
     "cpu.kept": ("計算中も、電池の目立つ減りはありません", "No clear battery loss during the load"),
+    "cpu.nextStopped": ("計算を完了できなかったため、通風口をふさいでいないか確認してから一度だけ再試行してください。",
+                        "The CPU test stopped early, so check that the vents are clear before trying once more."),
+    "cpu.nextCooling": ("ほかの異常も出ているため、再試行せずに通風口と充電器のつながりを確認してください。",
+                        "Other problems showed up too, so do not repeat the test; check the vents and the charger."),
+    "cpu.nextSensor": ("温度を測れないため、通風口の周りを確認し、使える OS があれば温度表示を試してください。",
+                       "Temperature is unavailable, so check the vents and try a temperature monitor if an OS is "
+                       "available."),
+    "cpu.nextCharger": ("電池の減り方を確かめるには、充電器をつないだまま CPU 検査をもう一度行ってください。",
+                        "To recheck battery drain, repeat the CPU test with the charger connected throughout."),
 }
 
 # Made once: pseudo-random, so zlib has to work, and the same on every PC.
@@ -445,6 +454,21 @@ def run(session, t, progress, cancelled):
 
 def slowed(record):
     return record["slowdownPercent"] is not None and record["slowdownPercent"] >= SLOWDOWN_PERCENT
+
+
+def after(record):
+    # Never another load on a PC where this one found something.
+    found = (any(record.get(key) for key in ("computeErrors", "crashes", "stoppedForHeat", "coreThrottleEvents",
+                                             "packageThrottleEvents", "drainedOnAc"))
+             or (record.get("slowdownPercent") or 0) >= SLOWDOWN_PERCENT)
+    if record.get("reason") == "workerStopped":
+        return ["cpu.nextCooling" if found else "cpu.nextStopped"]
+    if record.get("status") == "cancelled":
+        return []
+    keys = ["cpu.nextSensor"] if record.get("temperatureReason") == "noSensor" else []
+    if record.get("status") == "passed" and not found and record.get("batteryLossWh") is not None and record.get("drainedOnAc") is None:
+        keys.append("cpu.nextCharger")
+    return keys
 
 
 def lines(record, t):

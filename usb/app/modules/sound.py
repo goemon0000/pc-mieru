@@ -6,6 +6,7 @@ import re
 import sys
 
 from modules._worker import Worker
+from pages import next_steps
 from session import collector
 from ui import Button, Label, Page, Progress, Row
 
@@ -65,6 +66,8 @@ TEXT = {
     "sound.level": ("録音中・入力レベル", "Recording · input level"),
     "sound.replay": ("録音を再生中", "Playing recording"),
     "sound.idle": ("待機中", "Ready"),
+    "sound.nextWindows": ("Windows が使える場合は、サウンド設定で入力と出力の機器を確認してください。",
+                          "If Windows is available, check the input and output devices in its sound settings."),
 }
 
 
@@ -153,6 +156,10 @@ def judge(samples):
 
 def partly(record):
     return "skip" in record.get("answers", {}).values()
+
+
+def after(record):
+    return ["sound.nextWindows"] if record.get("reason") == "noSound" else []
 
 
 def lines(record, t):
@@ -313,7 +320,7 @@ class SoundPage(Page):
         if self.blocked:
             return [Label(self.t("sound.busy"))]
         if not self.outputs and not self.inputs:
-            return [Label(self.t("sound.none"))]
+            return [Label(self.t("sound.none"))] + next_steps(sys.modules[__name__], {"reason": "noSound"}, self.t)
 
         def describe(device):
             card, number, digital = device

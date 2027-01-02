@@ -72,6 +72,8 @@ TEXT = {
     "faults.title": ("機械の誤りの記録", "Hardware error log"),
     "faults.about": ("この USB で起動してからカーネルが記録した機械の誤りを数え、前の起動の異常の跡を探します。読むだけです。",
                      "Counts the hardware errors logged since this start and looks for traces of earlier crashes. Only reads."),
+    "faults.nextAgain": ("今回の起動の記録を確認できないため、再起動せずにこの検査をもう一度試してください。",
+                         "The current boot log was unavailable, so retry this check without restarting."),
     "faults.reading": ("記録を読んでいます", "Reading the log"),
     "faults.count": ("{n} 件", "{n}"),
     "faults.scope": ("調べた範囲", "What was looked at"),
@@ -206,6 +208,10 @@ def run(session, t, progress, cancelled):
                 fromStart="Linux version" in text.split("\n", 1)[0],
                 previousBootErrorRecords=previous, crashRecords=crashes,
                 bertTable=session.path("/sys/firmware/acpi/tables/BERT").exists())
+
+
+def after(record):
+    return ["faults.nextAgain"] if record.get("reason") in ("commandFailed", "emptyLog") else []
 
 
 def lines(record, t):

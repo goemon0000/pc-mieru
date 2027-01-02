@@ -220,6 +220,7 @@ class Reading(Box):
         record = self.run_check()
         first, second = record["drives"]
         self.assertEqual((first["status"], first["reason"], first["stoppedResponding"]), ("attention", "noResponse", True))
+        self.assertEqual(drives.after(record)[0], "drives.nextKeep")
         self.assertEqual(second["status"], "passed")
         self.assertEqual(sum(a[-1] == "/dev/sda" for a in self.commands), 2)  # before, and the second baseline
 
@@ -237,6 +238,7 @@ class Reading(Box):
         self.listed = [(None, "hiddenNvme", {}, "notCollected")]
         record = self.run_check()
         self.assertEqual((record["status"], record["reason"], record["notChecked"]), ("unsupported", "noDrive", 1))
+        self.assertEqual(drives.after(record), ["drives.nextHidden"])
         self.assertTrue(drives.lines(record, self.words))
 
     def test_the_list_cannot_be_read(self):

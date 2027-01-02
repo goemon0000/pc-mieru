@@ -10,7 +10,7 @@ import statistics
 import sys
 import threading
 
-from pages import JobPage
+from pages import JobPage, next_steps
 from session import collector
 from ui import Label, Page, Row
 
@@ -38,6 +38,8 @@ MEDIA_ERRORS = {errno.EIO, errno.ENODATA, errno.EILSEQ, errno.ETIMEDOUT, getattr
 GONE_ERRORS = {errno.ENODEV, errno.ENXIO}
 COUNTERS = ("reallocatedSectors", "pendingSectors", "offlineUncorrectable", "crcErrors", "mediaErrors",
             "errorLogEntries")
+# The counters that mean places on the drive are being lost, not a cable or a refused command.
+LOSING = ("reallocatedSectors", "pendingSectors", "offlineUncorrectable", "mediaErrors")
 NAMING = threading.Lock()
 
 
@@ -486,6 +488,38 @@ def run(session, t, progress, cancelled, targets=None, others=None):
     return result
 
 
+def after(record):
+    """First what keeps the data, then drives that were not seen, then what SMART could not tell."""
+    def reads(entry):
+        found = entry.get("smart") or {}
+        return [s for s in (found.get("before"), found.get("after")) if s]
+
+    def risky(entry):
+        # The reason names only one thing, so what SMART said is looked at on its own.
+        return (entry.get("stoppedResponding") or entry.get("reason") in (
+                    "noResponse", "readErrors", "gone", "openFailed", "readFailed", "noCapacity", "smartFailing")
+                or any(s.get("smartPassed") is False or s.get("criticalWarning") for s in reads(entry))
+                or any(key in LOSING for key in (entry.get("smart") or {}).get("increased") or []))
+
+    def unread(entry):
+        return entry.get("status") != "cancelled" and not any(
+            value is not None for s in reads(entry) for value in s.values())
+
+    entries = record.get("drives") or []
+    keys = ["drives.nextKeep"] if any(risky(e) for e in entries) else []
+    if record.get("status") == "cancelled":
+        return keys
+    if record.get("notChecked"):
+        keys.append("drives.nextHidden")
+    elif record.get("reason") == "noDrive":
+        keys.append("drives.nextNone")
+    elif record.get("reason") == "listFailed":
+        keys.append("drives.nextList")
+    if any(unread(e) and not risky(e) for e in entries):
+        keys.append("drives.nextSmart")
+    return keys[:2]
+
+
 def lines(record, t):
     rows = []
     if record.get("reason") == "noDrive":
@@ -535,9 +569,9 @@ class DrivesPage(Page):
         super().__init__(app)
         self.session = session
         try:
-            self.drives, _ = find_drives(session)
+            self.drives, self.hidden = find_drives(session)
         except (collector.Unavailable, OSError, ValueError):
-            self.drives = None
+            self.drives, self.hidden = None, 0
         for drive in self.drives or []:
             drive["model"] = clean_model(drive["collector"], drive["model"])
 
@@ -565,7 +599,11 @@ class DrivesPage(Page):
                                  {"passed": "good", "attention": "warning", "failed": "danger"}
                                  .get(record["status"], "")))
             widgets += [Row(name, value, tone) for name, value, tone in lines(record, self.t)]
-        return widgets
+        # Without a result, what this page itself could not list is the thing to look at.
+        seen = record
+        if not self.drives and "drives" not in (record or {}):
+            seen = {"reason": "listFailed"} if self.drives is None else {"reason": "noDrive", "notChecked": self.hidden}
+        return widgets + next_steps(sys.modules[__name__], seen, self.t)
 
     def start(self, device, full):
         module = sys.modules[__name__]
@@ -595,7 +633,8 @@ TEXT = {
     "drives.reading": ("読み取り中: {drive}", "Reading: {drive}"),
     "drives.left": ("残り {time}", "Time left: {time}"),
     "drives.noModel": ("型番不明", "Unknown model"),
-    "drives.noDrive": ("内蔵ドライブが見つかりません。", "No drive was found inside this PC."),
+    "drives.noDrive": ("検査できる内蔵ドライブが見つかりません。",
+                       "No drive that can be checked was found inside this PC."),
     "drives.listFailed": ("ドライブの一覧を読めませんでした。", "Could not read the list of drives."),
     "drives.read.quick": ("抜き取りで読んだ量", "Read as a sample"),
     "drives.read.beside": ("ほかの検査の間に読んだ量", "Read during the other checks"),
@@ -626,4 +665,17 @@ TEXT = {
     "drives.increased": ("検査中に増加 {a} → {b}", "Rose during the check: {a} to {b}"),
     "drives.temperature": ("温度", "Temperature"),
     "drives.hidden": ("見えても読めないドライブ（調べていません）", "Drives that cannot be read (not checked)"),
+    "drives.nextKeep": ("大切なデータがある場合は再検査を控え、バックアップの有無を確認してください。",
+                        "If the data matters, pause further tests and check whether you have a backup."),
+    "drives.nextHidden": ("調べられない機器があるため、設定を変えずに BIOS のドライブ一覧を確認してください。",
+                          "Some devices could not be checked, so review the BIOS drive list without changing "
+                          "settings."),
+    "drives.nextNone": ("搭載の有無を販売元に確かめ、設定を変えずに BIOS のドライブ一覧を見てください。",
+                        "Ask the seller if a drive is included and check the BIOS drive list without changing "
+                        "settings."),
+    "drives.nextList": ("一覧を取得できなかったため、設定を変えずに BIOS のドライブ一覧を見てください。",
+                        "The drive list was unavailable, so check the BIOS drive list without changing settings."),
+    "drives.nextSmart": ("SMART を確認できない場合は、メーカーの資料で対応する検査方法を調べてください。",
+                         "If SMART is unavailable, check the manufacturer's documentation for supported drive "
+                         "tests."),
 }

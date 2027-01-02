@@ -100,6 +100,7 @@ class Case(unittest.TestCase):
         self.assertEqual((record["uefiBoot"], record["items"]["uefi"], record["items"]["secureBoot"]),
                          (False, "unknown", "unknown"))
         self.assertIn(t("windows.legacy"), [row[1] for row in windows.lines(record, t)])
+        self.assertEqual(windows.after(record), ["windows.nextUefi"])
 
     def test_the_key_table_is_never_opened(self):
         self.put("sys/firmware/acpi/tables/MSDM", KEY_TEXT)

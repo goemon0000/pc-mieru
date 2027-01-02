@@ -31,8 +31,7 @@ TEXT = {
     "windows.unknown": ("分からない", "Unknown"),
     "windows.byTool": ("この道具では分からない", "This tool cannot tell"),
     "windows.noTpm": ("分からない（BIOS の設定で切れている場合があります）", "Unknown (it may be turned off in the BIOS)"),
-    "windows.legacy": ("分からない（今回は UEFI で起動していません。BIOS の設定で変えられる場合があります）",
-                       "Unknown (not started with UEFI this time; a BIOS setting may change that)"),
+    "windows.legacy": ("分からない（今回は UEFI で起動していません）", "Unknown (not started with UEFI this time)"),
     "windows.enabled": ("満たす（今は有効）", "Met (on now)"),
     "windows.disabled": ("満たす（今は無効）", "Met (off now)"),
     "windows.overall": ("まとめ", "Summary"),
@@ -45,6 +44,11 @@ TEXT = {
     "windows.key": ("BIOS 内の Windows のプロダクトキー", "Windows product key in the BIOS"),
     "windows.keyYes": ("あります（中身は読みません）", "Present (not read)"),
     "windows.keyNo": ("ありません", "Not present"),
+    "windows.nextUefi": ("結果を保存し、設定は変えずに一時起動メニューで USB の UEFI 項目があれば選んでください。",
+                         "Save results and choose UEFI USB if listed in the one-time boot menu, without changing "
+                         "settings."),
+    "windows.nextTpm": ("設定を変えずに、BIOS で TPM、PTT、fTPM の表示を探してください。",
+                        "Look for TPM, PTT or fTPM in the BIOS without changing any settings."),
 }
 
 
@@ -141,6 +145,13 @@ def run(session, t, progress, cancelled):
 
 
 WORDS = {"passed": "windows.passed"}  # whether Microsoft lists the CPU is never known here
+
+
+def after(record):
+    keys = ["windows.nextUefi"] if record.get("uefiBoot") is False else []
+    if record.get("items", {}).get("tpm") == "unknown":
+        keys.append("windows.nextTpm")
+    return keys
 
 
 def lines(record, t):

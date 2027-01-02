@@ -11,6 +11,7 @@ import threading
 from PIL import Image
 
 from modules._worker import Worker
+from pages import next_steps
 from ui import Button, Drawing, Label, Page
 
 try:
@@ -35,6 +36,8 @@ TEXT = {
     "camera.seen": ("映った", "Picture seen"),
     "camera.issue": ("映らない", "No picture"),
     "camera.skip": ("試していない", "Not tried"),
+    "camera.nextSwitch": ("カメラのスイッチを確認し、Windows が使えればカメラアプリで試してください。",
+                          "Check the camera switch and try the Camera app if Windows is available."),
 }
 
 
@@ -141,6 +144,10 @@ def preview(fd, session, stopped, show):
             ioctl(fd, QUEUE, buf)
 
 
+def after(record):
+    return ["camera.nextSwitch"] if record.get("reason") == "noCamera" else []
+
+
 def lines(record, t):
     if record.get("reason") == "noCamera":
         return [("", t("camera.none"), "dim")]
@@ -240,7 +247,7 @@ class CameraPage(Page):
             if not self.reported:
                 self.save(status="unsupported", reason="noCamera")
                 self.reported = True
-            return [Label(self.t("camera.none"))]
+            return [Label(self.t("camera.none"))] + next_steps(sys.modules[__name__], {"reason": "noCamera"}, self.t)
         position = f"    {self.worker.index + 1} / {self.worker.count}" if self.worker.count else ""
         return [Label(self.t("camera.about") + position), Drawing(432, self.paint_frame)]
 

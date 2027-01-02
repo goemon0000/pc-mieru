@@ -98,6 +98,7 @@ class Check(unittest.TestCase):
         self.assertEqual(record["status"], "passed")
         self.assertEqual((record["rounds"], record["workers"], record["seconds"]), (10, 2, 12))
         self.assertEqual((record["maxCelsius"], record["temperatureReason"]), (None, "noSensor"))
+        self.assertEqual(cpu.after(record), ["cpu.nextSensor"])
         for key in ("earlyMhz", "slowdownPercent", "coreThrottleEvents", "maxFanRpm", "onAc", "criticalCelsius"):
             self.assertIsNone(record[key], key)
 
@@ -405,6 +406,7 @@ class Check(unittest.TestCase):
             self.workers(fake)
             record = self.run_check()
             self.assertEqual((record["status"], record["reason"]), ("error", "workerStopped"), fake.code)
+            self.assertEqual(cpu.after(record), ["cpu.nextStopped"])
         self.assertTrue(fake.killed)
 
     def test_cancel_at_any_time_leaves_no_worker(self):
