@@ -80,7 +80,7 @@
     "totalBytes": {
       "status": "ok",
       "value": 17179869184,
-      "source": "smbios"
+      "source": "winapi"
     },
     "slotsTotal": {
       "status": "ok",

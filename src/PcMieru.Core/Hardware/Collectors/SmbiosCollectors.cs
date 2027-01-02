@@ -78,7 +78,7 @@ internal static class MemoryCollector
             {
                 var status = new Kernel32.MemoryStatusEx { Length = (uint)Marshal.SizeOf<Kernel32.MemoryStatusEx>() };
                 total = Kernel32.GlobalMemoryStatusEx(ref status)
-                    ? Value.Ok((long)status.TotalPhys, "winapi:GlobalMemoryStatusEx (OS-visible, may be below installed)")
+                    ? Value.Ok((long)status.TotalPhys, "os:GlobalMemoryStatusEx (OS-visible, may be below installed)")
                     : Probe.FromWin32<long>(Marshal.GetLastWin32Error(), "winapi:GlobalMemoryStatusEx", "memory status");
             }
 

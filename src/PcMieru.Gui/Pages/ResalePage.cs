@@ -73,6 +73,7 @@ internal sealed partial class ResalePage : PageBase
         left.Add(Button("gui.resale.thisPc", () => Run(MeasureAsync)));
         left.Add(Button("gui.resale.open", ChooseResult));
         left.Add(Button("gui.resale.link", OpenLink));
+        left.Add(_openClaims);
         left.Add(_chooseSeller);
         left.Add(_status);
         left.Add(_notesStatus);
@@ -127,6 +128,7 @@ internal sealed partial class ResalePage : PageBase
     internal Button CopyButton => _copy;
     internal Button SaveTextButton => _saveText;
     internal Button SaveMeasurementButton => _saveMeasurement;
+    internal ConditionDocument? Document => _document;
     internal string VisibleDraft => _draft.Text;
     internal string StatusText => _status.Text;
     internal string HistoryText => _historyUnread ? _history.Text : "";
@@ -158,7 +160,7 @@ internal sealed partial class ResalePage : PageBase
         CancelOperation();
         CancelImport();
         SaveState();
-        _copy.Enabled = _saveText.Enabled = _saveMeasurement.Enabled = _copyComparison.Enabled = _saveComparison.Enabled = false;
+        _copy.Enabled = _saveText.Enabled = _saveMeasurement.Enabled = _copyComparison.Enabled = _saveComparison.Enabled = _copyClaims.Enabled = false;
     }
 
     /// <summary>Writes the notes that are not on the disk yet: typed since the last save, or a save that failed.</summary>
@@ -394,6 +396,7 @@ internal sealed partial class ResalePage : PageBase
                 notes.StatusKey = "gui.resale.notesUnread";
             }
         }
+        ShowClaims();
         ShowNotes(notes.Shown);
     }
 
@@ -567,6 +570,7 @@ internal sealed partial class ResalePage : PageBase
         _copy.Enabled = _saveText.Enabled = _active && rendered is not null;
         _saveMeasurement.Enabled = _active && rendered is not null && !IsImported;
         RenderComparison();
+        RenderClaims();
         _left.Fit();
     }
 
@@ -665,6 +669,9 @@ internal sealed partial class ResalePage : PageBase
         /// <summary>Not on the disk yet: typed since the last save, or the save failed (tried again at the next one, at the latest when the page or the window closes).</summary>
         public bool Dirty { get; set; }
         public string? StatusKey { get; set; }
+
+        /// <summary>Typed from the listing this PC was bought from. Never on the disk.</summary>
+        public ListingClaims Claims { get; set; } = new();
     }
 
     private sealed record Field(Label Label, Control Input, Label Warning, string[]? Options);

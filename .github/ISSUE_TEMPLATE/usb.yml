@@ -11,6 +11,13 @@ body:
         Everything here is public. Leave out serial numbers, names and Wi-Fi names, also in pictures.
         An erasure record (pcm-erase) holds the last 4 characters of a serial number.
   - type: input
+    id: version
+    attributes:
+      label: USB 版の版 / Version
+      placeholder: usb-v0.10.1-preview.1
+    validations:
+      required: true
+  - type: input
     id: model
     attributes:
       label: PC の機種 / PC model
@@ -33,8 +40,16 @@ body:
     attributes:
       label: 気づいた事 / What you noticed
       description: 何をした時に、何が出たか。F12 で保存した画面（pcm-screen）も役に立ちます。 / What you did and what you saw. A screen saved with F12 (pcm-screen) helps.
-  - type: input
-    id: version
+  - type: textarea
+    id: values
     attributes:
-      label: USB 版の版 / Version
-      placeholder: usb-v0.10.1-preview.1
+      label: 値がおかしい時 / If a value looks wrong
+      description: |
+        シリアル番号と記録の全文は要りません。分かる所だけで構いません。
+        No serial numbers and no full logs, please. Fill in only what you know.
+      value: |
+        どの部品の、どの値 / Which part and value:
+        画面に出た値（「測れず」も） / Shown (also "not measured"):
+        正しいと思う値 / Expected:
+        そう思う理由（BIOS の画面、部品のラベル、ほかのソフト） / Why (BIOS screen, label, other software):
+        もう一度やると同じか / Same when repeated:

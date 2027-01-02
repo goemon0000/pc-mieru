@@ -35,5 +35,10 @@ internal static class ResalePageStrings
         new("gui.resale.compareBack", "説明文の下書きに戻る", "Back to the listing draft"),
         new("gui.resale.showSame", "同じ値も表示（{count}）", "Show the same values ({count})"),
         new("gui.resale.hideSame", "同じ値を隠す（{count}）", "Hide the same values ({count})"),
+        new("gui.resale.claims", "出品説明と見比べる（手入力）…", "Compare with the listing text…"),
+        new("gui.resale.claimsHint", "出品ページの記載を写すと、左で選んだ PC の計測と並べます。", "Type what the listing says. It is shown next to the measurement of the PC chosen on the left."),
+        new("gui.resale.claimCpu", "CPU（例: i5-8250U）", "CPU (for example i5-8250U)"),
+        new("gui.resale.claimMemory", "メモリ（GB。例: 16）", "Memory in GB (for example 16)"),
+        new("gui.resale.claimStorage", "ドライブ（例: SSD 512 GB）", "Drive (for example SSD 512 GB)"),
     ];
 }

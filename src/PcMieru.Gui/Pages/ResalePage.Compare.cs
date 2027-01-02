@@ -19,6 +19,7 @@ internal sealed partial class ResalePage
     private ConditionDocument? _seller;
     private string? _sellerPath;
     private bool _unfolded;
+    private CancellationTokenSource? _sellerOperation;
 
     internal Button FoldButton => _fold;
     internal Button CopyComparisonButton => _copyComparison;
@@ -46,6 +47,7 @@ internal sealed partial class ResalePage
         var host = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         host.Controls.Add(draft);
         host.Controls.Add(column);
+        host.Controls.Add(ClaimsColumn());
         return host;
     }
 
@@ -64,7 +66,7 @@ internal sealed partial class ResalePage
         // A comparison that is open stays until the new file has passed validation. A running measurement goes on: it is the other half.
         CancelImport();
         using var operation = new CancellationTokenSource();
-        _importOperation = operation;
+        _importOperation = _sellerOperation = operation;
         try
         {
             var document = await Task.Run(async () =>
@@ -72,6 +74,7 @@ internal sealed partial class ResalePage
                 operation.Token).ConfigureAwait(true);
             if (!CurrentImport(operation)) return;
             _seller = document;
+            _claiming = false;
             _sellerPath = path;
             _unfolded = false;
             _importError = null;
@@ -86,6 +89,7 @@ internal sealed partial class ResalePage
             if (CurrentImport(operation))
             {
                 _importOperation = null;
+                _sellerOperation = null;
                 RenderDraft();
             }
         }
@@ -122,7 +126,8 @@ internal sealed partial class ResalePage
         _fold.Enabled = text is { MatchCount: > 0 };
         _copyComparison.Enabled = _saveComparison.Enabled = _active && text is not null;
         _comparisonColumn.Visible = IsComparing;
-        _draftColumn.Visible = !IsComparing;
+        _claimsColumn.Visible = _claiming;
+        _draftColumn.Visible = !IsComparing && !_claiming;
         return text;
     }
 

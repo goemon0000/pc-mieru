@@ -67,6 +67,14 @@ public class ResalePageTests
                     page.FoldButton.PerformClick();
                 }
             }
+            page.OpenClaims();
+            page.ClaimInput("memory").Text = "8 GB";
+            foreach (var size in new[] { new Size(900, 550), new Size(550, 390) })
+            {
+                page.Size = size;
+                page.PerformLayout();
+                Assert.Empty(SmokeRun.ResaleLayoutProblems(page));
+            }
             CaptureControlIfRequested(context, ui, theme, language);
         });
     }
@@ -112,8 +120,15 @@ public class ResalePageTests
                     }
                 }
                 Finish(ui, page.CompareAsync(Fixture("windows-laptop")));
-                foreach (var state in new[] { "compare", "compare-all" })
+                foreach (var state in new[] { "compare", "compare-all", "claims" })
                 {
+                    if (state == "claims")
+                    {
+                        page.OpenClaims();
+                        page.ClaimInput("cpu").Text = "Ryzen 5 9999";
+                        page.ClaimInput("memory").Text = "16 GB";
+                        page.ClaimInput("storage").Text = "SSD 512 GB";
+                    }
                     page.PerformLayout();
                     Assert.Empty(SmokeRun.ResaleLayoutProblems(page));
                     foreach (var mode in new[] { ThemeMode.Light, ThemeMode.Dark })
@@ -412,6 +427,89 @@ public class ResalePageTests
         Assert.False(page.SaveComparisonButton.Enabled);
         Finish(ui, page.CompareAsync(Fixture("windows-laptop")));
         Assert.Contains("Example Ryzen 5 9999", page.VisibleComparison);
+    });
+
+    [Fact]
+    public void A_listing_is_compared_without_a_file_and_stays_with_its_own_result() => WithPage((ui, page, context, directory) =>
+    {
+        var draft = page.VisibleDraft;
+        Assert.False(page.CopyClaimsButton.Enabled);
+        page.OpenClaimsButton.PerformClick();
+        Assert.True(page.IsClaiming);
+        Assert.False(page.CopyClaimsButton.Enabled);
+        page.ClaimInput("cpu").Text = "typed-cpu";
+        page.ClaimInput("memory").Text = "8GB";
+        Assert.Contains(": typed-cpu", page.VisibleClaims);
+        Assert.Contains(": " + Strings.Get("report.resale.claims.different"), page.VisibleClaims);
+        page.ClaimInput("memory").Text = "16GB";
+        Assert.Contains(": " + Strings.Get("report.resale.claims.same"), page.VisibleClaims);
+        Assert.DoesNotContain(": " + Strings.Get("report.resale.claims.different"), page.VisibleClaims);
+        string? copied = null;
+        context.ClipboardWriter = text => copied = text;
+        page.CopyClaimsButton.PerformClick();
+        Assert.Equal(page.VisibleClaims, copied);
+
+        // Another PC starts empty; measuring this one again brings its own text back.
+        Finish(ui, page.OpenResultAsync(Fixture("usb-desktop-warnings")));
+        Assert.Empty(page.ClaimInput("cpu").Text);
+        Assert.DoesNotContain("typed-cpu", page.VisibleClaims);
+        Assert.Contains("Example Ryzen 5 9999", page.VisibleClaims);
+        Finish(ui, page.MeasureAsync());
+        Assert.Equal("typed-cpu", page.ClaimInput("cpu").Text);
+        Assert.Contains("typed-cpu", page.VisibleClaims);
+
+        // It is in no draft and in no file.
+        page.CloseClaims();
+        Assert.False(page.IsClaiming);
+        Assert.Empty(page.VisibleClaims);
+        Assert.Equal(draft, page.VisibleDraft);
+        page.Input("usage").Text = "a note";
+        page.SaveState();
+        var measurement = Path.Combine(directory, "measurement.json");
+        page.WriteFile(measurement, () => ConditionImporter.Export(page.Document!));
+        Assert.True(new FileInfo(measurement).Length > 0);
+        Assert.NotEmpty(Directory.GetFiles(directory, "*", SearchOption.AllDirectories));
+        Assert.All(Directory.GetFiles(directory, "*", SearchOption.AllDirectories), f => Assert.DoesNotContain("typed-cpu", File.ReadAllText(f)));
+    });
+
+    [Fact]
+    public void Only_one_comparison_is_open_at_a_time() => WithPage((ui, page, _, directory) =>
+    {
+        Finish(ui, page.CompareAsync(Fixture("usb-desktop-warnings")));
+        page.OpenClaims();
+        Assert.True(page.IsClaiming);
+        Assert.False(page.IsComparing);
+        // A refused file leaves what is open.
+        var bad = Path.Combine(directory, "bad.json");
+        File.WriteAllText(bad, "{}");
+        Finish(ui, page.CompareAsync(bad));
+        Assert.True(page.IsClaiming);
+        Finish(ui, page.CompareAsync(Fixture("usb-desktop-warnings")));
+        Assert.False(page.IsClaiming);
+        Assert.True(page.IsComparing);
+        page.OpenClaims();
+        page.ClaimInput("cpu").Text = "x";
+        page.OnDeactivated();
+        Assert.False(page.CopyClaimsButton.Enabled);
+    });
+
+    [Fact]
+    public void A_file_that_is_still_being_read_does_not_close_the_typed_listing() => WithPage((ui, page, _, _) =>
+    {
+        // The end of each read waits for the message loop, so the listing is always opened first.
+        var compare = page.CompareAsync(Fixture("usb-desktop-warnings"));
+        page.OpenClaims();
+        Finish(ui, compare);
+        Assert.True(page.IsClaiming);
+        Assert.False(page.IsComparing);
+        Assert.True(page.IsReady);
+
+        // Opening another result is not stopped by it.
+        var open = page.OpenResultAsync(Fixture("usb-desktop-warnings"));
+        page.OpenClaims();
+        Finish(ui, open);
+        Assert.True(page.IsClaiming);
+        Assert.Contains("Example Ryzen 5 9999", page.VisibleClaims);
     });
 
     [Fact]
