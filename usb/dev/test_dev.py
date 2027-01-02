@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import socket
 import sys
 import tarfile
 import tempfile
@@ -253,6 +254,37 @@ class Development(unittest.TestCase):
             start.came_back()
         self.assertFalse((self.memory / "resume").exists())
         self.assertEqual(mount.call_args.args[0][2], "remount,ro")
+
+    def test_a_code_that_is_to_stay_counts_in_every_start_and_connection(self):
+        once, mount = self.on_stick()
+        stay = once.parent / Path(start.STAY).name
+        stay.write_text('{"code": "87654321", "port": 50001}')
+        once.write_text('{"code": "12345678", "port": 50000}')
+        service = sys.modules[operations.__name__.rpartition(".")[0] + ".service"]
+        for _ in range(2):  # two starts
+            start.install(server, operations, network, ui, link_page, wifi)
+            self.assertFalse(once.exists())
+            for _ in range(2):  # the connection was lost in between
+                one = types.SimpleNamespace()
+                with mock.patch.object(start.socket, "socket") as made:
+                    service.Server.bind(one, "192.168.10.20", None)
+                self.assertEqual(one.code, "87654321")
+                made.return_value.bind.assert_called_once_with(("192.168.10.20", 50001))
+        self.assertTrue(stay.exists())
+        self.assertEqual(len(mount.call_args_list), 2)  # only to remove the other file
+
+    def test_something_else_does_not_stay(self):
+        once, _ = self.on_stick()
+        (once.parent / Path(start.STAY).name).write_text('{"code": "1234567", "port": 50000}')
+        start.came_back()
+        self.assertFalse((self.memory / "resume").exists() or (self.memory / "stay").exists())
+
+    def test_the_pc_is_found_by_its_port(self):
+        with socket.create_server(("127.0.0.1", 0)) as listening:
+            port = listening.getsockname()[1]
+            self.assertEqual(client.find(port, ["127.0.0.9"]), "127.0.0.1")
+        with self.assertRaises(SystemExit):
+            client.find(port, ["127.0.0.9"])
 
     def started(self, link, meanwhile=None):
         """Runs the screen of a start with this connection until the thread that connects has ended."""

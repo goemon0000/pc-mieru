@@ -2,6 +2,8 @@
 
     python client.py <address> <port> <code> <op...>
 
+The address "find" looks for the PC in the networks of this PC (the port and the code must stay, see README.md).
+
 run:<command>  runs it as root and prints its output; the exit code is the one of this program
 put:<file>     copies a file to /run/pcmieru-dev/files
 load           replaces the program with the one of this work tree and connects again
@@ -15,6 +17,8 @@ import hashlib
 import io
 import json
 import shlex
+import socket
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import tarfile
@@ -141,6 +145,24 @@ def again(address, port, code, seconds=90, failed="the new program did not answe
         time.sleep(1)
 
 
+def find(port, own=None):
+    """The address in the /24 networks of this PC that answers on this port. The code does not leave this PC for it."""
+    own = own or [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
+    nets = {address.rpartition(".")[0] for address in own}
+
+    def answers(address):
+        try:
+            socket.create_connection((address, port), 1).close()
+            return address
+        except OSError:
+            return None
+    with ThreadPoolExecutor(64) as pool:
+        found = [a for a in pool.map(answers, [f"{net}.{last}" for net in sorted(nets) for last in range(1, 255)]) if a]
+    if len(found) != 1:
+        raise SystemExit(f"{len(found)} PCs answer on port {port}: {found}" if found else f"no PC answers on port {port}")
+    return found[0]
+
+
 def start_of(client):
     """A name for this start of the PC; it has another one after a restart."""
     out = io.BytesIO()
@@ -151,6 +173,9 @@ def start_of(client):
 
 def main(arguments):
     address, port, code, *ops = arguments
+    if address == "find":
+        address = find(int(port))
+        print("found at", address, file=sys.stderr)
     client, ended = linkclient.Client(address, int(port), code), 0
     try:
         for op in ops:
