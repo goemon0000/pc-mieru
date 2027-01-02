@@ -14,7 +14,7 @@ body:
     id: version
     attributes:
       label: USB 版の版 / Version
-      placeholder: usb-v0.10.1-preview.1
+      placeholder: usb-v0.10.1-preview.2
     validations:
       required: true
   - type: input

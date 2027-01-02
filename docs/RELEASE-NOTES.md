@@ -8,6 +8,18 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 A section marked "(draft, not released)" is a draft of a version that has not been published.
 
+## USB 版 0.10.1-preview.2（試用版・2027-01-02）
+
+- 終わり方を「保存して終了」の 1 つにまとめました。保存できなかった時は、保存したとは出しません。
+- ホームの画面に、データを消去する画面の開き方（起動メニューの「Erase drives」）を書きました。
+- 検査で判定できなかった時に、「次に確かめる所」を出します。
+- CPU の検査で問題が出た時は、続けて負荷をかけません。ドライブの自己診断が異常を知らせている時は、再検査を控えて、データのバックアップがあるか確かめるよう案内します。
+- 電源につないでいるのに、負荷の間に電池が減った時に知らせます。
+- 説明書と結果のフォルダーに、目的ごとの最初の手順を書きました。
+- データの消去を確かめたのは、前の版と同じく仮想の PC だけです。
+
+English (preview): one "Save and finish" that never claims a save that failed, where to find the erase screen, what to check next where a check could not tell, no further load after a processor fault, advice to hold off and check for a backup when a drive reports trouble, and a notice when the battery empties while plugged in. Erasing has still been tried in virtual PCs only.
+
 ## USB 版 0.10.1-preview.1（試用版・2027-01-02）
 
 USB メモリから起動して PC を検品する版です。PC ミエル本体とは別に、`usb-v` で始まるタグで配ります。本体の自動更新では入りません。
