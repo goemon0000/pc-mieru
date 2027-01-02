@@ -26,6 +26,7 @@ powershell -ExecutionPolicy Bypass -File tools\sign-release.ps1 -Version X.Y.Z -
 - **公開済みの版のファイルは差し替えない。** 直す時は新しい版を出す。`release.yml` も台本も、公開済みの Release を見つけたら止まる。
 - **PIN を台本に扱わせない。** 聞かない・引数にしない・保存しない。
 - **署名者の名前を書かない。** 証明書には個人の本名が入る。台本は名前を表示しない。リリースノート・ページ・投稿・記録にも書かない。
+- **Publish の間に `release.yml` を動かし直さない。** そのタグの実行が残っていれば台本が止まる。公開の直前にも、下書きの全ファイルのハッシュを見直す。
 - 自作のプログラムを増やしたら、台本の `$OwnPrograms` に足す。足し忘れは Prepare が止める。
 - 署名と時刻印は別の呼び出しにしてある。時刻印のサーバが答えない時に、PIN を入れ直さずに済む。
 
@@ -40,14 +41,14 @@ powershell -ExecutionPolicy Bypass -File tools\sign-release.ps1 -Version X.Y.Z -
 
 ## 急ぎで署名なしの版を出す時
 
-鍵が手元に無い時は、CI が作った下書きをそのまま公開する: `gh release edit vX.Y.Z --draft=false --latest`。その版は後から署名しない。
+鍵が手元に無い時は、CI が作った下書きをそのまま公開する。先に `-Action Prepare` を通し（下書きが CI の一式のままで、未署名が自作の 17 個ちょうどだと確かめる。Publish が途中で止まった下書きはここで断られる）、すぐに `gh release edit vX.Y.Z --draft=false --latest`。その版は後から署名しない。
 
 ## 更新との関係
 
 アプリの更新は、新しいか変わった exe・DLL の署名を確かめる（`src/PcMieru.Update/Staging/Authenticode.cs`）。
 
 - **有効な署名と、署名なしは通す。** 壊れた署名と、信頼できない署名は断る。断った版は、その PC では二度と試さない。このため、署名に中間証明書が入っていることを台本が確かめる。足りなければ `-IntermediateFile` で足す。
-- **ルート証明書**（2027-01-02 に GitHub Actions の Windows で測定）: SSL.com のルートが入っていない PC でも、Windows の「ルート証明書の自動更新」が有効なら（初期値）、確かめる時に自動で補われて有効になった。無効にしていてルートも無い PC だけが断る。その人は zip を自分で取って入れ替える。測ったのは SSL.com の RSA の署名。ECC の署名は、最初の試し署名で確かめる。
+- **ルート証明書**（2027-01-02 に GitHub Actions の Windows で測定）: SSL.com のルートが入っていない PC でも、Windows の「ルート証明書の自動更新」が有効なら（初期値）、確かめる時に自動で補われて有効になった。無効にしていてルートも無い PC では断られた。その場合は zip を自分で取って入れ替える。測ったのは SSL.com の RSA の署名だけ。ECC の署名と、ルートを取りに行けない（ネットにつながらない等の）PC は確かめていない。ECC は最初の試し署名で確かめる。
 - **署名者の照合はまだしない。** `docs/unify/SPEC-unify.md` §7.3 の「署名者をコードに埋め込む」は、公開のコードに本名を書くことになるので、別に決める。
 
 ## System.Management.dll

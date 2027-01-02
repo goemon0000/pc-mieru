@@ -113,16 +113,26 @@ function Get-PeSignature([string]$Path) {
     return [pscustomobject]@{ Thumbprint = $signer.Certificate.Thumbprint; Digest = $signer.DigestAlgorithm.Value; Signer = $signer.Certificate; Certificates = $cms.Certificates; Stamp = $stamp }
 }
 
+# Whether a certificate is the issuer of another: the name, and the key as well when the certificate says which key signed it (two certificates may share a name).
+function Test-IsIssuer($Certificate, $Candidate) {
+    if ([BitConverter]::ToString($Candidate.SubjectName.RawData) -ne [BitConverter]::ToString($Certificate.IssuerName.RawData)) { return $false }
+    $authority = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.35' })
+    $subject = @($Candidate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.14' })
+    if ($authority.Count -ne 1 -or $subject.Count -ne 1) { return $true }
+    # The subject key identifier is an OCTET STRING (04 length key); the authority key identifier holds the same key as its field [0] (80 length key).
+    $key = [BitConverter]::ToString($subject[0].RawData).Substring(3)
+    return [BitConverter]::ToString($authority[0].RawData).Contains('80-' + $key)
+}
+
 # Follows the issuers from a certificate to its root, using only the certificates that came with the file; the root itself is looked up on this PC. A PC that
 # has never seen our intermediate certificate refuses the file (the updater's check does not fetch one), and this PC would not notice: it may have it in its store.
 function Assert-CarriesItsChain($Certificate, $Carried, [string]$Label) {
     $current = $Certificate
     for ($step = 0; $step -lt 8; $step++) {
-        $issuer = [BitConverter]::ToString($current.IssuerName.RawData)
-        if ([BitConverter]::ToString($current.SubjectName.RawData) -eq $issuer) { return }
-        $next = @($Carried | Where-Object { [BitConverter]::ToString($_.SubjectName.RawData) -eq $issuer }) | Select-Object -First 1
+        if ([BitConverter]::ToString($current.SubjectName.RawData) -eq [BitConverter]::ToString($current.IssuerName.RawData)) { return }
+        $next = @($Carried | Where-Object { Test-IsIssuer $current $_ }) | Select-Object -First 1
         if ($null -eq $next) {
-            $roots = @(Get-ChildItem -LiteralPath 'Cert:\LocalMachine\Root' | Where-Object { [BitConverter]::ToString($_.SubjectName.RawData) -eq $issuer -and [BitConverter]::ToString($_.IssuerName.RawData) -eq $issuer })
+            $roots = @(Get-ChildItem -LiteralPath 'Cert:\LocalMachine\Root' | Where-Object { (Test-IsIssuer $current $_) -and [BitConverter]::ToString($_.SubjectName.RawData) -eq [BitConverter]::ToString($_.IssuerName.RawData) })
             if ($roots.Count -gt 0) { return }
             throw "$Label does not carry the intermediate certificate (sign again with -IntermediateFile)"
         }
@@ -193,6 +203,20 @@ function Get-Draft {
     return $view
 }
 
+# A run of release.yml for this tag could delete or replace files of the draft while they are checked and published. A run that starts later needs minutes to get
+# there, and then finds a published release and stops.
+function Assert-NoReleaseRun {
+    $runs = @(ConvertFrom-Json -InputObject (Invoke-Gh @('run', 'list', '--repo', $Repo, '--workflow', 'release.yml', '--branch', $tag, '--limit', '20', '--json', 'status')) | ForEach-Object { $_ })
+    if (@($runs | Where-Object { $_.status -ne 'completed' }).Count -gt 0) { throw "release.yml is still running for $tag : wait for it, then run -Action Prepare again" }
+}
+
+# The draft holds exactly these files (name -> SHA-256), by what GitHub says now.
+function Assert-DraftHolds($Files) {
+    $assets = @((Get-Draft).assets)
+    Assert-SameNames @($Files.Keys) @($assets | ForEach-Object { [string]$_.name }) 'the draft does not hold exactly our files'
+    foreach ($asset in $assets) { if ([string]$asset.digest -cne 'sha256:' + $Files[[string]$asset.name]) { throw "$($asset.name) of the draft is not our file" } }
+}
+
 function Write-Json([string]$Path, $Value) { Write-Utf8File $Path ((ConvertTo-Json -InputObject $Value -Depth 6) + [string][char]10) }
 
 function Read-Json([string]$Path, [string]$Hint) {
@@ -258,6 +282,12 @@ function Assert-SameNames([string[]]$Expected, [string[]]$Actual, [string]$What)
     if ($missing.Count -gt 0 -or $extra.Count -gt 0) { throw "$What. Missing: $($missing -join ', '). Not expected: $($extra -join ', ')." }
 }
 
+# The unpacked files of CI are what gets signed and what the result is compared with: they must still be the files of the downloaded release.
+function Assert-ReferenceIsCi {
+    [void](Assert-HashList $ciDir)
+    Invoke-BundleCheck @('folder', (Join-Path $refDir $name), $Version, '--outer', (Join-Path $ciDir "$name.manifest.json"))
+}
+
 # ---- the steps --------------------------------------------------------------------------------------------------------------
 
 function Invoke-Prepare {
@@ -321,6 +351,10 @@ function Invoke-Sign {
     $state = Read-Json $stateFile 'Prepare'
     if ($state.dryRun) { throw 'this is a rehearsal: there is nothing to sign' }
     $wanted = ConvertTo-Thumbprint $Thumbprint
+    # What an earlier Pack made is not the result of this signing: it must not be published when this try fails.
+    Remove-Item -LiteralPath $packFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $packFile) { throw "$packFile could not be removed" }
+    Assert-ReferenceIsCi
     # An earlier try may have left some files signed: start from the files of CI again.
     $files = @($OwnPrograms | ForEach-Object { Join-Path (Join-Path $appDir $name) $_ })
     foreach ($program in $OwnPrograms) { Copy-Item -LiteralPath (Join-Path (Join-Path $refDir $name) $program) -Destination (Join-Path (Join-Path $appDir $name) $program) -Force }
@@ -352,8 +386,10 @@ function Invoke-Pack {
     $ref = Join-Path $refDir $name
     if (-not $state.dryRun -and [string]$state.thumbprint -eq '') { throw 'the files are not signed yet: run -Action Sign first' }
     if (@(Get-Process -Name 'PCMieru.Party' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'Parts Life is running on this PC: close it first, its start check needs it closed' }
+    Remove-Item -LiteralPath $packFile -Force -ErrorAction SilentlyContinue
     New-EmptyFolder $outDir
     New-EmptyFolder $work
+    Assert-ReferenceIsCi
 
     Write-Step 'Only the signatures may have changed'
     # A Pack that stopped half way has already written the inner manifest: put the one of CI back, so that the comparison sees only what signing did.
@@ -440,7 +476,7 @@ function Invoke-Pack {
 
     $files = New-Object System.Collections.Generic.List[object]
     foreach ($file in (Assert-HashList $outDir) + 'SHA256.txt') { $files.Add([ordered]@{ name = $file; sha256 = (Get-Sha256 (Join-Path $outDir $file)) }) }
-    Write-Json $packFile ([ordered]@{ version = $Version; signed = (-not $state.dryRun); buildId = $buildId; files = $files.ToArray() })
+    Write-Json $packFile ([ordered]@{ version = $Version; signed = (-not $state.dryRun); thumbprint = [string]$state.thumbprint; buildId = $buildId; files = $files.ToArray() })
     foreach ($file in $files) { Write-Host ('{0}  {1}' -f $file.sha256, $file.name) }
     Write-Step $(if ($state.dryRun) { 'Rehearsal passed. Its files are unsigned and cannot be published' } else { 'Packed. Next: -Action Publish' })
 }
@@ -448,6 +484,8 @@ function Invoke-Pack {
 function Invoke-Publish {
     $pack = Read-Json $packFile 'Pack'
     if ($pack.signed -ne $true -or $pack.version -cne $Version) { throw 'these files are not a signed release of this version' }
+    $state = Read-Json $stateFile 'Prepare'
+    if ([string]$state.thumbprint -eq '' -or $state.thumbprint -cne $pack.thumbprint) { throw 'the files were signed again after Pack: run -Action Pack again' }
     $ours = @{}
     foreach ($file in @($pack.files)) {
         if ((Get-Sha256 (Join-Path $outDir $file.name)) -ne $file.sha256) { throw "$($file.name) changed after Pack" }
@@ -455,6 +493,7 @@ function Invoke-Publish {
     }
 
     Write-Step "Replace the files of the draft $tag"
+    Assert-NoReleaseRun
     $draft = Get-Draft
     foreach ($asset in @($draft.assets)) {
         # What is there must be what Prepare took, or what an earlier try of this step put there.
@@ -475,7 +514,8 @@ function Invoke-Publish {
     Assert-SameNames @($ours.Keys) @(Get-ChildItem -LiteralPath $back -File | ForEach-Object { $_.Name }) 'the draft does not hold exactly our files'
     foreach ($file in $ours.Keys) { if ((Get-Sha256 (Join-Path $back $file)) -ne $ours[$file]) { throw "$file is not the same on GitHub" } }
 
-    [void](Get-Draft)
+    Assert-NoReleaseRun
+    Assert-DraftHolds $ours
     [void](Invoke-Gh @('release', 'edit', $tag, '--repo', $Repo, '--draft=false', '--latest'))
     Write-Step "$tag is published: https://github.com/$Repo/releases/tag/$tag"
 }

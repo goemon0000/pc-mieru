@@ -153,6 +153,70 @@ public sealed class SignReleaseScriptTests : IDisposable
     }
 
     [Fact]
+    public void An_issuer_with_the_same_name_and_another_key_is_not_the_issuer()
+    {
+        var output = RunPowerShell("""
+            function New-Fake([byte]$Subject, [byte]$Issuer, [string]$Oid, [byte[]]$Raw) {
+                [pscustomobject]@{ SubjectName = @{ RawData = [byte[]]@($Subject) }; IssuerName = @{ RawData = [byte[]]@($Issuer) }; Extensions = @(@{ Oid = @{ Value = $Oid }; RawData = $Raw }) }
+            }
+            $leaf = New-Fake 1 2 '2.5.29.35' @(0x30, 4, 0x80, 2, 7, 8)
+            'same ' + (Test-IsIssuer $leaf (New-Fake 2 3 '2.5.29.14' @(4, 2, 7, 8)))
+            'key ' + (Test-IsIssuer $leaf (New-Fake 2 3 '2.5.29.14' @(4, 2, 7, 9)))
+            'name ' + (Test-IsIssuer $leaf (New-Fake 4 3 '2.5.29.14' @(4, 2, 7, 8)))
+            """);
+        Assert.Equal("same True\nkey False\nname False\n", output);
+    }
+
+    /// <summary>The step Publish against a release in memory: what it may publish, and that in every other case the draft stays a draft.</summary>
+    [Theory]
+    [InlineData("", "done", "False")]
+    [InlineData("$runs = '[{\"status\":\"in_progress\"}]'", "refused: release.yml is still running", "True")]
+    [InlineData("$state.thumbprint = ''", "refused: the files were signed again after Pack", "True")]
+    [InlineData("$script:draft = $false", "refused: v1.2.3 is already published", "False")]
+    [InlineData("$remote['a.zip'] = 'somebody else'", "refused: a.zip of the draft is not the file this signing started from", "True")]
+    [InlineData("$script:swapAfterDownload = $true", "refused: a.zip of the draft is not our file", "True")]
+    [InlineData("[IO.File]::WriteAllText((Join-Path $outDir 'a.zip'), 'changed')", "refused: a.zip changed after Pack", "True")]
+    public void Publish_makes_only_the_packed_files_public(string change, string expected, string draftAfter)
+    {
+        var output = RunPowerShell($$"""
+            . ([scriptblock]::Create((Get-FunctionText (Join-Path (Split-Path -Parent $source) 'publish.ps1') @('Write-Step', 'Get-Sha256', 'Write-Utf8File'))))
+            $Version = '1.2.3'; $tag = 'v1.2.3'; $Repo = 'x/y'
+            $workRoot = $dir; $ciDir = Join-Path $dir 'ci'; $outDir = Join-Path $dir 'out'
+            $stateFile = Join-Path $dir 'state.json'; $packFile = Join-Path $dir 'pack.json'
+            New-Item -ItemType Directory $ciDir, $outDir | Out-Null
+            [IO.File]::WriteAllText((Join-Path $ciDir 'a.zip'), 'unsigned'); [IO.File]::WriteAllText((Join-Path $ciDir 'old.json'), 'old')
+            [IO.File]::WriteAllText((Join-Path $outDir 'a.zip'), 'signed'); [IO.File]::WriteAllText((Join-Path $outDir 'b.json'), 'b')
+            function Get-TextHash([string]$Text) { $f = Join-Path $dir 'hash.tmp'; [IO.File]::WriteAllText($f, $Text); Get-Sha256 $f }
+            $remote = @{ 'a.zip' = 'unsigned'; 'old.json' = 'old' }
+            $script:draft = $true; $script:swapAfterDownload = $false; $runs = '[{"status":"completed"}]'
+            function Invoke-Gh([string[]]$GhArgs) {
+                switch ($GhArgs[0] + ' ' + $GhArgs[1]) {
+                    'run list' { return $runs }
+                    'release view' { return (ConvertTo-Json -Depth 5 -InputObject @{ isDraft = $script:draft; tagName = $tag; assets = @($remote.Keys | ForEach-Object { @{ name = $_; digest = 'sha256:' + (Get-TextHash $remote[$_]) } }) }) }
+                    'release delete-asset' { $remote.Remove($GhArgs[3]); return '' }
+                    'release upload' { foreach ($p in $GhArgs | Select-Object -Skip 6) { $remote[(Split-Path -Leaf $p)] = [IO.File]::ReadAllText($p) }; return '' }
+                    'release download' { foreach ($n in $remote.Keys) { [IO.File]::WriteAllText((Join-Path $GhArgs[6] $n), $remote[$n]) }; if ($script:swapAfterDownload) { $remote['a.zip'] = 'unsigned' }; return '' }
+                    'release edit' { $script:draft = $false; return '' }
+                    default { throw "unexpected gh $GhArgs" }
+                }
+            }
+            $state = [ordered]@{ version = $Version; dryRun = $false; bases = @(); thumbprint = 'AB' }
+            $files = @('a.zip', 'b.json' | ForEach-Object { [ordered]@{ name = $_; sha256 = (Get-Sha256 (Join-Path $outDir $_)) } })
+            Write-Json $packFile ([ordered]@{ version = $Version; signed = $true; thumbprint = 'AB'; buildId = 'x'; files = $files })
+            {{change}}
+            Write-Json $stateFile $state
+            try { Invoke-Publish | Out-Null; 'done ' + (($remote.Keys | Sort-Object) -join ',') } catch { 'refused: ' + $_.Exception.Message }
+            'draft ' + $script:draft
+            """);
+        Assert.Contains(expected, output, StringComparison.Ordinal);
+        Assert.Contains("draft " + draftAfter, output, StringComparison.Ordinal);
+        if (expected == "done")
+        {
+            Assert.Contains("done a.zip,b.json", output, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void The_script_never_handles_the_pin_and_never_prints_who_signed()
     {
         var code = string.Join('\n', ScriptText.Split('\n').Where(l => !l.TrimStart().StartsWith('#')));
