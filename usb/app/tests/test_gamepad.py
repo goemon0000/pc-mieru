@@ -87,6 +87,21 @@ class Controllers(unittest.TestCase):
         json.dumps(record)
         self.assertTrue(gamepad.lines(record, self.app.words))
 
+    def test_buttons_left_alone_are_only_partly_checked(self):
+        self.open()
+        for code in (0x130, 0x131):
+            self.send(1, code, 1)
+            self.send(1, code, 0)
+        self.page.answer("noProblem")
+        self.assertTrue(gamepad.partly(self.session.records["gamepad"]))
+        self.assertEqual(self.home.status(gamepad), (self.app.words("status.partly"), ""))
+        self.open()
+        for code in (0x130, 0x131, 0x221):
+            self.send(1, code, 1)
+            self.send(1, code, 0)
+        self.page.answer("noProblem")
+        self.assertFalse(gamepad.partly(self.session.records["gamepad"]))
+
     def test_no_gamepad(self):
         self.source.devices.clear()
         self.session.records["gamepad"] = before = {"status": "passed"}

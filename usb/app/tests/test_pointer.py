@@ -122,6 +122,18 @@ class Case(unittest.TestCase):
         self.assertEqual(unused, {**pad.info(), "used": False})
         self.assertEqual(module.lines(record, self.app.words)[-1][1], self.app.words("pointer.unused"))
 
+    def test_what_was_left_alone_is_only_partly_checked(self):
+        pad, mouse, touch = ({"kind": kind, "used": True} for kind in ("pad", "mouse", "screen"))
+        whole = {"status": "passed", "by": "person", "edgesReached": list(module.EDGES), "leftPresses": 1,
+                 "rightPresses": 1, "devices": [pad]}
+        for change, expected in (({}, False), ({"edgesReached": ["left"]}, True), ({"rightPresses": 0}, True),
+                                 ({"leftPresses": 0}, True), ({"devices": [pad, {**mouse, "used": False}]}, False),
+                                 ({"devices": [mouse, {**pad, "used": False}]}, True),
+                                 ({"devices": [touch], "leftPresses": 0, "rightPresses": 0}, False)):
+            self.assertEqual(module.partly({**whole, **change}), expected, change)
+        self.assertFalse(pages.partly({**whole, "status": "attention", "rightPresses": 0}, module))
+        self.assertEqual(pages.status_tone({**whole, "rightPresses": 0}, module), "")
+
     def test_the_right_button_reaches_the_page(self):
         pointer = inputs.Pointer("mouse")
         pointer.feed(inputs.EV_KEY, inputs.BTN_RIGHT, 1)

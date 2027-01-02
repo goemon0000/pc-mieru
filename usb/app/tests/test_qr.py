@@ -89,6 +89,19 @@ class Summary(unittest.TestCase):
         self.assertIn("読めた項目は満たす（対応 CPU は未確認）: Windows 11 の要件", text)
         self.assertNotIn("異常を検出せず: Windows", text)
 
+    def test_a_part_left_unchecked_is_not_called_fine(self):
+        found = modules.load(("keyboard", "sound", "looks"))
+        table = words()
+        for module in found:
+            table.add(module.TEXT)
+        mine = {"status": "passed", "by": "person"}
+        for left, word in ((True, "一部だけ確認（目視）"), (False, "問題なし（目視）")):
+            answers = {"answers": {"a": "yes", "b": "skip" if left else "yes"}}
+            text = qr.summary(self.session(keyboard={**mine, "notPressed": ["Q"] if left else []},
+                                           sound={**mine, **answers}, looks={**mine, **answers}), table)
+            self.assertEqual([line for line in text.splitlines() if "目視" in line],
+                             [word + ": " + "、".join(table(m.KEY + ".title") for m in found)])
+
     def test_unread_values_are_said_and_links_are_left_out(self):
         session = self.session()
         pc = session.condition

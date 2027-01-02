@@ -253,6 +253,27 @@ class Flow(unittest.TestCase):
         self.assertIs(app.page, home)
         self.assertEqual(opened, ["first", "last"])
 
+    def test_what_is_not_in_this_pc_does_not_stay_open(self):
+        found = [fake_module(key, auto=False) for key in ("one", "absent")]
+        for module in found:
+            module.GROUP = "hand"
+        here = []
+        found[1].present = lambda session: bool(here)
+        app, s, home = make(found)
+        self.addCleanup(s.folder.cleanup)
+        self.assertEqual((home.counts()[1], home.pending()), ((0, 1), found[:1]))
+        self.assertEqual(home.status(found[1])[0], app.words("home.absent"))
+        s.record(found[0], {"status": "passed"})
+        self.assertEqual(home.counts()[1], (1, 1))
+        self.assertNotIn("hand", [a[0] for a in home.actions()])
+        results = pages.ResultsPage(home)
+        self.assertEqual(results.report()[0], {"status.passed": 1, "home.absent": 1})
+        self.assertIn(app.words("results.missing", count=0), [getattr(w, "text", "") for w in results.body()])
+        here.append(1)  # It was plugged in later.
+        self.assertEqual((home.counts()[1], home.pending()), ((1, 2), found[1:]))
+        found[1].present = lambda session: 1 / 0
+        self.assertEqual(home.pending(), found[1:])
+
     def test_counts(self):
         statuses = ["passed", "attention", "cancelled", "failed", "unsupported", "error", "attention", "passed"]
         found = [fake_module("item"+str(i)) for i in range(len(statuses)+1)]

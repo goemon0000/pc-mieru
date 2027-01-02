@@ -2,6 +2,7 @@
 import re
 import sys
 
+import pages
 from pages import JobPage
 from ui import Button, Label, Page, Widget
 
@@ -42,6 +43,7 @@ TEXT = {
     "qr.checks": ("検査（ここに無い検査はしていません）", "Checks (others were not run)"),
     "qr.noChecks": ("検査はしていません", "No checks were run"),
     "qr.seen": ("問題なし（目視）", "No problem (by eye)"),
+    "qr.partly": ("一部だけ確認（目視）", "Partly checked (by eye)"),
     "qr.byEye": ("（目視）", " (by eye)"),
     "qr.join": ("、", ", "),
     "qr.cut": ("（続きは USB に保存した結果にあります）", "(The rest is in the results saved to the USB drive)"),
@@ -102,8 +104,11 @@ def summary(session, t):
     found = {}
     for key, record in session.records.items():
         status, person = record["status"], record.get("by") == "person"
-        word = t(getattr(sys.modules.get("modules." + key), "WORDS", {}).get(status, "status." + status))
-        if person:
+        module = sys.modules.get("modules." + key)
+        word = t(getattr(module, "WORDS", {}).get(status, "status." + status))
+        if pages.partly(record, module):
+            word = t("qr.partly")
+        elif person:
             word = t("qr.seen") if status == "passed" else word + t("qr.byEye")
         found.setdefault((ORDER.index(status), word), []).append(t(key + ".title"))
     lines.append(t("qr.checks") if found else t("qr.noChecks"))
