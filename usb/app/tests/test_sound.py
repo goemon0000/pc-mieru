@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import threading
 import time
+import tempfile
 import unittest
 
 from modules import sound
@@ -132,12 +133,19 @@ class SoundTest(unittest.TestCase):
         self.assertEqual(sound.judge(voice(400, 400))["result"], "flat")
         self.assertEqual(sound.judge(voice(0, 0)), {"result": "silent", "peakDb": -99})
 
+    def test_the_bar_moves_for_a_quiet_voice(self):
+        with tempfile.TemporaryFile() as file:
+            for size, low, high in ((20, 0, 0.05), (300, 0.2, 0.5), (20000, 0.8, 1)):
+                file.seek(0)
+                file.write(voice(size, size))
+                file.flush()
+                self.assertTrue(low <= sound.peak(file.fileno()) <= high, size)
+
     @unittest.skipUnless(hasattr(os, "memfd_create"), "Linux")
     def test_quiet_voice_is_raised(self):
         self.heard = voice(300, 20)
         self.app.open(self.page)
         self.page.worker.work(self.page.outputs, self.page.inputs, 3, True)
-        self.assertGreater(self.levels, 0.05)
         self.assertGreater(max(memoryview(self.played[0]).cast("h")), 5000)
         self.assertIn(["Internal Mic Boost,0", "34%"], [a[6:] for a in self.calls])
         self.page.answer("mic")
