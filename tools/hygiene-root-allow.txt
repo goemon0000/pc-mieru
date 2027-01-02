@@ -11,4 +11,5 @@ Directory.Packages.props | central NuGet package versions
 LICENSE | license text
 NOTICE.txt | third-party notices that ship with the app
 PcMieru.slnx | the solution
+README.md | what the project is, downloads, feedback and license; GitHub shows it on the front page
 global.json | pins the .NET SDK

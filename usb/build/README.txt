@@ -30,9 +30,12 @@ Windows が入っていない PC でも使えます。
 開発中の版で、起動・計測・まとめて検査・USB への保存まで動いた PC です。
 ・NEC PC-GN232HSA7
 ・TOSHIBA dynabook T642/T6GW
+人が答える検査は、dynabook T642/T6GW の 1 台だけで確かめました。キーボード（Fn
+キーとの組み合わせを含む）、タッチパッド、画面、スピーカーとマイク、カメラ、
+SD カードの差し込み口、充電の抜き差しです。
 次の物は仮想の PC でしか確かめていません。
 ・UEFI が 32bit の PC と、レガシー BIOS の PC での起動
-・音とマイク、カメラ、端子と接続、外観の記録
+・イヤホンの端子、映像の出力、ふたの開け閉め、外観の記録
 ・データの消去
 Mac、Steam Deck などの携帯ゲーム機、ChromeOS Flex の PC では、まだ試していません。
 上の一覧に無い機種で必ず動くとは言えません。
@@ -88,7 +91,22 @@ Erase drives で消去を始めた時のほかは、対象 PC のディスクに
 結果は USB に残り続けます。USB を人に渡す時は、先に PCMieru/results の中を確かめ、
 要らない物を消してください。母艦に取り込んだ結果は、母艦のドキュメントの PCMieru
 フォルダーに入ります。
-ライセンスとソース一覧は PCMieru/licenses にあります。
+
+[感想と不具合の報告]
+この USB 版は試用版です。動いた機種、動かなかった機種、分かりにくい所を教えて
+ください。
+https://github.com/goemon0000/pc-mieru/issues
+書いた内容は誰でも読めます。シリアル番号や氏名が写った写真は載せないでください。
+
+[改変と再配布]
+PCミエルのプログラムは MIT ライセンスです。自由に直して使い、配れます。商用でも
+使えます。著作権の表示とライセンスの文は残してください。無保証です。
+ソース: https://github.com/goemon0000/pc-mieru （USB 版は usb フォルダー）
+起動に使う Debian の部品には、GPL など別のライセンスの物があります。この USB の中身を
+配る時は、その条件（ソースの提供など）も守ってください。無線や音の部品を動かす
+ファームウェアには、配れても改変や解析はできない物があります。部品のソース一式は、
+この ZIP と同じ公開ページに置いています。ライセンスとソース一覧は
+PCMieru/licenses にあります。
 
 ----------------------------------------------------------------------
 
@@ -119,9 +137,12 @@ measurable.
 Tested on real PCs with development versions (start, measurement, all checks
 and saving to the stick): NEC PC-GN232HSA7 and TOSHIBA
 dynabook T642/T6GW.
+The checks a person answers were tried on one real PC only, the dynabook
+T642/T6GW: keyboard (with Fn combinations), touchpad, screen, speakers and
+microphone, camera, SD card slot, and plugging the charger in and out.
 Tested only on virtual PCs: starting with a 32-bit UEFI or a legacy BIOS; the
-checks of the battery, sound and microphone, camera, ports and appearance;
-and erasing drives. Not tried yet: Macs, handheld gaming PCs such as the Steam
+headphone jack, video output, lid and the record of the appearance; and
+erasing drives. Not tried yet: Macs, handheld gaming PCs such as the Steam
 Deck, and PCs with ChromeOS Flex. Other models are not certain to work.
 
 The screen starts in Japanese. Choose "English" at the bottom of the first
@@ -177,4 +198,18 @@ The results stay on the stick. Before you give it to someone, look into
 PCMieru/results and delete what is not needed. Results fetched by the main PC
 are in the PCMieru folder of its Documents.
 
-License texts and source inventories are in PCMieru/licenses.
+This USB edition is a trial version. Tell us which PCs worked, which did not
+and what was hard to understand:
+https://github.com/goemon0000/pc-mieru/issues
+Everyone can read what you write there. Do not post pictures that show serial
+numbers or names.
+
+The program of PCMieru is under the MIT License: you may change it, use it
+and pass it on, also commercially, if you keep the copyright and license
+notice. It comes without warranty. Source: https://github.com/goemon0000/pc-mieru
+(the USB edition is in the folder "usb"). The Debian parts it starts with have
+their own licenses, some of them the GPL. If you pass on the contents of this
+stick, follow those too, for example by offering the source. Some firmware for
+wireless and sound may be passed on but not changed or reverse engineered. The sources of
+these parts are on the same release page as this ZIP. License texts and source
+inventories are in PCMieru/licenses.

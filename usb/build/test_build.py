@@ -194,6 +194,12 @@ class BuildTests(unittest.TestCase):
         for text in (japanese, english):
             self.assertEqual(set(re.findall(r"pcm-([a-z]+)\b", text)), kinds)
 
+    def test_the_readme_tells_where_to_report_and_what_may_be_changed(self):
+        for text in (HERE / "README.txt").read_text(encoding="utf-8").split("-" * 70):
+            for words in ("https://github.com/goemon0000/pc-mieru/issues", "MIT", "GPL", "PCMieru/licenses"):
+                self.assertIn(words, text)
+            self.assertRegex(text, "ファームウェアには、配れても改変や解析はできない|firmware .*\\s.*not changed")
+
     def test_kernel_failure_restarts_instead_of_hanging(self):
         for line in self.kernel_lines():
             self.assertIn("panic=10", line.split())

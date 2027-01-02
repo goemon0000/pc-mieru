@@ -1,0 +1,40 @@
+name: USB 版の感想・不具合 / USB edition feedback
+description: 動いた、動かなかった、分かりにくかった / It worked, it did not, or it was hard to understand
+title: "[USB] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        書いた内容と添付は誰でも読めます。シリアル番号、氏名、Wi-Fi の名前が写った写真は載せないでください。
+        消去記録（pcm-erase）にはシリアル番号の末尾 4 桁が入っています。
+
+        Everything here is public. Leave out serial numbers, names and Wi-Fi names, also in pictures.
+        An erasure record (pcm-erase) holds the last 4 characters of a serial number.
+  - type: input
+    id: model
+    attributes:
+      label: PC の機種 / PC model
+      placeholder: TOSHIBA dynabook T642/T6GW
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: どこまで動きましたか / How far did it get?
+      options:
+        - 検査と保存までできた / Checked and saved
+        - 起動したが、一部が動かない / Started, but something did not work
+        - 起動しない / Did not start
+        - 動いたが、使いにくい・分かりにくい / Worked, but hard to use or understand
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 気づいた事 / What you noticed
+      description: 何をした時に、何が出たか。F12 で保存した画面（pcm-screen）も役に立ちます。 / What you did and what you saw. A screen saved with F12 (pcm-screen) helps.
+  - type: input
+    id: version
+    attributes:
+      label: USB 版の版 / Version
+      placeholder: usb-v0.10.1-preview.1

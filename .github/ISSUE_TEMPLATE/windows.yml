@@ -1,0 +1,21 @@
+name: Windows 版の感想・不具合 / Windows app feedback
+description: 動かない、表示がおかしい、こうしてほしい / Something is wrong or missing
+body:
+  - type: markdown
+    attributes:
+      value: |
+        書いた内容と添付は誰でも読めます。シリアル番号、氏名、PC の名前が写った写真は載せないでください。
+
+        Everything here is public. Leave out serial numbers, names and PC names, also in pictures.
+  - type: textarea
+    id: details
+    attributes:
+      label: 気づいた事 / What you noticed
+      description: 何をした時に、何が出たか。どうなってほしいか。 / What you did, what you saw and what you expected.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PCミエルの版と Windows の版 / Version of PCMieru and Windows
+      placeholder: PCMieru 0.10.0, Windows 11
