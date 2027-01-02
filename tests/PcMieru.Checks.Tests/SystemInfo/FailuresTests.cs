@@ -301,7 +301,7 @@ public sealed class FailuresTests
         {
             var pending = reader.ReadAsync(request, default);
             QueryTest.Reached(entered);
-            clock.Advance(TimeSpan.FromSeconds(8));
+            clock.AdvanceToTimer(TimeSpan.FromSeconds(8));
             var report = (await QueryTest.Done(pending))!;
             Assert.Equal("first.inf", Assert.Single(report.DriverDates!.Value.Data!).Fields.InfName.Data);
             Assert.Equal("deadlineExceeded", report.Coverage[^1].Read.Detail);
@@ -436,7 +436,7 @@ public sealed class FailuresTests
         {
             var pending = reader.ReadAsync(Request, default);
             QueryTest.Reached(entered);
-            clock.Advance(TimeSpan.FromSeconds(8));
+            clock.AdvanceToTimer(TimeSpan.FromSeconds(8));
             var report = (await QueryTest.Done(pending))!;
             Assert.Single(report.Current!.Value.Data!);
             Assert.Equal("deadlineExceeded", report.Coverage[^1].Read.Detail);

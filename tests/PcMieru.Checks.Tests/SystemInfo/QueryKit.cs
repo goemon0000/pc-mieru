@@ -60,6 +60,26 @@ internal sealed class ManualTimeProvider : TimeProvider
         }
     }
 
+    /// <summary>
+    /// Waits for the timer that ends <paramref name="by"/> from now, and then moves the clock to it. A reader sets the timer of its second
+    /// question on a pool thread, after the worker of that question has started: a test that only waits for the worker can move the clock
+    /// first, and the timer, counted from the clock that has moved already, then never comes due.
+    /// </summary>
+    public void AdvanceToTimer(TimeSpan by)
+    {
+        Assert.True(QueryTest.Eventually(() => HasTimerDueIn(by)), "no timer was set for the end of that time");
+        Advance(by);
+    }
+
+    private bool HasTimerDueIn(TimeSpan by)
+    {
+        lock (_gate)
+        {
+            var at = _now + Ticks(by);
+            return _timers.Any(t => t.DueAt == at);
+        }
+    }
+
     // Whole clock ticks in a span, rounded up, in integer arithmetic (a double would turn 4.999 s * 1000 into 4999.000000000001).
     private long Ticks(TimeSpan span) => (span.Ticks * _frequency + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
 
