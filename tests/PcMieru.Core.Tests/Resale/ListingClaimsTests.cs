@@ -107,6 +107,8 @@ public class ListingClaimsTests
         void Usb(JsonNode json) => json["memory"]!["totalBytes"]!["source"] = "smbios";
         Assert.Equal(ClaimCheck.Same, Memory("16", Usb));
         Assert.Equal(ClaimCheck.ByEye, Memory("16", json => { HalfInstalled(json); Usb(json); }));
+        // So would the size that Windows can use, which stands in when the installed total cannot be read.
+        Assert.Equal(ClaimCheck.ByEye, Memory("16", json => { HalfInstalled(json); json["memory"]!["totalBytes"]!["source"] = "os"; }));
     }
 
     [Fact]
