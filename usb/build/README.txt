@@ -15,7 +15,7 @@ Windows が入っていない PC でも使えます。
   乱れる時は Basic display を、映らない時は Text screen を試します。起動メニューも
   出ない時は、下の「用意」と「使える機種」を見てください。
 途中で終わる時は、今の検査を終えるか中止し、「保存して終了」を選びます。
-保存する物がない時は「終了」と出ます。
+保存する物がない時や USB に保存できない時は「終了」と出ます。
 まだ記録していない回答は残りません。
 
 [用意]
@@ -139,7 +139,8 @@ Start here:
   Text screen for a blank one. If even the boot menu does not appear, read the
   notes on preparing the stick and on supported PCs below.
 To finish early, finish or stop the current check, then choose
-"Save and finish", or "Finish" when there is nothing left to save.
+"Save and finish", or "Finish" when there is nothing left to save
+or the USB stick cannot be written to.
 Answers you have not recorded will be lost.
 
 Use a FAT32 USB stick (32 GB or smaller recommended). Formatting erases

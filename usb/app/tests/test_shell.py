@@ -127,7 +127,8 @@ class Geometry(unittest.TestCase):
             l, t, r, b = font.getbbox(value.rstrip(" "), anchor=anchor)
             rect = x+l, y+t, x+r, y+b
             bounds = area[-1] if area else (0, 0, app.screen.width, app.screen.height)
-            self.assertTrue(bounds[0] <= rect[0] and rect[2] <= bounds[2], (value, rect, bounds))
+            # Some fonts start a letter such as T one pixel before its place, at any size.
+            self.assertTrue(bounds[0] - 1 <= rect[0] and rect[2] <= bounds[2], (value, rect, bounds))
             for other, old in labels:
                 self.assertFalse(overlap(rect, other), (old, value, other, rect))
             labels.append((rect, value))
