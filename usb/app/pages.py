@@ -36,7 +36,6 @@ TEXT = {
     "guide.absent": ("対象がないため省略", "Skipped, not present"),
     "guide.skipped": ("今回は省略", "Skipped"),
     "guide.end": ("手と目での確認はここまでです。", "End of the hand checks."),
-    "guide.stop": ("ここで終わる", "Stop here"),
     "group.hand": ("手と目で確かめる", "Checks by hand and eye"),
     "group.output": ("出品と相談に使う", "For a sale or for advice"),
     "group.more": ("そのほか", "More"),
@@ -60,6 +59,23 @@ TEXT = {
                      "電源を切る前に、画面を写真に撮っておいてください。",
                      "The USB drive was not found. If it was pulled out, saving may not work again even after "
                      "you put it back. Before you power off, take photos of the screens."),
+    "finish.save": ("保存して終了", "Save and finish"),
+    "finish.only": ("終了", "Finish"),
+    "finish.title": ("検査を終わる", "Finish checking"),
+    "finish.unsaved": ("記録した結果を USB に保存します。残りの検査は行いません。",
+                       "Save recorded results to the USB. Remaining checks will be left undone."),
+    "finish.saved": ("PCMieru/results に保存しました。USB は電源が切れてから抜いてください。",
+                     "Saved to PCMieru/results. Remove the USB after the PC turns off."),
+    "finish.nothing": ("保存する結果はまだありません。", "There are no results to save yet."),
+    "finish.failed": ("すべての結果を保存できませんでした。一部のファイルは残っている場合があります。",
+                      "Could not save all results. Some files may have been written."),
+    "finish.again": ("もう一度保存", "Try saving again"),
+    "finish.discard": ("保存せずに終了", "Finish without saving"),
+    "finish.discardAsk": ("未保存の結果は失われます。電源を切りますか？", "Unsaved results will be lost. Power off?"),
+    "leave.ask": ("まだ記録していない回答があります。記録せずに戻りますか？",
+                  "Some answers are not recorded yet. Go back without recording them?"),
+    "leave.stay": ("回答を続ける", "Keep answering"),
+    "leave.drop": ("記録せずに戻る", "Go back without recording"),
     "home.power": ("電源を切る", "Power off"),
     "home.powerAsk": ("電源を切りますか？", "Power off?"),
     "home.turn": ("画面を回す", "Turn the screen"),
@@ -135,9 +151,9 @@ def save_failure(session):
 
 
 class MessagePage(Page):
-    def __init__(self, app, title, text, buttons=None):
+    def __init__(self, app, title, text, buttons=None, back="ui.back"):
         super().__init__(app)
-        self.name, self.text, self.extra = title, text, buttons or []
+        self.name, self.text, self.extra, self.stay = title, text, buttons or [], back
 
     def title(self):
         return self.name
@@ -146,7 +162,15 @@ class MessagePage(Page):
         return [Label(self.text)]
 
     def buttons(self):
-        return super().buttons() + self.extra
+        return [Button(self.t(self.stay), self.app.back, "back")] + self.extra
+
+
+def may_leave(page, answered):
+    """For Page.back of a page that holds answers until they are recorded. Asks first when there are some."""
+    if answered:
+        page.app.open(MessagePage(page.app, page.title(), page.t("leave.ask"), [
+            Button(page.t("leave.drop"), lambda: page.app.close(page), "drop", danger=True)], back="leave.stay"))
+    return not answered
 
 
 class JobPage(Page):
@@ -203,6 +227,19 @@ class JobPage(Page):
 
     def buttons(self):
         return [Button(self.t("ui.cancel"), self.app.back, "cancel", enabled=not self.stopping)]
+
+
+class SavingPage(JobPage):
+    """A save runs to its end: stopped halfway it would leave only some of the files. So it offers no stop."""
+
+    def __init__(self, app, run, done):
+        super().__init__(app, app.words("home.save"), lambda progress, cancelled: run(), done)
+
+    def back(self):
+        return False
+
+    def buttons(self):
+        return []
 
 
 class CheckPage(Page):
@@ -266,7 +303,7 @@ class HomePage(Page):
         self.removed = False
 
     def display_state(self):
-        return self.session.revision, self.note, self.session.saved, self.saved()
+        return self.session.revision, self.note, self.session.saved, self.session.failed, self.saved()
 
     def watch_power(self):
         # Firmware may take seconds to answer. Never hold up drawing or button presses.
@@ -285,6 +322,10 @@ class HomePage(Page):
 
     def saved(self):
         return self.session.saved and bool(self.session.written)
+
+    def finish_name(self):
+        unsaved = not self.session.saved and self.session.identity is not None and not self.removed
+        return self.t("finish.save" if unsaved else "finish.only")
 
     def facts(self):
         battery, ac = self.power_state
@@ -385,7 +426,7 @@ class HomePage(Page):
         return [Button("?", self.app.help, "help"),
                 Button(self.t("home.language"), self.language, "language"),
                 Button(self.t("home.turn"), self.app.turn, "turn"),
-                Button(self.t("home.power"), self.power, "power"), self.save_button()]
+                Button(self.finish_name(), self.power, "power"), self.save_button()]
 
     def results(self):
         self.app.open(ResultsPage(self))
@@ -401,9 +442,7 @@ class HomePage(Page):
         self.app.words.language = self.session.language = "en" if self.app.words.language == "ja" else "ja"
 
     def power(self):
-        text = self.t("home.powerAsk") if self.session.saved else self.t("home.unsaved") + "\n" + self.t("home.powerAsk")
-        self.app.open(MessagePage(self.app, self.t("home.power"), text,
-                                  [Button(self.t("home.power"), self.app.power_off, "yes", primary=True)]))
+        self.app.open(FinishPage(self))
 
     def open(self, module):
         self.app.open(self.module_page(module))
@@ -445,7 +484,53 @@ class HomePage(Page):
     def save(self):
         def ended(result, problem):
             self.note = save_failure(self.session) if problem else ("home.saved", "good")
-        self.app.open(JobPage(self.app, self.t("home.save"), lambda progress, cancelled: self.session.save(), ended))
+        self.app.open(SavingPage(self.app, self.session.save, ended))
+
+
+class FinishPage(Page):
+    """The way out from every page. Saves what is recorded, and never turns the PC off by itself."""
+
+    def __init__(self, home):
+        super().__init__(home.app)
+        self.home = home
+
+    def title(self):
+        return self.t("finish.title")
+
+    def display_state(self):
+        return self.home.display_state()
+
+    def state(self):
+        session = self.home.session
+        if session.condition is None and not session.records:
+            return "nothing"  # session.saved is also true before anything was measured.
+        if self.home.saved():
+            return "saved"
+        if session.identity is None:
+            return "noUsb"
+        if usb_gone(session):
+            return "usbGone"
+        return "failed" if session.failed else "unsaved"
+
+    def body(self):
+        state = self.state()
+        key = ("home." if state in ("noUsb", "usbGone") else "finish.") + state
+        return [Label(self.t(key), tone={"saved": "good", "noUsb": "warning"}.get(
+            state, "danger" if state in ("usbGone", "failed") else ""))]
+
+    def buttons(self):
+        state = self.state()
+        if state in ("nothing", "saved"):
+            return super().buttons() + [Button(self.t("home.power"), self.app.power_off, "yes", primary=True)]
+        buttons = super().buttons() + [Button(self.t("finish.discard"), self.discard, "discard")]
+        if state in ("unsaved", "failed"):
+            buttons.append(Button(self.t("finish.again" if state == "failed" else "home.save"), self.home.save, "save",
+                                  primary=True))
+        return buttons
+
+    def discard(self):
+        self.app.open(MessagePage(self.app, self.t("finish.discard"), self.t("finish.discardAsk"),
+                                  [Button(self.t("home.power"), self.app.power_off, "yes", danger=True)]))
 
 
 class DetailsPage(CheckPage):
@@ -513,7 +598,8 @@ class ResultsPage(Page):
             self.home.open(module)
 
     def buttons(self):
-        return [Button(self.t("home.return"), self.app.back, "home"), self.home.save_button(),
+        return [Button(self.t("home.return"), self.app.back, "home"),
+                Button(self.home.finish_name(), self.home.power, "finish"), self.home.save_button(),
                 Button(self.t("home.guide"), self.home.guide, "guide", primary=True, enabled=bool(self.home.pending()))]
 
 
@@ -572,11 +658,12 @@ class GuidePage(Page):
         self.app.focus, self.app.scroll = None, 0
 
     def buttons(self):
-        if self.at == len(self.steps):
-            return super().buttons()
-        return [Button(self.t("guide.stop"), self.app.back, "stop"),
-                Button(self.t("ui.skip"), lambda: self.advance(skip=True), "skip"),
-                Button(self.t("ui.start"), self.start, "start", primary=True)]
+        end = self.at == len(self.steps)
+        buttons = super().buttons() + [Button(self.home.finish_name(), self.home.power, "finish", primary=end)]
+        if not end:
+            buttons += [Button(self.t("ui.skip"), lambda: self.advance(skip=True), "skip"),
+                        Button(self.t("ui.start"), self.start, "start", primary=True)]
+        return buttons
 
 
 assert set("status." + s for s in STATUSES) <= set(TEXT)

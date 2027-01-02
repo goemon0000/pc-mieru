@@ -83,6 +83,7 @@ class Session:
         self.root, self.command, self.boot_disk, self.identity = Path(root), command, boot_disk, identity
         self.sleep, self.clock, self.now = sleep, clock, now
         self.condition, self.records, self.kinds, self.saved = None, {}, {}, True
+        self.failed = False  # the latest save did not write everything
         self.version = (HERE.parent / "collector/VERSION").read_text(encoding="ascii").strip()
         self.names, self.written = {}, set()  # kind -> file name of this start; names that are on the USB drive
         self.newest = None
@@ -263,6 +264,7 @@ class Session:
         if self.identity is None:
             raise ValueError()
         problem = None
+        self.saved, self.failed = False, True  # Until all is written, also when it was saved before.
         with self.writing:
             for kind, extension, make in self.producers():
                 try:
@@ -273,7 +275,7 @@ class Session:
                     problem = exc
         if problem:
             raise problem
-        self.saved = True
+        self.saved, self.failed = True, False
 
     def put(self, kind, extension, payload, step=lambda name: None):
         """Writes one file of this start, or replaces it."""

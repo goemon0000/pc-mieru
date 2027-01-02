@@ -6,7 +6,7 @@ import re
 import sys
 
 from modules._worker import Worker
-from pages import next_steps
+from pages import may_leave, next_steps
 from session import collector
 from ui import Button, Label, Page, Progress, Row
 
@@ -355,7 +355,7 @@ class SoundPage(Page):
 
     def select(self, choices):
         self.picking = choices
-        self.app.hits, self.app.scroll = [], 0
+        self.app.hits, self.app.scroll, self.app.dirty = [], 0, True  # Esc alone draws nothing.
 
     def pick(self, index):
         self.picking.insert(0, self.picking.pop(index))
@@ -367,7 +367,7 @@ class SoundPage(Page):
         if self.picking:
             self.select(None)
             return False
-        return True
+        return may_leave(self, set(self.answers.values()) - {"skip"})
 
     def step(self):
         self.volume = (self.volume + 1) % len(LEVELS)
@@ -397,7 +397,7 @@ class SoundPage(Page):
         status = "attention" if "no" in self.answers.values() else "passed" if "yes" in self.answers.values() else "cancelled"
         mic = {"mic": dict(self.worker.mic)} if self.worker.mic else {}
         self.save(status=status, by="person", answers=dict(self.answers), **mic)
-        self.app.back()
+        self.app.close(self)
 
     def start_audio(self, mic):
         if self.busy() or not self.outputs or mic and not self.inputs:

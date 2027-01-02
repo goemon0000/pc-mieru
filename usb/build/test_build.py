@@ -193,6 +193,27 @@ class BuildTests(unittest.TestCase):
         japanese, english = (HERE / "README.txt").read_text(encoding="utf-8").split("-" * 70)
         for text in (japanese, english):
             self.assertEqual(set(re.findall(r"pcm-([a-z]+)\b", text)), kinds)
+        # The note beside the results names no file that is never written.
+        self.assertEqual(set(re.findall(r"pcm-([a-z]+)\b", (HERE / "results-README.txt").read_text(encoding="utf-8"))),
+                         {"listing", "card", "condition", "checkup", "analysis"})
+
+    def test_the_first_steps_name_what_the_screen_and_the_boot_menu_say(self):
+        pages = (HERE.parent / "app/pages.py").read_text(encoding="utf-8")
+        said = {key: pair for key, *pair in re.findall(r'^    "([\w.]+)": \("([^"]+)",\s+"([^"]+)"\),$', pages, re.M)}
+        grub = (HERE / "grub.cfg").read_text(encoding="utf-8")
+        steps = []
+        for at, (text, end) in enumerate(zip((HERE / "README.txt").read_text(encoding="utf-8").split("-" * 70),
+                                             ("[用意]", "Use a FAT32"))):
+            first = " ".join(text.split(end)[0].split())
+            quoted = re.findall(r"「([^」]+)」" if at == 0 else r'"([^"]+)"', first)
+            keys = ["home.all", "home.guide", "home.measure", "home.all", "home.results", "finish.save", "finish.only"]
+            names = [said[key][at] for key in keys]
+            self.assertEqual([q for q in quoted if q not in ("用意", "使える機種")], names)
+            for entry in ("Basic display", "Text screen"):
+                self.assertIn(entry, first)
+                self.assertIn(entry, grub)
+            steps.append(first.count("・" if at == 0 else " - "))
+        self.assertEqual(steps, [3, 3])
 
     def test_the_readme_tells_where_to_report_and_what_may_be_changed(self):
         for text in (HERE / "README.txt").read_text(encoding="utf-8").split("-" * 70):

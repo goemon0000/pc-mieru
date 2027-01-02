@@ -3,6 +3,21 @@ PCMieru USB
 中古の PC を売る前に、USB メモリから起動して中身の計測と検査をします。
 Windows が入っていない PC でも使えます。
 
+[まず、ここから]
+・売る前に調べたい
+  「まとめて検査する」を選びます。終わったら「続けて確かめる」で、画面や
+  キーボードなどを自分で確かめます。
+・届いた PC を確かめたい
+  「この PC の中身」を開いて、出品の説明と見比べます。「まとめて検査する」で
+  検査し、気になる所を「検査結果」から開きます。
+・USB から起動できない
+  USB が FAT32 で、直下に EFI と live のフォルダーがあるか確かめます。画面が
+  乱れる時は Basic display を、映らない時は Text screen を試します。起動メニューも
+  出ない時は、下の「用意」と「使える機種」を見てください。
+途中で終わる時は、今の検査を終えるか中止し、「保存して終了」を選びます。
+保存する物がない時や USB に保存できない時は「終了」と出ます。
+まだ記録していない回答は残りません。
+
 [用意]
 32 GB 以下の USB メモリを推奨します。FAT32 にフォーマットした USB の
 直下に ZIP の中身をすべて展開し、UEFI の起動メニューで USB を選びます。
@@ -112,6 +127,21 @@ PCMieru/licenses にあります。
 
 Starts a used PC from a USB stick, measures what is in it and checks it.
 Windows does not need to be installed.
+
+Start here:
+- I am selling this PC: choose "Run all checks". Then choose
+  "Continue by hand" to check the screen, keyboard and other parts yourself.
+- My PC has arrived: open "What is in this PC" and compare it with the
+  listing. Choose "Run all checks", then open any item of interest in
+  "Check results".
+- The USB stick will not start: check that it uses FAT32 and has the EFI and
+  live folders at its root. Try Basic display for a distorted picture, or
+  Text screen for a blank one. If even the boot menu does not appear, read the
+  notes on preparing the stick and on supported PCs below.
+To finish early, finish or stop the current check, then choose
+"Save and finish", or "Finish" when there is nothing left to save
+or the USB stick cannot be written to.
+Answers you have not recorded will be lost.
 
 Use a FAT32 USB stick (32 GB or smaller recommended). Formatting erases
 existing USB contents. Extract the entire ZIP to its root and select the

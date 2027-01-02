@@ -116,6 +116,11 @@ class Next(unittest.TestCase):
             self.assertEqual(drives.after({"status": "attention", "drives": entries, "notChecked": 0}),
                              ["drives.nextKeep", "drives.nextSmart"])
 
+    def test_each_counter_of_lost_data_is_enough_by_itself(self):
+        for counter in ("reallocatedSectors", "pendingSectors", "offlineUncorrectable", "mediaErrors"):
+            with self.subTest(counter=counter):
+                self.assertEqual(drives.after(increased(counter, smartPassed=True)), ["drives.nextKeep"])
+
     def test_a_check_that_broke_or_did_not_run_says_nothing(self):
         for module in modules.load():
             if hasattr(module, "after"):
