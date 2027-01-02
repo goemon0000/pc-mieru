@@ -15,6 +15,7 @@ namespace PcMieru.BundleCheck;
 ///   BundleCheck delta  &lt;app.zip&gt; &lt;app.json&gt; &lt;outer manifest&gt; &lt;version&gt;
 ///   BundleCheck base   &lt;zip&gt; &lt;outer manifest&gt; &lt;version&gt; --sha256 &lt;SHA256.txt&gt;
 ///   BundleCheck compose --base &lt;folder&gt; --delta &lt;app.zip&gt; --descriptor &lt;app.json&gt; --manifest &lt;outer manifest&gt; --sha256 &lt;SHA256.txt&gt; --out &lt;folder&gt;
+///   BundleCheck signatures &lt;folder&gt;
 ///
 /// --floor is required and has no default: <c>full</c> asks for BundleFloor.Full (the whole designed floor, what a release needs and what the client
 /// always asks), <c>this-build</c> asks for BundleFloor.ForThisBuild (Full without the files of the later steps). A default would be a silent choice
@@ -33,6 +34,8 @@ namespace PcMieru.BundleCheck;
 /// compose runs the client's own DeltaCompose against a base folder (the plan, the subset extraction, the copy-forward, the check of the composed tree) into --out,
 /// which must be absent or empty; the descriptor, the app.zip and the manifest are checked against the 4-line list first. The zip line of that list is not
 /// checked (the full zip is not an input here).
+/// signatures looks at every program file of a folder with the client's own signature check and prints one line per unsigned file ("unsigned &lt;path&gt;", ordinal order)
+/// and "OK: V valid, U unsigned"; a file whose signature the client would refuse, or could not check, is a FAIL. It never prints who signed. Windows only.
 /// Prints "OK: N files, M bytes" and exits 0, or "FAIL &lt;Fault&gt;: &lt;detail&gt;" and exits 1. A mistake in the command line exits 2.
 /// It is a class (and not top-level statements) so the tests can run it in-process with their own writers.
 /// </summary>
@@ -44,6 +47,7 @@ public static class Cli
     private const string Usage4 = "       BundleCheck delta <app.zip> <app.json> <outer manifest> <version>";
     private const string Usage5 = "       BundleCheck base <zip> <outer manifest> <version> --sha256 <SHA256.txt>";
     private const string Usage6 = "       BundleCheck compose --base <folder> --delta <app.zip> --descriptor <app.json> --manifest <outer manifest> --sha256 <SHA256.txt> --out <folder>";
+    private const string Usage7 = "       BundleCheck signatures <folder>";
 
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
@@ -78,6 +82,11 @@ public static class Cli
             {
                 return RunCompose(args, output, error);
             }
+
+            if (args.Length == 2 && args[0] == "signatures")
+            {
+                return RunSignatures(args[1], output, error);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -91,7 +100,56 @@ public static class Cli
         error.WriteLine(Usage4);
         error.WriteLine(Usage5);
         error.WriteLine(Usage6);
+        error.WriteLine(Usage7);
         return 2;
+    }
+
+    private static int RunSignatures(string folder, TextWriter output, TextWriter error)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            error.WriteLine("FAIL NotWindows: signatures can only be checked on Windows");
+            return 1;
+        }
+
+        var names = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(folder, path).Replace('\\', '/'))
+            .Where(SignaturePolicy.IsProgramFile)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        if (names.Length == 0)
+        {
+            error.WriteLine("FAIL NoPrograms: the folder holds no .exe and no .dll");
+            return 1;
+        }
+
+        int valid = 0, unsigned = 0, refused = 0;
+        foreach (var name in names)
+        {
+            var info = Authenticode.Inspect(Path.Combine(folder, name));
+            if (SignaturePolicy.Check(name, info) is { } reason)
+            {
+                error.WriteLine("FAIL Signature: " + reason);
+                refused++;
+            }
+            else if (info.Kind == SignatureKind.Unsigned)
+            {
+                output.WriteLine("unsigned " + name);
+                unsigned++;
+            }
+            else
+            {
+                valid++;
+            }
+        }
+
+        if (refused > 0)
+        {
+            return 1;
+        }
+
+        output.WriteLine($"OK: {valid} valid, {unsigned} unsigned");
+        return 0;
     }
 
     private static int RunList(string zipPath, TextWriter output, TextWriter error)

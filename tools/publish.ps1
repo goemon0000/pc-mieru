@@ -572,7 +572,7 @@ function ConvertTo-ArgumentText([string]$Text) {
 }
 
 # Runs BundleCheck with a limit and returns its exit code; its output goes to the console as it does when it is called with & (nothing is redirected). A BundleCheck that is
-# still running after the limit is killed and the call throws: a hang in the delta must end here, where report and attach tolerate it, and not at the limit of the job (111
+# still running after the limit is killed and the call throws: a hang in the delta must end here, where report and attach tolerate it, and not at the limit of the job (113
 # minutes in release.yml), which no continue-on-error can absorb.
 function Invoke-BundleCheckProcess([string[]]$CheckArgs, [int]$TimeoutSeconds = 600) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
