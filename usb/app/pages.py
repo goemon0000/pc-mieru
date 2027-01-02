@@ -229,6 +229,19 @@ class JobPage(Page):
         return [Button(self.t("ui.cancel"), self.app.back, "cancel", enabled=not self.stopping)]
 
 
+class SavingPage(JobPage):
+    """A save runs to its end: stopped halfway it would leave only some of the files. So it offers no stop."""
+
+    def __init__(self, app, run, done):
+        super().__init__(app, app.words("home.save"), lambda progress, cancelled: run(), done)
+
+    def back(self):
+        return False
+
+    def buttons(self):
+        return []
+
+
 class CheckPage(Page):
     """About a check, its last result, and the button that starts it."""
 
@@ -290,7 +303,7 @@ class HomePage(Page):
         self.removed = False
 
     def display_state(self):
-        return self.session.revision, self.note, self.session.saved, self.saved()
+        return self.session.revision, self.note, self.session.saved, self.session.failed, self.saved()
 
     def watch_power(self):
         # Firmware may take seconds to answer. Never hold up drawing or button presses.
@@ -471,7 +484,7 @@ class HomePage(Page):
     def save(self):
         def ended(result, problem):
             self.note = save_failure(self.session) if problem else ("home.saved", "good")
-        self.app.open(JobPage(self.app, self.t("home.save"), lambda progress, cancelled: self.session.save(), ended))
+        self.app.open(SavingPage(self.app, self.session.save, ended))
 
 
 class FinishPage(Page):
@@ -497,7 +510,7 @@ class FinishPage(Page):
             return "noUsb"
         if usb_gone(session):
             return "usbGone"
-        return "failed" if self.home.note[0] == "home.saveFailed" else "unsaved"
+        return "failed" if session.failed else "unsaved"
 
     def body(self):
         state = self.state()

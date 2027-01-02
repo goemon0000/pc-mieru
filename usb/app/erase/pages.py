@@ -1,7 +1,7 @@
 """The pages of the erase mode: the drives, the confirmation, the progress, and the record."""
 import secrets
 
-from pages import HomePage, JobPage, MessagePage, save_failure
+from pages import HomePage, JobPage, MessagePage, SavingPage, save_failure
 from ui import RED, Button, Check, Job, Label, Page, Progress, Row
 from . import TEXT as ERASE_TEXT, Stop, last4, lines, real_io
 from .desk import Desk
@@ -283,7 +283,7 @@ class DrivesPage(HomePage):
     def save(self):
         def ended(result, problem):
             self.note = save_failure(self.session) if problem else ("home.saved", "good")
-        self.app.open(JobPage(self.app, self.t("home.save"), lambda progress, cancelled: self.desk.save(), ended))
+        self.app.open(SavingPage(self.app, self.desk.save, ended))
 
     def release(self, drive):
         def ended(result, problem):

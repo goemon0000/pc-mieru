@@ -2,7 +2,7 @@
 import threading
 from unittest.mock import patch
 
-from modules import sound
+from modules import listing, sound
 import pages
 import session as sessions
 from tests import test_app
@@ -99,6 +99,32 @@ class Finish(unittest.TestCase):
         settle(app)
         self.assertEqual(app.page.state(), "saved")
 
+    def test_a_later_save_that_fails_is_no_longer_saved(self):
+        app, session, home = self.measured()
+        home.power()
+        app.draw()
+        press(app, "enter")
+        settle(app)
+        self.assertEqual(app.page.state(), "saved")
+        press(app, "esc")
+        app.words.add(listing.TEXT)
+        sale = listing.ListingPage(app, session)
+        app.open(sale)
+        with patch.object(sessions.medium, "save_payload", side_effect=OSError("SECRET")):
+            sale.save()
+            settle(app)
+        self.assertEqual(sale.note[0], "home.saveFailed")
+        app.close(sale)
+        self.assertEqual(home.finish_name(), app.words("finish.save"))
+        home.open(fake_module())  # Another page clears the note of the home screen, not what happened.
+        app.back()
+        home.power()
+        app.draw()
+        self.assertEqual((app.page.state(), self.ids(app)), ("failed", ["back", "discard", "save"]))
+        press(app, "enter")
+        settle(app)
+        self.assertEqual(app.page.state(), "saved")
+
     def test_the_drive_is_pulled_out_while_saving(self):
         app, session, home = self.measured()
         home.power()
@@ -153,10 +179,23 @@ class Finish(unittest.TestCase):
             app.draw()
             press(app, "enter")
             self.assertTrue(begun.wait(5))
+            self.assertEqual(app.page.buttons(), [])  # A save cannot be stopped, so nothing says it can.
             press(app, "enter", "esc", "enter", "esc", "space")
             go.set()
             settle(app)
         self.assertEqual((calls, self.off, app.page.state()), ([1], [], "saved"))
+
+    def test_the_mothership_cannot_stop_a_save_either(self):
+        app, session, home = self.measured()
+        go = threading.Event()
+        with patch.object(session, "save", lambda: go.wait(5)):
+            home.save()
+            saving = app.page
+            app.back()  # what its "cancel" does
+            app.draw()
+            self.assertEqual((app.page, saving.stopping, saving.job.stop.is_set()), (saving, False, False))
+            go.set()
+            settle(app)
 
     def test_back_to_the_same_place(self):
         found = [fake_module(key, auto=False) for key in ("one", "two", "three")]
@@ -215,6 +254,25 @@ class SoundAnswers(unittest.TestCase):
         press(app, "right", "enter")
         self.assertIs(app.page, home)
         self.assertNotIn("sound", session.records)
+
+    def test_back_from_the_list_of_devices_by_key(self):
+        app, session, home = make([sound])
+        self.addCleanup(session.folder.cleanup)
+        page = sound.page(app, session)
+        with patch.object(page, "opened"):
+            app.open(page)
+        page.outputs = [(0, 0, False), (1, 0, False)]
+        app.draw()
+        app.focus = "output"
+        press(app, "enter")
+        self.assertTrue(page.picking)
+        app.handle(("key", "esc", 0, 1))
+        app.step()  # The loop draws only when something asked for it.
+        self.assertFalse(page.picking)
+        self.assertIn("output", [widget.id for widget, _ in app.hits])
+        app.focus = "output"
+        app.handle(("key", "enter", 0, 1))
+        self.assertTrue(page.picking)
 
 
 if __name__ == "__main__":

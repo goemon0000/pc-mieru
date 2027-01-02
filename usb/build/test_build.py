@@ -206,7 +206,7 @@ class BuildTests(unittest.TestCase):
                                              ("[用意]", "Use a FAT32"))):
             first = " ".join(text.split(end)[0].split())
             quoted = re.findall(r"「([^」]+)」" if at == 0 else r'"([^"]+)"', first)
-            keys = ["home.all", "home.guide", "home.measure", "home.all", "home.results", "finish.save"]
+            keys = ["home.all", "home.guide", "home.measure", "home.all", "home.results", "finish.save", "finish.only"]
             names = [said[key][at] for key in keys]
             self.assertEqual([q for q in quoted if q not in ("用意", "使える機種")], names)
             for entry in ("Basic display", "Text screen"):

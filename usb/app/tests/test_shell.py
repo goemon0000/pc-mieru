@@ -214,7 +214,7 @@ class Geometry(unittest.TestCase):
                         elif state == "usbGone":
                             s.path("/sys/dev/block/8_1").rmdir()
                         elif state == "failed":
-                            h.note = "home.saveFailed", "danger"
+                            s.failed = True
                         h.power()
                         self.assertEqual(app.page.state(), state)
                         self.check_layout(app)

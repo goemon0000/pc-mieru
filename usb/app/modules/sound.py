@@ -355,7 +355,7 @@ class SoundPage(Page):
 
     def select(self, choices):
         self.picking = choices
-        self.app.hits, self.app.scroll = [], 0
+        self.app.hits, self.app.scroll, self.app.dirty = [], 0, True  # Esc alone draws nothing.
 
     def pick(self, index):
         self.picking.insert(0, self.picking.pop(index))
