@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using PcMieru.Wire;
 
 namespace PcMieru.Core.Resale;
 
@@ -43,6 +45,7 @@ public sealed partial record ListingClaims(string Cpu = "", string Memory = "", 
     private static partial Regex Size();
 }
 
+[JsonConverter(typeof(CamelCaseEnumConverter<ClaimCheck>))]
 public enum ClaimCheck { NotStated, NotMeasured, ByEye, Same, Different }
 
 public sealed partial class ConditionRenderer
@@ -74,7 +77,7 @@ public sealed partial class ConditionRenderer
         void Add(string part, string claimed, string[] measured, ClaimCheck check)
         {
             lines.Add("");
-            lines.Add("■ " + Label(part) + (check == ClaimCheck.NotStated ? "" : ": " + Label("claims." + check switch // i18n-ok: symbol
+            lines.Add("■ " + Label(part) + (check == ClaimCheck.NotStated ? "" : ": " + Label("claims." + check switch
             {
                 ClaimCheck.Same => "same", ClaimCheck.Different => "different", ClaimCheck.NotMeasured => "notMeasured", _ => "byEye"
             })));
