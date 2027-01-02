@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace PcMieru.Core.Resale;
@@ -7,37 +6,40 @@ namespace PcMieru.Core.Resale;
 /// <summary>What the buyer typed from a listing page (docs/SPEC-RESALE.md §7.1). It is no measurement, so it never enters a pcm-condition/1 document.</summary>
 public sealed partial record ListingClaims(string Cpu = "", string Memory = "", string Storage = "")
 {
+    private const long Gib = 1073741824;
+
     public bool IsEmpty => string.IsNullOrWhiteSpace(Cpu) && string.IsNullOrWhiteSpace(Memory) && string.IsNullOrWhiteSpace(Storage);
 
     /// <summary>Only the installed memory is judged. A CPU name and the drives are written in too many ways to call them equal or different.</summary>
     public ClaimCheck CheckMemory(ConditionMemory measured)
     {
         if (string.IsNullOrWhiteSpace(Memory)) return ClaimCheck.NotStated;
-        if (Installed(measured) is { } installed)
-        {
-            return Bytes(Memory) is not { } claimed ? ClaimCheck.ByEye : claimed == installed ? ClaimCheck.Same : ClaimCheck.Different;
-        }
-        return measured.TotalBytes.IsOk ? ClaimCheck.ByEye : ClaimCheck.NotMeasured;
+        if (Installed(measured) is not { } installed) return measured.TotalBytes.IsOk ? ClaimCheck.ByEye : ClaimCheck.NotMeasured;
+        if (Bytes(Memory) is not { } claimed) return ClaimCheck.ByEye;
+        if (claimed == installed) return ClaimCheck.Same;
+        // Windows refuses a total that is less than what it can use, so its total shows that no module is missing from the list. The USB edition adds
+        // up the same list: memory that the firmware does not list would look like a difference there.
+        return measured.TotalBytes.Source == "winapi" ? ClaimCheck.Different : ClaimCheck.ByEye;
     }
 
-    /// <summary>The sum of the modules. The total alone may be what the system can use, which is less than what is installed.</summary>
+    /// <summary>The sum of the modules, when the total agrees and it is a whole number of GB. Anything else means that one of the two is not the installed size.</summary>
     public static long? Installed(ConditionMemory memory)
     {
-        if (!memory.Modules.IsOk || memory.Modules.Data is not { Length: > 0 } modules || modules.Any(m => !m.CapacityBytes.IsOk)) return null;
+        if (!memory.TotalBytes.IsOk || !memory.Modules.IsOk || memory.Modules.Data is not { Length: > 0 } modules || modules.Any(m => !m.CapacityBytes.IsOk)) return null;
         var sum = modules.Sum(m => m.CapacityBytes.Data);
-        // Firmware that lists fewer modules than the system can use did not list them all.
-        return memory.TotalBytes.IsOk && memory.TotalBytes.Data > sum ? null : sum;
+        return sum > 0 && sum == memory.TotalBytes.Data && sum % Gib == 0 ? sum : null;
     }
 
     private static long? Bytes(string text)
     {
-        // Full-width digits and letters are common in Japanese listings. "8GB x 2" and other forms are left to the reader.
-        var match = Size().Match(text.Normalize(NormalizationForm.FormKC));
-        return match.Success && decimal.TryParse(match.Groups[1].Value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var size) && size > 0
-            ? (long)(size * 1073741824m) : null;
+        // Full-width digits and letters are common in Japanese listings. Only those are folded: NFKC would also turn "16¹" into "161".
+        var folded = string.Concat(text.Select(c => c is >= '\uFF01' and <= '\uFF5E' ? (char)(c - 0xFEE0) : c == '\u3000' ? ' ' : c));
+        // "8GB x 2", "15.7GB" and other forms are left to the reader.
+        var match = Size().Match(folded);
+        return match.Success && int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) is > 0 and var size ? size * Gib : null;
     }
 
-    [GeneratedRegex(@"^\s*([0-9]{1,5}(?:\.[0-9]{1,2})?)\s*(?:GB|GiB|G)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*([0-9]{1,5})\s*(?:GB)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Size();
 }
 

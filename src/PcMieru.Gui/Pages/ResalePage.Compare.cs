@@ -19,6 +19,7 @@ internal sealed partial class ResalePage
     private ConditionDocument? _seller;
     private string? _sellerPath;
     private bool _unfolded;
+    private CancellationTokenSource? _sellerOperation;
 
     internal Button FoldButton => _fold;
     internal Button CopyComparisonButton => _copyComparison;
@@ -65,7 +66,7 @@ internal sealed partial class ResalePage
         // A comparison that is open stays until the new file has passed validation. A running measurement goes on: it is the other half.
         CancelImport();
         using var operation = new CancellationTokenSource();
-        _importOperation = operation;
+        _importOperation = _sellerOperation = operation;
         try
         {
             var document = await Task.Run(async () =>
@@ -88,6 +89,7 @@ internal sealed partial class ResalePage
             if (CurrentImport(operation))
             {
                 _importOperation = null;
+                _sellerOperation = null;
                 RenderDraft();
             }
         }

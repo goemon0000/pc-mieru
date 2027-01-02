@@ -41,9 +41,8 @@ public class ListingClaimsTests
     [InlineData("16")]
     [InlineData("16GB")]
     [InlineData(" 16 gb ")]
-    [InlineData("16GiB")]
-    [InlineData("16.0 GB")]
     [InlineData("１６ＧＢ")]
+    [InlineData("１６　ｇｂ")]
     public void Memory_is_read_in_the_usual_spellings(string claimed)
     {
         Assert.Equal(ClaimCheck.Same, Memory(claimed));
@@ -54,6 +53,12 @@ public class ListingClaimsTests
     [InlineData("8GB x 2")]
     [InlineData("8GB×2")]
     [InlineData("8+8")]
+    [InlineData("16GiB")]
+    [InlineData("16G")]
+    [InlineData("16.0 GB")]
+    [InlineData("15.7GB")]
+    [InlineData("16¹ GB")]
+    [InlineData("①⑥GB")]
     [InlineData("16GB DDR4")]
     [InlineData("16GB（最大32GB）")]
     [InlineData("16,0")]
@@ -72,7 +77,7 @@ public class ListingClaimsTests
     {
         // The total alone may be what the system can use: 15.7 of 16 GB is not a difference.
         void Usable(JsonNode json) => json["memory"]!["totalBytes"]!["value"] = 15 * Gib + 700_000_000;
-        Assert.Equal(ClaimCheck.Same, Memory("16", Usable));
+        Assert.Equal(ClaimCheck.ByEye, Memory("16", Usable));
         Assert.Equal(ClaimCheck.ByEye, Memory("16", json => { Usable(json); json["memory"]!["modules"] = Unread(); }));
         // One module that was not read, or modules that add up to less than the total: the list is not complete.
         Assert.Equal(ClaimCheck.ByEye, Memory("16", json => Modules(json)[1]!["capacityBytes"] = Unread()));
@@ -83,6 +88,25 @@ public class ListingClaimsTests
             json["memory"]!["totalBytes"] = Unread();
         }));
         Assert.Equal(ClaimCheck.NotStated, Memory("  "));
+    }
+
+    [Fact]
+    public void Modules_that_the_total_does_not_confirm_are_never_a_difference()
+    {
+        // No total to compare with.
+        Assert.Equal(ClaimCheck.NotMeasured, Memory("32", json => json["memory"]!["totalBytes"] = Unread()));
+        // A module listed twice: 24 GB in the list, 16 GB in the PC.
+        Assert.Equal(ClaimCheck.ByEye, Memory("16", json => Modules(json)[1]!["capacityBytes"]!["value"] = 16 * Gib));
+        // Shown as "16 GB", but not 16 GB.
+        Assert.Equal(ClaimCheck.ByEye, Memory("16", json =>
+        {
+            Modules(json)[1]!["capacityBytes"]!["value"] = 8 * Gib - 1048576;
+            json["memory"]!["totalBytes"]!["value"] = 16 * Gib - 1048576;
+        }));
+        // The USB edition adds up the same list, so soldered memory that is not listed would look like a difference.
+        void Usb(JsonNode json) => json["memory"]!["totalBytes"]!["source"] = "smbios";
+        Assert.Equal(ClaimCheck.Same, Memory("16", Usb));
+        Assert.Equal(ClaimCheck.ByEye, Memory("16", json => { HalfInstalled(json); Usb(json); }));
     }
 
     [Fact]

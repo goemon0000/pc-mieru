@@ -43,6 +43,9 @@ internal sealed partial class ResalePage
 
     internal void OpenClaims()
     {
+        // A seller's file that is still being read must not close this again. A result that is being opened goes on.
+        if (_sellerOperation is not null && ReferenceEquals(_importOperation, _sellerOperation)) CancelImport();
+        _sellerOperation = null;
         _seller = null;
         _sellerPath = null;
         _claiming = true;

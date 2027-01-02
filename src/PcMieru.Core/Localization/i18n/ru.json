@@ -2652,7 +2652,7 @@
     "report.resale.claims.measured": { "t": "Измерено", "src": "9298c8f4b3ffb73d" },
     "report.resale.claims.notMeasured": { "t": "не измерено", "src": "059dcc0936227b8d" },
     "report.resale.claims.notStated": { "t": "не указано", "src": "8103c336a69d8761" },
-    "report.resale.claims.note": { "t": "Как совпадающая или отличающаяся отмечается только память, установленный объём которой известен. Введённые данные не сохраняются.", "src": "3210b29e1552a9e8" },
+    "report.resale.claims.note": { "t": "Совпадение или различие указывается только для памяти с известным установленным объёмом. Введённые данные не сохраняются.", "src": "3210b29e1552a9e8" },
     "report.resale.claims.same": { "t": "совпадает", "src": "0967115f2813a354" },
     "report.resale.claims.title": { "t": "Текст объявления и измерение", "src": "a278d055a0c210f9" },
     "report.resale.clockUntrusted": { "t": "по часам измеренного ПК", "src": "7986e88f02e9e234" },

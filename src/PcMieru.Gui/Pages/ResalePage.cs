@@ -128,6 +128,7 @@ internal sealed partial class ResalePage : PageBase
     internal Button CopyButton => _copy;
     internal Button SaveTextButton => _saveText;
     internal Button SaveMeasurementButton => _saveMeasurement;
+    internal ConditionDocument? Document => _document;
     internal string VisibleDraft => _draft.Text;
     internal string StatusText => _status.Text;
     internal string HistoryText => _historyUnread ? _history.Text : "";

@@ -442,6 +442,7 @@ public class ResalePageTests
         Assert.Contains(": typed-cpu", page.VisibleClaims);
         Assert.Contains(": " + Strings.Get("report.resale.claims.different"), page.VisibleClaims);
         page.ClaimInput("memory").Text = "16GB";
+        Assert.Contains(": " + Strings.Get("report.resale.claims.same"), page.VisibleClaims);
         Assert.DoesNotContain(": " + Strings.Get("report.resale.claims.different"), page.VisibleClaims);
         string? copied = null;
         context.ClipboardWriter = text => copied = text;
@@ -464,6 +465,9 @@ public class ResalePageTests
         Assert.Equal(draft, page.VisibleDraft);
         page.Input("usage").Text = "a note";
         page.SaveState();
+        var measurement = Path.Combine(directory, "measurement.json");
+        page.WriteFile(measurement, () => ConditionImporter.Export(page.Document!));
+        Assert.True(new FileInfo(measurement).Length > 0);
         Assert.NotEmpty(Directory.GetFiles(directory, "*", SearchOption.AllDirectories));
         Assert.All(Directory.GetFiles(directory, "*", SearchOption.AllDirectories), f => Assert.DoesNotContain("typed-cpu", File.ReadAllText(f)));
     });
@@ -487,6 +491,25 @@ public class ResalePageTests
         page.ClaimInput("cpu").Text = "x";
         page.OnDeactivated();
         Assert.False(page.CopyClaimsButton.Enabled);
+    });
+
+    [Fact]
+    public void A_file_that_is_still_being_read_does_not_close_the_typed_listing() => WithPage((ui, page, _, _) =>
+    {
+        // The end of each read waits for the message loop, so the listing is always opened first.
+        var compare = page.CompareAsync(Fixture("usb-desktop-warnings"));
+        page.OpenClaims();
+        Finish(ui, compare);
+        Assert.True(page.IsClaiming);
+        Assert.False(page.IsComparing);
+        Assert.True(page.IsReady);
+
+        // Opening another result is not stopped by it.
+        var open = page.OpenResultAsync(Fixture("usb-desktop-warnings"));
+        page.OpenClaims();
+        Finish(ui, open);
+        Assert.True(page.IsClaiming);
+        Assert.Contains("Example Ryzen 5 9999", page.VisibleClaims);
     });
 
     [Fact]
