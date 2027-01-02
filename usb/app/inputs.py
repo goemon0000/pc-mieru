@@ -13,7 +13,8 @@ EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
 SYN_DROPPED = 3
 BTN_LEFT, BTN_RIGHT, BTN_TOUCH, BTN_FINGER, BTN_DOUBLETAP = 0x110, 0x111, 0x14A, 0x145, 0x14D
 ABS_X, ABS_Y = 0, 1
-PROP_POINTER, PROP_DIRECT = 0, 1
+MT_SLOT, MT_X, MT_Y, MT_ID = 0x2F, 0x35, 0x36, 0x39
+PROP_POINTER, PROP_DIRECT, PROP_BUTTONPAD, PROP_SEMI_MT = 0, 1, 2, 3
 KEYS = {1: "esc", 15: "tab", 28: "enter", 96: "enter", 57: "space", 14: "backspace", 103: "up", 108: "down",
         105: "left", 106: "right", 104: "pageup", 109: "pagedown", 102: "home", 107: "end", 42: "shift", 54: "shift"}
 KEYS.update({2 + i: c for i, c in enumerate("1234567890")})
@@ -191,6 +192,19 @@ class Pointer(Device):
         self.began, self.moved, self.rel, self.wheel, self.out = 0, 0, [0, 0], 0, []
         self.carry = 0
         self.rotation, self.horizontal = 0, 0
+        # A pad that is one big button only ever says "left"; where the finger is decides which side it was.
+        self.clickpad, self.pushed, self.holding = False, None, None
+        self.mt, self.slot, self.slots = True, 0, {}
+
+    def side(self):
+        """The button that the person meant by pushing a one-piece touchpad."""
+        places = list(self.slots.values()) or [self.at]
+        if not self.apple:  # Apple pads have no marked corner.
+            line = self.y[1] - (self.y[1] - self.y[0]) * 0.18
+            low = [p[ABS_X] for p in places if p.get(ABS_Y, line) > line and ABS_X in p]
+            if low:
+                return "right" if max(low) > (self.x[0] + self.x[1]) / 2 else "left"
+        return "right" if self.fingers == 2 else "left"
 
     def feed(self, kind, code, number):
         if kind == EV_REL:
@@ -202,6 +216,15 @@ class Pointer(Device):
                 self.horizontal += number
         elif kind == EV_ABS and code in (ABS_X, ABS_Y):
             self.at[code] = number
+        elif kind == EV_ABS and code == MT_SLOT:
+            self.slot = number
+        elif kind == EV_ABS and code == MT_ID and number < 0:
+            self.slots.pop(self.slot, None)
+        elif kind == EV_ABS and code in (MT_X, MT_Y) and self.mt:
+            self.slots.setdefault(self.slot, {})[code - MT_X] = number
+        elif kind == EV_KEY and code == BTN_LEFT and self.clickpad:
+            if number in (0, 1):
+                self.pushed = number  # The position can follow in the same report.
         elif kind == EV_KEY and (code == BTN_LEFT or code in BUTTONS):
             if number in (0, 1):
                 self.out.append(("press" if number else "release",) if code == BTN_LEFT else (BUTTONS[code], number))
@@ -210,6 +233,8 @@ class Pointer(Device):
             self.moved = 1 << 20
         elif kind == EV_KEY and code == BTN_TOUCH and self.kind != "tablet":
             self.touching, self.last = bool(number), None
+            if not number:
+                self.slots.clear()
             if number:
                 self.began, self.moved, self.carry = self.clock(), 0, 0
                 if self.kind == "screen":
@@ -225,7 +250,18 @@ class Pointer(Device):
     def span(self):
         return max(1, self.x[1] - self.x[0])
 
+    def push(self):
+        number, self.pushed = self.pushed, None
+        if number:
+            self.holding = self.side()
+        if self.holding:
+            self.out.append((self.holding, number) if self.holding == "right" else ("press" if number else "release",))
+        if not number:
+            self.holding = None
+
     def sync(self):
+        if self.pushed is not None:
+            self.push()
         events, out, self.out = [], self.out, []
         if self.rel != [0, 0]:
             events.append(("move", self.rel[0], self.rel[1]))
@@ -288,7 +324,8 @@ class Inputs:
                 continue
             absolute = _bits(fd, 0x20 + EV_ABS, 8)
             keys = _bits(fd, 0x20 + EV_KEY, 96)
-            kind = classify(absolute, _bits(fd, 0x20 + EV_REL, 4), keys, _bits(fd, 0x09, 4))
+            props = _bits(fd, 0x09, 4)
+            kind = classify(absolute, _bits(fd, 0x20 + EV_REL, 4), keys, props)
             if kind is None:
                 os.close(fd)
                 continue
@@ -304,6 +341,10 @@ class Inputs:
                         x, y = _absolute(fd, ABS_X)[1:], _absolute(fd, ABS_Y)[1:]
                     device = Pointer(kind, x, y, self.screen)
                     device.rotation = self.rotation
+                    device.clickpad = kind == "pad" and PROP_BUTTONPAD in props and BTN_RIGHT not in keys
+                    device.mt = PROP_SEMI_MT not in props  # Those report the corners of a box, not fingers.
+                    if MT_SLOT in absolute:
+                        device.slot = _absolute(fd, MT_SLOT)[0]
             except OSError:
                 os.close(fd)
                 continue
@@ -349,6 +390,8 @@ class Inputs:
         device = self.devices[fd][1]
         if kind == EV_SYN and code == SYN_DROPPED:
             self.dropped.add(fd)
+            if device.kind in POINTERS:
+                device.slots.clear()
         elif fd in self.dropped:
             # What comes before the next report is incomplete.
             if kind == EV_SYN and code == 0:

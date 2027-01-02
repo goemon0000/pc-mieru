@@ -63,6 +63,14 @@ class Devices(unittest.TestCase):
         self.assertEqual(inputs.connected(self.source, inputs.POINTERS), [])
         self.assertIs(self.source.take(self.fd, 1, 30, 1)[0].device, keyboard)
 
+    def test_only_a_pad_without_a_right_button_is_one_big_button(self):
+        axes = {0: (0, 1264, 5678), 1: (0, 1122, 4732), 0x2F: (1, 0, 1)}
+        for keys, props, clickpad in (([0x145, 0x110], [0, 2], True), ([0x145, 0x110, 0x111], [0, 2], False),
+                                      ([0x145, 0x110], [0], False)):
+            self.source.close()
+            pad = self.scan(axes, keys, props)
+            self.assertEqual((pad.kind, pad.clickpad, pad.slot, pad.mt), ("pad", clickpad, 1, True))
+
     def test_public_info_only(self):
         (self.root / "id").mkdir()
         for bus, connection, name, uniq, expected in (

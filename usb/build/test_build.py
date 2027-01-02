@@ -156,12 +156,16 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(set(found), {"if [[ -d dev ]]; then  # only in an image made with PCM_DEV=1",
                                       "if [[ -n ${PCM_DEV:-} ]]; then"})
         self.assertIn("NAME=pcmieru-usb-dev", "\n".join(lines))
+        # Nobody can log in to the usual one: what belongs to SSH is only there for a development build.
+        doors = [line.strip() for line in lines if "openssh" in line]
+        self.assertEqual(doors, ["${PCM_DEV:+--include=openssh-server} \\"])
+        self.assertFalse([name.name for name in HERE.iterdir() if "ssh" in name.name])
         # The program that everyone gets knows nothing of it.
         self.assertIn("ExecStart=/usr/bin/python3 -B /opt/pcmieru/app/main.py",
                       (HERE / "pcmieru.service").read_text().splitlines())
         for path in [*(HERE.parent / "app").rglob("*.py"), *(HERE.parent / "collector").glob("*.py")]:
             if "tests" not in path.parts:
-                self.assertNotRegex(path.read_text(encoding="utf-8"), r"pcmieru-dev|PCM_DEV|pcmieru/dev|op_run", str(path))
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"pcmieru-dev|PCM_DEV|pcmieru/dev|op_run|sshd", str(path))
 
     def test_the_tools_for_erasing_are_in_the_image(self):
         include = next(line for line in (HERE / "build.sh").read_text().splitlines() if "--include=" in line)

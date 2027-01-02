@@ -43,6 +43,11 @@ python usb/dev/client.py <address> <port> <code> "run:dmesg | tail" put:file loa
   Nothing removes it, and every connection then has that code and port; `find` in the
   place of the address looks for the PC in the network. Use digits by chance, and
   delete the file to end it: whoever reads the stick can read the code.
+- SSH: put one ed25519 public key on the stick as `PCMieru/dev-ssh.pub`, made only for this
+  stick; the private key stays on the main PC. No passwords. Without that file nothing
+  listens. The PC makes its own key in every start, in memory. Read it through the
+  connection with the code, and give it to `ssh` as a known host:
+  `run:cat /run/pcmieru-dev/ssh_host.pub`. Delete the file to end it.
 - `choose` opens the page for wireless networks. Someone at the keyboard chooses
   one and types the password once; `wifi` then joins it again as often as needed.
 - Everything else, the password too, is in memory (`/run/pcmieru-dev`, root only) and

@@ -127,6 +127,39 @@ class Case(unittest.TestCase):
         pointer.feed(inputs.EV_KEY, inputs.BTN_RIGHT, 1)
         self.assertEqual(pointer.feed(inputs.EV_SYN, 0, 0), [("right", 1)])
 
+    def push(self, pad, *fingers):
+        """The events of one push and release, with the numbers of a real laptop."""
+        events = []
+        for slot, (x, y) in enumerate(fingers):
+            events += [(3, 0x2F, slot), (3, 0x39, slot + 7), (3, 0x35, x), (3, 0x36, y)]
+        events += [(1, inputs.BTN_TOUCH, 1), (1, inputs.BTN_DOUBLETAP, 1)][:len(fingers)]
+        events += [(3, 0, fingers[0][0]), (3, 1, fingers[0][1]), (1, inputs.BTN_LEFT, 1), (0, 0, 0)]
+        found = [e for event in events for e in pad.feed(*event)]
+        # The finger slides to the other side before the button comes up.
+        for event in ((3, 0x35, 2000), (1, inputs.BTN_LEFT, 0), (0, 0, 0)):
+            found += pad.feed(*event)
+        for event in ((3, 0x2F, 0), (3, 0x39, -1), (3, 0x2F, 1), (3, 0x39, -1), (1, inputs.BTN_DOUBLETAP, 0),
+                      (1, inputs.BTN_TOUCH, 0), (0, 0, 0)):
+            pad.feed(*event)
+        return [e for e in found if e[0] not in ("move", "scroll")]
+
+    def test_a_touchpad_that_is_one_big_button(self):
+        """It only ever sends "left": the right button of a real laptop was counted as left."""
+        left, right = [("press",), ("release",)], [("right", 1), ("right", 0)]
+        pad = inputs.Pointer("pad", (1264, 5678), (1122, 4732))
+        pad.clickpad = True
+        self.assertEqual(self.push(pad, (5000, 4600)), right)
+        self.assertEqual(self.push(pad, (2000, 4600)), left)
+        self.assertEqual(self.push(pad, (5000, 2000)), left)
+        self.assertEqual(self.push(pad, (3000, 2000), (4000, 2100)), right)
+        self.assertEqual(self.push(pad, (3000, 2000), (2000, 4600)), left)
+        self.assertEqual(self.push(pad, (3000, 2000), (5000, 4600)), right)
+        self.assertEqual((pad.slots, pad.holding), ({}, None))
+        pad.mt = False  # Only the one position is known.
+        self.assertEqual(self.push(pad, (5000, 4600)), right)
+        pad.apple = True
+        self.assertEqual(self.push(pad, (5000, 4600)), left)
+
 
 if __name__ == "__main__":
     unittest.main()

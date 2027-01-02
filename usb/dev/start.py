@@ -28,6 +28,7 @@ MEMORY = Path("/run/pcmieru-dev")
 MEDIUM = Path("/run/live/medium")
 ONCE = "PCMieru/dev-once.json"  # on the stick, from the restart that the main PC asked for until the start after it
 STAY = "PCMieru/dev-stay.json"  # the same two, for every start; nothing here writes it
+DOOR = "PCMieru/dev-ssh.pub"  # one public key; who has the private one may use SSH. Nothing here writes it
 PARTS = ("app", "collector")  # what a new program replaces; not this folder, so that the way back stays
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+-]{0,99}")
 SERVICE, UNDO = "pcmieru.service", "pcmieru-dev-undo"
@@ -93,6 +94,29 @@ def came_back():
             (MEMORY / "stay").touch()
 
 
+def open_door():
+    """SSH for the one key on the stick, in its own unit: it stays while the screen starts again.
+
+    The key of this PC is made in every start and stays in memory. The main PC reads it through the connection
+    that has the code (ssh_host.pub), so it does not have to trust the first answer."""
+    unit, host = "pcmieru-dev-ssh", MEMORY / "ssh_host"
+    if not (MEDIUM / DOOR).exists():
+        return
+    if subprocess.run(["systemctl", "is-active", "--quiet", unit], timeout=10).returncode == 0:
+        return
+    key = (MEDIUM / DOOR).read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}( [A-Za-z0-9@._-]+)?", key):
+        raise ValueError("not one public key")
+    private(MEMORY / "ssh_allowed", key + "\n")
+    if not host.exists():
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", str(host)], check=True,
+                       stdin=subprocess.DEVNULL, timeout=60)
+    subprocess.run(["systemd-run", "--quiet", "--collect", f"--unit={unit}", "--property=RuntimeDirectory=sshd",
+                    "--property=Restart=on-failure", "--property=RestartSec=5",
+                    "/usr/sbin/sshd", "-D", "-f", str(HOME / "dev/sshd_config")],
+                   check=True, stdin=subprocess.DEVNULL, timeout=10)
+
+
 def swap(source, target):
     """Puts the parts in source in the place of those of the program, and those into target."""
     target.mkdir()
@@ -141,6 +165,8 @@ def install(server, operations, network, ui, link_page, wifi):
     jobs = {}
     MEMORY.mkdir(mode=0o700, exist_ok=True)
     came_back()
+    with contextlib.suppress(Exception):  # the screen and the other connection work without it
+        open_door()
 
     def new_job():
         number = max([int(p.name[4:]) for p in MEMORY.glob("job-*")], default=0) + 1
