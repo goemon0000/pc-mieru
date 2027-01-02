@@ -1,7 +1,9 @@
 name: Release
 
 # A tag v1.2.3 builds PCMieru-1.2.3-win-x64.zip, its outer manifest PCMieru-1.2.3-win-x64.manifest.json (pcm-bundle/1)
-# and SHA256.txt (the hashes of those two) and attaches all three to a GitHub release.
+# and SHA256.txt (the hashes of those two) and attaches all three to a DRAFT GitHub release, which nobody else can see.
+# tools/sign-release.ps1 then takes the draft's files to the owner's PC, signs our programs there, packs everything again and publishes the draft
+# (docs/SIGNING.md). The signing key never comes to CI. A release that is already published is never changed by this workflow.
 # A manual run builds the same files from the chosen ref and keeps them as a workflow artifact only.
 # publish.ps1 -Verify judges the zip with the real bundle validator (tools/BundleCheck) before anything is attached.
 #
@@ -39,9 +41,9 @@ jobs:
     runs-on: windows-latest
     # 40 minutes of the build, the tests and the publish, plus about 5 minutes of delta work inside the publish step (local file work only),
     # plus one BundleCheck call of the delta that hangs until it is killed (10 minutes: publish.ps1 stops at the first one, the second is never started),
-    # plus the limits of the delta steps below (mode 2 + bundlecheck 5 + bases 10 + status 1 + proof 15 + composed 15 + artifact 3 + stale 3 + summary 2 = 56): 40 + 5 + 10 + 56 = 111.
+    # plus the limits of the delta steps below (mode 2 + bundlecheck 5 + bases 10 + status 1 + proof 15 + composed 15 + artifact 3 + stale 3 + summary 2 = 56) and 2 of the published-release check: 40 + 5 + 10 + 56 + 2 = 113.
     # A step reaches its own limit before the job reaches this one, because the limit of a job is the one failure continue-on-error cannot absorb.
-    timeout-minutes: 111
+    timeout-minutes: 113
     steps:
       - uses: actions/checkout@v4
 
@@ -407,6 +409,24 @@ jobs:
 
       # A re-run of a tag run finds the release of the first run: a delta attached then must not stay on the page when this run ends without one.
       # On a first run the release does not exist yet and there is nothing to do. Only gate makes a failure here red (this step runs in off too, and off must never turn a tag red).
+      # People may already have a published release: its files are never replaced and never removed. Before the stale step, which deletes assets, and never tolerant.
+      - name: Refuse a published release
+        id: unpublished
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $view = gh release view $env:GITHUB_REF_NAME --json isDraft 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            if ($view -match 'release not found|HTTP 404') { Write-Host 'there is no release yet'; exit 0 }
+            throw "gh release view failed with exit code $($LASTEXITCODE): $view"
+          }
+          if (($view | ConvertFrom-Json).isDraft -ne $true) { throw "$($env:GITHUB_REF_NAME) is already published: its files are not replaced. Make a new version." }
+          Write-Host 'the release is still a draft'
+
       - name: Remove stale delta assets
         id: stale
         if: github.ref_type == 'tag'
@@ -445,6 +465,7 @@ jobs:
         if: github.ref_type == 'tag' && (steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.deltastatus.outputs.delta == 'yes' && steps.proof.outcome == 'success' && steps.composed.outcome == 'success'
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             dist/PCMieru-${{ steps.version.outputs.value }}-win-x64.zip
             dist/PCMieru-${{ steps.version.outputs.value }}-win-x64.manifest.json
@@ -458,6 +479,7 @@ jobs:
         if: github.ref_type == 'tag' && !((steps.mode.outputs.mode == 'attach' || steps.mode.outputs.mode == 'gate') && steps.deltastatus.outputs.delta == 'yes' && steps.proof.outcome == 'success' && steps.composed.outcome == 'success')
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             dist/PCMieru-${{ steps.version.outputs.value }}-win-x64.zip
             dist/PCMieru-${{ steps.version.outputs.value }}-win-x64.manifest.json

@@ -8,6 +8,16 @@ English: the changes per version, newest first. This file starts at 0.6.1; earli
 
 A section marked "(draft, not released)" is a draft of a version that has not been published.
 
+## 0.10.1（草案・未公開）
+
+PC ミエルのプログラムに、コード署名を付けました。機能は 0.10.0 と同じです。
+
+- 配った後に書き換えられていないことを、Windows が確かめられます。ファイルのプロパティの「デジタル署名」でも見られます。
+- Windows の SmartScreen の警告は、署名があってもしばらく出ることがあります。
+- 0.10.0 から、いつもの更新で入ります。Windows の「ルート証明書の自動更新」を切っている PC では、更新が断られることがあります。その時は、zip をダウンロードして入れ替えてください。
+
+English (draft, not released): the programs of PC Mieru are now code-signed, so Windows can check that they were not changed after release. Features are the same as in 0.10.0. SmartScreen may still show a warning for a while. The update from 0.10.0 works as usual; on a PC where the automatic update of root certificates is turned off it may be refused, and then please download the zip and replace the folder.
+
 ## 0.10.0
 
 中古の PC を売る人・買った人のための機能と、自分の PC の記録（PC カルテ）を足しました。計測結果や記録をインターネットへ送ることはありません。

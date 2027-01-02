@@ -302,6 +302,6 @@ web-autoai.com の、ブラウザの中だけで動く道具（電力・互換�
 
 - GitHub `goemon0000/pc-mieru`（公開）。タグ `v*` → Actions で試験・ビルド・Release。Release に付けるのは 3 つ: zip（`PCMieru-<版>-win-x64.zip`）・`PCMieru-<版>-win-x64.manifest.json`（pcm-bundle/1）・`SHA256.txt`（`.github/workflows/release.yml`）。
 - 更新（自動更新・パーツぐらしの方式を元にした）は実装済み。設定が「通知」か「自動」のときだけ上の Release を見に行く。何を送るか・いつ・どこへは `docs/REDACTION.md` の「通信するもの（更新の確認）」。
-- 未署名の間は SmartScreen の警告が出る。警告の無効化は案内しない（「詳細情報→実行」の説明と SHA256 だけ）。SignPath はパーツぐらしの申請が通ってから。
+- 0.10.0 までは未署名。その後の版は、自作の exe・DLL に SSL.com の証明書で署名してから公開する（手順は `docs/SIGNING.md`。CI は下書きまで）。署名しても、配布の実績が少ない間は SmartScreen の警告が出ることがある。警告の無効化は案内しない（「詳細情報→実行」の説明と SHA256 だけ）。
 - 依存物のライセンス表記（NOTICE）を同梱。
 - web-autoai.com に紹介ページ `/tools/pc-mieru`（内部 Git → 点検 → mark-reviewed → remote-build）。

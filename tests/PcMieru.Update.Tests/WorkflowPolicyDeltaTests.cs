@@ -396,6 +396,23 @@ public partial class WorkflowPolicyTests
         }
     }
 
+    // The files of a release are signed on the owner's PC before anybody sees them (docs/SIGNING.md): CI makes a draft only, and never touches a release people already have.
+    [Fact]
+    public void Release_makes_drafts_only_and_refuses_a_published_release_before_it_removes_or_attaches_anything()
+    {
+        var yaml = Read(".github", "workflows", "release.yml");
+        Assert.All(AttachSteps(yaml), attach => Assert.Matches(@"(?m)^          draft: true\s*$", CodeOf(attach)));
+
+        var guard = StepById(yaml, "unpublished");
+        Assert.Equal("github.ref_type == 'tag'", StepKey(guard, "if"));
+        Assert.Equal("", StepKey(guard, "continue-on-error"));
+        Assert.Contains("GH_TOKEN: ${{ github.token }}", CodeOf(guard), StringComparison.Ordinal);
+        Assert.Contains("isDraft -ne $true) { throw", RunBody(guard), StringComparison.Ordinal);
+        Assert.Equal(IndexOfStep(yaml, StepById(yaml, "stale")), IndexOfStep(yaml, guard) + 1);
+        Assert.All(AttachSteps(yaml), attach => Assert.True(IndexOfStep(yaml, guard) < IndexOfStep(yaml, attach)));
+        Assert.DoesNotContain("--draft=false", yaml, StringComparison.Ordinal);
+    }
+
     // ------------------------------------------------------------------------------------------------------------------------- ci.yml
 
     // A real-data GUI smoke does not pass on a headless runner: every publish that verifies must also say -SmokeFakes (75c36c4). The third publish of ci.yml lacked it once.
