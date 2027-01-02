@@ -378,6 +378,13 @@ class Look(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
+    def test_home_names_the_boot_entry_that_erases(self):
+        # Home says nothing is written here, so it must also say where erasing is, by its real menu name.
+        grub = (Path(__file__).resolve().parents[2] / "build" / "grub.cfg").read_text(encoding="utf-8")
+        self.assertIn("PCMieru USB - Erase drives'", grub)
+        for text in pages.TEXT["home.about"]:
+            self.assertIn("Erase drives", text)
+
     def test_modules_follow_the_contract(self):
         for module in modules.load():
             with self.subTest(module.__name__):
