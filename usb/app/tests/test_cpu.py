@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -48,7 +49,7 @@ class Check(unittest.TestCase):
         self.words = ui.Words()
         self.words.add(cpu.TEXT)
         self.change(IDLE_SECONDS=2, LOAD_SECONDS=8, COOL_SECONDS=2, SKIP_SAMPLES=1, EARLY_SAMPLES=2,
-                    LATE_SAMPLES=3, logical_cpus=lambda: [0, 1])
+                    LATE_SAMPLES=3, CHARGE_WAIT=30, logical_cpus=lambda: [0, 1])
 
     def change(self, **values):
         for name, value in values.items():
@@ -209,21 +210,90 @@ class Check(unittest.TestCase):
         self.each()
         return self.run_check()
 
+    def power(self, record):
+        return [row[1:] for row in cpu.lines(record, self.words) if row[0] == "電源の余力"]
+
     def test_a_battery_that_empties_while_plugged_in_is_attention(self):
         record = self.drain(lambda now: 30 - now * 0.003)
-        self.assertEqual((record["status"], record["drainedOnAc"], record["batteryLossWh"]), ("attention", True, 0.27))
-        supply = [r for r in cpu.lines(record, self.words) if r[0] == "電源の余力"]
-        self.assertEqual([r[2] for r in supply], ["warning"])
-        self.assertIn("0.27 Wh", supply[0][1])
-        self.assertIn("0.27 Wh", pages.reason(cpu, record, self.words))
+        self.assertEqual((record["status"], record["drainedOnAc"], record["batteryLossWh"]), ("attention", True, 0.3))
+        self.assertEqual([tone for _, tone in self.power(record)], ["warning"])
+        self.assertIn("0.30 Wh", self.power(record)[0][0])
+        self.assertIn("0.30 Wh", pages.reason(cpu, record, self.words))
 
     def test_a_battery_that_keeps_its_charge_is_fine(self):
-        for wh in (lambda now: 30, lambda now: 30 + now * 0.01, lambda now: 30 - now * 0.001,
-                   lambda now: 30 - 0.5 * (now > 60),  # the PC corrected its estimate once
-                   lambda now: 30 - now * 0.005 + 0.2 * (now > 60)):
+        for wh in (lambda now: 30, lambda now: 30 + now * 0.01, lambda now: 30 - now * 0.001):
             record = self.drain(wh)
             self.assertEqual((record["status"], record["drainedOnAc"]), ("passed", False))
-            self.assertIn(("電源の余力", self.words("cpu.kept"), "dim"), cpu.lines(record, self.words))
+            self.assertEqual(self.power(record), [(self.words("cpu.kept"), "dim")])
+
+    def test_a_loss_that_is_not_steady_is_called_unclear(self):
+        for wh in (lambda now: 30 - (now > 60),  # the PC corrected its estimate once, or reads in coarse steps
+                   lambda now: 30 - now * 0.005 + 0.1 * (now > 60)):
+            record = self.drain(wh)
+            self.assertEqual((record["status"], record["drainedOnAc"]), ("passed", None))
+            self.assertGreaterEqual(record["batteryLossWh"], 0.15)
+            (text, tone), = self.power(record)
+            self.assertIn("判定できません", text)
+            self.assertEqual(tone, "dim")
+
+    def test_the_limit_is_compared_before_rounding(self):
+        def readings(*values):
+            return [(40 * n, True, {"BAT0": (None, v)}) for n, v in enumerate(values)]
+        self.assertEqual(cpu.battery_loss(readings(30_000_000, 29_930_000, 29_854_000)), (146_000, False))
+        self.assertEqual(cpu.battery_loss(readings(30_000_000, 29_930_000, 29_850_001)), (149_999, False))
+        self.assertEqual(cpu.battery_loss(readings(30_000_000, 29_930_000, 29_850_000)), (150_000, True))
+
+    def test_a_battery_that_comes_or_goes_says_nothing(self):
+        two = {"BAT1/type": lambda now: "Battery", "BAT1/energy_now": lambda now: 20_000_000}
+        fall = lambda now: 30 - now * 0.003
+        self.assertTrue(self.drain(fall, **two)["drainedOnAc"])
+        gone = self.drain(lambda now: 30 - 0.01 * (now > 30), **two, **{"BAT1/present": lambda now: int(now < 60)})
+        self.assertEqual((gone["status"], gone["drainedOnAc"], gone["batteryLossWh"]), ("passed", None, None))
+        self.assertEqual(self.power(gone), [])
+
+    def test_another_way_of_reading_says_nothing(self):
+        more = {"BAT0/charge_now": lambda now: 2_000_000, "BAT0/voltage_min_design": lambda now: 11_000_000,
+                "BAT0/energy_now": lambda now: 30_000_000 - 100_000 * (now > 30) if now < 60 else ""}
+        record = self.drain(lambda now: 30, **more)
+        self.assertEqual((record["status"], record["batteryLossWh"]), ("passed", None))
+
+    def test_power_through_usb_c_and_plugged_in_just_before_the_load(self):
+        fall = lambda now: 30 - now * 0.003
+        usb = {"AC/type": lambda now: "USB", "BAT0/status": lambda now: "Discharging"}
+        late = {"online": lambda now: int(now > 1)}  # the load starts at 2 s
+        for more in (usb, late):
+            record = self.drain(fall, **more)
+            self.assertEqual((record["drainedOnAc"], record["onAc"]), (True, True))
+        record = self.drain(fall, online=lambda now: int(now > 5))  # unplugged when the load started
+        self.assertEqual((record["drainedOnAc"], record["onAc"]), (None, False))
+
+    def test_a_slow_battery_never_delays_the_stop_for_heat(self):
+        gate, answered = threading.Event(), []
+        self.addCleanup(gate.set)
+        supply = sessions.Session.power_supply
+
+        def slow(session):
+            if self.loading():
+                answered.append(gate.wait(10))
+            return supply(session)
+        self.change(LOAD_SECONDS=100, CHARGE_WAIT=0.01)
+        self.sensor(60)
+        self.workers()
+        self.each = lambda: self.loading() and self.now >= 15 and self.sensor(97)
+        with patch.object(sessions.Session, "power_supply", slow):
+            record = self.run_check()
+            self.assertEqual(answered, [])  # the check ended without waiting for it
+            gate.set()
+        self.assertEqual((record["stoppedForHeat"], record["loadSeconds"]), (True, 13))
+
+    def test_the_battery_is_not_read_at_the_heat_limit(self):
+        self.change(LOAD_SECONDS=100)
+        self.sensor(60)
+        self.workers()
+        self.each = lambda: self.loading() and self.now >= 12 and self.sensor(97)  # when a reading is due
+        with patch.object(cpu.Supply, "read", autospec=True) as read:
+            self.assertTrue(self.run_check()["stoppedForHeat"])
+        self.assertEqual([call.args[1] for call in read.call_args_list], [0])
 
     def test_no_word_about_the_adapter_when_it_was_not_seen(self):
         fall = lambda now: 30 - now * 0.01
@@ -244,12 +314,13 @@ class Check(unittest.TestCase):
         session = sessions.Session(root=self.root)
         self.assertIsNone(cpu.charge_left(session))
         self.put("sys/class/power_supply/BAT0/voltage_min_design", 11_000_000)
-        self.assertEqual(cpu.charge_left(session), 22)
+        self.assertEqual(cpu.charge_left(session), {"BAT0": (11_000_000, 22_000_000)})
 
     def test_a_result_of_an_earlier_version_still_shows(self):
-        self.workers()
-        record = self.run_check()
+        record = self.drain(lambda now: 30 - now * 0.003)
+        self.assertEqual(len(self.power(record)), 1)
         del record["drainedOnAc"], record["batteryLossWh"]
+        self.assertEqual(self.power(record), [])
         self.assertTrue(cpu.lines(record, self.words))
 
     def test_fewer_workers_when_memory_is_short(self):
