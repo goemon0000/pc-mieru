@@ -103,7 +103,8 @@ PCミエルのプログラムは MIT ライセンスです。自由に直して�
 使えます。著作権の表示とライセンスの文は残してください。無保証です。
 ソース: https://github.com/goemon0000/pc-mieru （USB 版は usb フォルダー）
 起動に使う Debian の部品には、GPL など別のライセンスの物があります。この USB の中身を
-配る時は、その条件（ソースの提供など）も守ってください。部品のソース一式は、
+配る時は、その条件（ソースの提供など）も守ってください。無線や音の部品を動かす
+ファームウェアには、配れても改変や解析はできない物があります。部品のソース一式は、
 この ZIP と同じ公開ページに置いています。ライセンスとソース一覧は
 PCMieru/licenses にあります。
 
@@ -208,6 +209,7 @@ and pass it on, also commercially, if you keep the copyright and license
 notice. It comes without warranty. Source: https://github.com/goemon0000/pc-mieru
 (the USB edition is in the folder "usb"). The Debian parts it starts with have
 their own licenses, some of them the GPL. If you pass on the contents of this
-stick, follow those too, for example by offering the source. The sources of
+stick, follow those too, for example by offering the source. Some firmware for
+wireless and sound may be passed on but not changed or reverse engineered. The sources of
 these parts are on the same release page as this ZIP. License texts and source
 inventories are in PCMieru/licenses.

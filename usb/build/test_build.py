@@ -198,6 +198,7 @@ class BuildTests(unittest.TestCase):
         for text in (HERE / "README.txt").read_text(encoding="utf-8").split("-" * 70):
             for words in ("https://github.com/goemon0000/pc-mieru/issues", "MIT", "GPL", "PCMieru/licenses"):
                 self.assertIn(words, text)
+            self.assertRegex(text, "ファームウェアには、配れても改変や解析はできない|firmware .*\\s.*not changed")
 
     def test_kernel_failure_restarts_instead_of_hanging(self):
         for line in self.kernel_lines():
