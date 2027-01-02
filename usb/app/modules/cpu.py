@@ -303,10 +303,13 @@ class Supply:
     """Watches power and battery from a thread of its own, so a slow PC never holds up the watch on the heat."""
 
     def __init__(self, session):
-        self.session, self.readings, self.due, self.thread = session, [], 0, None
+        self.session, self.readings, self.due, self.thread, self.late = session, [], 0, None, False
 
     def read(self, elapsed):
+        start = self.session.clock()
         self.readings.append((elapsed, self.session.power_supply()[1], charge_left(self.session)))
+        if self.session.clock() - start > CHARGE_EVERY:
+            self.late = True
 
     def watch(self, elapsed):
         if elapsed >= self.due and not (self.thread and self.thread.is_alive()):
@@ -314,6 +317,15 @@ class Supply:
             self.thread = threading.Thread(target=self.read, args=(elapsed,), daemon=True)
             self.thread.start()
             self.thread.join(CHARGE_WAIT)
+
+    def result(self):
+        """(plugged in all the time, µWh lost, clear or not). An answer that came late or never leaves a gap
+        in which the adapter could have been pulled, so then only "not plugged in" can be said."""
+        gap = self.late or self.thread is not None and self.thread.is_alive()
+        readings = list(self.readings)
+        seen = [external for _, external, _ in readings]
+        ac = False if False in seen else True if seen and None not in seen and not gap else None
+        return ac, *((None, None) if gap else battery_loss(readings))
 
 
 def increase(before, after):
@@ -378,12 +390,8 @@ def run(session, t, progress, cancelled):
             after = probe.throttle_counts()
         finally:  # No worker may outlive the check, whatever happens here.
             results = stop(workers)
-    readings = list(supply.readings)
     if not cancelled():
         phase("cool", COOL_SECONDS, IDLE_SECONDS + LOAD_SECONDS)
-    # As seen during the load, so this never contradicts the line about the battery.
-    seen = [external for _, external, _ in readings] or [session.power_supply()[1]]
-    ac = False if False in seen else None if None in seen else True
 
     def column(phase_name, key):
         return [s[key] for s in samples if s["phase"] == phase_name and s[key] is not None]
@@ -396,7 +404,7 @@ def run(session, t, progress, cancelled):
         early, late = mean(clocks[:EARLY_SAMPLES]), mean(clocks[-LATE_SAMPLES:])
         slowdown = max(0, round((1 - late / early) * 100))
         early, late = round(early), round(late)
-    loss, drained = battery_loss(readings)
+    ac, loss, drained = supply.result()  # Never read again here: a PC that does not answer must not hold up the end.
     core, package = (increase(before[k], after[k]) for k in ("core", "package"))
     wrong = [{"cpu": r["cpu"], "count": r["wrong"]} for r in results if r["wrong"]]
     crashed = [{"cpu": r["cpu"], "signal": r["signal"]} for r in results if r["signal"]]

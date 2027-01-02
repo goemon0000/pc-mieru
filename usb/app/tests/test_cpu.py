@@ -270,11 +270,11 @@ class Check(unittest.TestCase):
     def test_a_slow_battery_never_delays_the_stop_for_heat(self):
         gate, answered = threading.Event(), []
         self.addCleanup(gate.set)
-        supply = sessions.Session.power_supply
+        supply, asked = sessions.Session.power_supply, []
 
         def slow(session):
-            if self.loading():
-                answered.append(gate.wait(10))
+            asked.append(threading.current_thread())
+            answered.append(gate.wait(10))
             return supply(session)
         self.change(LOAD_SECONDS=100, CHARGE_WAIT=0.01)
         self.sensor(60)
@@ -283,8 +283,39 @@ class Check(unittest.TestCase):
         with patch.object(sessions.Session, "power_supply", slow):
             record = self.run_check()
             self.assertEqual(answered, [])  # the check ended without waiting for it
+            self.assertEqual(len(asked), 1)
+            self.assertIsNot(asked[0], threading.current_thread())
             gate.set()
+        self.assertIsNone(record["onAc"])
         self.assertEqual((record["stoppedForHeat"], record["loadSeconds"]), (True, 13))
+
+    def test_a_late_answer_leaves_a_gap_and_no_verdict(self):
+        left = cpu.charge_left
+        for seconds, expected in ((9, (True, True)), (12, (None, None))):
+            def slow(session):
+                if 40 < self.now < 50:
+                    self.now += seconds
+                return left(session)
+            with patch.object(cpu, "charge_left", slow):
+                record = self.drain(lambda now: 30 - now * 0.003)
+            self.assertEqual((record["drainedOnAc"], record["onAc"]), expected, seconds)
+            self.assertEqual(record["batteryLossWh"] is None, seconds == 12)
+
+    def test_an_answer_that_never_came_leaves_no_verdict(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.supply(30)
+        supply = cpu.Supply(sessions.Session(root=self.root, clock=lambda: self.now))
+        for self.now in range(0, 100, 10):
+            self.supply(30 - self.now * 0.003)
+            supply.watch(self.now)
+        self.assertEqual(supply.result(), (True, 270_000, True))
+        self.change(CHARGE_WAIT=0.01)
+        with patch.object(cpu, "charge_left", lambda session: gate.wait(10) and None):
+            supply.watch(100)
+            self.assertEqual(supply.result(), (None, None, None))
+            gate.set()
+            supply.thread.join()
 
     def test_the_battery_is_not_read_at_the_heat_limit(self):
         self.change(LOAD_SECONDS=100)
