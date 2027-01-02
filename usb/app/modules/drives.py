@@ -38,6 +38,8 @@ MEDIA_ERRORS = {errno.EIO, errno.ENODATA, errno.EILSEQ, errno.ETIMEDOUT, getattr
 GONE_ERRORS = {errno.ENODEV, errno.ENXIO}
 COUNTERS = ("reallocatedSectors", "pendingSectors", "offlineUncorrectable", "crcErrors", "mediaErrors",
             "errorLogEntries")
+# The counters that mean places on the drive are being lost, not a cable or a refused command.
+LOSING = ("reallocatedSectors", "pendingSectors", "offlineUncorrectable", "mediaErrors")
 NAMING = threading.Lock()
 
 
@@ -488,13 +490,20 @@ def run(session, t, progress, cancelled, targets=None, others=None):
 
 def after(record):
     """First what keeps the data, then drives that were not seen, then what SMART could not tell."""
+    def reads(entry):
+        found = entry.get("smart") or {}
+        return [s for s in (found.get("before"), found.get("after")) if s]
+
     def risky(entry):
-        return entry.get("stoppedResponding") or entry.get("reason") in (
-            "noResponse", "readErrors", "gone", "openFailed", "readFailed", "noCapacity", "smartFailing")
+        # The reason names only one thing, so what SMART said is looked at on its own.
+        return (entry.get("stoppedResponding") or entry.get("reason") in (
+                    "noResponse", "readErrors", "gone", "openFailed", "readFailed", "noCapacity", "smartFailing")
+                or any(s.get("smartPassed") is False or s.get("criticalWarning") for s in reads(entry))
+                or any(key in LOSING for key in (entry.get("smart") or {}).get("increased") or []))
 
     def unread(entry):
-        smart = entry.get("smart") or {}
-        return entry["status"] != "cancelled" and not (smart.get("after") or smart.get("before"))
+        return entry.get("status") != "cancelled" and not any(
+            value is not None for s in reads(entry) for value in s.values())
 
     entries = record.get("drives") or []
     keys = ["drives.nextKeep"] if any(risky(e) for e in entries) else []

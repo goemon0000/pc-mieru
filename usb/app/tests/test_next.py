@@ -9,6 +9,7 @@ import pages
 import ui
 from modules import battery, camera, cpu, drives, faults, memory, sound, windows
 from session import collector
+from tests import test_listing
 from tests.test_app import fake_module, make
 
 READ = {"before": None, "after": {"smartPassed": True}}
@@ -16,6 +17,11 @@ READ = {"before": None, "after": {"smartPassed": True}}
 
 def drive(device="sda", status="passed", smart=READ, **more):
     return dict({"device": device, "status": status, "smart": smart, "stoppedResponding": False}, **more)
+
+
+def increased(counter, **after):
+    return {"status": "attention", "notChecked": 0, "drives": [drive(
+        status="attention", reason="smartIncreased", smart={"before": None, "after": after, "increased": [counter]})]}
 
 
 NONE = {"before": None, "after": None}
@@ -31,6 +37,12 @@ CASES = (
     (cpu, {"status": "attention", "temperatureReason": None, "batteryLossWh": 0.2, "drainedOnAc": None}, []),
     (cpu, {"status": "failed", "temperatureReason": None, "batteryLossWh": 0.2, "drainedOnAc": None}, []),
     (cpu, {"status": "cancelled", "temperatureReason": "noSensor", "batteryLossWh": 0.2, "drainedOnAc": None}, []),
+    (cpu, {"status": "error", "reason": "workerStopped", "coreThrottleEvents": 2}, ["nextCooling"]),
+    (cpu, {"status": "error", "reason": "workerStopped", "slowdownPercent": 60}, ["nextCooling"]),
+    (cpu, {"status": "error", "reason": "workerStopped", "drainedOnAc": True}, ["nextCooling"]),
+    (cpu, {"status": "error", "reason": "workerStopped", "stoppedForHeat": True}, ["nextCooling"]),
+    (cpu, {"status": "error", "reason": "workerStopped", "packageThrottleEvents": 1}, ["nextCooling"]),
+    (cpu, {"temperatureReason": "noSensor"}, ["nextSensor"]),
     (memory, {"status": "unsupported", "reason": "lowMemory", "bootTestPasses": None, "bootTestBadKb": None}, ["nextBoot"]),
     (memory, {"status": "error", "reason": "timeout", "bootTestPasses": 0, "bootTestBadKb": None}, ["nextBoot"]),
     (memory, {"status": "error", "reason": "commandFailed", "bootTestPasses": 4, "bootTestBadKb": None}, ["nextMaker"]),
@@ -45,6 +57,13 @@ CASES = (
     (drives, {"status": "attention", "drives": [drive(status="attention", reason="slow")], "notChecked": 0}, []),
     (drives, {"status": "attention", "drives": [drive(status="attention", reason="smartFailing")], "notChecked": 0},
      ["nextKeep"]),
+    (drives, increased("pendingSectors", smartPassed=False), ["nextKeep"]),
+    (drives, increased("crcErrors", smartPassed=False), ["nextKeep"]),
+    (drives, increased("crcErrors", criticalWarning=4), ["nextKeep"]),
+    (drives, increased("mediaErrors", smartPassed=True), ["nextKeep"]),
+    (drives, increased("crcErrors", smartPassed=True), []),
+    (drives, {"status": "passed", "drives": [drive(smart={"before": {"smartPassed": None}, "after": None})]}, ["nextSmart"]),
+    (drives, {"status": "error", "drives": [{"reason": "readFailed"}]}, ["nextKeep"]),
     (drives, {"status": "cancelled", "drives": [drive(status="cancelled", smart=NONE)], "notChecked": 1}, []),
     (drives, {"status": "cancelled", "drives": [LOST, drive(status="cancelled", smart=NONE)], "notChecked": 1}, ["nextKeep"]),
     (drives, {"status": "passed", "drives": [drive(), drive("sdb", "cancelled", NONE)], "notChecked": 0}, []),
@@ -54,6 +73,8 @@ CASES = (
     (battery, {"status": "unsupported", "reason": "noBattery", "batteries": []}, ["nextFitted"]),
     (battery, {"status": "passed", "batteries": [{"fullPercentOfDesign": 90}, {"fullPercentOfDesign": None}]}, ["nextReport"]),
     (battery, {"status": "passed", "batteries": [{"fullPercentOfDesign": 90}]}, []),
+    (battery, {"reason": "noBattery"}, ["nextFitted"]),
+    (battery, {"status": "unsupported", "reason": "noCapacity"}, ["nextReport"]),
     (battery, {"status": "error", "reason": "timeout"}, ["nextAgain"]),
     (battery, {"status": "cancelled", "batteries": [{"fullPercentOfDesign": None}]}, []),
     (windows, {"status": "unsupported", "uefiBoot": False, "items": {"tpm": "unknown"}}, ["nextUefi", "nextTpm"]),
@@ -137,6 +158,28 @@ class Next(unittest.TestCase):
         record = dict(record, status="passed", reason=None)
         self.assertIn(app.words("memory.bootNotRun"), str(memory.lines(record, app.words)))
 
+    def test_what_is_sold_with_the_pc_does_not_say_them(self):
+        kept = {"sound": {"status": "unsupported", "reason": "noSound"}, "camera": {"status": "unsupported", "reason": "noCamera"},
+                "memory": {"status": "unsupported", "reason": "lowMemory", "testedMb": None, "bootTestPasses": None,
+                           "bootTestBadKb": None, "bootTestBadRanges": None, "eccCorrected": None},
+                "faults": {"status": "error", "reason": "emptyLog"}, "drives": {"status": "error", "reason": "listFailed"}}
+        seen = [m for m in modules.load() if m.KEY in kept]
+        self.assertTrue(all(m.after(kept[m.KEY]) for m in seen) and len(seen) == len(kept))
+        for at, language in enumerate(("ja", "en")):
+            session = test_listing.make(test_listing.condition(), copy.deepcopy(kept))
+            facts = test_listing.listing.Facts(session, language)
+            said = facts.text()[0] + str(vars(facts))
+            words = ui.Words(language)
+            for table in [pages.TEXT] + [m.TEXT for m in seen]:
+                words.add(table)
+            for m in seen:
+                if kept[m.KEY]["status"] != "error":  # the lines of an error are never read
+                    said += str(m.lines(kept[m.KEY], words))
+                for key in m.after(kept[m.KEY]):
+                    self.assertNotIn(m.TEXT[key][at], said)
+            self.assertNotIn(pages.TEXT["check.next"][at], said)
+            self.assertEqual(session.records, kept)
+
     def test_the_details_of_a_hand_check(self):
         for module, reason, key in ((sound, "noSound", "sound.nextWindows"), (camera, "noCamera", "camera.nextSwitch")):
             app, session = self.open(module, {"status": "unsupported", "reason": reason})
@@ -164,26 +207,31 @@ class Next(unittest.TestCase):
                 continue
             for language in ("ja", "en"):
                 with self.subTest(module.KEY, record=record, language=language):
-                    app, session = self.open(module, record)
+                    app, session = self.open(module, dict({"status": "unsupported"}, **record))
                     app.words.language = language
                     with patch.object(module, "lines", return_value=rows):
                         app.open(pages.CheckPage(app, session, module))
                         app.draw()
-                        for _ in range(4):
-                            app.handle(("key", "pagedown", 0, 1))
-                        seen = []
+                        seen, area = [], []
+                        body = app.draw_body
+
+                        def measured(*args):
+                            area[:] = args[-2:]  # between the title and the buttons
+                            return body(*args)
+                        app.draw_body = measured
                         draw = ui.Label.draw
 
                         def drawn(label, ui_app, box, focused):
                             seen.append((label.text, box))
                             draw(label, ui_app, box, focused)
                         with patch.object(ui.Label, "draw", drawn):
-                            app.draw()
-                    places = dict(seen)
-                    last = app.words(f"{module.KEY}.{expected[-1]}")
-                    self.assertIn(last, places)
-                    self.assertLessEqual(places[last][3], app.screen.height)
-                    self.assertLessEqual(places[last][2], app.screen.width)
+                            for _ in range(5):
+                                app.draw()
+                                app.handle(("key", "pagedown", 0, 1))
+                    for key in expected:
+                        boxes = [box for text, box in seen if text == app.words(f"{module.KEY}.{key}")]
+                        self.assertTrue(any(box[1] >= area[0] and box[3] <= area[1] and box[2] <= app.screen.width
+                                            for box in boxes), (key, boxes))
 
 
 if __name__ == "__main__":

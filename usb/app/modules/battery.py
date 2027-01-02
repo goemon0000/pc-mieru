@@ -95,12 +95,12 @@ def run(session, t, progress, cancelled):
 
 
 def after(record):
-    if record["status"] == "cancelled":
+    if record.get("status") == "cancelled":
         return []
     key = {"noBattery": "battery.nextFitted", "timeout": "battery.nextAgain"}.get(record.get("reason"))
     if key:
         return [key]
-    unknown = any(cell.get("fullPercentOfDesign") is None for cell in record.get("batteries", []))
+    unknown = record.get("reason") == "noCapacity" or any(cell.get("fullPercentOfDesign") is None for cell in record.get("batteries", []))
     return ["battery.nextReport"] if unknown else []
 
 
