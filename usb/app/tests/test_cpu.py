@@ -317,6 +317,31 @@ class Check(unittest.TestCase):
             gate.set()
             supply.thread.join()
 
+    def test_an_answer_after_the_load_is_not_used(self):
+        left, gate, threads = cpu.charge_left, threading.Event(), []
+        self.addCleanup(gate.set)
+
+        def slow(session):
+            if self.now > 100:  # the last reading, still open when the load ends
+                threads.append(threading.current_thread())
+                gate.wait(10)
+            return left(session)
+
+        def wh(now):
+            if threads and not self.loading():  # unplugged right after the load, and then the answer comes
+                self.supply(29.7, online=0)
+                gate.set()
+                threads[0].join()
+                return 29.7
+            return 30 - now * 0.001
+        self.change(CHARGE_WAIT=0.01)
+        with patch.object(cpu, "charge_left", slow):
+            record = self.drain(wh)
+        self.assertEqual(len(threads), 1)
+        self.assertFalse(threads[0].is_alive())
+        self.assertEqual((record["status"], record["onAc"], record["drainedOnAc"], record["batteryLossWh"]),
+                         ("passed", None, None, None))
+
     def test_the_battery_is_not_read_at_the_heat_limit(self):
         self.change(LOAD_SECONDS=100)
         self.sensor(60)

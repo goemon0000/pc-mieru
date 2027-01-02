@@ -378,7 +378,7 @@ def run(session, t, progress, cancelled):
             session.sleep(min(1, seconds - elapsed))
 
     workers, results, stopped = [], [], not phase("idle", IDLE_SECONDS, 0)
-    after = before
+    after, power = before, (None, None, None)
     if not stopped:
         expected = work()
         try:
@@ -387,6 +387,8 @@ def run(session, t, progress, cancelled):
                     break
                 workers.append((cpu, spawn(cpu, expected, LOAD_SECONDS + 60)))
             stopped = not phase("load", LOAD_SECONDS, IDLE_SECONDS, workers)
+            # Here and not later: what the battery loses after the load says nothing about the adapter.
+            power = supply.result()
             after = probe.throttle_counts()
         finally:  # No worker may outlive the check, whatever happens here.
             results = stop(workers)
@@ -404,7 +406,7 @@ def run(session, t, progress, cancelled):
         early, late = mean(clocks[:EARLY_SAMPLES]), mean(clocks[-LATE_SAMPLES:])
         slowdown = max(0, round((1 - late / early) * 100))
         early, late = round(early), round(late)
-    ac, loss, drained = supply.result()  # Never read again here: a PC that does not answer must not hold up the end.
+    ac, loss, drained = power
     core, package = (increase(before[k], after[k]) for k in ("core", "package"))
     wrong = [{"cpu": r["cpu"], "count": r["wrong"]} for r in results if r["wrong"]]
     crashed = [{"cpu": r["cpu"], "signal": r["signal"]} for r in results if r["signal"]]
