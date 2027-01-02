@@ -1,0 +1,14 @@
+# Only in a development stick (README.md). start.py runs it when the stick holds a public key.
+# The key of this PC is a new one in every start and is never on the stick.
+HostKey /run/pcmieru-dev/ssh_host
+AuthorizedKeysFile /run/pcmieru-dev/ssh_allowed
+AuthenticationMethods publickey
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+DisableForwarding yes
+PermitUserEnvironment no
+UseDNS no
+PidFile none
+Subsystem sftp internal-sftp

@@ -5,8 +5,7 @@ Keys are told apart by their evdev code (the place on the keyboard), not by the 
 import sys
 
 import inputs
-from pages import MessagePage
-from ui import ACCENT, BORDER, DANGER, SURFACE, TEXT as INK, Button, Label, Page, Widget
+from ui import ACCENT, BORDER, DANGER, DIM, SURFACE, TEXT as INK, WINDOW, Button, Label, Page, Row, Widget
 
 KEY, KIND, AUTO, GROUP = "keyboard", None, False, "hand"
 
@@ -88,22 +87,43 @@ LAYOUTS["macUs"] = (
     + _row(0, 4.25, (42, "Shift", 2.25), *_Z, (51, ","), (52, "."), (53, "/"), (54, "Shift", 2.75))
     + _row(0, 5.25, (0x1d0, "Fn"), (29, "Ctrl"), (56, "Opt"), (125, "Cmd", 1.25), (57, "Space", 5.5),
            (126, "Cmd", 1.25), (100, "Opt")))
+# A laptop has the same keys in the middle. What surrounds them differs from model to model.
+LAYOUTS["jisNote"], LAYOUTS["usNote"] = LAYOUTS["jis109"], LAYOUTS["us104"]
+NOTE_MAYBE = {99, 70, 119, 110, 102, 104, 107, 109, 126, 127, 100, 97}
 WIDE, TALL = 22.5, 6.25
+FN = 0x1D0
+# What the keys with pictures send, most of them together with Fn.
+SPECIAL = {
+    113: ("消音", "Mute"), 114: ("音量-", "Vol-"), 115: ("音量+", "Vol+"), 224: ("明るさ-", "Bright-"),
+    225: ("明るさ+", "Bright+"), 431: ("明るさ切替", "Bright toggle"), 227: ("画面切替", "Display"), 228: ("キー照明", "Key light"),
+    229: ("キー照明-", "Key light-"), 230: ("キー照明+", "Key light+"), 163: ("次の曲", "Next"), 164: ("再生", "Play"),
+    165: ("前の曲", "Previous"), 166: ("停止", "Stop"), 248: ("マイク消音", "Mic mute"), 142: ("スリープ", "Sleep"),
+    205: ("休止", "Suspend"), 152: ("画面ロック", "Lock"), 236: ("電池", "Battery"), 237: ("Bluetooth", "Bluetooth"),
+    238: ("無線", "Wireless"), 247: ("機内モード", "Airplane"), 148: ("機能1", "Prog1"), 149: ("機能2", "Prog2"),
+    202: ("機能3", "Prog3"), 203: ("機能4", "Prog4"), 140: ("電卓", "Calculator"), 155: ("メール", "Mail"),
+    150: ("ブラウザ", "Browser"), 172: ("ホーム", "Homepage"), 217: ("検索", "Search"), 161: ("取り出し", "Eject"),
+    116: ("電源", "Power"), 190: ("マイク", "F20"), 191: ("F21", "F21"), 372: ("拡大", "Zoom"), 418: ("拡大+", "Zoom+"), 419: ("縮小", "Zoom-"),
+    530: ("タッチパッド切替", "Touchpad toggle"), 531: ("タッチパッド入", "Touchpad on"),
+    532: ("タッチパッド切", "Touchpad off"), FN: ("Fn", "Fn"), 0x1D1: ("Fn+Esc", "Fn+Esc"),
+}
+SPECIAL.update({0x1D2 + i: (f"Fn+F{i + 1}", f"Fn+F{i + 1}") for i in range(12)})
 # Names for the results, where the label on the key is not enough to tell two keys apart.
 _NAMES = {29: "LCtrl", 97: "RCtrl", 42: "LShift", 54: "RShift", 56: "LAlt", 100: "RAlt", 125: "LWin", 126: "RWin"}
 _NUMPAD_CODES = {k[0] for k in NUMPAD}
 
 
-def key_name(layout, code):
+def key_name(layout, code, japanese=True):
     if layout.startswith("mac") and code in _MAC_NAMES:
         return _MAC_NAMES[code]
     for found, label, *_ in LAYOUTS[layout]:
         if found == code:
             return "Num " + label if code in _NUMPAD_CODES else _NAMES.get(code, label)
-    return f"#{code}"
+    return SPECIAL[code][not japanese] if code in SPECIAL else f"#{code}"
 
 
-ANSWERS = {"allWorked": "passed", "someDead": "attention", "stopped": "cancelled"}
+ANSWERS = {"allWorked": "passed", "restUnknown": "passed", "someDead": "attention", "stopped": "cancelled"}
+# What a person can say about a key that did not light up, and about the keys that did.
+REST, LIT, FN_KEY = ("unknown", "dead", "absent"), ("fine", "weak"), ("fnUnknown", "fnWorks", "fnDead", "fnAbsent")
 
 TEXT = {
     "keyboard.title": ("キーボード", "Keyboard"),
@@ -120,9 +140,34 @@ TEXT = {
     "keyboard.macJis": ("配列: Mac 日本語", "Layout: Mac Japanese"),
     "keyboard.macUs": ("配列: Mac 英語", "Layout: Mac US"),
     "keyboard.finish": ("終わる", "Finish"),
-    "keyboard.ask": ("キーは全部効きましたか？", "Did all the keys work?"),
-    "keyboard.rest": ("まだ押していないキー: {names}", "Not pressed yet: {names}"),
+    "keyboard.note": ("色の薄いキーは、無い機種もあります。キーに小さく書かれた文字は、Fn を押しながら押すと入ります。",
+                      "Pale keys are missing on many laptops. Hold Fn for the small words printed on a key."),
+    "keyboard.special": ("絵のキー（明るさ・音量など）で届いた物: {names}", "Picture keys received (brightness, volume...): {names}"),
+    "keyboard.jisNote": ("配列: ノート 日本語", "Layout: laptop, Japanese"),
+    "keyboard.usNote": ("配列: ノート 英語", "Layout: laptop, US"),
+    "keyboard.ask": ("光らなかったキーは、行を押して選んでください。押すたびに「確かめていない→効かない→この PC に無い」と変わります。",
+                     "Press a row for each key that did not light up: not checked, does not work, not on this PC."),
+    "keyboard.allLit": ("配列のキーは全部光りました。", "Every key of this layout lit up."),
+    "keyboard.nonePressed": ("まだ 1 つも押していないので、記録できません。", "No key was pressed yet, so there is nothing to record."),
+    "keyboard.maybe": ("無い機種が多いキー（この PC にあって効かない時だけ選ぶ）",
+                       "Keys many laptops lack (only choose one if this PC has it and it does not work)"),
+    "keyboard.restAbsent": ("「確かめていない」キーは、全部この PC に無い", "All the unchecked keys are not on this PC"),
+    "keyboard.unknown": ("確かめていない", "Not checked"),
+    "keyboard.dead": ("効かない", "Does not work"),
+    "keyboard.absent": ("この PC に無い", "Not on this PC"),
+    "keyboard.lit": ("光ったキーの押し心地", "Keys that lit up"),
+    "keyboard.fine": ("問題なし", "No problem"),
+    "keyboard.weak": ("効きの悪いキーがあった", "Some respond badly"),
+    "keyboard.fn": ("Fn キー", "Fn key"),
+    "keyboard.fnHow": ("Fn を押しながら明るさや音量のキーを押し、明るさが変わるか、絵のキーが届けば効いています。",
+                       "Hold Fn and press a brightness or volume key. It works if the brightness changes or a picture key arrives."),
+    "keyboard.fnUnknown": ("確かめていない", "Not checked"),
+    "keyboard.fnWorks": ("効いた", "Works"),
+    "keyboard.fnDead": ("効かない", "Does not work"),
+    "keyboard.fnAbsent": ("この PC に無い", "Not on this PC"),
+    "keyboard.save": ("この内容で記録する", "Record this"),
     "keyboard.allWorked": ("全部効いた", "All keys work"),
+    "keyboard.restUnknown": ("押したキーは効いた（確かめていないキーあり）", "The pressed keys work (some not checked)"),
     "keyboard.someDead": ("効かないキーがある", "Some do not work"),
     "keyboard.stopped": ("途中でやめた", "Stopped early"),
     "keyboard.answer": ("人の確認", "Answer of the person"),
@@ -145,10 +190,11 @@ class Board(Widget):
         width = 15 if self.page.layout.startswith("mac") else WIDE
         unit = (box[2] - box[0]) / width
         font = ui.fonts.get(unit * .34 / ui.scale)
+        keys = set(self.page.expected())
         for code, label, x, y, wide, tall in LAYOUTS[self.page.layout]:
             area = (int(box[0] + x * unit), int(box[1] + y * unit),
                     int(box[0] + (x + wide) * unit) - 2, int(box[1] + (y + tall) * unit) - 2)
-            fill, ink = PRESSED if code in self.page.presses else SURFACE, INK
+            fill, ink = (PRESSED, INK) if code in self.page.presses else (SURFACE, INK) if code in keys else (WINDOW, DIM)
             if code in self.page.held:
                 fill, ink = DANGER if code in self.page.stuck_now() else ACCENT, SURFACE
             ui.pen.rectangle(area, fill, BORDER)
@@ -165,8 +211,11 @@ class KeyboardPage(Page):
         japanese = app.words.language == "ja"
         if any(d.apple for d in inputs.connected(app.inputs, {"keyboard"})):
             self.layout = "macJis" if japanese else "macUs"
+        elif session.portable():
+            self.layout = "jisNote" if japanese else "usNote"
         else:
             self.layout = "jis109" if japanese else "us104"
+        self.marks, self.lit, self.fn = {}, LIT[0], FN_KEY[0]  # marks: code: one of REST
         self.devices = {}
         self.presses, self.held, self.stuck = {}, {}, set()  # code: count, code: since when, codes
         self.last, self.armed = None, None  # armed: the finish key that went down on this page and is still down
@@ -186,7 +235,7 @@ class KeyboardPage(Page):
         if device and device.kind == "gamepad":
             return False  # Menu navigation is not a keyboard press.
         if down == 1 and (code in JIS_ONLY or code in (122, 123) and self.layout.startswith("mac")):
-            self.layout = "macJis" if self.layout.startswith("mac") else "jis109"
+            self.layout = {"m": "macJis", "j": self.layout}.get(self.layout[0], "jisNote" if self.note else "jis109")
         if self.layout == "macJis":
             code = _MAC_JIS.get(code, code)
         if device and down:
@@ -217,12 +266,24 @@ class KeyboardPage(Page):
         self.stuck |= found
         return found
 
+    @property
+    def note(self):
+        return self.layout.endswith("Note")
+
+    def maybe(self):
+        """Keys in the picture that this laptop may not have; they count once they are pressed."""
+        return [k[0] for k in LAYOUTS[self.layout] if self.note and k[0] in NOTE_MAYBE and k[0] not in self.presses]
+
     def expected(self):
         numpad = any(code in self.presses for code in _NUMPAD_CODES)
-        return [k[0] for k in LAYOUTS[self.layout] if numpad or k[0] not in _NUMPAD_CODES]
+        maybe = self.maybe()
+        return [k[0] for k in LAYOUTS[self.layout] if k[0] not in maybe and (numpad or k[0] not in _NUMPAD_CODES)]
+
+    def special(self):
+        return [code for code in self.presses if code in SPECIAL]
 
     def names(self, codes):
-        return [key_name(self.layout, code) for code in codes]
+        return [key_name(self.layout, code, self.app.words.language == "ja") for code in codes]
 
     def body(self):
         if self.armed in self.held and self.session.clock() - self.held[self.armed] >= HOLD_S:
@@ -235,10 +296,14 @@ class KeyboardPage(Page):
             count += self.t("keyboard.numpad")
         stuck = self.stuck_now()
         status = self.t("keyboard.stuck", names=", ".join(self.names(sorted(stuck)))) if stuck else \
-            self.t("keyboard.last", name=key_name(self.layout, self.last), count=self.presses[self.last]) \
+            self.t("keyboard.last", name=self.names([self.last])[0], count=self.presses[self.last]) \
             if self.last is not None else " "
-        return [Label(self.t("keyboard.about"), 14, "dim", 2), Label(self.t("keyboard.how"), 13, "dim", 4),
-                Label(count, 16, "", 2), Label(status, 14, "danger" if stuck else "dim", 4), Board(self)]
+        found = [Label(self.t("keyboard.about"), 14, "dim", 2), Label(self.t("keyboard.how"), 13, "dim", 4),
+                 Label(count, 16, "", 2), Label(status, 14, "danger" if stuck else "dim", 4), Board(self)]
+        if self.note:
+            names = ", ".join(self.names(self.special())) or self.t("keyboard.none")
+            found += [Label(self.t("keyboard.note"), 13, "dim", 2), Label(self.t("keyboard.special", names=names), 13, "", 0)]
+        return found
 
     def buttons(self):
         return [Button(self.t("keyboard." + self.layout), self.switch, "layout"),
@@ -253,23 +318,37 @@ class KeyboardPage(Page):
             return
         self.stuck_now()
         self.held, self.armed = {}, None  # The releases go to the next page.
-        keys = self.expected()
-        rest = self.names(code for code in keys if code not in self.presses)
-        text = self.t("keyboard.ask") + "\n\n" + self.t("keyboard.rest", names=", ".join(rest) or self.t("keyboard.none"))
-        answers = [Button(self.t("keyboard." + a), lambda a=a: self.answer(a), a,
-                          enabled=a != "allWorked" or bool(self.presses)) for a in ANSWERS]
-        self.app.open(MessagePage(self.app, self.title(), text, answers))
+        if FN in self.presses and self.fn == "fnUnknown":
+            self.fn = "fnWorks"
+        self.app.open(AnswerPage(self))
+
+    def rest(self):
+        return [code for code in self.expected() if code not in self.presses]
+
+    def marked(self, mark):
+        return [code for code in self.rest() + self.maybe() if self.marks.get(code) == mark]
+
+    def unknown(self):
+        return [code for code in self.rest() if self.marks.get(code, REST[0]) == REST[0]]
+
+    def verdict(self):
+        if self.marked("dead") or self.lit == "weak" or self.note and self.fn == "fnDead":
+            return "someDead"
+        return "restUnknown" if self.unknown() else "allWorked"
 
     def record(self, answer):
-        keys = self.expected()
+        absent = self.marked("absent")
+        keys = [code for code in self.expected() if code not in absent]
 
         def counts(presses):
-            return {key_name(self.layout, code): n for code, n in sorted(presses.items())}
+            return dict(zip(self.names(sorted(presses)), (n for _, n in sorted(presses.items()))))
 
         return {"status": ANSWERS[answer], "seconds": int(self.session.clock() - self.started), "by": "person",
                 "answer": answer, "layout": self.layout, "keysTotal": len(keys),
                 "keysPressed": sum(code in self.presses for code in keys),
-                "notPressed": self.names(code for code in keys if code not in self.presses),
+                "notPressed": self.names(self.unknown()), "deadKeys": self.names(self.marked("dead")),
+                "absentKeys": self.names(absent), "pressedKeys": self.lit,
+                **({"fnKey": self.fn, "specialKeys": self.names(self.special())} if self.note else {}),
                 "numpadUsed": any(code in self.presses for code in _NUMPAD_CODES),
                 "pressCounts": counts(self.presses),
                 "devices": [{**d.info(), "pressCounts": counts(p)} for d, p in self.devices.items()],
@@ -281,6 +360,66 @@ class KeyboardPage(Page):
         self.app.back()
 
 
+class AnswerPage(Page):
+    """Key by key, because "all" or "some" cannot say that a laptop simply has no such key."""
+
+    def __init__(self, board):
+        super().__init__(board.app)
+        self.board = board
+
+    def title(self):
+        return self.t("keyboard.title")
+
+    def opened(self):
+        self.app.focus = "back"  # Enter alone must not answer.
+
+    def turn(self, name, choices):
+        now = getattr(self.board, name)
+        setattr(self.board, name, choices[(choices.index(now) + 1) % len(choices)])
+
+    def mark(self, code):
+        marks = self.board.marks
+        marks[code] = REST[(REST.index(marks.get(code, REST[0])) + 1) % len(REST)]
+
+    def rest_absent(self):
+        self.board.marks.update(dict.fromkeys(self.board.unknown(), "absent"))
+
+    def rows(self, codes, unknown):
+        tones = {"dead": "warning", "absent": "dim"}
+        for code, name in zip(codes, self.board.names(codes)):
+            mark = self.board.marks.get(code, REST[0])
+            value = unknown if mark == REST[0] else self.t("keyboard." + mark)
+            yield Row(name, value, tones.get(mark, ""), id=f"key{code}", action=lambda c=code: self.mark(c))
+
+    def body(self):
+        board = self.board
+        if not board.presses:
+            return [Label(self.t("keyboard.nonePressed"))]
+        found = [Row(self.t("keyboard.lit"), self.t("keyboard." + board.lit), "warning" if board.lit == "weak" else "good",
+                     id="lit", action=lambda: self.turn("lit", LIT))]
+        if board.note:
+            names = ", ".join(board.names(board.special()))
+            detail = self.t("keyboard.special", names=names) if names else self.t("keyboard.fnHow")
+            found.append(Row(self.t("keyboard.fn"), self.t("keyboard." + board.fn),
+                             {"fnWorks": "good", "fnDead": "warning"}.get(board.fn, ""), detail, id="fn",
+                             action=lambda: self.turn("fn", FN_KEY)))
+        rest = board.rest()
+        found.append(Label(self.t("keyboard.ask" if rest else "keyboard.allLit"), 14, "dim"))
+        if len(board.unknown()) > 1:
+            found.append(Row(self.t("keyboard.restAbsent"), id="restAbsent", action=self.rest_absent))
+        found += self.rows(rest, self.t("keyboard.unknown"))
+        if board.maybe():
+            found += [Label(self.t("keyboard.maybe"), 14, "dim"), *self.rows(board.maybe(), "—")]
+        return found
+
+    def buttons(self):
+        board = self.board
+        return super().buttons() + [
+            Button(self.t("keyboard.stopped"), lambda: board.answer("stopped"), "stopped"),
+            Button(self.t("keyboard.save"), lambda: board.answer(board.verdict()), "save", primary=True,
+                   enabled=bool(board.presses))]
+
+
 def page(app, session):
     return KeyboardPage(app, session)
 
@@ -290,6 +429,13 @@ def lines(record, t):
     rows = [(t("keyboard.answer"), t("keyboard." + record["answer"]), tone),
             (t("keyboard.pressed"), f"{record['keysPressed']} / {record['keysTotal']}", ""),
             (t("keyboard.notPressed"), ", ".join(record["notPressed"]) or t("keyboard.none"), "")]
+    for key, name, tone in (("deadKeys", "dead", "warning"), ("absentKeys", "absent", "dim")):
+        if record.get(key):
+            rows.append((t("keyboard." + name), ", ".join(record[key]), tone))
+    if record.get("pressedKeys") == "weak":
+        rows.append((t("keyboard.lit"), t("keyboard.weak"), "warning"))
+    if record.get("fnKey"):
+        rows.append((t("keyboard.fn"), t("keyboard." + record["fnKey"]), "warning" if record["fnKey"] == "fnDead" else ""))
     if record["stuckKeys"]:
         rows.append((t("keyboard.stuckRow"), ", ".join(record["stuckKeys"]), "warning"))
     return rows

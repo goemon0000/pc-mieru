@@ -15,6 +15,13 @@ if [[ ${1:-} == --configure ]]; then
     if [[ -d dev ]]; then  # only in an image made with PCM_DEV=1
         sed -i 's|/opt/pcmieru/app/main.py|/opt/pcmieru/dev/start.py|' /etc/systemd/system/pcmieru.service
         grep -q '^ExecStart=.*/opt/pcmieru/dev/start.py$' /etc/systemd/system/pcmieru.service
+        # Nothing starts SSH but dev/start.py, and every start makes its own key.
+        rm -f /etc/ssh/ssh_host_*
+        mkdir -p /etc/systemd/system-generators
+        for name in system/ssh.service system/ssh.socket system-generators/systemd-ssh-generator; do
+            ln -sf /dev/null "/etc/systemd/$name"
+        done
+        [[ -x /usr/sbin/sshd ]]
     fi
     mkdir -p /etc/initramfs-tools/conf.d /etc/modprobe.d /etc/systemd/system /etc/udev/rules.d
     printf 'RESUME=none\n' > /etc/initramfs-tools/conf.d/resume
@@ -121,7 +128,7 @@ tar -C "$BASE/.." --exclude=__pycache__ --exclude=tests -c app | tar -C "$WORK/p
 cp "$BASE/../../LICENSE" "$WORK/pcmieru/LICENSE"
 if [[ -n ${PCM_DEV:-} ]]; then
     mkdir "$WORK/pcmieru/dev"
-    cp "$BASE/../dev/start.py" "$WORK/pcmieru/dev/"
+    cp "$BASE/../dev/"{start.py,sshd_config} "$WORK/pcmieru/dev/"
     sed -i '1s/$/+dev/' "$WORK/pcmieru/collector/VERSION"
 fi
 # mmdebstrap exports the real uid/gid metadata in tar even in unshare mode.
@@ -131,6 +138,7 @@ mmdebstrap --mode="$MODE" --architectures=amd64 --variant=minbase \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --aptopt='APT::Install-Recommends "false"' \
     --include=systemd-sysv,udev,initramfs-tools,busybox,live-boot,live-boot-initramfs-tools,linux-image-amd64,shim-signed,grub-efi-amd64-signed,grub-efi-ia32-unsigned,grub-pc-bin,python3,python3-pil,fonts-ipaexfont-gothic,python3-qrcode,alsa-utils,alsa-ucm-conf,firmware-sof-signed,firmware-intel-sound,firmware-cirrus,stressapptest,nvme-cli,hdparm,sg3-utils,mmc-utils,smartmontools,dmidecode,util-linux,iproute2,wpasupplicant,iw,wireless-regdb,firmware-iwlwifi,firmware-realtek,firmware-atheros,firmware-brcm80211,firmware-mediatek,firmware-misc-nonfree,firmware-libertas,openssl,pciutils,pci.ids \
+    ${PCM_DEV:+--include=openssh-server} \
     --customize-hook="copy-in $WORK/pcmieru /opt" \
     --customize-hook='chroot "$1" /bin/bash /opt/pcmieru/build.sh --configure' \
     --customize-hook="copy-out /export /bios $WORK" \

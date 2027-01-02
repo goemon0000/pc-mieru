@@ -64,6 +64,34 @@ class Development(unittest.TestCase):
         self.assertEqual(client.follow(self, number, out), 3)
         self.assertEqual(out.getvalue(), b"onetwo")
 
+    def test_ssh_is_for_the_one_key_on_the_stick(self):
+        medium = self.home.parent / "medium"
+        door, key = medium / start.DOOR, "ssh-ed25519 " + "A" * 68 + " test"
+        door.parent.mkdir(parents=True)
+        running = []
+
+        def run(command, **_):
+            running.append(command)
+            return types.SimpleNamespace(returncode=3)
+        with mock.patch.object(start, "MEDIUM", medium), mock.patch.object(start.subprocess, "run", run):
+            start.open_door()
+            self.assertEqual(running, [])  # no key, no SSH
+            for text in ("", key + "\n" + key, 'command="x" ' + key, "ssh-rsa AAAA"):
+                door.write_text(text)
+                with self.assertRaises(ValueError):
+                    start.open_door()
+            self.assertFalse((self.memory / "ssh_allowed").exists())
+            running.clear()
+            door.write_text(key + "\r\n")
+            start.open_door()
+        self.assertEqual((self.memory / "ssh_allowed").read_text(), key + "\n")
+        self.assertEqual((self.memory / "ssh_allowed").stat().st_mode & 0o777, 0o600)
+        self.assertEqual([c[0] for c in running], ["systemctl", "ssh-keygen", "systemd-run"])
+        config = (HERE / "sshd_config").read_text().splitlines()
+        for line in ("AuthenticationMethods publickey", "PasswordAuthentication no", "KbdInteractiveAuthentication no",
+                     "PermitRootLogin prohibit-password"):
+            self.assertIn(line, config)
+
     def test_a_command_can_be_ended(self):
         number = self.ask("run", command="exec sleep 1000")[0]["job"]
         self.ask("stop", job=number)

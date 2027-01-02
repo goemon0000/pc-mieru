@@ -72,6 +72,8 @@ class Beside:
             progress(self.text, self.part)
         return self.record
 
+PORTABLE = {"8", "9", "10", "11", "14", "30", "31", "32"}  # SMBIOS chassis types
+
 
 class Session:
     """root, command, sleep, clock and now are replaced in tests, so a module never needs the real PC."""
@@ -96,6 +98,10 @@ class Session:
 
     def path(self, name):
         return self.root / name.lstrip("/")
+
+    def portable(self):
+        """Whether this is a PC with its own keyboard, touchpad and speakers."""
+        return self.read("/sys/class/dmi/id/chassis_type") in PORTABLE
 
     def read(self, name, default=None):
         """A small text file of /sys or /proc, or default."""

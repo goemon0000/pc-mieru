@@ -23,7 +23,7 @@ BLOCK, STUCK = 4096, 1024 * 1024  # overwrite: piece tried after an error; bytes
 POLL = 5
 HOUR = 3600
 DRIVE_NAME = r"sd[a-z]+|nvme\d+n\d+|mmcblk\d+|vd[a-z]+|hd[a-z]+"
-PORTABLE = {"8", "9", "10", "11", "14", "30", "31", "32"}  # SMBIOS chassis types
+PORTABLE = sessions.PORTABLE
 STATIONARY = {"3", "4", "5", "6", "7", "13", "15", "16", "17", "23", "24", "35", "36"}
 
 

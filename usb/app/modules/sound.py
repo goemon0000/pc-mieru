@@ -11,14 +11,29 @@ from ui import Button, Label, Page, Progress, Row
 
 KEY, KIND, AUTO, GROUP = "sound", None, False, "hand"
 ITEMS = ("speakerLeft", "speakerRight", "phonesLeft", "phonesRight", "mic")
-LEVELS = (15, 30, 50, 70)
+# How loud the test itself is, as a share of full scale. This is the only volume step:
+# Master and Speaker add up in dB, so lowering both to 15% once left about -111 dB.
+LEVELS = (10, 25, 50, 100)
 RATE = 48000
+PLAYS = re.compile(r"Master|PCM|Speaker|Headphone|Headset|Front|Surround|Center|LFE|Side|Line Out|\bLO\b|IEC958|DAC", re.I)
+NEAR_EARS = re.compile(r"Headphone|Headset", re.I)
+NOT_PLAYS = re.compile(r"Mic|Boost|Beep|Capture|Loopback|Auto|Input", re.I)
+HEARS = re.compile(r"^(Capture|Mic|Headset Mic|Internal Mic|Dmic\d*|Digital)$", re.I)
 TEXT = {
     "sound.busy": ("前の音声処理がまだ終わりません。少し待って開き直してください。",
                    "The previous audio check is still waiting for a device. Wait a moment and reopen it."),
     "sound.title": ("音とマイク", "Sound and microphone"),
-    "sound.about": ("耳から離して小さい音から。左、右、両方の順に鳴ります。イヤホンも挿して試してください。",
-                    "Start quietly, away from your ears. Listen for left, right, then both. Try headphones too."),
+    "sound.about": ("左、右、両方の順に鳴ります。聞こえなければ音量を上げてもう一度。イヤホンは耳から離して小さい音から。",
+                    "Listen for left, right, then both. Raise the volume if you hear nothing. Keep headphones away from your ears at first."),
+    "sound.jack": ("イヤホン端子", "Headphone socket"),
+    "sound.jackOn": ("挿さっている（イヤホンから鳴る）", "In use (plays there)"),
+    "sound.jackOff": ("空き（スピーカーから鳴る）", "Empty (speakers play)"),
+    "sound.micHint": ("録音中の 3 秒は、声を出すか手をたたいてください。",
+                      "Speak or clap during the 3 seconds of recording."),
+    "sound.micResult": ("マイクに入った音", "What the microphone got"),
+    "sound.micHeard": ("音を拾った", "Picked up sound"),
+    "sound.micFlat": ("雑音だけ（声や手拍子が無い）", "Steady noise only"),
+    "sound.micSilent": ("何も入っていない", "Nothing at all"),
     "sound.none": ("サウンドカードが見つかりません。この起動ではドライバーがない場合があります。",
                    "No sound card found. This start may lack a driver."),
     "sound.unavailable": ("この機器を使えません。接続と出力先を確認してください。",
@@ -71,34 +86,94 @@ def devices(session, command):
     return sorted(found, key=lambda d: d[2])
 
 
+def controls(session, card):
+    """The mixer names of a card, each with its index: "Master,0"."""
+    try:
+        output = session.command(["amixer", "-c", str(card), "scontrols"], timeout=2) or ""
+    except (collector.Unavailable, UnicodeError):
+        return []  # A USB device may have no mixer.
+    return [f"{name},{index}" for name, index in re.findall(r"^Simple mixer control '(.+)',(\d+)$", output, re.M)]
+
+
+def plugged(session, card):
+    """True or False for the headphone socket; None when the card does not say."""
+    try:
+        output = session.command(["amixer", "-c", str(card), "contents"], timeout=2) or ""
+    except (collector.Unavailable, UnicodeError):
+        return None
+    # "Phantom" sockets are the ones the card cannot sense; they always read as on.
+    found = re.findall(r"name='([^'\n]*(?:Headphone|Headset)[^'\n]*Jack)'[^\n]*\n[^\n]*\n\s*: values=(on|off)", output)
+    found = [value for name, value in found if "Phantom" not in name and "Mic" not in name]
+    return "on" in found if found else None
+
+
 def tone(side, volume=LEVELS[0]):
     pcm = array.array("h")
-    length = RATE // 2
+    length = RATE * 4 // 5
     for i in range(length):
         fade = min(1, i / 800, (length - i) / 800)
-        sample = int(6000 * (volume / LEVELS[-1]) * fade * math.sin(2 * math.pi * 440 * i / RATE))
+        sample = int(32000 * (volume / 100) * fade * math.sin(2 * math.pi * 1000 * i / RATE))
         pcm.extend((0 if side == "right" else sample, 0 if side == "left" else sample))
     return pcm.tobytes()
 
 
+def swing(samples):
+    """Half the distance between the highest and lowest sample: a constant offset is not sound."""
+    return (max(samples) - min(samples)) / 65536 if samples else 0
+
+
+def decibels(value):
+    return 20 * math.log10(value) if value > 0 else -99
+
+
 def peak(fd):
-    size = os.fstat(fd).st_size
+    """The last quarter second, on a 60 dB scale: speech often stays below 5% of full scale."""
+    size = os.fstat(fd).st_size // 4 * 4
     samples = os.pread(fd, min(size, RATE), max(0, size - RATE))
-    return max(map(abs, memoryview(samples[:len(samples) // 2 * 2]).cast("h")), default=0) / 32768
+    return max(0, min(1, decibels(swing(memoryview(samples[:len(samples) // 4 * 4]).cast("h")[::2].tolist())) / 60 + 1))
+
+
+def judge(samples):
+    """Whether a recording holds a sound that comes and goes. A dead input is flat; an open one only hisses."""
+    block = RATE // 50 * 2
+    best, result = 0, "silent"
+    for side in (0, 1):  # Many laptops have one microphone: either side will do.
+        # The first moments are the input settling, not the room.
+        sizes = [swing(samples[at + side:at + block:2]) for at in range(RATE // 2 * 2, len(samples) - block + 1, block)]
+        if not sizes:
+            continue
+        loud, quiet = max(sizes), sorted(sizes)[len(sizes) // 10]
+        best = max(best, loud)
+        if loud > 0.0003 and result == "silent":
+            result = "flat"
+        if loud > 0.003 and (loud > 4 * quiet or loud > 0.2):
+            result = "heard"
+    return {"result": result, "peakDb": round(decibels(best))}
 
 
 def lines(record, t):
     if record.get("reason") == "noSound":
         return [("", t("sound.none"), "dim")]
-    return [(t("sound." + key), t("sound." + answer), {"no": "warning", "skip": "dim"}.get(answer, ""))
-            for key, answer in record["answers"].items()]
+    found = [(t("sound." + key), t("sound." + answer), {"no": "warning", "skip": "dim"}.get(answer, ""))
+             for key, answer in record["answers"].items()]
+    if record.get("mic"):
+        found.append(heard(record["mic"], t))
+    return found
+
+
+def heard(mic, t):
+    result = mic["result"]
+    value = t("sound.mic" + result.capitalize())
+    if result != "silent":
+        value += f"  {mic['peakDb']} dB"
+    return t("sound.micResult"), value, "good" if result == "heard" else "warning"
 
 
 class Audio(Worker):
     def __init__(self, session, post):
         super().__init__(session)
         self.post = post
-        self.state, self.level = "idle", 0
+        self.state, self.level, self.mic, self.jack = "idle", 0, None, None
 
     def work(self, outputs, inputs, volume, mic):
         self.outputs, self.inputs, self.volume = outputs, inputs, volume
@@ -108,22 +183,42 @@ class Audio(Worker):
             if not self.stop.is_set():
                 self.post(lambda: None)  # Draw the idle controls once after the last meter update.
 
-    def mixer(self, card, controls):
-        for control in controls:
+    def sset(self, card, control, *wanted):
+        """Use the first setting this control accepts."""
+        for values in wanted:
             if self.stop.is_set():
                 return
             try:
-                self.session.command(["amixer", "-q", "-c", str(card), "sset", control,
-                                      f"{LEVELS[self.volume]}%", "cap" if control == "Capture" else "unmute"],
+                # "--": a level such as -20dB would otherwise be read as an option.
+                self.session.command(["amixer", "-q", "-c", str(card), "--", "sset", control, *values],
                                      timeout=1, cancelled=self.stop.is_set)
+                return
             except collector.Unavailable:
-                pass  # A USB device may have no mixer.
+                pass
+
+    def open_output(self, card):
+        """Everything on the way to the speaker at 0 dB; anything worn on the ears stays 20 dB lower."""
+        usb = self.session.path(f"/proc/asound/card{card}/usbid").exists()
+        for control in controls(self.session, card):
+            if PLAYS.search(control) and not NOT_PLAYS.search(control):
+                level, other = ("-20dB", "40%") if usb or NEAR_EARS.search(control) else ("0dB", "85%")
+                self.sset(card, control, ("playback", level, "unmute"), ("playback", other, "unmute"), ("unmute",))
+        self.jack = plugged(self.session, card)
+
+    def open_input(self, card):
+        for control in controls(self.session, card):
+            name = control.rpartition(",")[0]
+            if re.search(r"Mic Boost$", name):
+                self.sset(card, control, ("34%",))
+            elif HEARS.search(name):
+                self.sset(card, control, ("capture", "80%", "cap"), ("cap",))
 
     def play(self, mic):
         try:
-            self.mixer(self.outputs[0][0], ("Master", "PCM", "Speaker", "Headphone"))
+            self.open_output(self.outputs[0][0])
             if mic:
-                self.mixer(self.inputs[0][0], ("Capture",))
+                self.mic = None
+                self.open_input(self.inputs[0][0])
                 self.audio("mic")
             else:
                 for side in ("left", "right", "both"):
@@ -162,13 +257,13 @@ class Audio(Worker):
                                      timeout=6, cancelled=monitor)
                 if os.fstat(fd).st_size != RATE * 4 * 3:
                     raise OSError()
-                # Fixed-volume USB devices may have no playback mixer.
                 samples = array.array("h", os.pread(fd, RATE * 4 * 3, 0))
-                top = max(map(abs, samples), default=0)
-                ceiling = 32767 * LEVELS[self.volume] // 100
-                if top > ceiling:
-                    limited = array.array("h", (int(n * ceiling / top) for n in samples))
-                    os.pwrite(fd, limited, 0)
+                self.mic = judge(samples)
+                # A quiet voice is raised so it can be recognised; a loud one is held under the chosen volume.
+                middle = sum(samples) / len(samples)
+                top = max(max(samples) - middle, middle - min(samples), 1)
+                gain = min(20, 32000 * min(1, LEVELS[self.volume] * 2 / 100) / top)
+                os.pwrite(fd, array.array("h", (int((n - middle) * gain) for n in samples)), 0)
                 self.state = "replay"
             else:
                 self.state = side
@@ -187,7 +282,7 @@ class SoundPage(Page):
         self.session, self.start = session, session.clock()
         self.outputs, self.inputs, self.picking = [], [], None
         self.answers = {key: "skip" for key in ITEMS}
-        self.volume, self.worker = 0, Audio(session, app.post)
+        self.volume, self.worker = 1, Audio(session, app.post)
         self.blocked = False
 
     def title(self):
@@ -200,6 +295,8 @@ class SoundPage(Page):
         self.outputs, self.inputs = devices(self.session, "aplay"), devices(self.session, "arecord")
         if not self.outputs and not self.inputs:
             self.save(status="unsupported", reason="noSound")
+        elif self.outputs:
+            self.worker.jack = plugged(self.session, self.outputs[0][0])
 
     def closed(self):
         self.worker.close()
@@ -233,9 +330,14 @@ class SoundPage(Page):
             else:
                 rows.append(Row(self.t("sound." + key), describe(devices_list[0]), id=key,
                                 action=lambda d=devices_list: self.select(d), enabled=len(devices_list) > 1 and not self.busy()))
+        if self.worker.jack is not None:
+            rows.append(Row(self.t("sound.jack"), self.t("sound.jackOn" if self.worker.jack else "sound.jackOff"), id="jack"))
         rows += [Row(self.t("sound.volume"), f"{LEVELS[self.volume]}%", action=self.step, enabled=not self.busy()),
                  Label(self.t("sound." + self.worker.state), tone="accent"), Progress(self.worker.level),
-                 Label(self.t("sound.answer"), 14, "dim")]
+                 Label(self.t("sound.micHint"), 14, "dim")]
+        if self.worker.mic:
+            rows.append(Row(*heard(self.worker.mic, self.t), id="heard"))
+        rows.append(Label(self.t("sound.answer"), 14, "dim"))
         for key, (label, value, tone_name) in zip(self.answers, lines({"answers": self.answers}, self.t)):
             rows.append(Row(label, value, tone_name, id=key, action=lambda k=key: self.answer(k)))
         return rows
@@ -246,6 +348,8 @@ class SoundPage(Page):
 
     def pick(self, index):
         self.picking.insert(0, self.picking.pop(index))
+        if self.picking is self.outputs:
+            self.worker.jack = plugged(self.session, self.outputs[0][0])
         self.select(None)
 
     def back(self):
@@ -280,7 +384,8 @@ class SoundPage(Page):
 
     def finish(self):
         status = "attention" if "no" in self.answers.values() else "passed" if "yes" in self.answers.values() else "cancelled"
-        self.save(status=status, by="person", answers=dict(self.answers))
+        mic = {"mic": dict(self.worker.mic)} if self.worker.mic else {}
+        self.save(status=status, by="person", answers=dict(self.answers), **mic)
         self.app.back()
 
     def start_audio(self, mic):

@@ -18,12 +18,14 @@ class Case(unittest.TestCase):
         self.now = 100.0
         self.open()
 
-    def open(self, size=(1366, 768), language="ja"):
+    def open(self, size=(1366, 768), language="ja", chassis=None):
         words = ui.Words(language)
         words.add(pages.TEXT)
         words.add(keyboard.TEXT)
         self.app = ui.App(screen.MemoryScreen(*size), None, words)
         self.session = sessions.Session(clock=lambda: self.now)
+        read = self.session.read
+        self.session.read = lambda name, default=None: chassis if "chassis_type" in name else read(name, default)
         self.home = pages.HomePage(self.app, self.session, [keyboard])
         self.app.open(self.home)
         self.app.open(keyboard.page(self.app, self.session))
@@ -122,7 +124,7 @@ class Case(unittest.TestCase):
             self.now += 0.2
             self.app.draw()
             self.app.step()
-            self.assertIsInstance(self.app.page, pages.MessagePage)
+            self.assertIsInstance(self.app.page, keyboard.AnswerPage)
             # The key that is still down must not answer the question.
             self.key(code, 2, "enter")
             self.assertEqual(self.session.records, {})
@@ -163,31 +165,96 @@ class Case(unittest.TestCase):
         self.tap(124)
         self.assertEqual(self.page.layout, "jis109")
 
+    def finish(self, *ids):
+        self.click("finish")
+        for id in ids:
+            next(w for w in self.app.page.body() if getattr(w, "id", None) == id).action()
+        self.app.draw()
+
     def test_answers(self):
-        for answer, status in (("allWorked", "passed"), ("someDead", "attention"), ("stopped", "cancelled")):
+        for ids, button, answer, status in (
+                ((), "save", "restUnknown", "passed"), (("restAbsent",), "save", "allWorked", "passed"),
+                (("key16",), "save", "someDead", "attention"), (("lit",), "save", "someDead", "attention"),
+                (("key16", "key16", "restAbsent"), "save", "allWorked", "passed"), ((), "stopped", "stopped", "cancelled")):
             self.open()
             self.tap(30, 30, 57)
             self.app.draw()
-            self.click("finish")
-            self.click(answer)
+            self.finish(*ids)
+            self.click(button)
             self.assertIs(self.app.page, self.home)
             record = self.session.records["keyboard"]
-            self.assertEqual((record["status"], record["by"], record["answer"]), (status, "person", answer))
+            self.assertEqual((record["status"], record["by"], record["answer"]), (status, "person", answer), ids)
             self.assertEqual(record["pressCounts"], {"A": 2, "Space": 1})
+            self.assertEqual(record["deadKeys"], ["Q"] if ids == ("key16",) else [])
+            self.assertEqual(len(record["absentKeys"]), 90 if "restAbsent" in ids else 0)
             json.dumps(record)
             self.assertTrue(keyboard.lines(record, self.app.words))
 
     def test_nothing_pressed_cannot_be_called_working_and_enter_only_goes_back(self):
-        self.click("finish")
-        self.assertNotIn("allWorked", [w.id for w, _ in self.app.hits])
-        self.app.handle(("key", "enter", 28, 1))
-        self.assertIs(self.app.page, self.page)
-        self.assertEqual(self.session.records, {})
+        for codes in ((), (30,)):
+            self.tap(*codes)
+            self.app.draw()
+            self.click("finish")
+            self.assertEqual("save" in [w.id for w, _ in self.app.hits if w.enabled], bool(codes))
+            self.app.handle(("key", "enter", 28, 1))
+            self.assertIs(self.app.page, self.page)
+            self.assertEqual(self.session.records, {})
+            self.app.draw()
+
+    def test_a_laptop_is_asked_only_for_the_keys_it_surely_has(self):
+        for chassis, layout in (("10", "jisNote"), ("3", "jis109"), (None, "jis109")):
+            self.open(chassis=chassis)
+            self.assertEqual(self.page.layout, layout)
+        self.open(chassis="10", language="en")
+        self.assertEqual(self.page.layout, "usNote")
+        self.tap(124)
+        self.assertEqual(self.page.layout, "jisNote")
+        self.open(chassis="10")
+        every = {k[0] for k in keyboard.LAYOUTS["jisNote"]}
+        self.tap(*(every - keyboard.NOTE_MAYBE - keyboard._NUMPAD_CODES))
+        self.app.draw()
+        self.finish()
+        self.click("save")
+        record = self.session.records["keyboard"]
+        self.assertEqual((record["answer"], record["keysTotal"], record["keysPressed"]), ("allWorked", 80, 80))
+        self.assertEqual((record["notPressed"], record["fnKey"]), ([], "fnUnknown"))
+
+    def test_a_key_that_some_laptops_lack(self):
+        self.open(chassis="10")
+        self.tap(30, 102)  # This one has Home ...
+        self.assertIn(102, self.page.expected())
+        self.app.draw()
+        self.finish("key104")  # ... and a broken Page Up.
+        self.click("save")
+        record = self.session.records["keyboard"]
+        self.assertEqual((record["answer"], record["deadKeys"]), ("someDead", ["PgUp"]))
+
+    def test_fn(self):
+        self.open(chassis="10")
+        self.tap(30, 224, 115)
+        self.assertIn("明るさ-, 音量+", self.page.body()[-1].text)
+        self.app.draw()
+        self.finish()
+        # Some laptops send these without Fn, so the person still has to say it.
+        self.assertEqual(self.page.fn, "fnUnknown")
+        for answer, status in (("fnWorks", "restUnknown"), ("fnDead", "someDead"), ("fnAbsent", "restUnknown")):
+            next(w for w in self.app.page.body() if getattr(w, "id", None) == "fn").action()
+            self.assertEqual((self.page.fn, self.page.verdict()), (answer, status))
+        self.app.back()
+        self.page.fn = "fnUnknown"
+        self.tap(keyboard.FN)
+        self.app.draw()
+        self.finish()
+        self.assertEqual(self.page.fn, "fnWorks")
+        self.click("save")
+        record = self.session.records["keyboard"]
+        self.assertEqual(record["specialKeys"], ["明るさ-", "音量+", "Fn"])
+        self.assertIn(("Fn キー", "効いた", ""), keyboard.lines(record, self.app.words))
 
     def test_the_whole_board_fits(self):
-        for size in ((640, 480), (1366, 768)):
+        for size, chassis in (((640, 480), None), ((1366, 768), None), ((640, 480), "10"), ((1366, 768), "10")):
             for language in ("ja", "en"):
-                self.open(size, language)
+                self.open(size, language, chassis)
                 for code in (30, 71):
                     self.key(code)
                 self.now += keyboard.STUCK_S
@@ -196,7 +263,10 @@ class Case(unittest.TestCase):
                 for _, box in self.app.hits:
                     self.assertTrue(box and box[0] >= 0 and box[2] <= size[0], (size, language))
                 self.click("finish")
-                self.assertTrue(all(box and box[0] >= 0 for _, box in self.app.hits), (size, language))
+                # The list of keys is long and scrolls; what is in sight is inside, and the buttons always are.
+                seen = {w.id: box for w, box in self.app.hits if box}
+                self.assertTrue(all(box[0] >= 0 and box[2] <= size[0] for box in seen.values()), (size, language))
+                self.assertLessEqual({"back", "stopped", "save"}, set(seen), (size, language))
 
 
 if __name__ == "__main__":
