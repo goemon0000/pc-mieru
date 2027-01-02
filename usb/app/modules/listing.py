@@ -55,6 +55,7 @@ DOC = {
     "threadCount": ("スレッド数", "threads"),
     "memory": ("メモリ", "Memory"),
     "emptySlots": ("空き {n}", "{n} free slots"),
+    "saidSlots": ("PC の報告では空き {n}", "{n} free slots reported by the PC"),
     "slots": ("総スロット数", "total slots"),
     "storage": ("記憶媒体", "Storage"),
     "storageN": ("記憶媒体 {n}", "Storage {n}"),
@@ -246,7 +247,9 @@ class Facts:
                     kinds.append(kind)
             details = [", ".join(f"{size}×{count}" for size, count in sizes.items())] + kinds
             if slots is not None and slots >= len(modules):
-                details.append(self.s("emptySlots", n=slots - len(modules)))
+                # The firmware of some notebooks also counts sockets that are not on the board.
+                free = slots - len(modules)
+                details.append(self.s("saidSlots" if free else "emptySlots", n=free))
             else:
                 self.lack(part, self.s("slots"))
             text += self.paren(("・" if self.language == "ja" else ", ").join(details))
